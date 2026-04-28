@@ -1,0 +1,316 @@
+"""
+AI生成服务 - 统一规则体系版 v2.0
+所有生成入口均使用 quality_prompts.py 的 PromptAssembler 管道架构
+"""
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+from typing import Optional, List
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
+
+from llm_client import LLMClient
+from web.api.services.quality_prompts import (
+    SYSTEM_PROMPT_LOW_AI,
+    CONSISTENCY_CHECK_PROMPT,
+    CONTINUATION_PROMPT,
+    HUMANIZE_PROMPT,
+    OUTLINE_GENERATION_PROMPT,
+    get_genre_rules_block,
+    detect_genre,
+    GENRE_RULES,
+    PromptAssembler
+)
+
+router = APIRouter()
+
+
+class ChapterGenerateRequest(BaseModel):
+    novel_id: str
+    chapter_title: str
+    chapter_number: int
+    outline: Optional[str] = ""
+    previous_chapter: Optional[str] = ""
+    genre: Optional[str] = "玄幻"
+    world_setting: Optional[str] = ""
+    characters_info: Optional[str] = ""
+
+
+class ChapterGenerateResponse(BaseModel):
+    success: bool
+    content: Optional[str] = None
+    word_count: int = 0
+    message: str = ""
+
+
+class ReferenceSearchRequest(BaseModel):
+    keywords: List[str]
+    plot_types: Optional[List[str]] = []
+    limit: int = 10
+
+
+class SummaryRequest(BaseModel):
+    text: str
+    summary_type: str = "plot"
+
+
+class ContinuationRequest(BaseModel):
+    text: str
+    style: str = "continue"
+
+
+class ConsistencyCheckRequest(BaseModel):
+    chapter_content: str
+    character_info: str = ""
+
+
+class SelfCheckRequest(BaseModel):
+    content: str
+    chapter_num: int
+    genre: str = "玄幻"
+
+
+@router.post("/generate-chapter")
+async def generate_chapter(request: ChapterGenerateRequest):
+    """AI生成章节内容 - 使用PromptAssembler管道架构"""
+    try:
+        llm_client = LLMClient()
+
+        assembled = PromptAssembler.assemble_chapter_prompt(
+            chapter_num=request.chapter_number,
+            chapter_title=request.chapter_title,
+            genre=request.genre or "玄幻",
+            world_setting=request.world_setting or "暂无",
+            outline=request.outline or "自由发挥",
+            characters_info=request.characters_info or "暂无角色设定",
+            previous_summary=request.previous_chapter or "这是第一章，无需前文上下文。",
+            word_count=3000
+        )
+
+        response = llm_client.generate_text(
+            prompt=assembled['full_prompt'],
+            system_prompt=assembled['system_prompt'],
+            max_tokens=6000,
+            temperature=0.7
+        )
+
+        content = response
+        word_count = len(content)
+
+        return ChapterGenerateResponse(
+            success=True,
+            content=content,
+            word_count=word_count,
+            message="章节生成成功"
+        )
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"生成失败: {str(e)}")
+
+
+@router.post("/generate-outline")
+async def generate_outline(novel_id: str, concept: str, genre: str = "玄幻"):
+    """生成小说大纲 - 使用题材自适应规则"""
+    try:
+        llm_client = LLMClient()
+
+        genre_rules_block = get_genre_rules_block(genre)
+
+        prompt = OUTLINE_GENERATION_PROMPT.format(
+            genre=genre,
+            title=concept[:50],
+            theme=concept,
+            world_setting="根据题材自动生成",
+            main_character="根据题材自动设计",
+            chapter_count=50,
+            genre_rules_block=genre_rules_block
+        )
+
+        response = llm_client.generate_text(
+            prompt=prompt,
+            system_prompt=SYSTEM_PROMPT_LOW_AI,
+            max_tokens=4000,
+            temperature=0.8
+        )
+
+        return {
+            "success": True,
+            "outline": response,
+            "message": "大纲生成成功"
+        }
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"生成失败: {str(e)}")
+
+
+@router.post("/summarize")
+async def generate_summary(request: SummaryRequest):
+    """生成文本总结"""
+    try:
+        llm_client = LLMClient()
+
+        summary_prompts = {
+            "plot": "请总结以下文本的主要剧情要点：",
+            "character": "请分析以下文本中的角色特点和性格：",
+            "technique": "请分析以下文本使用的写作技巧和手法：",
+            "reference": "请总结这部作品的核心元素和可借鉴之处："
+        }
+
+        prompt_type = summary_prompts.get(request.summary_type, summary_prompts["plot"])
+
+        prompt = f"""{prompt_type}
+
+{request.text[:3000]}
+
+请用简洁的要点形式总结，不超过500字。"""
+
+        response = llm_client.generate_text(
+            prompt=prompt,
+            system_prompt=SYSTEM_PROMPT_LOW_AI,
+            max_tokens=1000,
+            temperature=0.5
+        )
+
+        return {
+            "success": True,
+            "summary": response,
+            "type": request.summary_type
+        }
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"总结生成失败: {str(e)}")
+
+
+@router.post("/suggest-continuation")
+async def suggest_continuation(request: ContinuationRequest):
+    """智能续写建议 - 使用专业续写模板"""
+    try:
+        llm_client = LLMClient()
+
+        prompt = CONTINUATION_PROMPT.format(text=request.text[-2000:])
+
+        response = llm_client.generate_text(
+            prompt=prompt,
+            system_prompt=SYSTEM_PROMPT_LOW_AI,
+            max_tokens=1500,
+            temperature=0.9
+        )
+
+        return {
+            "success": True,
+            "suggestion": response,
+            "style": request.style
+        }
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"续写建议生成失败: {str(e)}")
+
+
+@router.post("/check-consistency")
+async def check_consistency(request: ConsistencyCheckRequest):
+    """一致性检查 - 使用PromptAssembler组装"""
+    try:
+        llm_client = LLMClient()
+
+        assembled = PromptAssembler.assemble_consistency_check_prompt(
+            content=request.chapter_content,
+            character_info=request.character_info or "暂无角色设定"
+        )
+
+        response = llm_client.generate_text(
+            prompt=assembled['full_prompt'],
+            system_prompt=assembled['system_prompt'],
+            max_tokens=1500,
+            temperature=0.3
+        )
+
+        verdict = "PASS"
+        if "VERDICT: FAIL" in response:
+            verdict = "FAIL"
+        elif "VERDICT: PARTIAL" in response:
+            verdict = "PARTIAL"
+
+        return {
+            "success": True,
+            "issues": response,
+            "verdict": verdict,
+            "message": "一致性检查完成"
+        }
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"检查失败: {str(e)}")
+
+
+@router.post("/self-check")
+async def self_check_chapter(request: SelfCheckRequest):
+    """章节自检 - 证据驱动判定版（Verification Agent）"""
+    try:
+        llm_client = LLMClient()
+
+        assembled = PromptAssembler.assemble_self_check_prompt(
+            content=request.content,
+            chapter_num=request.chapter_num,
+            genre=request.genre
+        )
+
+        response = llm_client.generate_text(
+            prompt=assembled['full_prompt'],
+            system_prompt=assembled['system_prompt'],
+            max_tokens=2000,
+            temperature=0.3
+        )
+
+        fail_count = response.count("FAIL")
+        partial_count = response.count("PARTIAL")
+        pass_count = response.count("PASS")
+
+        if "综合判定" in response:
+            verdict_section = response.split("综合判定")[1][:50]
+            if "FAIL" in verdict_section:
+                overall = "FAIL"
+            elif "PARTIAL" in verdict_section:
+                overall = "PARTIAL"
+            else:
+                overall = "PASS"
+        else:
+            if fail_count >= 3:
+                overall = "FAIL"
+            elif fail_count >= 1 or partial_count >= 3:
+                overall = "PARTIAL"
+            else:
+                overall = "PASS"
+
+        return {
+            "success": True,
+            "check_result": response,
+            "overall_rating": overall,
+            "fail_count": fail_count,
+            "partial_count": partial_count,
+            "pass_count": pass_count,
+            "message": "章节自检完成"
+        }
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"自检失败: {str(e)}")
+
+
+@router.get("/genre-rules/{genre}")
+async def get_genre_rules(genre: str):
+    """获取指定题材的写作规则"""
+    detected = detect_genre(genre)
+    rules = GENRE_RULES.get(detected, GENRE_RULES["玄幻"])
+    return {
+        "success": True,
+        "genre": detected,
+        "rules": rules
+    }
+
+
+@router.get("/genre-list")
+async def get_genre_list():
+    """获取所有支持的题材列表"""
+    return {
+        "success": True,
+        "genres": list(GENRE_RULES.keys())
+    }

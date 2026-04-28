@@ -1,0 +1,121 @@
+"""
+Web后端主应用 - FastAPI
+暗黑哥特风格网文写作系统
+"""
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from contextlib import asynccontextmanager
+import logging
+import sys
+from pathlib import Path
+
+# 添加项目根目录到路径
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+# 初始化配置
+from config import init_config
+init_config()
+
+from web.api.routes import novels, chapters, references, api_config, characters, db_management, examples, generator, websocket
+from web.api.services import ai_generation, custom_api, auto_backup
+from web.database import init_db
+
+# 配置日志
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """应用生命周期管理"""
+    # 启动时初始化
+    logger.info("🩸 初始化数据库...")
+    init_db()
+    
+    logger.info("⚙️ 启动自动备份调度器...")
+    auto_backup.init_auto_backup()
+    
+    logger.info("💀 暗黑哥特网文写作系统已启动")
+    yield
+    # 关闭时清理
+    logger.info("⏹️ 停止自动备份调度器...")
+    auto_backup.shutdown_auto_backup()
+    
+    logger.info("⚰️  系统关闭")
+
+
+# 创建FastAPI应用
+app = FastAPI(
+    title="暗黑哥特网文写作系统",
+    description="基于AI的自动化网文创作平台 - 暗黑哥特风格",
+    version="2.0.0",
+    lifespan=lifespan
+)
+
+# 配置CORS（允许前端跨域访问）
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # 生产环境应该限制具体域名
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# 注册路由
+app.include_router(novels.router, prefix="/api/novels", tags=["小说管理"])
+app.include_router(chapters.router, prefix="/api/chapters", tags=["章节管理"])
+app.include_router(characters.router, prefix="/api/characters", tags=["角色管理"])
+app.include_router(references.router, prefix="/api/references", tags=["参考数据库"])
+app.include_router(api_config.router, prefix="/api/config", tags=["API配置"])
+
+# AI服务路由
+app.include_router(ai_generation.router, prefix="/api/ai", tags=["AI生成服务"])
+app.include_router(custom_api.router, prefix="/api/custom-api", tags=["自定义API配置"])
+
+# 数据库管理路由
+app.include_router(db_management.router, prefix="/api/database", tags=["数据库管理"])
+app.include_router(examples.router, prefix="/api", tags=["示例数据"])
+
+# 小说生成路由
+app.include_router(generator.router, tags=["一键生成"])
+
+# WebSocket路由
+app.include_router(websocket.router)
+
+
+@app.get("/api")
+async def api_root():
+    """API根路径"""
+    return {
+        "message": "🩸 暗黑哥特网文写作系统 API",
+        "version": "2.0.0",
+        "docs": "/docs"
+    }
+
+
+@app.get("/health")
+async def health_check():
+    """健康检查"""
+    return {"status": "healthy", "theme": "dark_gothic"}
+
+
+# 挂载静态文件（前端构建产物）- 必须放在所有路由之后
+try:
+    app.mount("/", StaticFiles(directory="web/frontend/dist", html=True), name="frontend")
+except Exception as e:
+    logger.warning(f"前端静态文件目录不存在: {e}")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(
+        "web.main:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=True,
+        log_level="info"
+    )

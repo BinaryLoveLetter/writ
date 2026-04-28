@@ -1,0 +1,401 @@
+/* ===== 御殿金銮·极致豪华宫殿风格 ===== */
+/* 主题：金銮殿、九龙壁、朱砂御印、祥云瑞鹤、龙凤呈祥 */
+
+@import url('https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;600;700;900&display=swap');
+
+:root {
+  --bg-primary: #0c0a07;
+  --bg-secondary: #14110c;
+  --bg-tertiary: #1e1a13;
+  --bg-dark: #0a0806;
+  --bg-darker: #060503;
+
+  --ink-black: #0c0a07;
+  --ink-dark: #2d2821;
+  --ink-medium: #4a4238;
+  --ink-light: #6b6054;
+
+  --cinnabar: #c23a2b;
+  --cinnabar-light: #e04a3a;
+  --cinnabar-dark: #8b2920;
+  --cinnabar-glow: #ff5a4a;
+
+  --gold-accent: #d4a843;
+  --gold-light: #f0cc6a;
+  --gold-dark: #8b7535;
+  --gold-shimmer: #ffe08a;
+  --gold-imperial: #ffd700;
+  --gold-deep: #b8860b;
+
+  --jade-green: #3a7a52;
+  --jade-light: #5aa876;
+
+  --paper-white: #ede0cc;
+  --paper-light: #f5ead8;
+  --paper-dark: #b8a88c;
+
+  --bamboo-brown: #7a6b52;
+  --bamboo-light: #9c8b6e;
+
+  --imperial-red: #a02020;
+  --imperial-purple: #5a2a4a;
+
+  --border-ink: #3a352e;
+  --border-cinnabar: #5a2a22;
+  --border-gold: #6a5a2a;
+  --border-gold-bright: #8a7a3a;
+
+  --font-primary: 'Noto Serif SC', 'Source Han Serif SC', 'Microsoft YaHei', serif;
+  --font-display: 'Noto Serif SC', 'Source Han Serif SC', serif;
+
+  --shadow-gold: 0 0 30px rgba(212, 168, 67, 0.15);
+  --shadow-cinnabar: 0 0 20px rgba(194, 58, 43, 0.15);
+  --shadow-imperial: 0 8px 32px rgba(0, 0, 0, 0.6), 0 0 1px rgba(212, 168, 67, 0.3);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: var(--font-primary);
+  background-color: var(--bg-primary);
+  color: var(--paper-white);
+  overflow-x: hidden;
+  position: relative;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  top: 0; left: 0; width: 100%; height: 100%;
+  background:
+    radial-gradient(ellipse at 10% 20%, rgba(212, 168, 67, 0.08) 0%, transparent 40%),
+    radial-gradient(ellipse at 90% 80%, rgba(194, 58, 43, 0.06) 0%, transparent 40%),
+    radial-gradient(ellipse at 50% 0%, rgba(212, 168, 67, 0.04) 0%, transparent 50%),
+    radial-gradient(ellipse at 30% 70%, rgba(58, 122, 82, 0.03) 0%, transparent 40%),
+    radial-gradient(ellipse at 70% 30%, rgba(184, 134, 11, 0.04) 0%, transparent 35%);
+  pointer-events: none;
+  z-index: -1;
+}
+
+body::after {
+  content: '';
+  position: fixed;
+  top: 0; left: 0; width: 100%; height: 100%;
+  background-image:
+    radial-gradient(circle at 25% 25%, rgba(212, 168, 67, 0.02) 1px, transparent 1px),
+    radial-gradient(circle at 75% 75%, rgba(212, 168, 67, 0.015) 1px, transparent 1px);
+  background-size: 60px 60px, 40px 40px;
+  pointer-events: none;
+  z-index: -1;
+}
+
+#particles-container {
+  position: fixed;
+  top: 0; left: 0; width: 100%; height: 100%;
+  pointer-events: none;
+  z-index: -1;
+  overflow: hidden;
+}
+
+.particle {
+  position: absolute;
+  width: 2px; height: 2px;
+  background: radial-gradient(circle, var(--gold-accent), transparent);
+  border-radius: 50%;
+  opacity: 0;
+  animation: inkFloat 25s infinite;
+}
+
+@keyframes inkFloat {
+  0% { transform: translateY(100vh) translateX(0) scale(1); opacity: 0; }
+  8% { opacity: 0.6; }
+  92% { opacity: 0.3; }
+  100% { transform: translateY(-100px) translateX(80px) scale(0.3); opacity: 0; }
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track {
+  background: var(--bg-dark);
+  border-left: 1px solid var(--border-ink);
+}
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, var(--gold-dark), var(--ink-dark), var(--gold-dark));
+  border-radius: 5px;
+  border: 1px solid var(--border-ink);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, var(--gold-accent), var(--gold-dark));
+}
+
+.container { max-width: 1400px; margin: 0 auto; padding: 20px; }
+
+.gothic-card {
+  background: linear-gradient(160deg, var(--bg-secondary) 0%, var(--bg-tertiary) 100%);
+  border: 1px solid var(--border-gold);
+  border-radius: 6px;
+  padding: 24px;
+  position: relative;
+  overflow: hidden;
+  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}
+
+.gothic-card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 3px;
+  background: linear-gradient(90deg,
+    transparent 0%,
+    var(--gold-dark) 10%,
+    var(--gold-accent) 25%,
+    var(--gold-shimmer) 50%,
+    var(--gold-accent) 75%,
+    var(--gold-dark) 90%,
+    transparent 100%
+  );
+  opacity: 0.6;
+}
+
+.gothic-card::after {
+  content: '';
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 10%, var(--cinnabar-dark) 50%, transparent 90%);
+  opacity: 0.3;
+}
+
+.gothic-card:hover {
+  border-color: var(--gold-accent);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.5),
+    0 0 2px var(--gold-accent),
+    0 0 20px rgba(212, 168, 67, 0.1),
+    inset 0 1px 0 rgba(212, 168, 67, 0.15);
+  transform: translateY(-3px);
+}
+
+.btn-gothic {
+  background: linear-gradient(135deg, var(--bg-tertiary), var(--bg-secondary));
+  border: 1px solid var(--border-gold);
+  color: var(--gold-light);
+  padding: 10px 24px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: var(--font-primary);
+  font-size: 14px;
+  transition: all 0.3s ease;
+  position: relative;
+  letter-spacing: 2px;
+  overflow: hidden;
+}
+
+.btn-gothic::before {
+  content: '';
+  position: absolute;
+  top: 0; left: -100%; width: 100%; height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(212, 168, 67, 0.15), transparent);
+  transition: left 0.5s ease;
+}
+
+.btn-gothic:hover::before {
+  left: 100%;
+}
+
+.btn-gothic:hover {
+  border-color: var(--gold-accent);
+  color: var(--gold-shimmer);
+  background: linear-gradient(135deg, rgba(212, 168, 67, 0.2), rgba(212, 168, 67, 0.08));
+  box-shadow: 0 0 16px rgba(212, 168, 67, 0.25), inset 0 0 8px rgba(212, 168, 67, 0.05);
+  text-shadow: 0 0 8px rgba(212, 168, 67, 0.3);
+}
+
+.btn-gothic:active { transform: scale(0.97); }
+
+.input-gothic {
+  background: var(--bg-dark);
+  border: 1px solid var(--border-ink);
+  border-radius: 4px;
+  padding: 10px 14px;
+  color: var(--paper-white);
+  font-family: var(--font-primary);
+  font-size: 14px;
+  transition: all 0.3s ease;
+}
+
+.input-gothic:focus {
+  outline: none;
+  border-color: var(--gold-accent);
+  box-shadow: 0 0 12px rgba(212, 168, 67, 0.2), inset 0 0 4px rgba(212, 168, 67, 0.05);
+}
+
+.input-gothic::placeholder { color: var(--ink-light); }
+
+.title-gothic {
+  color: var(--gold-accent);
+  font-size: 32px;
+  font-weight: 900;
+  position: relative;
+  display: inline-block;
+  text-shadow: 0 0 30px rgba(212, 168, 67, 0.4), 0 2px 4px rgba(0, 0, 0, 0.5);
+  letter-spacing: 6px;
+}
+
+.title-gothic::before {
+  content: '◆';
+  position: absolute;
+  left: -28px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 16px;
+  color: var(--cinnabar);
+  text-shadow: 0 0 10px rgba(194, 58, 43, 0.5);
+}
+
+.title-gothic::after {
+  content: '';
+  position: absolute;
+  bottom: -8px;
+  left: 0;
+  width: 120px;
+  height: 3px;
+  background: linear-gradient(90deg, var(--gold-accent), var(--cinnabar), var(--gold-dark), transparent);
+  border-radius: 2px;
+}
+
+.loading-gothic {
+  width: 44px; height: 44px;
+  border: 2px solid var(--border-ink);
+  border-top-color: var(--gold-accent);
+  border-right-color: var(--cinnabar);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@keyframes goldShimmer {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 0.9; }
+}
+
+@keyframes imperialGlow {
+  0%, 100% { box-shadow: 0 0 10px rgba(212, 168, 67, 0.2); }
+  50% { box-shadow: 0 0 30px rgba(212, 168, 67, 0.5), 0 0 60px rgba(212, 168, 67, 0.15); }
+}
+
+@keyframes dragonBreath {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes sealPulse {
+  0%, 100% { box-shadow: 0 0 8px rgba(194, 58, 43, 0.2), inset 0 0 4px rgba(194, 58, 43, 0.1); }
+  50% { box-shadow: 0 0 20px rgba(194, 58, 43, 0.4), inset 0 0 8px rgba(194, 58, 43, 0.2), 0 0 40px rgba(194, 58, 43, 0.1); }
+}
+
+@keyframes floatUp {
+  0% { transform: translateY(0) scale(1); opacity: 0.6; }
+  50% { transform: translateY(-10px) scale(1.05); opacity: 1; }
+  100% { transform: translateY(0) scale(1); opacity: 0.6; }
+}
+
+.imperial-divider {
+  width: 100%;
+  height: 24px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 16px 0;
+}
+
+.imperial-divider::before {
+  content: '';
+  position: absolute;
+  left: 0; right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border-gold), var(--gold-accent), var(--border-gold), transparent);
+}
+
+.imperial-divider::after {
+  content: '◈';
+  position: relative;
+  z-index: 1;
+  background: var(--bg-secondary);
+  padding: 0 12px;
+  color: var(--gold-accent);
+  font-size: 14px;
+  text-shadow: 0 0 8px rgba(212, 168, 67, 0.4);
+}
+
+.ornate-corner {
+  position: relative;
+}
+
+.ornate-corner::before,
+.ornate-corner::after {
+  content: '❋';
+  position: absolute;
+  color: var(--gold-dark);
+  font-size: 12px;
+  opacity: 0.4;
+}
+
+.ornate-corner::before {
+  top: 4px; left: 4px;
+}
+
+.ornate-corner::after {
+  bottom: 4px; right: 4px;
+}
+
+.gold-text {
+  background: linear-gradient(135deg, var(--gold-dark), var(--gold-accent), var(--gold-shimmer), var(--gold-accent), var(--gold-dark));
+  background-size: 200% 200%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  animation: dragonBreath 4s ease infinite;
+}
+
+.cinnabar-text {
+  color: var(--cinnabar);
+  text-shadow: 0 0 8px rgba(194, 58, 43, 0.3);
+}
+
+.imperial-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  background: linear-gradient(135deg, rgba(194, 58, 43, 0.15), rgba(194, 58, 43, 0.05));
+  border: 1px solid var(--cinnabar-dark);
+  border-radius: 3px;
+  color: var(--cinnabar-light);
+  font-size: 12px;
+  letter-spacing: 1px;
+}
+
+.gold-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  background: linear-gradient(135deg, rgba(212, 168, 67, 0.15), rgba(212, 168, 67, 0.05));
+  border: 1px solid var(--border-gold);
+  border-radius: 3px;
+  color: var(--gold-light);
+  font-size: 12px;
+  letter-spacing: 1px;
+}
+
+@media (max-width: 768px) {
+  .container { padding: 10px; }
+  .title-gothic { font-size: 22px; letter-spacing: 3px; }
+  .title-gothic::before { display: none; }
+  .title-gothic::after { width: 80px; }
+  .btn-gothic, button { min-height: 44px; min-width: 44px; padding: 10px 16px; font-size: 16px; }
+  input, textarea, select { font-size: 16px; padding: 10px; }
+}
