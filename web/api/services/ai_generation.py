@@ -2,6 +2,8 @@
 AI生成服务 - 统一规则体系版 v2.0
 所有生成入口均使用 quality_prompts.py 的 PromptAssembler 管道架构
 """
+import asyncio
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional, List
@@ -71,6 +73,14 @@ class SelfCheckRequest(BaseModel):
     genre: str = "玄幻"
 
 
+async def _llm_generate(llm_client, **kwargs):
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(
+        None,
+        lambda: llm_client.generate_text(**kwargs)
+    )
+
+
 @router.post("/generate-chapter")
 async def generate_chapter(request: ChapterGenerateRequest):
     """AI生成章节内容 - 使用PromptAssembler管道架构"""
@@ -88,14 +98,14 @@ async def generate_chapter(request: ChapterGenerateRequest):
             word_count=3000
         )
 
-        response = llm_client.generate_text(
+        content = await _llm_generate(
+            llm_client,
             prompt=assembled['full_prompt'],
             system_prompt=assembled['system_prompt'],
             max_tokens=6000,
             temperature=0.7
         )
 
-        content = response
         word_count = len(content)
 
         return ChapterGenerateResponse(
@@ -127,7 +137,8 @@ async def generate_outline(novel_id: str, concept: str, genre: str = "玄幻"):
             genre_rules_block=genre_rules_block
         )
 
-        response = llm_client.generate_text(
+        response = await _llm_generate(
+            llm_client,
             prompt=prompt,
             system_prompt=SYSTEM_PROMPT_LOW_AI,
             max_tokens=4000,
@@ -165,7 +176,8 @@ async def generate_summary(request: SummaryRequest):
 
 请用简洁的要点形式总结，不超过500字。"""
 
-        response = llm_client.generate_text(
+        response = await _llm_generate(
+            llm_client,
             prompt=prompt,
             system_prompt=SYSTEM_PROMPT_LOW_AI,
             max_tokens=1000,
@@ -190,7 +202,8 @@ async def suggest_continuation(request: ContinuationRequest):
 
         prompt = CONTINUATION_PROMPT.format(text=request.text[-2000:])
 
-        response = llm_client.generate_text(
+        response = await _llm_generate(
+            llm_client,
             prompt=prompt,
             system_prompt=SYSTEM_PROMPT_LOW_AI,
             max_tokens=1500,
@@ -218,7 +231,8 @@ async def check_consistency(request: ConsistencyCheckRequest):
             character_info=request.character_info or "暂无角色设定"
         )
 
-        response = llm_client.generate_text(
+        response = await _llm_generate(
+            llm_client,
             prompt=assembled['full_prompt'],
             system_prompt=assembled['system_prompt'],
             max_tokens=1500,
@@ -254,7 +268,8 @@ async def self_check_chapter(request: SelfCheckRequest):
             genre=request.genre
         )
 
-        response = llm_client.generate_text(
+        response = await _llm_generate(
+            llm_client,
             prompt=assembled['full_prompt'],
             system_prompt=assembled['system_prompt'],
             max_tokens=2000,

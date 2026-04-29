@@ -3,7 +3,7 @@
     <div class="empty-icon">{{ icon }}</div>
     <h3>{{ title }}</h3>
     <p>{{ description }}</p>
-    <button v-if="actionText" class="btn-gothic btn-action" @click="$emit('action')">
+    <button v-if="actionText" class="btn-gothic btn-action" @click="$emit('action')" :aria-label="actionText">
       {{ actionText }}
     </button>
   </div>
@@ -13,7 +13,7 @@
 defineProps({
   icon: {
     type: String,
-    default: '💀'
+    default: '📜'
   },
   title: {
     type: String,
@@ -36,13 +36,7 @@ defineEmits(['action'])
 .empty-state-gothic {
   text-align: center;
   padding: 60px 20px;
-  color: var(--bone-gray);
-  animation: fadeIn 0.6s ease-in;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(20px); }
-  to { opacity: 1; transform: translateY(0); }
+  animation: slideUp 0.6s ease-in;
 }
 
 .empty-icon {
@@ -57,15 +51,15 @@ defineEmits(['action'])
 }
 
 .empty-state-gothic h3 {
-  color: var(--bone-white);
-  font-size: 24px;
+  color: var(--gold-accent);
+  font-size: 22px;
   margin-bottom: 12px;
-  font-family: var(--font-gothic);
+  letter-spacing: 2px;
 }
 
 .empty-state-gothic p {
-  color: var(--bone-dark);
-  font-size: 16px;
+  color: var(--ink-light);
+  font-size: 15px;
   margin-bottom: 24px;
   line-height: 1.6;
 }
@@ -76,25 +70,25 @@ defineEmits(['action'])
 }
 
 @keyframes pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(139, 0, 0, 0.4); }
-  50% { box-shadow: 0 0 0 10px rgba(139, 0, 0, 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(212, 168, 67, 0.3); }
+  50% { box-shadow: 0 0 0 10px rgba(212, 168, 67, 0); }
 }
 
 @media (max-width: 768px) {
   .empty-state-gothic {
     padding: 40px 15px;
   }
-  
+
   .empty-icon {
     font-size: 48px;
   }
-  
+
   .empty-state-gothic h3 {
-    font-size: 20px;
+    font-size: 18px;
   }
-  
+
   .empty-state-gothic p {
-    font-size: 14px;
+    font-size: 13px;
   }
 }
 </style>

@@ -38,6 +38,7 @@ class BackgroundTaskManager:
         self._tasks: Dict[str, asyncio.Task] = {}
         self._checkpoint_manager = CheckpointManager()
         self._running = True
+        self._pause_events: Dict[str, asyncio.Event] = {}
     
     async def start_full_novel_generation(
         self,
@@ -62,11 +63,22 @@ class BackgroundTaskManager:
         # 创建进度追踪
         await progress_tracker.create_progress(task_id, config.total_chapters)
         
+        self._pause_events[task_id] = asyncio.Event()
+        self._pause_events[task_id].set()
+        
         # 检查是否有断点
         checkpoint = self._checkpoint_manager.load_checkpoint(task_id)
+        start_chapter = 1
         if checkpoint:
-            logger.info(f"发现断点，准备恢复任务...")
-            # TODO: 实现断点恢复逻辑
+            completed = checkpoint.get('completed_chapters', [])
+            if completed:
+                start_chapter = max(completed) + 1
+                logger.info(f"发现断点，从第{start_chapter}章恢复任务（已完成{len(completed)}章）")
+                await progress_tracker.update_progress(
+                    task_id,
+                    current_chapter=len(completed),
+                    completed_chapters=len(completed)
+                )
         
         # 创建后台任务
         task = asyncio.create_task(
@@ -97,11 +109,11 @@ class BackgroundTaskManager:
             )
             
             if config.volumes:
-                await self._execute_volume_generation(task_id, config)
+                await self._execute_volume_generation(task_id, config, start_chapter)
             elif config.sequential_generation:
-                await self._execute_sequential_generation(task_id, config)
+                await self._execute_sequential_generation(task_id, config, start_chapter)
             else:
-                await self._execute_concurrent_generation(task_id, config)
+                await self._execute_concurrent_generation(task_id, config, start_chapter)
             
         except asyncio.CancelledError:
             logger.warning(f"⚠️ 任务 {task_id} 被取消")
@@ -123,7 +135,8 @@ class BackgroundTaskManager:
     async def _execute_volume_generation(
         self,
         task_id: str,
-        config: GenerationConfig
+        config: GenerationConfig,
+        start_chapter: int = 1
     ):
         """分卷顺序生成（适合百万字长篇）"""
         engine = ChapterGenerationEngine(config)
@@ -134,13 +147,21 @@ class BackgroundTaskManager:
             if not self._running:
                 break
             
+            vol_start = max(volume.start_chapter, start_chapter)
+            if vol_start > volume.end_chapter:
+                continue
+            
             logger.info(f"📖 开始生成第{volume.volume_number}卷《{volume.title}》")
             
             await self._save_volumes_to_db(config.novel_id, [volume])
             
-            for chapter_num in range(volume.start_chapter, volume.end_chapter + 1):
+            for chapter_num in range(vol_start, volume.end_chapter + 1):
                 if not self._running:
                     break
+                
+                pause_event = self._pause_events.get(task_id)
+                if pause_event:
+                    await pause_event.wait()
                 
                 result = await engine.generate_single_chapter(
                     chapter_number=chapter_num,
@@ -187,16 +208,21 @@ class BackgroundTaskManager:
     async def _execute_sequential_generation(
         self,
         task_id: str,
-        config: GenerationConfig
+        config: GenerationConfig,
+        start_chapter: int = 1
     ):
         """顺序生成（适合20万字以上作品）"""
         engine = ChapterGenerationEngine(config)
         total_successful = 0
         total_failed = 0
         
-        for chapter_num in range(1, config.total_chapters + 1):
+        for chapter_num in range(start_chapter, config.total_chapters + 1):
             if not self._running:
                 break
+            
+            pause_event = self._pause_events.get(task_id)
+            if pause_event:
+                await pause_event.wait()
             
             result = await engine.generate_single_chapter(
                 chapter_number=chapter_num,
@@ -237,7 +263,8 @@ class BackgroundTaskManager:
     async def _execute_concurrent_generation(
         self,
         task_id: str,
-        config: GenerationConfig
+        config: GenerationConfig,
+        start_chapter: int = 1
     ):
         """并发生成（适合短篇作品）"""
         engine = ChapterGenerationEngine(config)
@@ -271,7 +298,7 @@ class BackgroundTaskManager:
                 
                 return result
         
-        chapter_numbers = list(range(1, config.total_chapters + 1))
+        chapter_numbers = list(range(start_chapter, config.total_chapters + 1))
         
         tasks = [
             generate_with_semaphore(num)
@@ -382,6 +409,18 @@ class BackgroundTaskManager:
             "completed_at": progress.completed_at.isoformat() if progress.completed_at else None
         }
     
+    def get_all_tasks(self) -> list:
+        """获取所有任务列表"""
+        tasks = []
+        for task_id, task in self._tasks.items():
+            task_done = task.done() if task else True
+            tasks.append({
+                "task_id": task_id,
+                "status": "completed" if task_done else "running",
+                "is_done": task_done
+            })
+        return tasks
+    
     async def cancel_task(self, task_id: str) -> bool:
         """取消任务"""
         if task_id not in self._tasks:
@@ -397,15 +436,26 @@ class BackgroundTaskManager:
         return False
     
     async def pause_task(self, task_id: str) -> bool:
-        """暂停任务（TODO: 实现）"""
-        # 需要更复杂的逻辑来暂停正在运行的协程
-        logger.warning("暂停功能暂未实现")
-        return False
+        """暂停任务"""
+        if task_id not in self._tasks or task_id not in self._pause_events:
+            return False
+        
+        task = self._tasks[task_id]
+        if task.done():
+            return False
+        
+        self._pause_events[task_id].clear()
+        logger.info(f"任务 {task_id} 已暂停")
+        return True
     
     async def resume_task(self, task_id: str) -> bool:
-        """恢复任务（TODO: 实现）"""
-        logger.warning("恢复功能暂未实现")
-        return False
+        """恢复任务"""
+        if task_id not in self._pause_events:
+            return False
+        
+        self._pause_events[task_id].set()
+        logger.info(f"任务 {task_id} 已恢复")
+        return True
     
     async def _save_generation_report(self, task_id: str, report: Dict):
         """保存生成报告"""

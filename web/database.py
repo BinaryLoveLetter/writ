@@ -8,21 +8,41 @@ from typing import Optional
 import json
 import logging
 import shutil
+import threading
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-# 数据库路径配置（支持环境变量覆盖）
 import os
 DB_DIR = Path(os.getenv('DB_DIR', 'data'))
 DB_PATH = DB_DIR / "novel_writer.db"
 BACKUP_DIR = DB_DIR / "backups"
 
+_local = threading.local()
+
 
 def get_connection():
-    """获取数据库连接"""
-    conn = sqlite3.connect(str(DB_PATH))
+    """获取当前线程的数据库连接（线程级连接池）"""
+    conn = getattr(_local, 'db_connection', None)
+    if conn is not None:
+        try:
+            conn.execute("SELECT 1")
+            return conn
+        except sqlite3.Error:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conn = None
+    
+    conn = sqlite3.connect(str(DB_PATH), timeout=30)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA cache_size=-64000")
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA temp_store=MEMORY")
+    _local.db_connection = conn
     return conn
 
 
@@ -192,7 +212,6 @@ def init_db():
     """)
     
     conn.commit()
-    conn.close()
     
     _migrate_db()
     
@@ -229,42 +248,66 @@ def _migrate_db():
         if 'chapter_length' not in novel_columns:
             cursor.execute('ALTER TABLE novels ADD COLUMN chapter_length INTEGER DEFAULT 3000')
         
+        cursor.execute("PRAGMA table_info('characters')")
+        char_columns = [col[1] for col in cursor.fetchall()]
+        char_new_cols = {
+            'surface_goal': 'TEXT DEFAULT ""',
+            'stage_goal': 'TEXT DEFAULT ""',
+            'deep_obsession': 'TEXT DEFAULT ""',
+            'arc_type': 'TEXT DEFAULT ""',
+            'speech_habits': 'TEXT DEFAULT ""',
+            'speech_examples': 'TEXT DEFAULT ""',
+            'power_level': 'TEXT DEFAULT ""',
+            'power_ceiling': 'TEXT DEFAULT ""',
+            'power_cost': 'TEXT DEFAULT ""'
+        }
+        for col_name, col_type in char_new_cols.items():
+            if col_name not in char_columns:
+                cursor.execute(f'ALTER TABLE characters ADD COLUMN {col_name} {col_type}')
+        
+        novel_new_cols = {
+            'target_chapters': 'INTEGER DEFAULT 50',
+            'chapter_length': 'INTEGER DEFAULT 3000',
+            'writing_style': 'TEXT DEFAULT ""',
+            'world_setting': 'TEXT DEFAULT ""',
+            'plot_structure': 'TEXT DEFAULT ""',
+            'thrill_density': 'TEXT DEFAULT ""',
+            'quality_threshold': 'TEXT DEFAULT ""',
+            'custom_rules': 'TEXT DEFAULT ""'
+        }
+        cursor.execute("PRAGMA table_info('novels')")
+        novel_columns = [col[1] for col in cursor.fetchall()]
+        for col_name, col_type in novel_new_cols.items():
+            if col_name not in novel_columns:
+                cursor.execute(f'ALTER TABLE novels ADD COLUMN {col_name} {col_type}')
+        
         conn.commit()
     except Exception as e:
         logger.warning(f"数据库迁移跳过: {e}")
-    finally:
-        conn.close()
 
 
 # 便捷函数
 def execute_query(query: str, params: tuple = ()):
-    """执行查询"""
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute(query, params)
     conn.commit()
-    last_id = cursor.lastrowid
-    conn.close()
-    return last_id
+    return cursor.lastrowid
 
 
 def fetch_one(query: str, params: tuple = ()):
-    """查询单条记录"""
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute(query, params)
     result = cursor.fetchone()
-    conn.close()
     return dict(result) if result else None
 
 
 def fetch_all(query: str, params: tuple = ()):
-    """查询多条记录"""
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute(query, params)
     results = cursor.fetchall()
-    conn.close()
     return [dict(row) for row in results]
 
 
@@ -480,7 +523,6 @@ def get_database_info() -> dict:
             cursor = conn.cursor()
             cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
             tables = [row[0] for row in cursor.fetchall()]
-            conn.close()
             info["tables"] = tables
             info["table_count"] = len(tables)
         except Exception as e:

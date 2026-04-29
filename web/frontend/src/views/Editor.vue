@@ -1,112 +1,299 @@
 <template>
   <div class="editor-page">
-    <h2 class="title-gothic">✍️ 创作编辑器</h2>
-    
+    <div class="editor-topbar">
+      <div class="topbar-left">
+        <button class="btn-gothic btn-small" @click="goBack" aria-label="返回">← 返回</button>
+        <h2 class="title-gothic" v-if="currentChapter">{{ currentChapter.title }}</h2>
+        <h2 class="title-gothic" v-else>✍️ 创作编辑器</h2>
+      </div>
+      <div class="topbar-right">
+        <span class="word-count">字数: {{ content.length }}</span>
+        <button class="btn-gothic btn-primary" @click="saveContent" aria-label="保存">💾 保存</button>
+        <button class="btn-gothic" @click="showAIPanel = !showAIPanel" aria-label="AI助手">🤖 AI助手</button>
+      </div>
+    </div>
+    <SaveIndicator :status="saveIndicatorStatus" />
+
     <div class="editor-layout">
-      <!-- 左侧大纲 -->
-      <aside class="outline-panel gothic-card">
-        <h3>📋 章节大纲</h3>
-        <div class="chapter-list">
-          <div v-for="i in 5" :key="i" class="chapter-item">
-            <span>第{{ i }}章</span>
+      <aside class="outline-panel gothic-card" :class="{ 'mobile-show': mobileTab === 'chapters' }">
+        <h3>📋 章节列表</h3>
+        <div v-if="chapterList.length === 0" class="empty-chapters">暂无章节</div>
+        <div v-else class="chapter-nav">
+          <div
+            v-for="(ch, index) in chapterList"
+            :key="ch.id"
+            class="chapter-nav-item"
+            :class="{ active: currentChapterId === ch.id, dragging: dragIndex === index, 'drag-over': dragOverIndex === index }"
+            draggable="true"
+            @click="switchChapter(ch)"
+            @dragstart="onDragStart($event, index)"
+            @dragover.prevent="onDragOver($event, index)"
+            @dragleave="onDragLeave"
+            @drop="onDrop($event, index)"
+            @dragend="onDragEnd"
+          >
+            <span class="ch-drag">⠿</span>
+            <span class="ch-num">#{{ ch.chapter_number }}</span>
+            <span class="ch-title">{{ ch.title || '未命名' }}</span>
+            <span class="ch-words">{{ ch.word_count || 0 }}字</span>
           </div>
         </div>
+        <button class="btn-gothic btn-small" style="margin-top: 12px; width: 100%;" @click="createNewChapter" aria-label="新建章节">
+          ➕ 新建章节
+        </button>
       </aside>
-      
-      <!-- 中间编辑区 -->
+
       <main class="editor-main">
         <div class="editor-container gothic-card">
-          <textarea 
+          <div class="chapter-title-input" v-if="currentChapter">
+            <input
+              v-model="chapterTitle"
+              placeholder="章节标题"
+              class="title-input"
+            />
+          </div>
+          <textarea
             v-model="content"
             class="editor-textarea"
             placeholder="在这里开始您的创作...&#10;&#10;让文字流淌，让故事诞生... 🩸"
           ></textarea>
-          
+
           <div class="editor-stats">
             <span>字数: {{ content.length }}</span>
             <span>段落: {{ paragraphs }}</span>
           </div>
-          
-          <div class="editor-actions">
-            <button class="btn-gothic" @click="saveContent">💾 保存</button>
-            <button class="btn-gothic" @click="showAIPanel = !showAIPanel">
-              🤖 AI助手
-            </button>
-          </div>
         </div>
       </main>
-      
-      <!-- 右侧AI助手 -->
-      <aside v-if="showAIPanel" class="ai-panel gothic-card">
+
+      <aside v-if="showAIPanel" class="ai-panel gothic-card" :class="{ 'mobile-show': mobileTab === 'ai' }">
         <h3>🤖 AI助手</h3>
-        
+
         <div class="ai-actions">
-          <button class="btn-gothic btn-small" @click="generateChapter">
-            ✨ 生成章节
-          </button>
-          <button class="btn-gothic btn-small" @click="suggestContinuation">
-            💡 续写建议
-          </button>
-          <button class="btn-gothic btn-small" @click="checkConsistency">
-            🔍 一致性检查
-          </button>
-          <button class="btn-gothic btn-small" @click="summarizeText">
-            📝 生成总结
-          </button>
+          <button class="btn-gothic btn-small" @click="generateChapter" aria-label="生成章节">✨ 生成章节</button>
+          <button class="btn-gothic btn-small" @click="aiContinueStream" aria-label="流式续写">🔥 流式续写</button>
+          <button class="btn-gothic btn-small" @click="suggestContinuation" aria-label="续写建议">💡 续写建议</button>
+          <button class="btn-gothic btn-small" @click="checkConsistency" aria-label="一致性检查">🔍 一致性检查</button>
+          <button class="btn-gothic btn-small" @click="summarizeText" aria-label="生成总结">📝 生成总结</button>
         </div>
-        
+
+        <div class="ai-outline-input" v-if="showOutlineInput">
+          <label>大纲指引（可选）</label>
+          <textarea
+            v-model="outlineText"
+            class="outline-textarea"
+            placeholder="输入本章大纲，AI将按大纲方向生成..."
+            rows="3"
+          ></textarea>
+        </div>
+
         <div v-if="aiResult" class="ai-result">
           <h4>AI输出：</h4>
           <div class="result-content">{{ aiResult }}</div>
-          <button class="btn-gothic btn-small" @click="applyAIResult" style="margin-top: 10px;">
-            ✅ 应用到编辑器
-          </button>
+          <div class="ai-result-actions">
+            <button class="btn-gothic btn-small" @click="applyAIResult" aria-label="追加到编辑器">
+              ✅ 追加到编辑器
+            </button>
+            <button class="btn-gothic btn-small" @click="replaceWithAIResult" aria-label="替换编辑器内容">
+              🔄 替换编辑器内容
+            </button>
+          </div>
         </div>
-        
+
         <div v-if="aiLoading" class="ai-loading">
           <div class="loading-gothic"></div>
-          <p>AI思考中...</p>
+          <p>{{ aiLoadingText }}</p>
+          <div v-if="streamProgress > 0" class="stream-progress">
+            <div class="progress-bar">
+              <div class="progress-fill" :style="{ width: Math.min(streamProgress / 30, 100) + '%' }"></div>
+            </div>
+            <span class="progress-text">已生成 {{ streamProgress }} 字</span>
+          </div>
         </div>
       </aside>
+    </div>
+
+    <div class="mobile-tab-bar">
+      <button class="mobile-tab" :class="{ active: mobileTab === 'editor' }" @click="mobileTab = 'editor'" aria-label="编辑">✍️ 编辑</button>
+      <button class="mobile-tab" :class="{ active: mobileTab === 'chapters' }" @click="mobileTab = 'chapters'" aria-label="章节">📋 章节</button>
+      <button class="mobile-tab" :class="{ active: mobileTab === 'ai' }" @click="mobileTab = 'ai'; showAIPanel = true" aria-label="AI助手">🤖 AI</button>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, inject } from 'vue'
-import axios from 'axios'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import axios from '../utils/axios'
+import { useChapterStore } from '../stores/chapter'
+import { showToast } from '../utils/toast'
+import SaveIndicator from '../components/SaveIndicator.vue'
 
-const toast = inject('toast')
+const route = useRoute()
+const router = useRouter()
+const chapterStore = useChapterStore()
 
 const content = ref('')
+const chapterTitle = ref('')
 const showAIPanel = ref(false)
 const aiResult = ref('')
 const aiLoading = ref(false)
+const aiLoadingText = ref('AI思考中...')
+const streamProgress = ref(0)
+const showOutlineInput = ref(true)
+const outlineText = ref('')
+const saveStatus = ref('saved')
+const mobileTab = ref('editor')
+const dragIndex = ref(-1)
+const dragOverIndex = ref(-1)
+
+let autoSaveTimer = null
+
+const saveStatusText = computed(() => {
+  const map = { saved: '✅ 已保存', saving: '💾 保存中...', unsaved: '● 未保存' }
+  return map[saveStatus.value] || ''
+})
+
+const saveIndicatorStatus = computed(() => {
+  if (saveStatus.value === 'unsaved') return 'saving'
+  return saveStatus.value
+})
+
+const novelId = ref('')
+const currentChapterId = ref('')
+const currentChapter = ref(null)
+const chapterList = ref([])
 
 const paragraphs = computed(() => {
   return content.value.split('\n').filter(p => p.trim()).length
 })
 
-async function generateChapter() {
-  if (!content.value) {
-    if (toast) toast('请先输入章节标题和大纲', 'warning')
+async function loadEditorData() {
+  novelId.value = route.query.novel_id || ''
+  currentChapterId.value = route.query.chapter_id || ''
+
+  if (!novelId.value) return
+
+  try {
+    const chapters = await chapterStore.fetchChapters(novelId.value)
+    chapterList.value = chapters
+
+    if (currentChapterId.value) {
+      await loadChapterContent(currentChapterId.value)
+    } else if (chapters.length > 0) {
+      await loadChapterContent(chapters[0].id)
+    }
+  } catch (error) {
+    console.error('加载章节数据失败:', error)
+    showToast('加载章节数据失败', 'error')
+  }
+}
+
+async function loadChapterContent(chapterId) {
+  try {
+    const ch = await chapterStore.fetchChapterDetail(chapterId)
+    currentChapter.value = ch
+    currentChapterId.value = ch.id
+    chapterTitle.value = ch.title || ''
+    content.value = ch.content || ''
+    saveStatus.value = 'saved'
+  } catch (error) {
+    console.error('加载章节内容失败:', error)
+    showToast('加载章节内容失败', 'error')
+  }
+}
+
+function switchChapter(ch) {
+  if (saveStatus.value === 'unsaved') {
+    if (!confirm('当前章节有未保存的更改，确定要切换吗？')) {
+      return
+    }
+  }
+  router.replace({
+    path: '/editor',
+    query: { novel_id: novelId.value, chapter_id: ch.id }
+  })
+  loadChapterContent(ch.id)
+}
+
+async function saveContent() {
+  if (!currentChapterId.value) {
+    showToast('没有正在编辑的章节', 'warning')
     return
   }
-  
+
+  saveStatus.value = 'saving'
+  try {
+    await chapterStore.updateChapter(currentChapterId.value, {
+      title: chapterTitle.value,
+      content: content.value,
+      word_count: content.value.length
+    })
+    saveStatus.value = 'saved'
+
+    const idx = chapterList.value.findIndex(c => c.id === currentChapterId.value)
+    if (idx !== -1) {
+      chapterList.value[idx].title = chapterTitle.value
+      chapterList.value[idx].word_count = content.value.length
+    }
+  } catch (error) {
+    console.error('保存失败:', error)
+    saveStatus.value = 'unsaved'
+    showToast('保存失败', 'error')
+  }
+}
+
+async function createNewChapter() {
+  if (!novelId.value) {
+    showToast('未指定小说', 'warning')
+    return
+  }
+
+  const nextNum = chapterList.value.length + 1
+  const title = `第${nextNum}章`
+
+  try {
+    const newCh = await chapterStore.createChapter({
+      novel_id: novelId.value,
+      chapter_number: nextNum,
+      title: title,
+      content: '',
+      word_count: 0
+    })
+    chapterList.value.push(newCh.data || newCh)
+    switchChapter(newCh.data || newCh)
+    showToast('新章节已创建', 'success')
+  } catch (error) {
+    console.error('创建章节失败:', error)
+    showToast('创建章节失败', 'error')
+  }
+}
+
+function goBack() {
+  if (novelId.value) {
+    router.push(`/novels/${novelId.value}`)
+  } else {
+    router.push('/novels')
+  }
+}
+
+async function generateChapter() {
+  if (!novelId.value) {
+    showToast('未指定小说', 'warning')
+    return
+  }
+
   aiLoading.value = true
   try {
-    const response = await axios.post('/api/ai/generate-chapter', {
-      novel_id: 'temp',
-      chapter_title: '测试章节',
-      chapter_number: 1,
-      outline: content.value
+    const res = await axios.post('/ai/generate-chapter', {
+      novel_id: novelId.value,
+      chapter_number: chapterList.value.length + 1,
+      creativity: 0.7
     })
-    
-    aiResult.value = response.data.content
-    if (toast) toast('章节生成成功！', 'success')
+    aiResult.value = res.data.content || res.data.data?.content || ''
+    showToast('章节生成成功！', 'success')
   } catch (error) {
     console.error('生成失败:', error)
-    if (toast) toast('生成失败，请检查API配置', 'error')
+    showToast('生成失败', 'error')
   } finally {
     aiLoading.value = false
   }
@@ -114,21 +301,20 @@ async function generateChapter() {
 
 async function suggestContinuation() {
   if (!content.value) {
-    if (toast) toast('请先输入一些内容', 'warning')
+    showToast('请先输入一些内容', 'warning')
     return
   }
-  
+
   aiLoading.value = true
   try {
-    const response = await axios.post('/api/ai/suggest-continuation', {
+    const res = await axios.post('/ai/suggest-continuation', {
       text: content.value,
       style: 'continue'
     })
-    
-    aiResult.value = response.data.suggestion
-    if (toast) toast('续写建议已生成', 'success')
+    aiResult.value = res.data.suggestion || ''
+    showToast('续写建议已生成', 'success')
   } catch (error) {
-    if (toast) toast('生成失败', 'error')
+    showToast('生成失败', 'error')
   } finally {
     aiLoading.value = false
   }
@@ -136,20 +322,19 @@ async function suggestContinuation() {
 
 async function checkConsistency() {
   if (!content.value) {
-    if (toast) toast('请先输入内容', 'warning')
+    showToast('请先输入内容', 'warning')
     return
   }
-  
+
   aiLoading.value = true
   try {
-    const response = await axios.post('/api/ai/check-consistency', {
+    const res = await axios.post('/ai/check-consistency', {
       chapter_content: content.value
     })
-    
-    aiResult.value = response.data.issues
-    if (toast) toast('一致性检查完成', 'success')
+    aiResult.value = res.data.issues || ''
+    showToast('一致性检查完成', 'success')
   } catch (error) {
-    if (toast) toast('检查失败', 'error')
+    showToast('检查失败', 'error')
   } finally {
     aiLoading.value = false
   }
@@ -157,21 +342,20 @@ async function checkConsistency() {
 
 async function summarizeText() {
   if (!content.value) {
-    if (toast) toast('请先输入内容', 'warning')
+    showToast('请先输入内容', 'warning')
     return
   }
-  
+
   aiLoading.value = true
   try {
-    const response = await axios.post('/api/ai/summarize', {
+    const res = await axios.post('/ai/summarize', {
       text: content.value,
       summary_type: 'plot'
     })
-    
-    aiResult.value = response.data.summary
-    if (toast) toast('总结生成成功', 'success')
+    aiResult.value = res.data.summary || ''
+    showToast('总结生成成功', 'success')
   } catch (error) {
-    if (toast) toast('总结失败', 'error')
+    showToast('总结失败', 'error')
   } finally {
     aiLoading.value = false
   }
@@ -180,23 +364,177 @@ async function summarizeText() {
 function applyAIResult() {
   content.value += '\n\n' + aiResult.value
   aiResult.value = ''
-  if (toast) toast('已应用到编辑器', 'success')
+  showToast('已追加到编辑器', 'success')
 }
 
-function saveContent() {
-  if (!content.value.trim()) {
-    if (toast) toast('内容为空，无法保存', 'warning')
+function replaceWithAIResult() {
+  content.value = aiResult.value
+  aiResult.value = ''
+  showToast('已替换编辑器内容', 'success')
+}
+
+async function aiContinueStream() {
+  if (!novelId.value) {
+    showToast('未指定小说', 'warning')
     return
   }
-  
-  // 保存到localStorage作为临时保存
+  if (!content.value) {
+    showToast('请先输入一些内容作为续写起点', 'warning')
+    return
+  }
+
+  aiLoading.value = true
+  aiLoadingText.value = 'AI正在续写...'
+  aiResult.value = ''
+  streamProgress.value = 0
+
   try {
-    localStorage.setItem('editor_draft', content.value)
-    localStorage.setItem('editor_draft_time', new Date().toISOString())
-    if (toast) toast('已保存到本地', 'success')
+    const response = await fetch('/api/chapters/ai-continue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        novel_id: novelId.value,
+        current_content: content.value,
+        continue_length: 3000,
+        style_hint: '',
+        outline: outlineText.value,
+        stream: true
+      })
+    })
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`)
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue
+        const data = JSON.parse(line.slice(6))
+
+        if (data.error) {
+          throw new Error(data.error)
+        }
+        if (data.done) {
+          aiLoadingText.value = `续写完成！共 ${data.length} 字`
+          break
+        }
+        if (data.content) {
+          aiResult.value += data.content
+          streamProgress.value = data.length
+        }
+      }
+    }
+
+    showToast(`流式续写完成，共 ${streamProgress.value} 字`, 'success')
   } catch (error) {
-    console.error('保存失败:', error)
-    if (toast) toast('保存失败', 'error')
+    console.error('流式续写失败:', error)
+    showToast('流式续写失败: ' + error.message, 'error')
+  } finally {
+    aiLoading.value = false
+    streamProgress.value = 0
+  }
+}
+
+watch(() => route.query, (newVal, oldVal) => {
+  if (newVal.novel_id && newVal.novel_id !== oldVal.novel_id) {
+    loadEditorData()
+  } else if (newVal.chapter_id && newVal.chapter_id !== oldVal.chapter_id) {
+    loadEditorData()
+  }
+})
+
+watch([content, chapterTitle], () => {
+  if (!currentChapterId.value) return
+  saveStatus.value = 'unsaved'
+  if (autoSaveTimer) clearTimeout(autoSaveTimer)
+  autoSaveTimer = setTimeout(() => {
+    saveContent()
+  }, 3000)
+})
+
+onMounted(() => {
+  loadEditorData()
+  window.addEventListener('keydown', handleKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  if (autoSaveTimer) clearTimeout(autoSaveTimer)
+})
+
+function handleKeydown(e) {
+  if (e.ctrlKey || e.metaKey) {
+    if (e.key === 's') {
+      e.preventDefault()
+      saveContent()
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      suggestContinuation()
+    }
+  }
+}
+
+function onDragStart(e, index) {
+  dragIndex.value = index
+  e.dataTransfer.effectAllowed = 'move'
+}
+
+function onDragOver(e, index) {
+  e.dataTransfer.dropEffect = 'move'
+  dragOverIndex.value = index
+}
+
+function onDragLeave() {
+  dragOverIndex.value = -1
+}
+
+function onDrop(e, index) {
+  e.preventDefault()
+  const from = dragIndex.value
+  const to = index
+  if (from === to || from < 0) {
+    dragIndex.value = -1
+    dragOverIndex.value = -1
+    return
+  }
+
+  const item = chapterList.value.splice(from, 1)[0]
+  chapterList.value.splice(to, 0, item)
+
+  chapterList.value.forEach((ch, i) => {
+    ch.chapter_number = i + 1
+  })
+
+  dragIndex.value = -1
+  dragOverIndex.value = -1
+  saveChapterOrder()
+}
+
+function onDragEnd() {
+  dragIndex.value = -1
+  dragOverIndex.value = -1
+}
+
+async function saveChapterOrder() {
+  try {
+    const orders = chapterList.value.map((ch, i) => ({
+      id: ch.id,
+      chapter_number: i + 1
+    }))
+    await axios.put('/chapters/reorder', { orders }, { silent: true })
+  } catch {
+    showToast('章节排序保存失败', 'warning')
   }
 }
 </script>
@@ -206,49 +544,165 @@ function saveContent() {
   animation: fadeIn 0.6s ease-in;
 }
 
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
+
+
+.editor-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-ink);
+  border-radius: 8px;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.topbar-left h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.word-count {
+  color: var(--ink-light);
+  font-size: 13px;
+}
+
+.save-status {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  transition: all 0.3s;
+}
+
+.save-status.saved {
+  color: var(--jade-light);
+  opacity: 0.7;
+}
+
+.save-status.saving {
+  color: var(--gold-accent);
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.save-status.unsaved {
+  color: var(--cinnabar-light);
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 1; }
 }
 
 .editor-layout {
   display: grid;
-  grid-template-columns: 250px 1fr 350px;
-  gap: 20px;
-  margin-top: 20px;
+  grid-template-columns: 220px 1fr 320px;
+  gap: 16px;
   min-height: 700px;
 }
 
 .outline-panel {
   height: fit-content;
+  max-height: 80vh;
+  overflow-y: auto;
+  padding: 16px;
 }
 
 .outline-panel h3 {
   color: var(--cinnabar);
-  margin-bottom: 15px;
-  font-size: 16px;
+  margin-bottom: 12px;
+  font-size: 15px;
   letter-spacing: 1px;
 }
 
-.chapter-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.empty-chapters {
+  text-align: center;
+  padding: 20px;
+  color: var(--ink-medium);
+  font-size: 13px;
 }
 
-.chapter-item {
-  padding: 10px;
+.chapter-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chapter-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
   background: var(--bg-tertiary);
   border-left: 3px solid var(--border-gold);
   border-radius: 4px;
   cursor: pointer;
-  transition: all 0.3s;
+  transition: all 0.2s;
+  font-size: 13px;
 }
 
-.chapter-item:hover {
+.chapter-nav-item:hover {
   background: var(--bg-secondary);
   border-left-color: var(--gold-accent);
-  transform: translateX(5px);
+  transform: translateX(3px);
+}
+
+.chapter-nav-item.active {
+  border-left-color: var(--cinnabar);
+  background: rgba(194, 58, 43, 0.1);
+}
+
+.chapter-nav-item.dragging {
+  opacity: 0.4;
+  transform: scale(0.95);
+}
+
+.chapter-nav-item.drag-over {
+  border-top: 2px solid var(--gold-accent);
+}
+
+.ch-drag {
+  color: var(--ink-medium);
+  font-size: 12px;
+  cursor: grab;
+  flex-shrink: 0;
+  opacity: 0.5;
+  transition: opacity 0.2s;
+}
+
+.chapter-nav-item:hover .ch-drag {
+  opacity: 1;
+}
+
+.ch-num {
+  color: var(--ink-light);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.ch-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--paper-white);
+}
+
+.ch-words {
+  color: var(--ink-light);
+  font-size: 11px;
+  flex-shrink: 0;
 }
 
 .editor-main {
@@ -259,6 +713,28 @@ function saveContent() {
   min-height: 700px;
   display: flex;
   flex-direction: column;
+  padding: 16px;
+}
+
+.chapter-title-input {
+  margin-bottom: 12px;
+}
+
+.title-input {
+  width: 100%;
+  padding: 10px 14px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-ink);
+  border-radius: 6px;
+  color: var(--paper-white);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.title-input:focus {
+  outline: none;
+  border-color: var(--gold-accent);
 }
 
 .editor-textarea {
@@ -292,41 +768,35 @@ function saveContent() {
   margin-top: 10px;
 }
 
-.editor-actions {
-  display: flex;
-  gap: 15px;
-  margin-top: 15px;
-  justify-content: flex-end;
-}
-
 .ai-panel {
   height: fit-content;
   display: flex;
   flex-direction: column;
   gap: 15px;
+  padding: 16px;
 }
 
 .ai-panel h3 {
   color: var(--cinnabar);
   margin-bottom: 10px;
-  font-size: 16px;
+  font-size: 15px;
   letter-spacing: 1px;
 }
 
 .ai-actions {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .btn-small {
-  padding: 10px;
+  padding: 8px;
   font-size: 13px;
 }
 
 .ai-result {
   margin-top: 15px;
-  padding: 15px;
+  padding: 12px;
   background: var(--bg-tertiary);
   border: 1px solid var(--border-gold);
   border-radius: 6px;
@@ -334,8 +804,8 @@ function saveContent() {
 
 .ai-result h4 {
   color: var(--gold-accent);
-  margin-bottom: 10px;
-  font-size: 14px;
+  margin-bottom: 8px;
+  font-size: 13px;
 }
 
 .result-content {
@@ -360,6 +830,69 @@ function saveContent() {
   font-size: 14px;
 }
 
+.stream-progress {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.progress-bar {
+  width: 100%;
+  height: 4px;
+  background: var(--bg-tertiary);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--cinnabar), var(--gold-accent));
+  border-radius: 2px;
+  transition: width 0.3s ease;
+}
+
+.progress-text {
+  color: var(--gold-accent);
+  font-size: 12px;
+}
+
+.ai-outline-input {
+  margin-top: 10px;
+}
+
+.ai-outline-input label {
+  color: var(--ink-light);
+  font-size: 12px;
+  display: block;
+  margin-bottom: 4px;
+}
+
+.outline-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-ink);
+  border-radius: 4px;
+  color: var(--paper-white);
+  font-family: var(--font-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.outline-textarea:focus {
+  outline: none;
+  border-color: var(--gold-accent);
+}
+
+.ai-result-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 @media (max-width: 1200px) {
   .editor-layout {
     grid-template-columns: 1fr;
@@ -367,6 +900,55 @@ function saveContent() {
 
   .outline-panel,
   .ai-panel {
+    display: none;
+  }
+
+  .outline-panel.mobile-show,
+  .ai-panel.mobile-show {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 60px;
+    z-index: 200;
+    max-height: none;
+    border-radius: 0;
+    overflow-y: auto;
+  }
+
+  .mobile-tab-bar {
+    display: flex;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 60px;
+    background: var(--bg-dark);
+    border-top: 1px solid var(--border-gold);
+    z-index: 300;
+  }
+
+  .mobile-tab {
+    flex: 1;
+    background: none;
+    border: none;
+    color: var(--ink-light);
+    font-size: 14px;
+    font-family: var(--font-primary);
+    cursor: pointer;
+    transition: all 0.2s;
+    padding: 8px;
+  }
+
+  .mobile-tab.active {
+    color: var(--gold-accent);
+    background: rgba(212, 168, 67, 0.08);
+  }
+}
+
+@media (min-width: 1201px) {
+  .mobile-tab-bar {
     display: none;
   }
 }

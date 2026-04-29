@@ -1,0 +1,148 @@
+from fastapi import APIRouter, HTTPException
+from typing import Optional
+
+from web.api.services.quality_prompts import (
+    get_all_presets, GENRE_RULES, WORLD_SETTING_TEMPLATES,
+    WRITING_STYLE_PRESETS, CHARACTER_TEMPLATES,
+    PLOT_STRUCTURE_TEMPLATES, VOLUME_STRUCTURE_PRESETS,
+    THRILL_DENSITY_PRESETS, QUALITY_THRESHOLD_PRESETS,
+    EXPORT_FORMATS, detect_genre, get_genre_rules_block
+)
+
+router = APIRouter(prefix="/api/presets", tags=["预设/模板"])
+
+
+@router.get("/all")
+async def get_all_preset_options():
+    """获取所有预设选项 - 前端初始化时调用一次"""
+    return {"success": True, "data": get_all_presets()}
+
+
+@router.get("/genres")
+async def get_genre_presets():
+    """获取题材预设列表"""
+    genres = {}
+    for k, v in GENRE_RULES.items():
+        genres[k] = {
+            "label": v.get("label", k),
+            "rules_count": len(v.get("核心规则", [])),
+            "thrills": v.get("爽点轮换", []),
+            "traps_count": len(v.get("常见毒点", []))
+        }
+    return {"success": True, "data": genres}
+
+
+@router.get("/world-settings/{genre}")
+async def get_world_setting_for_genre(genre: str):
+    """获取指定题材的世界观模板"""
+    detected = detect_genre(genre)
+    template = WORLD_SETTING_TEMPLATES.get(detected)
+    if not template:
+        raise HTTPException(status_code=404, detail=f"未找到'{genre}'的世界观模板")
+    return {"success": True, "data": {"genre": detected, **template}}
+
+
+@router.get("/writing-styles")
+async def get_writing_styles():
+    """获取写作风格预设列表"""
+    styles = {k: {"label": v["label"], "description": v["description"], "features": v["features"]}
+              for k, v in WRITING_STYLE_PRESETS.items()}
+    return {"success": True, "data": styles}
+
+
+@router.get("/character-templates")
+async def get_character_templates(role: Optional[str] = None):
+    """获取角色模板列表，可按角色类型筛选"""
+    templates = []
+    for k, v in CHARACTER_TEMPLATES.items():
+        if role and v["role"] != role:
+            continue
+        templates.append({
+            "key": k,
+            "label": v["label"],
+            "role": v["role"],
+            "template": v["template"]
+        })
+    return {"success": True, "data": templates}
+
+
+@router.get("/plot-structures")
+async def get_plot_structures():
+    """获取剧情结构模板列表"""
+    structures = {k: {"label": v["label"], "description": v["description"], "structure": v["structure"]}
+                  for k, v in PLOT_STRUCTURE_TEMPLATES.items()}
+    return {"success": True, "data": structures}
+
+
+@router.get("/volume-presets")
+async def get_volume_presets():
+    """获取卷结构预设列表"""
+    return {"success": True, "data": VOLUME_STRUCTURE_PRESETS}
+
+
+@router.get("/thrill-density")
+async def get_thrill_density_presets():
+    """获取爽点节奏预设列表"""
+    presets = {k: {"label": v["label"], "description": v["description"],
+                   "thrill_interval": v["thrill_interval"],
+                   "conflict_density": v["conflict_density"],
+                   "upgrade_speed": v["upgrade_speed"]}
+              for k, v in THRILL_DENSITY_PRESETS.items()}
+    return {"success": True, "data": presets}
+
+
+@router.get("/quality-thresholds")
+async def get_quality_threshold_presets():
+    """获取质量阈值预设列表"""
+    presets = {k: {"label": v["label"], "description": v["description"],
+                   "min_overall_score": v["min_overall_score"],
+                   "min_coherence": v["min_coherence"],
+                   "min_consistency": v["min_consistency"]}
+              for k, v in QUALITY_THRESHOLD_PRESETS.items()}
+    return {"success": True, "data": presets}
+
+
+@router.get("/export-formats")
+async def get_export_formats():
+    """获取导出格式列表"""
+    return {"success": True, "data": EXPORT_FORMATS}
+
+
+@router.get("/quick-setup/{genre}")
+async def get_quick_setup(genre: str):
+    """
+    快速配置向导 - 根据题材推荐一整套配置
+    
+    返回：题材规则 + 世界观模板 + 推荐写作风格 + 推荐剧情结构 + 推荐爽点节奏
+    """
+    detected = detect_genre(genre)
+    
+    recommended_style = "热血爽文"
+    recommended_structure = "三幕式"
+    recommended_thrill = "标准节奏"
+    recommended_quality = "标准模式"
+    
+    style_genre_map = {
+        "玄幻": "热血爽文", "仙侠": "唯美文艺", "都市": "沉稳厚黑",
+        "悬疑": "硬核写实", "言情": "唯美文艺", "末世": "暗黑压抑",
+        "科幻": "硬核写实", "无限流": "热血爽文"
+    }
+    recommended_style = style_genre_map.get(detected, "热血爽文")
+    
+    ws = WORLD_SETTING_TEMPLATES.get(detected, {})
+    
+    return {
+        "success": True,
+        "data": {
+            "genre": detected,
+            "genre_rules": get_genre_rules_block(genre),
+            "world_setting": ws.get("template", ""),
+            "power_system": ws.get("power_system", ""),
+            "key_elements": ws.get("key_elements", []),
+            "recommended_writing_style": recommended_style,
+            "recommended_plot_structure": recommended_structure,
+            "recommended_thrill_density": recommended_thrill,
+            "recommended_quality_threshold": recommended_quality,
+            "recommended_volume_preset": "中篇(50章)"
+        }
+    }

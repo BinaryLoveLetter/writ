@@ -1,10 +1,11 @@
 """
 数据库管理API - 支持备份、恢复、导入、导出
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from typing import List, Optional
 import sys
+import os
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -21,6 +22,17 @@ from web.database import (
 from web.api.services.auto_backup import scheduler
 
 router = APIRouter()
+
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+
+
+def _verify_admin(request: Request):
+    if not ADMIN_TOKEN:
+        return
+    auth = request.headers.get("Authorization", "")
+    token = auth.replace("Bearer ", "") if auth.startswith("Bearer ") else ""
+    if token != ADMIN_TOKEN:
+        raise HTTPException(status_code=401, detail="未授权访问")
 
 
 class BackupRequest(BaseModel):
@@ -62,10 +74,11 @@ async def get_db_info():
 
 
 @router.post("/backup")
-async def create_backup(request: BackupRequest = None):
+async def create_backup(request: Request, backup_req: BackupRequest = None):
     """创建数据库备份"""
+    _verify_admin(request)
     try:
-        backup_name = request.backup_name if request else None
+        backup_name = backup_req.backup_name if backup_req else None
         backup_path = backup_database(backup_name)
         
         if backup_path:
@@ -93,7 +106,8 @@ async def list_db_backups():
 
 
 @router.post("/restore")
-async def restore_from_backup(request: RestoreRequest):
+async def restore_from_backup(http_request: Request, request: RestoreRequest):
+    _verify_admin(http_request)
     """从备份恢复数据库"""
     try:
         # 构建完整的备份文件路径
@@ -115,7 +129,8 @@ async def restore_from_backup(request: RestoreRequest):
 
 
 @router.delete("/backup/{backup_name}")
-async def remove_backup(backup_name: str):
+async def remove_backup(http_request: Request, backup_name: str):
+    _verify_admin(http_request)
     """删除指定备份"""
     try:
         success = delete_backup(backup_name)
@@ -133,7 +148,8 @@ async def remove_backup(backup_name: str):
 
 
 @router.post("/export")
-async def export_db(request: ExportRequest = None):
+async def export_db(http_request: Request, request: ExportRequest = None):
+    _verify_admin(http_request)
     """导出数据库"""
     try:
         target_path = request.target_path if request else None
@@ -155,7 +171,8 @@ async def export_db(request: ExportRequest = None):
 
 
 @router.post("/import")
-async def import_db(request: ImportRequest):
+async def import_db(http_request: Request, request: ImportRequest):
+    _verify_admin(http_request)
     """导入数据库"""
     try:
         success = import_database(request.source_path)

@@ -6,9 +6,14 @@ from fastapi import APIRouter, HTTPException, BackgroundTasks
 from pydantic import BaseModel
 from typing import Optional, List
 import logging
+import json
+import asyncio
 
 from web.api.services.novel_generator import GenerationConfig, NovelScale, SCALE_PRESETS, VolumeConfig
 from web.api.services.task_manager import task_manager
+from llm_client import LLMClient
+from web.api.services.quality_prompts import PromptAssembler, get_genre_rules_block, OUTLINE_GENERATION_PROMPT
+from web.database import fetch_one, fetch_all, execute_query
 
 logger = logging.getLogger(__name__)
 
@@ -157,8 +162,649 @@ async def cancel_task(task_id: str):
 
 @router.get("/tasks")
 async def list_tasks():
-    """列出所有任务（TODO: 实现）"""
-    return {
-        "tasks": [],
-        "message": "功能开发中"
+    """列出所有任务"""
+    try:
+        active_tasks = task_manager.get_all_tasks()
+        return {
+            "success": True,
+            "data": active_tasks,
+            "total": len(active_tasks)
+        }
+    except Exception as e:
+        logger.error(f"获取任务列表失败: {e}")
+        return {"success": True, "data": [], "message": str(e)}
+
+
+class AIOutlineRequest(BaseModel):
+    novel_id: str
+    total_chapters: int = 50
+    chapter_length: int = 3000
+    plot_structure: Optional[str] = ""
+    thrill_density: Optional[str] = ""
+
+
+@router.post("/generate-outline")
+async def generate_ai_outline(request: AIOutlineRequest):
+    """
+    AI大纲生成器 - 支持自定义剧情结构和爽点节奏
+    
+    自定义选项：
+    - plot_structure: 剧情结构模板（三幕式/起承转合/多线交织/螺旋上升）
+    - thrill_density: 爽点节奏预设（密集爽文/标准节奏/慢热精品）
+    - 自动读取小说的 writing_style, world_setting, custom_rules
+    """
+    try:
+        novel = fetch_one("SELECT * FROM novels WHERE id = ?", (request.novel_id,))
+        if not novel:
+            raise HTTPException(status_code=404, detail="小说不存在")
+        
+        characters = fetch_all(
+            "SELECT * FROM characters WHERE novel_id = ?", (request.novel_id,)
+        )
+        
+        genre = novel.get('genre', '玄幻')
+        genre_rules = get_genre_rules_block(genre)
+        
+        main_char = ""
+        if characters:
+            mc = characters[0]
+            main_char = f"{mc.get('name', '主角')}"
+            if mc.get('personality'):
+                main_char += f"，性格：{mc['personality']}"
+            if mc.get('surface_goal'):
+                main_char += f"，表层目标：{mc['surface_goal']}"
+            if mc.get('deep_obsession'):
+                main_char += f"，深层执念：{mc['deep_obsession']}"
+        
+        from web.api.services.quality_prompts import (
+            PLOT_STRUCTURE_TEMPLATES, THRILL_DENSITY_PRESETS,
+            WRITING_STYLE_PRESETS, WORLD_SETTING_TEMPLATES
+        )
+        
+        plot_structure = request.plot_structure or novel.get('plot_structure', '')
+        thrill_density = request.thrill_density or novel.get('thrill_density', '')
+        writing_style = novel.get('writing_style', '')
+        world_setting = novel.get('world_setting', '') or novel.get('description', '暂无')
+        custom_rules = novel.get('custom_rules', '')
+        
+        structure_block = ""
+        if plot_structure and plot_structure in PLOT_STRUCTURE_TEMPLATES:
+            pst = PLOT_STRUCTURE_TEMPLATES[plot_structure]
+            structure_block = f"\n## 剧情结构模板：{pst['label']}\n{pst['description']}\n"
+            for phase in pst['structure']:
+                structure_block += f"- {phase['phase']}({phase['range']})：{phase['description']}\n"
+        
+        thrill_block = ""
+        if thrill_density and thrill_density in THRILL_DENSITY_PRESETS:
+            tdp = THRILL_DENSITY_PRESETS[thrill_density]
+            thrill_block = f"\n## 爽点节奏预设：{tdp['label']}\n{tdp['description']}\n"
+            thrill_block += f"- 爽点间隔：每{tdp['thrill_interval']}章一个爽点\n"
+            thrill_block += f"- 冲突密度：{tdp['conflict_density']}\n"
+            thrill_block += f"- 升级速度：{tdp['upgrade_speed']}\n"
+            thrill_block += f"- 节奏指导：{tdp['prompt_modifiers']}\n"
+        
+        style_block = ""
+        if writing_style and writing_style in WRITING_STYLE_PRESETS:
+            wsp = WRITING_STYLE_PRESETS[writing_style]
+            style_block = f"\n## 写作风格：{wsp['label']}\n{wsp['description']}\n"
+            style_block += f"- 特点：{'、'.join(wsp['features'])}\n"
+            style_block += f"- 风格指导：{wsp['prompt_modifiers']}\n"
+        
+        custom_block = ""
+        if custom_rules:
+            custom_block = f"\n## 用户自定义规则\n{custom_rules}\n"
+        
+        prompt = OUTLINE_GENERATION_PROMPT.format(
+            genre=genre,
+            title=novel.get('title', '未命名'),
+            theme=novel.get('description', '暂无'),
+            world_setting=world_setting,
+            main_character=main_char or '暂无主角设定',
+            chapter_count=request.total_chapters,
+            genre_rules_block=genre_rules
+        )
+        
+        if structure_block or thrill_block or style_block or custom_block:
+            prompt += "\n\n## 自定义配置（必须遵循）\n"
+            prompt += structure_block + thrill_block + style_block + custom_block
+        
+        llm = LLMClient()
+        loop = asyncio.get_event_loop()
+        outline_text = await loop.run_in_executor(
+            None,
+            lambda: llm.generate_text(
+                prompt=prompt,
+                system_prompt="你是一位资深网文大纲策划师，擅长设计让读者欲罢不能的节奏和伏笔。严格按照用户选择的结构模板和节奏预设来设计大纲。",
+                temperature=0.8,
+                max_tokens=8000
+            )
+        )
+        
+        if not outline_text:
+            raise HTTPException(status_code=500, detail="AI大纲生成失败，返回为空")
+        
+        return {
+            "success": True,
+            "data": {
+                "novel_id": request.novel_id,
+                "outline_text": outline_text,
+                "genre": genre,
+                "total_chapters": request.total_chapters,
+                "chapter_length": request.chapter_length,
+                "customization": {
+                    "plot_structure": plot_structure or "默认(三幕式)",
+                    "thrill_density": thrill_density or "默认(标准)",
+                    "writing_style": writing_style or "默认",
+                    "has_custom_rules": bool(custom_rules)
+                }
+            },
+            "message": "AI大纲生成成功"
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"AI大纲生成失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/save-outline")
+async def save_ai_outline(novel_id: str, outline_text: str):
+    """将AI生成的大纲解析并保存到chapter_outlines表"""
+    try:
+        import re
+        chapters = re.findall(
+            r'第(\d+)章[：:]\s*(.+?)(?:\n|$)',
+            outline_text
+        )
+        
+        if not chapters:
+            chapters = re.findall(
+                r'(\d+)[.、]\s*(.+?)(?:\n|$)',
+                outline_text
+            )
+        
+        saved = 0
+        for ch_num_str, ch_title in chapters:
+            ch_num = int(ch_num_str)
+            ch_title = ch_title.strip()[:100]
+            
+            existing = fetch_one(
+                "SELECT id FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
+                (novel_id, ch_num)
+            )
+            
+            if existing:
+                execute_query(
+                    "UPDATE chapter_outlines SET title = ?, outline = ? WHERE novel_id = ? AND chapter_number = ?",
+                    (ch_title, outline_text, novel_id, ch_num)
+                )
+            else:
+                import uuid
+                outline_id = str(uuid.uuid4())
+                execute_query(
+                    "INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline) VALUES (?, ?, ?, ?, ?)",
+                    (outline_id, novel_id, ch_num, ch_title, "")
+                )
+            saved += 1
+        
+        return {
+            "success": True,
+            "saved_chapters": saved,
+            "message": f"已保存{saved}章大纲"
+        }
+    
+    except Exception as e:
+        logger.error(f"保存大纲失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/checkpoints")
+async def list_checkpoints():
+    """列出所有断点续传检查点"""
+    import os
+    checkpoint_dir = "data/checkpoints"
+    if not os.path.exists(checkpoint_dir):
+        return {"success": True, "data": []}
+    
+    checkpoints = []
+    for f in os.listdir(checkpoint_dir):
+        if f.endswith('.json'):
+            try:
+                with open(os.path.join(checkpoint_dir, f), 'r', encoding='utf-8') as fp:
+                    data = json.load(fp)
+                    checkpoints.append({
+                        "task_id": data.get("task_id", f.replace('.json', '')),
+                        "saved_at": data.get("saved_at", ""),
+                        "completed_chapters": data.get("progress", {}).get("completed_chapters", 0),
+                        "total_chapters": data.get("progress", {}).get("total_chapters", 0),
+                        "status": data.get("progress", {}).get("status", "unknown")
+                    })
+            except Exception:
+                pass
+    
+    return {"success": True, "data": checkpoints}
+
+
+@router.post("/resume/{task_id}")
+async def resume_from_checkpoint(task_id: str):
+    """从断点续传恢复任务"""
+    try:
+        from web.api.services.novel_generator import CheckpointManager
+        cm = CheckpointManager()
+        checkpoint = cm.load_checkpoint(task_id)
+        
+        if not checkpoint:
+            raise HTTPException(status_code=404, detail="检查点不存在")
+        
+        progress_data = checkpoint.get('progress', {})
+        context = checkpoint.get('context', {})
+        novel_id = context.get('novel_id', '')
+        
+        if not novel_id:
+            raise HTTPException(status_code=400, detail="检查点数据不完整")
+        
+        completed = progress_data.get('completed_chapters', 0)
+        total = progress_data.get('total_chapters', 50)
+        
+        config = GenerationConfig(
+            novel_id=novel_id,
+            total_chapters=total,
+            chapter_length=progress_data.get('chapter_length', 3000),
+            creativity=progress_data.get('creativity', 0.7),
+            sequential_generation=True
+        )
+        
+        new_task_id = await task_manager.start_full_novel_generation(config)
+        
+        cm.delete_checkpoint(task_id)
+        
+        return {
+            "success": True,
+            "task_id": new_task_id,
+            "resumed_from_chapter": completed + 1,
+            "message": f"已从第{completed + 1}章恢复生成任务"
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"断点续传失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==================== 一键全流程 API ====================
+
+class OneClickRequest(BaseModel):
+    title: str
+    genre: str = "玄幻"
+    description: str = ""
+    author: str = ""
+    total_chapters: int = 50
+    chapter_length: int = 3000
+    writing_style: Optional[str] = ""
+    plot_structure: Optional[str] = ""
+    thrill_density: Optional[str] = ""
+    quality_threshold: Optional[str] = ""
+    custom_rules: Optional[str] = ""
+    character_templates: Optional[List[str]] = None
+    character_names: Optional[List[str]] = None
+    character_overrides: Optional[dict] = None
+    creativity: float = 0.7
+    max_concurrent: int = 3
+    enable_quality_check: bool = True
+    auto_retry: bool = True
+    max_retries: int = 2
+    api_rate_limit: int = 10
+    scale: Optional[str] = None
+    sequential_generation: Optional[bool] = None
+    context_window: int = 5
+    enable_volume_summary: bool = True
+
+
+_pipeline_store: Dict[str, dict] = {}
+
+
+@router.post("/one-click")
+async def one_click_generate(request: OneClickRequest, background_tasks: BackgroundTasks):
+    """
+    一键全流程生成小说
+    
+    只需一个请求，系统自动完成：
+    1. 创建小说（自动填充世界观模板）
+    2. 创建角色（根据模板自动生成主角/反派/配角）
+    3. 生成大纲（注入剧情结构+爽点节奏+写作风格）
+    4. 保存大纲到数据库
+    5. 启动章节生成引擎
+    
+    所有自定义选项均可选，不填则根据题材自动推荐。
+    """
+    try:
+        pipeline_id = str(__import__('uuid').uuid4())
+        _pipeline_store[pipeline_id] = {
+            "status": "initializing",
+            "steps": [],
+            "novel_id": None,
+            "task_id": None,
+            "error": None
+        }
+
+        from web.api.services.quality_prompts import (
+            WORLD_SETTING_TEMPLATES, WRITING_STYLE_PRESETS,
+            CHARACTER_TEMPLATES, detect_genre
+        )
+
+        detected_genre = detect_genre(request.genre)
+
+        ws_template = WORLD_SETTING_TEMPLATES.get(detected_genre, {})
+        world_setting = request.world_setting if hasattr(request, 'world_setting') and request.world_setting else ws_template.get("template", "")
+
+        writing_style = request.writing_style
+        if not writing_style:
+            style_genre_map = {
+                "玄幻": "热血爽文", "仙侠": "唯美文艺", "都市": "沉稳厚黑",
+                "悬疑": "硬核写实", "言情": "唯美文艺", "末世": "暗黑压抑",
+                "科幻": "硬核写实", "无限流": "热血爽文"
+            }
+            writing_style = style_genre_map.get(detected_genre, "热血爽文")
+
+        plot_structure = request.plot_structure or "三幕式"
+        thrill_density = request.thrill_density or "标准节奏"
+        quality_threshold = request.quality_threshold or "标准模式"
+
+        novel_id = str(__import__('uuid').uuid4())
+        execute_query(
+            """INSERT INTO novels 
+               (id, title, author, genre, description, target_chapters, chapter_length,
+                writing_style, world_setting, plot_structure, thrill_density,
+                quality_threshold, custom_rules)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (novel_id, request.title, request.author, request.genre, request.description,
+             request.total_chapters, request.chapter_length, writing_style, world_setting,
+             plot_structure, thrill_density, quality_threshold, request.custom_rules)
+        )
+        _pipeline_store[pipeline_id]["novel_id"] = novel_id
+        _pipeline_store[pipeline_id]["steps"].append({
+            "step": "create_novel", "status": "done",
+            "novel_id": novel_id,
+            "auto_filled": {
+                "world_setting": bool(world_setting and not (hasattr(request, 'world_setting') and request.world_setting)),
+                "writing_style": writing_style,
+                "plot_structure": plot_structure,
+                "thrill_density": thrill_density,
+                "quality_threshold": quality_threshold
+            }
+        })
+        _pipeline_store[pipeline_id]["status"] = "creating_characters"
+        logger.info(f"[一键全流程] 步骤1完成: 小说创建 novel_id={novel_id}")
+
+        default_templates = ["废柴逆袭", "腹黑反派", "忠诚伙伴"]
+        template_keys = request.character_templates or default_templates
+        char_names = request.character_names or []
+        char_overrides = request.character_overrides or {}
+
+        created_chars = []
+        for i, tk in enumerate(template_keys):
+            tpl = CHARACTER_TEMPLATES.get(tk)
+            if not tpl:
+                continue
+            char_data = dict(tpl["template"])
+            name = char_names[i] if i < len(char_names) else f"角色{i+1}"
+            char_data["name"] = name
+            char_data["role"] = tpl["role"]
+
+            override_key = tk
+            if override_key in char_overrides:
+                for k, v in char_overrides[override_key].items():
+                    if k in char_data:
+                        char_data[k] = v
+
+            char_id = str(__import__('uuid').uuid4())
+            execute_query(
+                """INSERT INTO characters 
+                   (id, novel_id, name, role, personality, background,
+                    surface_goal, stage_goal, deep_obsession, arc_type,
+                    speech_habits, speech_examples)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (char_id, novel_id, char_data["name"], char_data["role"],
+                 char_data.get("personality", ""), char_data.get("background", ""),
+                 char_data.get("surface_goal", ""), char_data.get("stage_goal", ""),
+                 char_data.get("deep_obsession", ""), char_data.get("arc_type", ""),
+                 char_data.get("speech_habits", ""), char_data.get("speech_examples", ""))
+            )
+            created_chars.append({"id": char_id, "name": name, "template": tk, "role": tpl["role"]})
+
+        _pipeline_store[pipeline_id]["steps"].append({
+            "step": "create_characters", "status": "done",
+            "characters": created_chars
+        })
+        _pipeline_store[pipeline_id]["status"] = "generating_outline"
+        logger.info(f"[一键全流程] 步骤2完成: 角色创建 {len(created_chars)}个")
+
+        background_tasks.add_task(
+            _pipeline_generate_outline_and_start,
+            pipeline_id, novel_id, request
+        )
+
+        return {
+            "success": True,
+            "pipeline_id": pipeline_id,
+            "novel_id": novel_id,
+            "message": "一键全流程已启动，后续步骤在后台执行",
+            "completed_steps": ["create_novel", "create_characters"],
+            "pending_steps": ["generate_outline", "save_outline", "start_generation"],
+            "auto_config": {
+                "genre": detected_genre,
+                "writing_style": writing_style,
+                "plot_structure": plot_structure,
+                "thrill_density": thrill_density,
+                "quality_threshold": quality_threshold,
+                "world_setting_auto": bool(world_setting),
+                "characters_created": len(created_chars)
+            }
+        }
+
+    except Exception as e:
+        logger.error(f"一键全流程启动失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+async def _pipeline_generate_outline_and_start(
+    pipeline_id: str, novel_id: str, request: OneClickRequest
+):
+    """后台执行：生成大纲 → 保存大纲 → 启动引擎"""
+    try:
+        _pipeline_store[pipeline_id]["status"] = "generating_outline"
+        logger.info(f"[一键全流程] 步骤3: 生成大纲 novel_id={novel_id}")
+
+        novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+        characters = fetch_all("SELECT * FROM characters WHERE novel_id = ?", (novel_id,))
+
+        genre = novel.get('genre', '玄幻')
+        genre_rules = get_genre_rules_block(genre)
+
+        main_char = ""
+        if characters:
+            mc = characters[0]
+            main_char = f"{mc.get('name', '主角')}"
+            if mc.get('personality'):
+                main_char += f"，性格：{mc['personality']}"
+            if mc.get('surface_goal'):
+                main_char += f"，表层目标：{mc['surface_goal']}"
+            if mc.get('deep_obsession'):
+                main_char += f"，深层执念：{mc['deep_obsession']}"
+
+        from web.api.services.quality_prompts import (
+            PLOT_STRUCTURE_TEMPLATES, THRILL_DENSITY_PRESETS,
+            WRITING_STYLE_PRESETS, WORLD_SETTING_TEMPLATES
+        )
+
+        plot_structure = novel.get('plot_structure', '')
+        thrill_density = novel.get('thrill_density', '')
+        writing_style = novel.get('writing_style', '')
+        world_setting = novel.get('world_setting', '') or novel.get('description', '暂无')
+        custom_rules = novel.get('custom_rules', '')
+
+        structure_block = ""
+        if plot_structure and plot_structure in PLOT_STRUCTURE_TEMPLATES:
+            pst = PLOT_STRUCTURE_TEMPLATES[plot_structure]
+            structure_block = f"\n## 剧情结构模板：{pst['label']}\n{pst['description']}\n"
+            for phase in pst['structure']:
+                structure_block += f"- {phase['phase']}({phase['range']})：{phase['description']}\n"
+
+        thrill_block = ""
+        if thrill_density and thrill_density in THRILL_DENSITY_PRESETS:
+            tdp = THRILL_DENSITY_PRESETS[thrill_density]
+            thrill_block = f"\n## 爽点节奏预设：{tdp['label']}\n{tdp['description']}\n"
+            thrill_block += f"- 爽点间隔：每{tdp['thrill_interval']}章一个爽点\n"
+            thrill_block += f"- 冲突密度：{tdp['conflict_density']}\n"
+            thrill_block += f"- 升级速度：{tdp['upgrade_speed']}\n"
+            thrill_block += f"- 节奏指导：{tdp['prompt_modifiers']}\n"
+
+        style_block = ""
+        if writing_style and writing_style in WRITING_STYLE_PRESETS:
+            wsp = WRITING_STYLE_PRESETS[writing_style]
+            style_block = f"\n## 写作风格：{wsp['label']}\n{wsp['description']}\n"
+            style_block += f"- 特点：{'、'.join(wsp['features'])}\n"
+            style_block += f"- 风格指导：{wsp['prompt_modifiers']}\n"
+
+        custom_block = ""
+        if custom_rules:
+            custom_block = f"\n## 用户自定义规则\n{custom_rules}\n"
+
+        prompt = OUTLINE_GENERATION_PROMPT.format(
+            genre=genre,
+            title=novel.get('title', '未命名'),
+            theme=novel.get('description', '暂无'),
+            world_setting=world_setting,
+            main_character=main_char or '暂无主角设定',
+            chapter_count=request.total_chapters,
+            genre_rules_block=genre_rules
+        )
+
+        if structure_block or thrill_block or style_block or custom_block:
+            prompt += "\n\n## 自定义配置（必须遵循）\n"
+            prompt += structure_block + thrill_block + style_block + custom_block
+
+        llm = LLMClient()
+        loop = asyncio.get_event_loop()
+        outline_text = await loop.run_in_executor(
+            None,
+            lambda: llm.generate_text(
+                prompt=prompt,
+                system_prompt="你是一位资深网文大纲策划师，擅长设计让读者欲罢不能的节奏和伏笔。严格按照用户选择的结构模板和节奏预设来设计大纲。",
+                temperature=0.8,
+                max_tokens=8000
+            )
+        )
+
+        if not outline_text:
+            _pipeline_store[pipeline_id]["status"] = "failed"
+            _pipeline_store[pipeline_id]["error"] = "大纲生成返回为空"
+            logger.error(f"[一键全流程] 大纲生成失败: 返回为空")
+            return
+
+        _pipeline_store[pipeline_id]["steps"].append({
+            "step": "generate_outline", "status": "done",
+            "outline_length": len(outline_text)
+        })
+        _pipeline_store[pipeline_id]["status"] = "saving_outline"
+        logger.info(f"[一键全流程] 步骤3完成: 大纲生成 {len(outline_text)}字")
+
+        import re
+        chapters = re.findall(r'第(\d+)章[：:]\s*(.+?)(?:\n|$)', outline_text)
+        if not chapters:
+            chapters = re.findall(r'(\d+)[.、]\s*(.+?)(?:\n|$)', outline_text)
+
+        saved = 0
+        for ch_num_str, ch_title in chapters:
+            ch_num = int(ch_num_str)
+            ch_title = ch_title.strip()[:100]
+            existing = fetch_one(
+                "SELECT id FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
+                (novel_id, ch_num)
+            )
+            if existing:
+                execute_query(
+                    "UPDATE chapter_outlines SET title = ?, outline = ? WHERE novel_id = ? AND chapter_number = ?",
+                    (ch_title, outline_text, novel_id, ch_num)
+                )
+            else:
+                outline_id = str(__import__('uuid').uuid4())
+                execute_query(
+                    "INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline) VALUES (?, ?, ?, ?, ?)",
+                    (outline_id, novel_id, ch_num, ch_title, "")
+                )
+            saved += 1
+
+        _pipeline_store[pipeline_id]["steps"].append({
+            "step": "save_outline", "status": "done",
+            "saved_chapters": saved
+        })
+        _pipeline_store[pipeline_id]["status"] = "starting_generation"
+        logger.info(f"[一键全流程] 步骤4完成: 大纲保存 {saved}章")
+
+        scale = None
+        if request.scale:
+            try:
+                scale = NovelScale(request.scale)
+            except ValueError:
+                pass
+
+        sequential = request.sequential_generation
+        if sequential is None:
+            sequential = request.total_chapters > 50 or (scale is not None and scale in [NovelScale.LONG_NOVEL, NovelScale.EPIC])
+
+        config = GenerationConfig(
+            novel_id=novel_id,
+            total_chapters=request.total_chapters,
+            chapter_length=request.chapter_length,
+            creativity=request.creativity,
+            max_concurrent=request.max_concurrent,
+            enable_quality_check=request.enable_quality_check,
+            auto_retry=request.auto_retry,
+            max_retries=request.max_retries,
+            api_rate_limit=request.api_rate_limit,
+            scale=scale,
+            sequential_generation=sequential,
+            context_window=request.context_window,
+            enable_volume_summary=request.enable_volume_summary
+        )
+
+        task_id = await task_manager.start_full_novel_generation(config)
+
+        _pipeline_store[pipeline_id]["steps"].append({
+            "step": "start_generation", "status": "done",
+            "task_id": task_id
+        })
+        _pipeline_store[pipeline_id]["task_id"] = task_id
+        _pipeline_store[pipeline_id]["status"] = "generating"
+        logger.info(f"[一键全流程] 步骤5完成: 引擎启动 task_id={task_id}")
+
+    except Exception as e:
+        _pipeline_store[pipeline_id]["status"] = "failed"
+        _pipeline_store[pipeline_id]["error"] = str(e)
+        logger.error(f"[一键全流程] 后台步骤失败: {e}", exc_info=True)
+
+
+@router.get("/pipeline/{pipeline_id}")
+async def get_pipeline_status(pipeline_id: str):
+    """查询一键全流程进度"""
+    if pipeline_id not in _pipeline_store:
+        raise HTTPException(status_code=404, detail="流水线不存在")
+
+    info = _pipeline_store[pipeline_id]
+    result = {
+        "pipeline_id": pipeline_id,
+        "status": info["status"],
+        "novel_id": info["novel_id"],
+        "steps": info["steps"],
+        "error": info.get("error")
     }
+
+    if info.get("task_id"):
+        task_status = await task_manager.get_task_status(info["task_id"])
+        if task_status:
+            result["generation_progress"] = task_status
+
+    return {"success": True, "data": result}

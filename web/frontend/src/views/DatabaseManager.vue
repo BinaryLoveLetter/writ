@@ -4,7 +4,7 @@
     
     <!-- 数据库信息面板 -->
     <div class="info-panel gothic-card">
-      <h3 style="color: var(--blood-crimson); margin-bottom: 20px;">📊 数据库信息</h3>
+      <h3 style="color: var(--cinnabar); margin-bottom: 20px;">📊 数据库信息</h3>
       
       <div v-if="loading" class="loading-container">
         <div class="loading-gothic"></div>
@@ -45,7 +45,7 @@
       </div>
       
       <div class="table-list" v-if="dbInfo.tables">
-        <h4 style="color: var(--bone-gray); margin: 20px 0 10px;">数据表列表</h4>
+        <h4 style="color: var(--ink-light); margin: 20px 0 10px;">数据表列表</h4>
         <div class="table-tags">
           <span v-for="table in dbInfo.tables" :key="table" class="table-tag">
             {{ table }}
@@ -57,7 +57,7 @@
     <!-- 备份管理区域 -->
     <div class="backup-section">
       <div class="section-header">
-        <h3 style="color: var(--blood-crimson);">💾 备份管理</h3>
+        <h3 style="color: var(--cinnabar);">💾 备份管理</h3>
         <button class="btn-gothic" @click="createBackup" :disabled="creating">
           {{ creating ? '⏳ 创建中...' : '➕ 创建备份' }}
         </button>
@@ -108,7 +108,7 @@
     
     <!-- 导入导出区域 -->
     <div class="import-export-section">
-      <h3 style="color: var(--blood-crimson); margin-bottom: 20px;">📤 导入导出</h3>
+      <h3 style="color: var(--cinnabar); margin-bottom: 20px;">📤 导入导出</h3>
       
       <div class="action-cards">
         <div class="action-card gothic-card" @click="showExportDialog = true">
@@ -127,7 +127,7 @@
     
     <!-- 自动备份设置 -->
     <div class="auto-backup-settings gothic-card">
-      <h3 style="color: var(--blood-crimson); margin-bottom: 20px;">⚙️ 自动备份设置</h3>
+      <h3 style="color: var(--cinnabar); margin-bottom: 20px;">⚙️ 自动备份设置</h3>
       
       <div class="settings-form">
         <div class="form-group">
@@ -168,8 +168,8 @@
     </div>
     
     <!-- 导出对话框 -->
-    <div v-if="showExportDialog" class="modal-overlay" @click.self="showExportDialog = false">
-      <div class="modal-content gothic-card">
+    <div v-if="showExportDialog" class="modal-overlay" @click.self="showExportDialog = false" @keydown.escape="showExportDialog = false">
+      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="导出数据库">
         <h3>📤 导出数据库</h3>
         <div class="form-group">
           <label>导出路径（留空则导出到当前目录）</label>
@@ -187,8 +187,8 @@
     </div>
     
     <!-- 导入对话框 -->
-    <div v-if="showImportDialog" class="modal-overlay" @click.self="showImportDialog = false">
-      <div class="modal-content gothic-card">
+    <div v-if="showImportDialog" class="modal-overlay" @click.self="showImportDialog = false" @keydown.escape="showImportDialog = false">
+      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="导入数据库">
         <h3>📥 导入数据库</h3>
         <div class="form-group">
           <label>源文件路径</label>
@@ -207,8 +207,8 @@
     </div>
     
     <!-- 删除确认对话框 -->
-    <div v-if="showDeleteDialog" class="modal-overlay" @click.self="showDeleteDialog = false">
-      <div class="modal-content gothic-card">
+    <div v-if="showDeleteDialog" class="modal-overlay" @click.self="showDeleteDialog = false" @keydown.escape="showDeleteDialog = false">
+      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="确认删除">
         <h3>⚠️ 确认删除</h3>
         <p>确定要删除备份 "{{ deleteTarget }}" 吗？此操作不可恢复！</p>
         <div class="modal-actions">
@@ -221,15 +221,18 @@
 </template>
 
 <script setup>
-import { ref, onMounted, inject } from 'vue'
+import { ref, onMounted, inject, computed } from 'vue'
 import axios from '../utils/axios'
+import { useDatabaseStore } from '../stores/database'
+import { formatDate } from '../utils/constants'
 
 const toast = inject('toast')
+const databaseStore = useDatabaseStore()
 
-const loading = ref(false)
+const loading = computed(() => databaseStore.loading)
 const creating = ref(false)
-const dbInfo = ref({})
-const backups = ref([])
+const dbInfo = computed(() => databaseStore.info || {})
+const backups = computed(() => databaseStore.backups)
 const selectedBackup = ref(null)
 
 const showExportDialog = ref(false)
@@ -247,43 +250,17 @@ const autoBackupSettings = ref({
 })
 
 onMounted(() => {
-  loadDatabaseInfo()
-  loadBackups()
+  databaseStore.fetchInfo()
+  databaseStore.fetchBackups()
   loadAutoBackupSettings()
 })
-
-async function loadDatabaseInfo() {
-  loading.value = true
-  try {
-    const response = await axios.get('/database/info')
-    dbInfo.value = response.data.data
-  } catch (error) {
-    console.error('加载数据库信息失败:', error)
-    if (toast) toast('加载数据库信息失败', 'error')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function loadBackups() {
-  try {
-    const response = await axios.get('/database/backups')
-    backups.value = response.data.data
-  } catch (error) {
-    console.error('加载备份列表失败:', error)
-    if (toast) toast('加载备份列表失败', 'error')
-  }
-}
 
 async function createBackup() {
   creating.value = true
   try {
-    const response = await axios.post('/api/database/backup', {})
-    if (response.data.success) {
-      if (toast) toast('备份创建成功', 'success')
-      await loadBackups()
-      await loadDatabaseInfo()
-    }
+    await databaseStore.createBackup('')
+    if (toast) toast('备份创建成功', 'success')
+    await databaseStore.fetchInfo()
   } catch (error) {
     console.error('创建备份失败:', error)
     if (toast) toast('创建备份失败', 'error')
@@ -302,13 +279,11 @@ async function restoreBackup(filename) {
   }
   
   try {
-    const response = await axios.post('/api/database/restore', {
-      backup_name: filename
-    })
+    const response = await databaseStore.restoreBackup(filename)
     
-    if (response.data.success) {
+    if (response.data?.success) {
       if (toast) toast('数据库恢复成功', 'success')
-      await loadDatabaseInfo()
+      await databaseStore.fetchInfo()
     }
   } catch (error) {
     console.error('恢复失败:', error)
@@ -323,15 +298,11 @@ function confirmDelete(filename) {
 
 async function deleteBackup() {
   try {
-    const response = await axios.delete(`/api/database/backup/${deleteTarget.value}`)
-    
-    if (response.data.success) {
-      if (toast) toast('备份已删除', 'success')
-      showDeleteDialog.value = false
-      deleteTarget.value = ''
-      await loadBackups()
-      await loadDatabaseInfo()
-    }
+    await databaseStore.deleteBackup(deleteTarget.value)
+    if (toast) toast('备份已删除', 'success')
+    showDeleteDialog.value = false
+    deleteTarget.value = ''
+    await databaseStore.fetchInfo()
   } catch (error) {
     console.error('删除失败:', error)
     if (toast) toast('删除失败', 'error')
@@ -340,7 +311,7 @@ async function deleteBackup() {
 
 async function exportDatabase() {
   try {
-    const response = await axios.post('/api/database/export', {
+    const response = await axios.post('/database/export', {
       target_path: exportPath.value || undefined
     })
     
@@ -366,7 +337,7 @@ async function importDatabase() {
   }
   
   try {
-    const response = await axios.post('/api/database/import', {
+    const response = await axios.post('/database/import', {
       source_path: importPath.value
     })
     
@@ -415,10 +386,6 @@ function formatSize(bytes) {
   return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i]
 }
 
-function formatDate(dateString) {
-  const date = new Date(dateString)
-  return date.toLocaleString('zh-CN')
-}
 </script>
 
 <style scoped>
@@ -426,10 +393,7 @@ function formatDate(dateString) {
   animation: fadeIn 0.6s ease-in;
 }
 
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+
 
 .info-panel {
   margin-bottom: 30px;
@@ -453,7 +417,7 @@ function formatDate(dateString) {
 }
 
 .info-item:hover {
-  border-color: var(--border-blood);
+  border-color: var(--border-cinnabar);
   transform: translateY(-2px);
 }
 
@@ -466,13 +430,13 @@ function formatDate(dateString) {
 }
 
 .info-label {
-  color: var(--bone-dark);
+  color: var(--ink-medium);
   font-size: 12px;
   margin-bottom: 5px;
 }
 
 .info-value {
-  color: var(--bone-white);
+  color: var(--paper-white);
   font-size: 16px;
   font-weight: bold;
 }
@@ -489,11 +453,11 @@ function formatDate(dateString) {
 
 .table-tag {
   padding: 6px 12px;
-  background: rgba(139, 0, 0, 0.15);
-  border: 1px solid var(--border-blood);
+  background: rgba(184, 50, 40, 0.15);
+  border: 1px solid var(--border-cinnabar);
   border-radius: 12px;
   font-size: 12px;
-  color: var(--bone-gray);
+  color: var(--ink-light);
 }
 
 .backup-section {
@@ -514,7 +478,7 @@ function formatDate(dateString) {
 .empty-state {
   text-align: center;
   padding: 40px;
-  color: var(--bone-dark);
+  color: var(--ink-medium);
 }
 
 .backup-items {
@@ -536,13 +500,13 @@ function formatDate(dateString) {
 }
 
 .backup-item:hover {
-  border-color: var(--border-blood);
+  border-color: var(--border-cinnabar);
   background: var(--bg-secondary);
 }
 
 .backup-item.selected {
-  border-color: var(--blood-crimson);
-  background: rgba(139, 0, 0, 0.1);
+  border-color: var(--cinnabar);
+  background: rgba(184, 50, 40, 0.1);
 }
 
 .backup-info {
@@ -550,7 +514,7 @@ function formatDate(dateString) {
 }
 
 .backup-name {
-  color: var(--bone-white);
+  color: var(--paper-white);
   font-size: 14px;
   font-weight: bold;
   margin-bottom: 5px;
@@ -559,7 +523,7 @@ function formatDate(dateString) {
 .backup-meta {
   display: flex;
   gap: 15px;
-  color: var(--bone-dark);
+  color: var(--ink-medium);
   font-size: 12px;
 }
 
@@ -587,8 +551,8 @@ function formatDate(dateString) {
 
 .action-card:hover {
   transform: translateY(-5px);
-  border-color: var(--blood-crimson);
-  box-shadow: 0 5px 20px rgba(139, 0, 0, 0.3);
+  border-color: var(--cinnabar);
+  box-shadow: var(--shadow-cinnabar);
 }
 
 .card-icon {
@@ -597,12 +561,12 @@ function formatDate(dateString) {
 }
 
 .action-card h4 {
-  color: var(--bone-white);
+  color: var(--paper-white);
   margin-bottom: 10px;
 }
 
 .action-card p {
-  color: var(--bone-dark);
+  color: var(--ink-medium);
   font-size: 13px;
 }
 
@@ -620,7 +584,7 @@ function formatDate(dateString) {
 
 .form-group label {
   display: block;
-  color: var(--bone-gray);
+  color: var(--ink-light);
   margin-bottom: 8px;
   font-size: 14px;
 }
@@ -630,7 +594,7 @@ function formatDate(dateString) {
 }
 
 .warning-text {
-  color: var(--blood-crimson);
+  color: var(--cinnabar);
   font-size: 13px;
   margin: 15px 0;
 }
@@ -655,7 +619,7 @@ function formatDate(dateString) {
 }
 
 .modal-content h3 {
-  color: var(--blood-crimson);
+  color: var(--cinnabar);
   margin-bottom: 20px;
 }
 

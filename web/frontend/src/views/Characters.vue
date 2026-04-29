@@ -1,30 +1,35 @@
 <template>
   <div class="characters-page">
     <div class="page-header">
-      <button class="btn-back" @click="$router.back()">← 返回</button>
+      <button class="btn-back" @click="$router.back()" aria-label="返回">← 返回</button>
       <h2 class="title-gothic">👥 角色管理</h2>
-      <button class="btn-gothic" @click="showCreateDialog = true">
+      <button class="btn-gothic" @click="openCreateDialog" aria-label="创建新角色">
         💀 创建新角色
       </button>
     </div>
 
-    <div v-if="loading" class="loading-container">
+    <div v-if="characterStore.loading" class="loading-container">
       <div class="loading-gothic"></div>
     </div>
     
-    <div v-else-if="characters.length === 0" class="empty-state gothic-card">
-      <p style="text-align: center; color: var(--bone-dark); padding: 40px;">
-        暂无角色，点击右上角按钮创建第一个角色... 💀
-      </p>
-    </div>
+    <EmptyState v-else-if="characterStore.characters.length === 0"
+      icon="👥"
+      title="暂无角色"
+      description="点击右上角按钮创建第一个角色..."
+      action-text="💀 创建新角色"
+      @action="openCreateDialog"
+    />
     
     <div v-else class="character-grid">
       <div 
-        v-for="char in characters" 
+        v-for="char in characterStore.characters" 
         :key="char.id"
         class="character-card gothic-card"
       >
-        <button class="delete-btn" @click="deleteCharacter(char)" title="删除角色">✕</button>
+        <div class="card-actions">
+          <button class="edit-btn" @click="openEditDialog(char)" aria-label="编辑角色">✎</button>
+          <button class="delete-btn" @click="deleteCharacter(char)" aria-label="删除角色">✕</button>
+        </div>
         <div class="character-avatar" :class="char.role">
           {{ getRoleIcon(char.role) }}
         </div>
@@ -40,92 +45,94 @@
       </div>
     </div>
 
-    <div v-if="showCreateDialog" class="modal-overlay" @click.self="showCreateDialog = false">
-      <div class="modal-content gothic-card">
-        <h3 style="color: var(--blood-crimson); margin-bottom: 20px;">创建新角色</h3>
-        
+    <GothicModal v-model="showDialog" :title="isEditing ? '编辑角色' : '创建新角色'">
+      <div class="form-group">
+        <label>姓名 *</label>
+        <input v-model="formData.name" class="input-gothic" placeholder="角色姓名" />
+      </div>
+      
+      <div class="form-row">
         <div class="form-group">
-          <label>姓名 *</label>
-          <input v-model="newChar.name" class="input-gothic" placeholder="角色姓名" />
-        </div>
-        
-        <div class="form-row">
-          <div class="form-group">
-            <label>角色类型</label>
-            <select v-model="newChar.role" class="input-gothic">
-              <option value="protagonist">主角</option>
-              <option value="antagonist">反派</option>
-              <option value="supporting">配角</option>
-            </select>
-          </div>
-          
-          <div class="form-group">
-            <label>性别</label>
-            <select v-model="newChar.gender" class="input-gothic">
-              <option value="">未指定</option>
-              <option value="男">男</option>
-              <option value="女">女</option>
-              <option value="其他">其他</option>
-            </select>
-          </div>
+          <label>角色类型</label>
+          <select v-model="formData.role" class="input-gothic">
+            <option value="protagonist">主角</option>
+            <option value="antagonist">反派</option>
+            <option value="supporting">配角</option>
+          </select>
         </div>
         
         <div class="form-group">
-          <label>年龄</label>
-          <input v-model="newChar.age" class="input-gothic" placeholder="例如：25岁" />
-        </div>
-        
-        <div class="form-group">
-          <label>性格特点</label>
-          <textarea v-model="newChar.personality" class="input-gothic" rows="3" 
-                    placeholder="描述角色的性格特征..."></textarea>
-        </div>
-        
-        <div class="form-group">
-          <label>外貌描述</label>
-          <textarea v-model="newChar.appearance" class="input-gothic" rows="2" 
-                    placeholder="描述角色的外貌..."></textarea>
-        </div>
-        
-        <div class="form-group">
-          <label>背景故事</label>
-          <textarea v-model="newChar.background" class="input-gothic" rows="3" 
-                    placeholder="角色的过往经历..."></textarea>
-        </div>
-        
-        <div class="form-group">
-          <label>人际关系</label>
-          <textarea v-model="newChar.relationships" class="input-gothic" rows="2" 
-                    placeholder="格式：角色名:关系类型；例如：张三:朋友；李四:敌人"></textarea>
-        </div>
-        
-        <div class="modal-actions">
-          <button class="btn-gothic" @click="createCharacter">创建</button>
-          <button class="btn-gothic" @click="showCreateDialog = false" 
-                  style="border-color: var(--bone-dark);">
-            取消
-          </button>
+          <label>性别</label>
+          <select v-model="formData.gender" class="input-gothic">
+            <option value="">未指定</option>
+            <option value="男">男</option>
+            <option value="女">女</option>
+            <option value="其他">其他</option>
+          </select>
         </div>
       </div>
-    </div>
+      
+      <div class="form-group">
+        <label>年龄</label>
+        <input v-model="formData.age" class="input-gothic" placeholder="例如：25岁" />
+      </div>
+      
+      <div class="form-group">
+        <label>性格特点</label>
+        <textarea v-model="formData.personality" class="input-gothic" rows="3" 
+                  placeholder="描述角色的性格特征..."></textarea>
+      </div>
+      
+      <div class="form-group">
+        <label>外貌描述</label>
+        <textarea v-model="formData.appearance" class="input-gothic" rows="2" 
+                  placeholder="描述角色的外貌..."></textarea>
+      </div>
+      
+      <div class="form-group">
+        <label>背景故事</label>
+        <textarea v-model="formData.background" class="input-gothic" rows="3" 
+                  placeholder="角色的过往经历..."></textarea>
+      </div>
+      
+      <div class="form-group">
+        <label>人际关系</label>
+        <textarea v-model="formData.relationships" class="input-gothic" rows="2" 
+                  placeholder="格式：角色名:关系类型；例如：张三:朋友；李四:敌人"></textarea>
+      </div>
+      
+      <template #footer>
+        <button class="btn-gothic" @click="isEditing ? updateCharacter() : createCharacter()" aria-label="保存">
+          {{ isEditing ? '保存' : '创建' }}
+        </button>
+        <button class="btn-gothic" @click="showDialog = false" 
+                style="border-color: var(--ink-medium);" aria-label="取消">
+          取消
+        </button>
+      </template>
+    </GothicModal>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, inject, computed } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
-import axios from 'axios'
+import { useCharacterStore } from '../stores/character'
+import { useToastStore } from '../stores/toast'
+import EmptyState from '../components/EmptyState.vue'
+import GothicModal from '../components/GothicModal.vue'
 
-const toast = inject('toast')
 const route = useRoute()
+const characterStore = useCharacterStore()
+const toastStore = useToastStore()
 
-const characters = ref([])
-const loading = ref(false)
-const showCreateDialog = ref(false)
+const showDialog = ref(false)
+const isEditing = ref(false)
+const editingId = ref(null)
 
-const novelId = computed(() => route.query.novel_id || 'temp-novel-id')
+const novelId = computed(() => route.query.novel_id || '')
 
-const newChar = ref({
+const defaultForm = {
   name: '',
   role: 'supporting',
   gender: '',
@@ -134,94 +141,84 @@ const newChar = ref({
   appearance: '',
   background: '',
   relationships: ''
-})
+}
+
+const formData = ref({ ...defaultForm })
 
 onMounted(() => {
-  loadCharacters()
+  if (novelId.value) {
+    characterStore.fetchCharacters(novelId.value)
+  }
 })
 
-async function loadCharacters() {
-  loading.value = true
-  try {
-    const params = {}
-    if (novelId.value) {
-      params.novel_id = novelId.value
-    }
-    
-    const response = await axios.get('/api/characters/', { params })
-    characters.value = response.data.data || response.data || []
-  } catch (error) {
-    console.error('加载失败:', error)
-    if (toast) toast('加载角色列表失败', 'error')
-  } finally {
-    loading.value = false
+function openCreateDialog() {
+  isEditing.value = false
+  editingId.value = null
+  formData.value = { ...defaultForm }
+  showDialog.value = true
+}
+
+function openEditDialog(char) {
+  isEditing.value = true
+  editingId.value = char.id
+  formData.value = {
+    name: char.name || '',
+    role: char.role || 'supporting',
+    gender: char.gender || '',
+    age: char.age || '',
+    personality: char.personality || '',
+    appearance: char.appearance || '',
+    background: char.background || '',
+    relationships: char.relationships || ''
   }
+  showDialog.value = true
 }
 
 async function createCharacter() {
-  if (!newChar.value.name) {
-    if (toast) toast('请输入角色姓名', 'warning')
+  if (!formData.value.name) {
+    toastStore.warning('请输入角色姓名')
     return
   }
-  
   try {
-    await axios.post('/api/characters/', {
-      ...newChar.value,
-      novel_id: novelId.value
-    })
-    
-    showCreateDialog.value = false
-    resetForm()
-    loadCharacters()
-    
-    if (toast) toast('角色创建成功！', 'success')
+    await characterStore.createCharacter(novelId.value, formData.value)
+    showDialog.value = false
+    toastStore.success('角色创建成功！')
   } catch (error) {
-    console.error('创建失败:', error)
-    if (toast) toast('创建失败，请重试', 'error')
+    toastStore.error('创建失败，请重试')
+  }
+}
+
+async function updateCharacter() {
+  if (!formData.value.name) {
+    toastStore.warning('请输入角色姓名')
+    return
+  }
+  try {
+    await characterStore.updateCharacter(editingId.value, formData.value)
+    showDialog.value = false
+    toastStore.success('角色已更新')
+  } catch (error) {
+    toastStore.error('更新失败，请重试')
   }
 }
 
 async function deleteCharacter(char) {
   if (!confirm(`确定要删除角色「${char.name}」吗？`)) return
-  
   try {
-    await axios.delete(`/api/characters/${char.id}`)
-    loadCharacters()
-    if (toast) toast('角色已删除', 'success')
+    await characterStore.deleteCharacter(char.id, novelId.value)
+    toastStore.success('角色已删除')
   } catch (error) {
-    console.error('删除失败:', error)
-    if (toast) toast('删除失败', 'error')
-  }
-}
-
-function resetForm() {
-  newChar.value = {
-    name: '',
-    role: 'supporting',
-    gender: '',
-    age: '',
-    personality: '',
-    appearance: '',
-    background: '',
-    relationships: ''
+    toastStore.error('删除失败')
   }
 }
 
 function getRoleIcon(role) {
-  const icons = {
-    protagonist: '🦸',
-    antagonist: '🦹',
-    supporting: '👤'
-  }
+  const icons = { protagonist: '🦸', antagonist: '🦹', supporting: '👤' }
   return icons[role] || '👤'
 }
 
 function getRoleName(role) {
-  const names = {
-    protagonist: '主角',
-    antagonist: '反派',
-    supporting: '配角'
-  }
+  const names = { protagonist: '主角', antagonist: '反派', supporting: '配角' }
   return names[role] || role
 }
 </script>
@@ -229,11 +226,6 @@ function getRoleName(role) {
 <style scoped>
 .characters-page {
   animation: fadeIn 0.6s ease-in;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
 }
 
 .page-header {
@@ -246,8 +238,8 @@ function getRoleName(role) {
 
 .btn-back {
   background: none;
-  border: 1px solid var(--border-blood, #333);
-  color: var(--bone-gray, #999);
+  border: 1px solid var(--border-cinnabar, #333);
+  color: var(--ink-light, #999);
   padding: 6px 14px;
   border-radius: 4px;
   cursor: pointer;
@@ -257,8 +249,8 @@ function getRoleName(role) {
 }
 
 .btn-back:hover {
-  border-color: var(--blood-crimson, #8b0000);
-  color: var(--blood-crimson, #8b0000);
+  border-color: var(--cinnabar, #8b0000);
+  color: var(--cinnabar, #8b0000);
 }
 
 .loading-container {
@@ -279,18 +271,28 @@ function getRoleName(role) {
   position: relative;
 }
 
-.delete-btn {
+.card-actions {
   position: absolute;
   top: 10px;
   right: 10px;
+  display: flex;
+  gap: 4px;
+}
+
+.edit-btn, .delete-btn {
   background: none;
   border: none;
   color: #555;
-  font-size: 18px;
+  font-size: 16px;
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 4px;
   transition: all 0.2s;
+}
+
+.edit-btn:hover {
+  color: var(--gold-accent);
+  background: rgba(212, 175, 55, 0.1);
 }
 
 .delete-btn:hover {
@@ -307,7 +309,7 @@ function getRoleName(role) {
   align-items: center;
   justify-content: center;
   font-size: 40px;
-  border: 3px solid var(--border-blood);
+  border: 3px solid var(--border-cinnabar);
   background: var(--bg-tertiary);
   transition: all 0.3s;
 }
@@ -323,18 +325,18 @@ function getRoleName(role) {
 }
 
 .character-avatar.antagonist {
-  border-color: var(--blood-crimson);
-  background: linear-gradient(135deg, rgba(139, 0, 0, 0.3), var(--bg-tertiary));
+  border-color: var(--cinnabar);
+  background: linear-gradient(135deg, rgba(184, 50, 40, 0.3), var(--bg-tertiary));
 }
 
 .character-card h3 {
-  color: var(--bone-white);
+  color: var(--paper-white);
   margin-bottom: 8px;
   font-size: 20px;
 }
 
 .character-role {
-  color: var(--blood-crimson);
+  color: var(--cinnabar);
   font-size: 14px;
   margin-bottom: 10px;
   text-transform: uppercase;
@@ -347,35 +349,14 @@ function getRoleName(role) {
   gap: 15px;
   margin-bottom: 10px;
   font-size: 13px;
-  color: var(--bone-gray);
+  color: var(--ink-light);
 }
 
 .character-personality {
-  color: var(--bone-dark);
+  color: var(--ink-medium);
   font-size: 13px;
   line-height: 1.5;
   margin-top: 10px;
-}
-
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.85);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: 1000;
-  backdrop-filter: blur(5px);
-}
-
-.modal-content {
-  max-width: 600px;
-  width: 90%;
-  max-height: 90vh;
-  overflow-y: auto;
 }
 
 .form-group {
@@ -390,7 +371,7 @@ function getRoleName(role) {
 
 .form-group label {
   display: block;
-  color: var(--bone-gray);
+  color: var(--ink-light);
   margin-bottom: 8px;
   font-size: 14px;
 }
@@ -398,15 +379,6 @@ function getRoleName(role) {
 textarea.input-gothic {
   resize: vertical;
   min-height: 60px;
-}
-
-.modal-actions {
-  display: flex;
-  gap: 10px;
-  justify-content: flex-end;
-  margin-top: 30px;
-  padding-top: 20px;
-  border-top: 1px solid var(--border-shadow);
 }
 
 @media (max-width: 768px) {

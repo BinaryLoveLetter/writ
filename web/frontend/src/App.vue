@@ -1,9 +1,27 @@
 <template>
   <div id="app">
     <ParticleBackground />
-    <Toast ref="toastRef" />
+    <Toast />
+    <div class="global-loading-bar" :class="{ active: globalLoading }"></div>
 
-    <aside class="sidebar">
+    <button
+      class="hamburger-btn"
+      @click="sidebarOpen = !sidebarOpen"
+      :class="{ active: sidebarOpen }"
+      aria-label="切换菜单"
+    >
+      <span class="hamburger-line"></span>
+      <span class="hamburger-line"></span>
+      <span class="hamburger-line"></span>
+    </button>
+
+    <div
+      v-if="sidebarOpen"
+      class="sidebar-overlay"
+      @click="sidebarOpen = false"
+    ></div>
+
+    <aside class="sidebar" :class="{ open: sidebarOpen }">
       <div class="sidebar-ornament-top">
         <span class="ornament-left">❋</span>
         <span class="ornament-center">◈</span>
@@ -25,46 +43,49 @@
       </div>
 
       <nav class="sidebar-nav">
-        <router-link to="/" class="nav-item" active-class="active">
-          <span class="nav-icon">🏯</span>
+        <router-link to="/" class="nav-item" active-class="active" aria-label="书阁">
+          <span class="nav-icon" role="img" aria-hidden="true">🏯</span>
           <span class="nav-label">书阁</span>
           <span class="nav-indicator"></span>
         </router-link>
-        <router-link to="/novels" class="nav-item" active-class="active" id="create-novel-btn">
-          <span class="nav-icon">📚</span>
+        <router-link to="/novels" class="nav-item" active-class="active" id="create-novel-btn" aria-label="书卷">
+          <span class="nav-icon" role="img" aria-hidden="true">📚</span>
           <span class="nav-label">书卷</span>
           <span class="nav-indicator"></span>
         </router-link>
-        <router-link to="/references" class="nav-item" active-class="active">
-          <span class="nav-icon">📖</span>
+        <router-link to="/references" class="nav-item" active-class="active" aria-label="典籍">
+          <span class="nav-icon" role="img" aria-hidden="true">📖</span>
           <span class="nav-label">典籍</span>
           <span class="nav-indicator"></span>
         </router-link>
-        <router-link to="/editor" class="nav-item" active-class="active" id="editor-link">
-          <span class="nav-icon">✍️</span>
+        <router-link to="/editor" class="nav-item" active-class="active" id="editor-link" aria-label="砚台">
+          <span class="nav-icon" role="img" aria-hidden="true">✍️</span>
           <span class="nav-label">砚台</span>
           <span class="nav-indicator"></span>
         </router-link>
-        <router-link to="/custom-api" class="nav-item" active-class="active" id="api-config-link">
-          <span class="nav-icon">⚙️</span>
+        <router-link to="/custom-api" class="nav-item" active-class="active" id="api-config-link" aria-label="机关">
+          <span class="nav-icon" role="img" aria-hidden="true">⚙️</span>
           <span class="nav-label">机关</span>
           <span class="nav-indicator"></span>
         </router-link>
-        <router-link to="/database" class="nav-item" active-class="active" id="database-link">
-          <span class="nav-icon">🗄️</span>
+        <router-link to="/database" class="nav-item" active-class="active" id="database-link" aria-label="藏经">
+          <span class="nav-icon" role="img" aria-hidden="true">🗄️</span>
           <span class="nav-label">藏经</span>
           <span class="nav-indicator"></span>
         </router-link>
         <div class="nav-divider"></div>
-        <router-link to="/help" class="nav-item" active-class="active">
-          <span class="nav-icon">📜</span>
+        <router-link to="/help" class="nav-item" active-class="active" aria-label="指南">
+          <span class="nav-icon" role="img" aria-hidden="true">📜</span>
           <span class="nav-label">指南</span>
           <span class="nav-indicator"></span>
         </router-link>
       </nav>
 
       <div class="sidebar-footer">
-        <button v-if="showBackBtn" class="btn-back" @click="$router.back()">
+        <button class="btn-theme" @click="toggleTheme" :title="isDark ? '切换亮色' : '切换暗色'" aria-label="切换主题">
+          {{ isDark ? '☀️' : '🌙' }}
+        </button>
+        <button v-if="showBackBtn" class="btn-back" @click="$router.back()" aria-label="返回">
           <span class="back-arrow">◂</span> 返回
         </button>
       </div>
@@ -77,26 +98,74 @@
     </aside>
 
     <main class="main-content">
-      <router-view />
+      <div v-if="hasError" class="error-boundary gothic-card">
+        <div class="error-icon">⚠️</div>
+        <h2>页面出现异常</h2>
+        <p>{{ errorMsg }}</p>
+        <button class="btn-gothic" @click="hasError = false; errorMsg = ''" aria-label="重试">🔄 重试</button>
+      </div>
+      <router-view v-else v-slot="{ Component }">
+        <transition name="page-fade" mode="out-in">
+          <component :is="Component" />
+        </transition>
+      </router-view>
     </main>
+
+    <OnboardingTour />
   </div>
 </template>
 
 <script setup>
 import ParticleBackground from './components/ParticleBackground.vue'
 import Toast from './components/Toast.vue'
-import { ref, computed, provide } from 'vue'
+import OnboardingTour from './components/OnboardingTour.vue'
+import { ref, computed, provide, watch, onMounted, onUnmounted, onErrorCaptured } from 'vue'
 import { useRoute } from 'vue-router'
+import { useToastStore } from './stores/toast'
 
-const toastRef = ref(null)
 const route = useRoute()
+const toastStore = useToastStore()
+const globalLoading = ref(false)
+const hasError = ref(false)
+const errorMsg = ref('')
+const isDark = ref(localStorage.getItem('theme') !== 'light')
+const sidebarOpen = ref(false)
+
+function toggleTheme() {
+  isDark.value = !isDark.value
+  document.documentElement.setAttribute('data-theme', isDark.value ? 'dark' : 'light')
+  localStorage.setItem('theme', isDark.value ? 'dark' : 'light')
+}
+
+function onLoadingChange(e) {
+  globalLoading.value = e.detail
+}
+
+onErrorCaptured((err) => {
+  console.error('全局错误捕获:', err)
+  hasError.value = true
+  errorMsg.value = err.message || '未知错误'
+  toastStore.error('页面发生错误: ' + errorMsg.value)
+  return false
+})
+
+onMounted(() => {
+  window.addEventListener('loading-change', onLoadingChange)
+  document.documentElement.setAttribute('data-theme', isDark.value ? 'dark' : 'light')
+})
+
+onUnmounted(() => {
+  window.removeEventListener('loading-change', onLoadingChange)
+})
 
 const showBackBtn = computed(() => route.path !== '/')
 
+watch(() => route.path, () => {
+  sidebarOpen.value = false
+})
+
 provide('toast', (message, type = 'info') => {
-  if (toastRef.value) {
-    toastRef.value.showToast(message, type)
-  }
+  toastStore.show(message, type)
 })
 </script>
 
@@ -366,7 +435,27 @@ provide('toast', (message, type = 'info') => {
   padding: 10px 8px;
   width: 100%;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-theme {
+  background: none;
+  border: 1px solid var(--border-ink);
+  color: var(--ink-light);
+  padding: 6px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 16px;
+  transition: all 0.3s;
+  width: 100%;
+}
+
+.btn-theme:hover {
+  border-color: var(--gold-accent);
+  background: rgba(212, 168, 67, 0.06);
+  box-shadow: 0 0 8px rgba(212, 168, 67, 0.1);
 }
 
 .btn-back {
@@ -409,8 +498,9 @@ provide('toast', (message, type = 'info') => {
 }
 
 @media (max-width: 768px) {
-  .sidebar { width: 64px; }
-  .main-content { margin-left: 64px; width: calc(100% - 64px); padding: 12px; }
+  .sidebar { width: 64px; transform: translateX(-100%); transition: transform 0.3s ease; }
+  .sidebar.open { transform: translateX(0); }
+  .main-content { margin-left: 0; width: 100%; padding: 12px; padding-top: 56px; }
   .nav-label { display: none; }
   .nav-indicator { display: none; }
   .logo-text { display: none; }
@@ -418,5 +508,134 @@ provide('toast', (message, type = 'info') => {
   .logo-divider { display: none; }
   .logo-seal { width: 40px; height: 40px; font-size: 20px; }
   .sidebar-ornament-top, .sidebar-ornament-bottom { height: 20px; }
+  .global-loading-bar { left: 0; }
+
+  .hamburger-btn {
+    display: flex;
+    position: fixed;
+    top: 10px;
+    left: 10px;
+    z-index: 200;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-gold);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.3s;
+  }
+
+  .hamburger-btn:hover {
+    border-color: var(--gold-accent);
+    background: rgba(212, 168, 67, 0.08);
+  }
+
+  .hamburger-line {
+    display: block;
+    width: 22px;
+    height: 2px;
+    background: var(--gold-accent);
+    border-radius: 1px;
+    transition: all 0.3s;
+  }
+
+  .hamburger-btn.active .hamburger-line:nth-child(1) {
+    transform: rotate(45deg) translate(5px, 5px);
+  }
+  .hamburger-btn.active .hamburger-line:nth-child(2) {
+    opacity: 0;
+  }
+  .hamburger-btn.active .hamburger-line:nth-child(3) {
+    transform: rotate(-45deg) translate(5px, -5px);
+  }
+
+  .sidebar-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0, 0, 0, 0.6);
+    z-index: 99;
+    backdrop-filter: blur(2px);
+  }
+}
+
+.hamburger-btn {
+  display: none;
+}
+
+.sidebar-overlay {
+  display: none;
+}
+
+.page-fade-enter-active,
+.page-fade-leave-active {
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.page-fade-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.page-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+.error-boundary {
+  text-align: center;
+  padding: 80px 40px;
+  max-width: 500px;
+  margin: 80px auto;
+}
+
+.error-icon {
+  font-size: 64px;
+  margin-bottom: 20px;
+}
+
+.error-boundary h2 {
+  color: var(--cinnabar-light);
+  font-size: 22px;
+  margin-bottom: 12px;
+  letter-spacing: 2px;
+}
+
+.error-boundary p {
+  color: var(--ink-light);
+  font-size: 14px;
+  margin-bottom: 24px;
+  line-height: 1.6;
+}
+
+.global-loading-bar {
+  position: fixed;
+  top: 0;
+  left: 100px;
+  right: 0;
+  height: 2px;
+  z-index: 9999;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.global-loading-bar::after {
+  content: '';
+  display: block;
+  width: 0;
+  height: 100%;
+  background: linear-gradient(90deg, var(--gold-accent), var(--cinnabar-light), var(--gold-shimmer));
+  transition: none;
+}
+
+.global-loading-bar.active::after {
+  animation: loadingSlide 1.5s ease-in-out infinite;
+}
+
+@keyframes loadingSlide {
+  0% { width: 0; margin-left: 0; }
+  50% { width: 60%; margin-left: 20%; }
+  100% { width: 0; margin-left: 100%; }
 }
 </style>

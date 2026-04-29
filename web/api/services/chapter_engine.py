@@ -20,7 +20,7 @@ from web.api.services.novel_generator import (
     estimate_cost,
     VolumeConfig
 )
-from web.database import get_connection
+from web.database import get_connection, fetch_one, fetch_all, execute_query
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
@@ -37,7 +37,10 @@ from web.api.services.quality_prompts import (
     CHAPTER_SELF_CHECK_RULES,
     LONG_SERIAL_RULES,
     PromptAssembler,
-    CACHE_BOUNDARY
+    CACHE_BOUNDARY,
+    detect_chapter_rhythm,
+    get_rhythm_template_block,
+    CHAPTER_RHYTHM_TEMPLATES
 )
 
 logger = logging.getLogger(__name__)
@@ -68,7 +71,8 @@ class ContextHygienePipeline:
 
     @staticmethod
     def estimate_tokens(text: str) -> int:
-        return len(text)
+        from llm_client import LLMClient
+        return LLMClient().count_tokens(text)
 
     @staticmethod
     def run_snip(context: Dict) -> Dict:
@@ -276,6 +280,7 @@ class ContextHygienePipeline:
                 logger.warning(f"Collapse层执行失败（不影响生成）: {e}")
 
         if chapter_number > 50 and novel_id and llm_client:
+            conn = None
             try:
                 conn = get_connection()
                 cursor = conn.cursor()
@@ -306,15 +311,19 @@ class ContextHygienePipeline:
                                 vol_chapters, llm_client
                             )
                             if auto_summary:
-                                cursor2 = conn.cursor()
-                                cursor2.execute("""
+                                cursor.execute("""
                                     UPDATE volumes SET summary = ?
                                     WHERE novel_id = ? AND volume_number = ?
                                 """, (auto_summary, novel_id, prev_vol))
                                 conn.commit()
-                conn.close()
             except Exception as e:
                 logger.warning(f"Autocompact层执行失败（不影响生成）: {e}")
+            finally:
+                if conn:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
 
         return context
 
@@ -328,6 +337,23 @@ class ChapterGenerationEngine:
         self.total_tokens_used = 0
         self.quality_results: Dict[int, ChapterQuality] = {}
         self._active_tasks: Dict[str, Dict] = {}
+        self._quality_threshold = 60
+        self._quality_self_check_threshold = 80
+        self._load_quality_threshold()
+    
+    def _load_quality_threshold(self):
+        """从小说配置加载质量阈值"""
+        try:
+            from web.database import fetch_one
+            novel = fetch_one("SELECT quality_threshold FROM novels WHERE id = ?", (self.config.novel_id,))
+            if novel and novel.get('quality_threshold'):
+                from web.api.services.quality_prompts import QUALITY_THRESHOLD_PRESETS
+                preset = QUALITY_THRESHOLD_PRESETS.get(novel['quality_threshold'])
+                if preset:
+                    self._quality_threshold = preset['min_overall_score']
+                    self._quality_self_check_threshold = preset.get('auto_retry_threshold', 80)
+        except Exception:
+            pass
 
     def _make_task_id(self, novel_id: str, chapter_number: int) -> str:
         return f"{novel_id}_ch{chapter_number}"
@@ -349,6 +375,48 @@ class ChapterGenerationEngine:
     def _cleanup_task(self, task_id: str):
         self._active_tasks.pop(task_id, None)
 
+    @staticmethod
+    def _format_character_info(ch: dict) -> str:
+        parts = [f"- {ch.get('name', '未知')}"]
+        
+        if ch.get('personality'):
+            parts.append(f"  性格：{ch['personality']}")
+        if ch.get('description'):
+            parts.append(f"  描述：{ch['description']}")
+        
+        goal_parts = []
+        if ch.get('surface_goal'):
+            goal_parts.append(f"表层目标：{ch['surface_goal']}")
+        if ch.get('stage_goal'):
+            goal_parts.append(f"阶段目标：{ch['stage_goal']}")
+        if ch.get('deep_obsession'):
+            goal_parts.append(f"深层执念：{ch['deep_obsession']}")
+        if goal_parts:
+            parts.append("  【目标层】" + " | ".join(goal_parts))
+        
+        if ch.get('arc_type'):
+            parts.append(f"  成长弧线：{ch['arc_type']}")
+        
+        speech_parts = []
+        if ch.get('speech_habits'):
+            speech_parts.append(f"口头禅/语癖：{ch['speech_habits']}")
+        if ch.get('speech_examples'):
+            speech_parts.append(f"示例台词：{ch['speech_examples']}")
+        if speech_parts:
+            parts.append("  【语言标记】" + " | ".join(speech_parts))
+        
+        power_parts = []
+        if ch.get('power_level'):
+            power_parts.append(f"当前实力：{ch['power_level']}")
+        if ch.get('power_ceiling'):
+            power_parts.append(f"天花板：{ch['power_ceiling']}")
+        if ch.get('power_cost'):
+            power_parts.append(f"代价：{ch['power_cost']}")
+        if power_parts:
+            parts.append("  【战力体系】" + " | ".join(power_parts))
+        
+        return "\n".join(parts)
+
     def get_active_tasks(self) -> Dict:
         return dict(self._active_tasks)
 
@@ -356,7 +424,8 @@ class ChapterGenerationEngine:
         self,
         chapter_number: int,
         novel_id: str,
-        retry_count: int = 0
+        retry_count: int = 0,
+        quality_feedback: str = ""
     ) -> Optional[Dict]:
         """
         生成单个章节 - 完整生命周期管理
@@ -406,6 +475,8 @@ class ChapterGenerationEngine:
             
             # Phase 3: AI生成
             self._update_task_phase(task_id, "generating")
+            if quality_feedback:
+                context['quality_feedback'] = quality_feedback
             chapter_data = await self._call_ai_api(
                 novel_id=novel_id,
                 chapter_number=chapter_number,
@@ -422,17 +493,24 @@ class ChapterGenerationEngine:
                 quality = await self._check_quality(chapter_data, context)
                 self.quality_results[chapter_number] = quality
                 
-                if quality.overall_score < 60 and retry_count < self.config.max_retries:
+                if quality.overall_score < self._quality_threshold and retry_count < self.config.max_retries:
                     logger.warning(
                         f"[Lifecycle:{task_id}] 质量较低({quality.overall_score:.1f})，"
                         f"准备重试 ({retry_count + 1}/{self.config.max_retries})"
                     )
+                    feedback = (
+                        f"【质量反馈】上次生成评分仅{quality.overall_score:.1f}分，需改进：\n"
+                        f"- AI感评分: {quality.ai_score:.1f}/10\n"
+                        f"- 连贯性: {quality.coherence_score:.1f}/10\n"
+                        f"- 一致性: {quality.consistency_score:.1f}/10\n"
+                        f"请特别注意降低AI痕迹、增强情节连贯性、保持角色一致性。"
+                    )
                     self._cleanup_task(task_id)
                     return await self.generate_single_chapter(
-                        chapter_number, novel_id, retry_count + 1
+                        chapter_number, novel_id, retry_count + 1, quality_feedback=feedback
                     )
                 
-                if quality.overall_score < 80:
+                if quality.overall_score < self._quality_self_check_threshold:
                     self_check_result = await self._ai_self_check(
                         chapter_data, chapter_number, context
                     )
@@ -545,11 +623,20 @@ class ChapterGenerationEngine:
             
             reference_styles = ""
             try:
-                cursor.execute("""
-                    SELECT title, style_notes, plot_types FROM "references"
-                    WHERE style_notes IS NOT NULL AND style_notes != ''
-                    LIMIT 3
-                """)
+                genre = dict(novel).get('genre', '') if novel else ''
+                if genre:
+                    cursor.execute("""
+                        SELECT title, style_notes, plot_types FROM "references"
+                        WHERE style_notes IS NOT NULL AND style_notes != ''
+                        AND plot_types LIKE ?
+                        LIMIT 3
+                    """, (f'%{genre}%',))
+                else:
+                    cursor.execute("""
+                        SELECT title, style_notes, plot_types FROM "references"
+                        WHERE style_notes IS NOT NULL AND style_notes != ''
+                        LIMIT 3
+                    """)
                 refs = cursor.fetchall()
                 if refs:
                     ref_parts = []
@@ -573,6 +660,107 @@ class ChapterGenerationEngine:
             except Exception:
                 pass
             
+            foreshadowing_reminder = ""
+            try:
+                cursor.execute("""
+                    SELECT memory_data FROM novel_memory
+                    WHERE novel_id = ? AND memory_type = 'foreshadowing'
+                """, (novel_id,))
+                foreshadow_rows = cursor.fetchall()
+                active_foreshadows = []
+                for row in foreshadow_rows:
+                    try:
+                        import json as json_lib
+                        fdata = json_lib.loads(row['memory_data'])
+                        if fdata.get('status') == 'planted' and fdata.get('chapter_planted', 0) < chapter_number:
+                            chapters_passed = chapter_number - fdata.get('chapter_planted', 0)
+                            urgency = "紧急" if chapters_passed > 10 else "注意" if chapters_passed > 5 else ""
+                            if urgency:
+                                active_foreshadows.append(
+                                    f"[{urgency}] {fdata.get('description', '')} (第{fdata.get('chapter_planted', '?')}章埋下)"
+                                )
+                    except Exception:
+                        pass
+                if active_foreshadows:
+                    foreshadowing_reminder = "【重要伏笔提醒】\n以下伏笔需要在后续章节中回收或呼应：\n" + "\n".join(active_foreshadows[:5])
+            except Exception:
+                pass
+            
+            character_states_text = ""
+            try:
+                cursor.execute("""
+                    SELECT memory_key, memory_data FROM novel_memory
+                    WHERE novel_id = ? AND memory_type = 'character_states'
+                    ORDER BY updated_at DESC
+                """, (novel_id,))
+                char_state_rows = cursor.fetchall()
+                char_states = []
+                seen_chars = set()
+                for row in char_state_rows:
+                    try:
+                        import json as json_lib
+                        sdata = json_lib.loads(row['memory_data'])
+                        char_name = row['memory_key']
+                        if char_name not in seen_chars:
+                            seen_chars.add(char_name)
+                            changes = sdata.get('changes', {})
+                            if changes:
+                                char_states.append(f"{char_name}：{json_lib.dumps(changes, ensure_ascii=False)}")
+                    except Exception:
+                        pass
+                if char_states:
+                    character_states_text = "\n".join(char_states[:5])
+            except Exception:
+                pass
+            
+            mid_term_memory = ""
+            if chapter_number > 5:
+                try:
+                    lookback = min(20, chapter_number - 1)
+                    cursor.execute("""
+                        SELECT chapter_number, title, content FROM chapters
+                        WHERE novel_id = ? AND chapter_number < ? AND chapter_number >= ?
+                        ORDER BY chapter_number DESC LIMIT 10
+                    """, (novel_id, chapter_number, chapter_number - lookback))
+                    mid_chapters = [dict(row) for row in cursor.fetchall()]
+                    if mid_chapters:
+                        collapsed = ContextHygienePipeline.run_collapse(mid_chapters, limit=8)
+                        if collapsed:
+                            mid_term_memory = collapsed
+                except Exception:
+                    pass
+            
+            long_term_memory = ""
+            if chapter_number > 20:
+                try:
+                    cursor.execute("""
+                        SELECT memory_data FROM novel_memory
+                        WHERE novel_id = ? AND memory_type = 'chapter_summaries'
+                        ORDER BY updated_at DESC LIMIT 30
+                    """, (novel_id,))
+                    summary_rows = cursor.fetchall()
+                    if summary_rows:
+                        import json as json_lib
+                        long_parts = []
+                        for row in summary_rows:
+                            try:
+                                sdata = json_lib.loads(row['memory_data'])
+                                summary_text = sdata.get('summary', '')
+                                if summary_text:
+                                    long_parts.append(summary_text[:100])
+                            except Exception:
+                                pass
+                        if long_parts:
+                            long_term_memory = "【全书关键事件回顾】\n" + "\n".join(long_parts[:15])
+                except Exception:
+                    pass
+            
+            if mid_term_memory:
+                previous_summary = f"【中期记忆（近{lookback}章关键节点）】\n{mid_term_memory}\n\n【紧邻前文】\n{previous_summary}"
+            
+            if long_term_memory:
+                previous_summary = long_term_memory + "\n\n" + previous_summary
+            
             return {
                 "novel": dict(novel),
                 "outline": dict(outline) if outline else None,
@@ -582,7 +770,9 @@ class ChapterGenerationEngine:
                 "volume_info": volume_info,
                 "volume_summary": volume_summary,
                 "story_arcs": story_arcs,
-                "reference_styles": reference_styles
+                "reference_styles": reference_styles,
+                "foreshadowing_reminder": foreshadowing_reminder,
+                "character_states_text": character_states_text
             }
         
         finally:
@@ -635,8 +825,7 @@ class ChapterGenerationEngine:
         try:
             outline_text = context['outline']['outline'] if context['outline'] else ''
             characters_info = "\n".join([
-                f"- {ch['name']}：{ch.get('description', '')}"
-                for ch in context['characters'][:5]
+                self._format_character_info(ch) for ch in context['characters'][:5]
             ])
             
             volume_context = ""
@@ -659,18 +848,45 @@ class ChapterGenerationEngine:
             genre = context['novel'].get('genre', '玄幻')
             chapter_title = context['outline'].get('title', f'第{chapter_number}章') if context['outline'] else f'第{chapter_number}章'
             
+            total_chapters = context['novel'].get('target_chapters', 50) or 50
+            is_volume_end = False
+            if context.get('volume_info'):
+                vol = context['volume_info']
+                if vol.get('end_chapter') and chapter_number >= vol['end_chapter']:
+                    is_volume_end = True
+            is_volume_start = False
+            if context.get('volume_info'):
+                vol = context['volume_info']
+                if vol.get('start_chapter') and chapter_number <= vol['start_chapter']:
+                    is_volume_start = True
+            
+            foreshadowing_reminder = context.get('foreshadowing_reminder', '')
+            character_states = context.get('character_states_text', '')
+            
+            writing_style = context['novel'].get('writing_style', '')
+            custom_rules = context['novel'].get('custom_rules', '')
+            thrill_density = context['novel'].get('thrill_density', '')
+            
             assembled = PromptAssembler.assemble_chapter_prompt(
                 chapter_num=chapter_number,
                 chapter_title=chapter_title,
                 genre=genre,
-                world_setting=context['novel'].get('description', '暂无'),
+                world_setting=context['novel'].get('world_setting', '') or context['novel'].get('description', '暂无'),
                 outline=outline_text or '自由发挥',
                 characters_info=characters_info or '暂无角色设定',
                 previous_summary=context['previous_summary'],
                 reference_style=reference_style,
                 volume_context=volume_context,
                 story_arcs_info=story_arcs_info,
-                word_count=self.config.chapter_length
+                word_count=self.config.chapter_length,
+                total_chapters=total_chapters,
+                is_volume_end=is_volume_end,
+                is_volume_start=is_volume_start,
+                foreshadowing_reminder=foreshadowing_reminder,
+                character_states=character_states,
+                writing_style=writing_style,
+                custom_rules=custom_rules,
+                thrill_density=thrill_density
             )
             
             prompt = assembled['full_prompt']
@@ -730,7 +946,7 @@ class ChapterGenerationEngine:
         chapter_data: Dict,
         context: Dict
     ) -> ChapterQuality:
-        """质量检查 - 增强版"""
+        """质量检查 - 真实计算版"""
         content = chapter_data.get('content', '')
         word_count = chapter_data.get('word_count', 0)
         
@@ -744,8 +960,6 @@ class ChapterGenerationEngine:
         ai_score = max(0, 100 - (ai_count * 10))
         
         template_patterns = [
-            '描述+对话+描述',
-            '不禁', '竟然', '居然',
             '嘴角微微上扬', '眼中闪过一丝',
             '心中一震', '倒吸一口凉气',
             '话音刚落', '话音未落'
@@ -754,9 +968,9 @@ class ChapterGenerationEngine:
         if template_count > 3:
             ai_score = max(0, ai_score - 15)
         
-        coherence_score = 80
+        coherence_score = self._calc_coherence(content, context)
         
-        consistency_score = 85
+        consistency_score = self._calc_consistency(content, context)
         
         has_change = any(kw in content for kw in [
             '突然', '然而', '但是', '可是', '不料', '谁知',
@@ -789,6 +1003,10 @@ class ChapterGenerationEngine:
             issues.append("章尾缺少钩子，读者可能没有继续读的动力")
         if template_count > 5:
             issues.append("模板化表达过多，建议增加个性化描写")
+        if coherence_score < 70:
+            issues.append("章节连贯性不足，前后文衔接可能有问题")
+        if consistency_score < 70:
+            issues.append("角色行为一致性不足，可能偏离角色设定")
         
         return ChapterQuality(
             ai_score=ai_score,
@@ -797,6 +1015,145 @@ class ChapterGenerationEngine:
             overall_score=overall_score,
             issues=issues
         )
+
+    @staticmethod
+    def _calc_coherence(content: str, context: Dict) -> float:
+        """
+        真实计算连贯性分数
+        
+        检查维度：
+        1. 段落间过渡词使用
+        2. 前文关键词回引率
+        3. 场景连续性
+        4. 对话/叙述比例
+        """
+        score = 70.0
+        
+        paragraphs = [p.strip() for p in content.split('\n') if p.strip()]
+        if len(paragraphs) < 2:
+            return 50.0
+        
+        transition_words = [
+            '然而', '但是', '不过', '可是', '因此', '所以',
+            '于是', '接着', '随后', '然后', '这时', '此刻',
+            '与此同时', '就在这时', '话分两头'
+        ]
+        transition_count = sum(
+            1 for p in paragraphs[1:]
+            if any(tw in p[:20] for tw in transition_words)
+        )
+        transition_ratio = transition_count / max(len(paragraphs) - 1, 1)
+        if 0.1 <= transition_ratio <= 0.5:
+            score += 10
+        elif transition_ratio > 0.5:
+            score -= 5
+        
+        prev_summary = context.get('previous_summary', '')
+        if prev_summary and len(prev_summary) > 20:
+            def char_bigrams(text):
+                return set(text[i:i+2] for i in range(len(text) - 1) if not text[i].isspace() and not text[i+1].isspace())
+            prev_bigrams = char_bigrams(prev_summary)
+            content_bigrams = char_bigrams(content)
+            overlap = prev_bigrams & content_bigrams
+            overlap_ratio = len(overlap) / max(len(prev_bigrams), 1)
+            if overlap_ratio > 0.02:
+                score += min(15, overlap_ratio * 100)
+            else:
+                score -= 10
+        
+        dialogue_lines = [p for p in paragraphs if '"' in p or '"' in p or '「' in p or '"' in p]
+        dialogue_ratio = len(dialogue_lines) / max(len(paragraphs), 1)
+        if 0.15 <= dialogue_ratio <= 0.6:
+            score += 5
+        elif dialogue_ratio > 0.7:
+            score -= 5
+        
+        outline = context.get('outline', {})
+        if outline and outline.get('outline'):
+            outline_text = outline['outline']
+            outline_bigrams = set(outline_text[i:i+2] for i in range(len(outline_text) - 1) if not outline_text[i].isspace())
+            content_bigrams_set = set(content[i:i+2] for i in range(len(content) - 1) if not content[i].isspace())
+            outline_overlap = outline_bigrams & content_bigrams_set
+            if len(outline_bigrams) > 0 and len(outline_overlap) / len(outline_bigrams) > 0.05:
+                score += 5
+        
+        return min(100, max(0, score))
+
+    @staticmethod
+    def _calc_consistency(content: str, context: Dict) -> float:
+        """
+        真实计算一致性分数
+        
+        检查维度：
+        1. 角色名是否出现且行为匹配
+        2. 角色语言标记是否一致
+        3. 世界观术语一致性
+        """
+        score = 70.0
+        
+        characters = context.get('characters', [])
+        if not characters:
+            return 75.0
+        
+        mentioned_chars = []
+        for ch in characters:
+            name = ch.get('name', '')
+            if name and name in content:
+                mentioned_chars.append(ch)
+        
+        if mentioned_chars:
+            score += min(15, len(mentioned_chars) * 5)
+        else:
+            score -= 10
+        
+        for ch in mentioned_chars:
+            speech_habits = ch.get('speech_habits', '')
+            if speech_habits:
+                habit_words = [w.strip() for w in speech_habits.replace('，', ',').split(',') if w.strip()]
+                has_habit = any(h in content for h in habit_words if len(h) >= 2)
+                if has_habit:
+                    score += 3
+                else:
+                    score -= 2
+            
+            personality = ch.get('personality', '')
+            if personality:
+                negative_traits = ['冷酷', '沉默', '寡言', '冷漠']
+                positive_traits = ['热情', '开朗', '活泼', '乐观']
+                has_negative = any(t in personality for t in negative_traits)
+                has_positive = any(t in personality for t in positive_traits)
+                
+                char_dialogues = []
+                for line in content.split('\n'):
+                    if ch.get('name', '') in line and ('"' in line or '"' in line):
+                        char_dialogues.append(line)
+                
+                if char_dialogues:
+                    if has_negative:
+                        exclamations = sum(1 for d in char_dialogues if '！' in d or '!' in d)
+                        if exclamations > len(char_dialogues) * 0.5:
+                            score -= 3
+                    if has_positive:
+                        exclamations = sum(1 for d in char_dialogues if '！' in d or '!' in d)
+                        if exclamations < len(char_dialogues) * 0.2:
+                            score -= 2
+        
+        novel = context.get('novel', {})
+        genre = novel.get('genre', '')
+        if genre:
+            genre_keywords = {
+                '玄幻': ['修炼', '灵气', '功法', '境界', '丹药'],
+                '都市': ['公司', '总裁', '合同', '会议', '项目'],
+                '仙侠': ['飞剑', '道法', '仙器', '渡劫', '灵根'],
+                '科幻': ['量子', '星舰', 'AI', '基因', '虫洞']
+            }
+            keywords = genre_keywords.get(genre, [])
+            if keywords:
+                keyword_hits = sum(1 for k in keywords if k in content)
+                if keyword_hits > 0:
+                    score += min(10, keyword_hits * 3)
+        
+        return min(100, max(0, score))
     
     async def _save_chapter(
         self,
@@ -849,9 +1206,110 @@ class ChapterGenerationEngine:
             
             conn.commit()
             logger.info(f"第{chapter_number}章已保存到数据库")
+            
+            self._extract_character_states(novel_id, chapter_number, chapter_data['content'])
+            self._extract_foreshadowing(novel_id, chapter_number, chapter_data['content'])
         
         finally:
             conn.close()
+
+    @staticmethod
+    def _extract_character_states(novel_id: str, chapter_number: int, content: str):
+        """从生成内容中提取角色状态变化并写入记忆"""
+        import json as json_lib
+        try:
+            characters = fetch_all(
+                "SELECT name FROM characters WHERE novel_id = ?", (novel_id,)
+            )
+            char_names = [ch['name'] for ch in characters if ch.get('name')]
+            
+            state_keywords = {
+                '受伤': ['受伤', '吐血', '重伤', '断臂', '失明'],
+                '突破': ['突破', '进阶', '觉醒', '蜕变', '领悟'],
+                '获得': ['获得', '得到', '收获', '入手', '掌握'],
+                '失去': ['失去', '丧失', '陨落', '牺牲', '被夺'],
+                '关系变化': ['结盟', '背叛', '和解', '反目', '认亲']
+            }
+            
+            for name in char_names:
+                if name not in content:
+                    continue
+                changes = {}
+                for state_type, keywords in state_keywords.items():
+                    for kw in keywords:
+                        if kw in content:
+                            idx = content.find(kw)
+                            context_start = max(0, idx - 30)
+                            context_end = min(len(content), idx + len(kw) + 30)
+                            snippet = content[context_start:context_end]
+                            if name in content[max(0, idx - 100):idx + 100]:
+                                changes[state_type] = snippet
+                                break
+                
+                if changes:
+                    memory_key = f"char_state_{name}"
+                    existing = fetch_one(
+                        'SELECT memory_data FROM novel_memory WHERE novel_id = ? AND memory_type = "character_states" AND memory_key = ?',
+                        (novel_id, memory_key)
+                    )
+                    if existing:
+                        old_data = json_lib.loads(existing['memory_data'])
+                        old_changes = old_data.get('changes', {})
+                        old_changes.update(changes)
+                        new_data = {
+                            'character_name': name,
+                            'last_updated_chapter': chapter_number,
+                            'changes': old_changes
+                        }
+                    else:
+                        new_data = {
+                            'character_name': name,
+                            'last_updated_chapter': chapter_number,
+                            'changes': changes
+                        }
+                    
+                    execute_query(
+                        'INSERT OR REPLACE INTO novel_memory (novel_id, memory_type, memory_key, memory_data, updated_at) VALUES (?, "character_states", ?, ?, CURRENT_TIMESTAMP)',
+                        (novel_id, memory_key, json_lib.dumps(new_data, ensure_ascii=False))
+                    )
+        except Exception as e:
+            logger.warning(f"角色状态提取失败: {e}")
+
+    @staticmethod
+    def _extract_foreshadowing(novel_id: str, chapter_number: int, content: str):
+        """从生成内容中检测可能的伏笔并写入记忆"""
+        import json as json_lib
+        try:
+            foreshadow_indicators = [
+                '神秘', '未知', '似乎', '仿佛', '隐约', '暗藏',
+                '不简单', '不寻常', '另有隐情', '背后',
+                '意味深长', '若有所思', '欲言又止'
+            ]
+            
+            detected = []
+            for indicator in foreshadow_indicators:
+                if indicator in content:
+                    idx = content.find(indicator)
+                    context_start = max(0, idx - 40)
+                    context_end = min(len(content), idx + len(indicator) + 40)
+                    snippet = content[context_start:context_end]
+                    detected.append(snippet)
+            
+            if detected:
+                memory_key = f"fs_auto_{chapter_number}"
+                fdata = {
+                    "description": "; ".join(detected[:3]),
+                    "chapter_planted": chapter_number,
+                    "importance": "auto_detected",
+                    "status": "planted",
+                    "source": "auto_extracted"
+                }
+                execute_query(
+                    'INSERT OR REPLACE INTO novel_memory (novel_id, memory_type, memory_key, memory_data, updated_at) VALUES (?, "foreshadowing", ?, ?, CURRENT_TIMESTAMP)',
+                    (novel_id, memory_key, json_lib.dumps(fdata, ensure_ascii=False))
+                )
+        except Exception as e:
+            logger.warning(f"伏笔自动提取失败: {e}")
     
     async def _ai_self_check(
         self,

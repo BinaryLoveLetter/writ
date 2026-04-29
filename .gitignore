@@ -27,6 +27,11 @@ logs/*.log
 
 # 数据库文件
 *.db
+*.db-shm
+*.db-wal
+
+# 数据目录
+data/
 
 # 备份文件
 data/backups/

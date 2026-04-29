@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from typing import List, Optional
 from uuid import uuid4
 from datetime import datetime
+import json
 
 from web.database import execute_query, fetch_one, fetch_all
 
@@ -17,6 +18,15 @@ class NovelCreate(BaseModel):
     title: str
     author: Optional[str] = ""
     genre: Optional[str] = "urban"
+    description: Optional[str] = ""
+    target_chapters: Optional[int] = 50
+    chapter_length: Optional[int] = 3000
+    writing_style: Optional[str] = ""
+    world_setting: Optional[str] = ""
+    plot_structure: Optional[str] = ""
+    thrill_density: Optional[str] = ""
+    quality_threshold: Optional[str] = ""
+    custom_rules: Optional[str] = ""
 
 
 class NovelUpdate(BaseModel):
@@ -25,6 +35,15 @@ class NovelUpdate(BaseModel):
     author: Optional[str] = None
     genre: Optional[str] = None
     status: Optional[str] = None
+    description: Optional[str] = None
+    target_chapters: Optional[int] = None
+    chapter_length: Optional[int] = None
+    writing_style: Optional[str] = None
+    world_setting: Optional[str] = None
+    plot_structure: Optional[str] = None
+    thrill_density: Optional[str] = None
+    quality_threshold: Optional[str] = None
+    custom_rules: Optional[str] = None
 
 
 @router.get("/")
@@ -32,6 +51,33 @@ async def list_novels():
     """获取小说列表"""
     novels = fetch_all("SELECT * FROM novels ORDER BY created_at DESC")
     return {"success": True, "data": novels}
+
+
+@router.get("/stats/summary")
+async def get_novels_stats():
+    """获取所有小说的聚合统计（避免前端N+1请求）"""
+    novels = fetch_all("SELECT id, title, genre, created_at FROM novels ORDER BY created_at DESC")
+    stats = []
+    for novel in novels:
+        nid = novel['id']
+        ch_stats = fetch_one(
+            "SELECT COUNT(*) as chapter_count, COALESCE(SUM(word_count), 0) as total_words FROM chapters WHERE novel_id = ?",
+            (nid,)
+        )
+        char_count = fetch_one(
+            "SELECT COUNT(*) as count FROM characters WHERE novel_id = ?",
+            (nid,)
+        )
+        stats.append({
+            "id": nid,
+            "title": novel['title'],
+            "genre": novel['genre'],
+            "created_at": novel['created_at'],
+            "chapter_count": ch_stats['chapter_count'] if ch_stats else 0,
+            "total_words": ch_stats['total_words'] if ch_stats else 0,
+            "character_count": char_count['count'] if char_count else 0,
+        })
+    return {"success": True, "data": stats}
 
 
 @router.get("/{novel_id}")
@@ -45,33 +91,57 @@ async def get_novel(novel_id: str):
 
 @router.post("/")
 async def create_novel(novel: NovelCreate):
-    """创建新小说"""
+    """创建新小说 - 支持自定义预设"""
     novel_id = str(uuid4())
-    execute_query(
-        "INSERT INTO novels (id, title, author, genre) VALUES (?, ?, ?, ?)",
-        (novel_id, novel.title, novel.author, novel.genre)
+    
+    from web.api.services.quality_prompts import (
+        WORLD_SETTING_TEMPLATES, WRITING_STYLE_PRESETS, detect_genre
     )
-    return {"success": True, "message": "小说创建成功", "novel_id": novel_id}
+    
+    world_setting = novel.world_setting
+    if not world_setting:
+        detected_genre = detect_genre(novel.genre)
+        ws_template = WORLD_SETTING_TEMPLATES.get(detected_genre)
+        if ws_template:
+            world_setting = ws_template["template"]
+    
+    writing_style = novel.writing_style
+    
+    execute_query(
+        """INSERT INTO novels 
+           (id, title, author, genre, description, target_chapters, chapter_length,
+            writing_style, world_setting, plot_structure, thrill_density,
+            quality_threshold, custom_rules)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (novel_id, novel.title, novel.author, novel.genre, novel.description,
+         novel.target_chapters, novel.chapter_length, writing_style, world_setting,
+         novel.plot_structure, novel.thrill_density, novel.quality_threshold,
+         novel.custom_rules)
+    )
+    
+    result = {"novel_id": novel_id, "title": novel.title, "genre": novel.genre}
+    if world_setting and not novel.world_setting:
+        result["auto_world_setting"] = True
+    if writing_style:
+        result["writing_style"] = writing_style
+    
+    return {"success": True, "message": "小说创建成功", "data": result}
 
 
 @router.put("/{novel_id}")
 async def update_novel(novel_id: str, novel: NovelUpdate):
-    """更新小说信息"""
+    """更新小说信息 - 支持自定义预设"""
     updates = []
     params = []
     
-    if novel.title is not None:
-        updates.append("title = ?")
-        params.append(novel.title)
-    if novel.author is not None:
-        updates.append("author = ?")
-        params.append(novel.author)
-    if novel.genre is not None:
-        updates.append("genre = ?")
-        params.append(novel.genre)
-    if novel.status is not None:
-        updates.append("status = ?")
-        params.append(novel.status)
+    for field in ['title', 'author', 'genre', 'status', 'description',
+                  'target_chapters', 'chapter_length', 'writing_style',
+                  'world_setting', 'plot_structure', 'thrill_density',
+                  'quality_threshold', 'custom_rules']:
+        value = getattr(novel, field)
+        if value is not None:
+            updates.append(f"{field} = ?")
+            params.append(value)
     
     if not updates:
         raise HTTPException(status_code=400, detail="没有要更新的字段")
@@ -90,3 +160,167 @@ async def delete_novel(novel_id: str):
     """删除小说"""
     execute_query("DELETE FROM novels WHERE id = ?", (novel_id,))
     return {"success": True, "message": "小说已删除"}
+
+
+@router.get("/health/{novel_id}")
+async def get_novel_health(novel_id: str):
+    """
+    小说健康度面板 - 全维度诊断
+    
+    返回：
+    - 进度指标
+    - 角色活跃度
+    - 伏笔健康度
+    - 质量趋势
+    - 节奏分析
+    """
+    novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+    
+    chapters = fetch_all(
+        "SELECT * FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
+        (novel_id,)
+    )
+    outlines = fetch_all(
+        "SELECT * FROM chapter_outlines WHERE novel_id = ? ORDER BY chapter_number",
+        (novel_id,)
+    )
+    characters = fetch_all(
+        "SELECT * FROM characters WHERE novel_id = ?", (novel_id,)
+    )
+    
+    total_chapters_target = novel.get('target_chapters', 50) or 50
+    written_count = len(chapters)
+    outline_count = len(outlines)
+    progress_pct = round(written_count / total_chapters_target * 100, 1)
+    
+    total_words = sum(ch.get('word_count', 0) or 0 for ch in chapters)
+    avg_words = round(total_words / max(written_count, 1), 0)
+    target_length = novel.get('chapter_length', 3000) or 3000
+    word_health = "优秀" if avg_words >= target_length * 0.9 else "良好" if avg_words >= target_length * 0.7 else "不足"
+    
+    char_health = []
+    for ch in characters:
+        name = ch.get('name', '')
+        appearances = sum(1 for c in chapters if name in (c.get('content', '') or ''))
+        char_health.append({
+            "name": name,
+            "appearances": appearances,
+            "active": appearances > written_count * 0.3 if written_count > 0 else False
+        })
+    active_chars = sum(1 for c in char_health if c['active'])
+    
+    foreshadow_memories = fetch_all(
+        'SELECT * FROM novel_memory WHERE novel_id = ? AND memory_type = "foreshadowing"',
+        (novel_id,)
+    )
+    planted_count = 0
+    resolved_count = 0
+    overdue_count = 0
+    for m in foreshadow_memories:
+        try:
+            fdata = json.loads(m['memory_data'])
+            if fdata.get('status') == 'planted':
+                planted_count += 1
+                expected = fdata.get('expected_payoff_chapter')
+                if expected and written_count >= expected:
+                    overdue_count += 1
+            elif fdata.get('status') == 'resolved':
+                resolved_count += 1
+        except Exception:
+            pass
+    foreshadow_health = "危险" if overdue_count > 3 else "警告" if overdue_count > 0 else "健康"
+    
+    quality_checks = fetch_all(
+        "SELECT * FROM chapter_self_checks WHERE novel_id = ? ORDER BY chapter_number",
+        (novel_id,)
+    )
+    quality_scores = []
+    for qc in quality_checks:
+        try:
+            result = json.loads(qc.get('check_result', '{}')) if qc.get('check_result') else {}
+            score = result.get('overall_score', 0)
+            if score:
+                quality_scores.append(score)
+        except Exception:
+            pass
+    avg_quality = round(sum(quality_scores) / max(len(quality_scores), 1), 1) if quality_scores else None
+    quality_trend = "稳定"
+    if len(quality_scores) >= 4:
+        recent = quality_scores[-3:]
+        earlier = quality_scores[:3]
+        if sum(recent) / 3 > sum(earlier) / 3 + 5:
+            quality_trend = "上升"
+        elif sum(recent) / 3 < sum(earlier) / 3 - 5:
+            quality_trend = "下降"
+    
+    rhythm_analysis = []
+    if chapters:
+        for i, ch in enumerate(chapters):
+            content = ch.get('content', '') or ''
+            has_hook = any(kw in content[-500:] for kw in ['？', '！', '……', '然而', '但是', '就在'])
+            has_conflict = any(kw in content for kw in ['突然', '然而', '但是', '不料'])
+            rhythm_analysis.append({
+                "chapter": ch.get('chapter_number', i + 1),
+                "has_hook": has_hook,
+                "has_conflict": has_conflict,
+                "word_count": ch.get('word_count', 0) or 0
+            })
+    
+    hook_rate = sum(1 for r in rhythm_analysis if r['has_hook']) / max(len(rhythm_analysis), 1) * 100
+    conflict_rate = sum(1 for r in rhythm_analysis if r['has_conflict']) / max(len(rhythm_analysis), 1) * 100
+    
+    overall_health = 80
+    if word_health == "不足":
+        overall_health -= 15
+    if foreshadow_health == "危险":
+        overall_health -= 10
+    elif foreshadow_health == "警告":
+        overall_health -= 5
+    if hook_rate < 50:
+        overall_health -= 10
+    if conflict_rate < 40:
+        overall_health -= 5
+    if active_chars < 2 and len(characters) > 0:
+        overall_health -= 5
+    overall_health = max(0, min(100, overall_health))
+    
+    return {
+        "success": True,
+        "data": {
+            "novel_id": novel_id,
+            "title": novel.get('title', ''),
+            "overall_health": overall_health,
+            "progress": {
+                "written_chapters": written_count,
+                "total_target": total_chapters_target,
+                "progress_pct": progress_pct,
+                "outlined_chapters": outline_count,
+                "total_words": total_words,
+                "avg_words_per_chapter": avg_words,
+                "word_health": word_health
+            },
+            "characters": {
+                "total": len(characters),
+                "active": active_chars,
+                "details": char_health
+            },
+            "foreshadowing": {
+                "planted": planted_count,
+                "resolved": resolved_count,
+                "overdue": overdue_count,
+                "health": foreshadow_health
+            },
+            "quality": {
+                "avg_score": avg_quality,
+                "trend": quality_trend,
+                "checked_chapters": len(quality_scores)
+            },
+            "rhythm": {
+                "hook_rate": round(hook_rate, 1),
+                "conflict_rate": round(conflict_rate, 1),
+                "chapter_details": rhythm_analysis[-10:]
+            }
+        }
+    }

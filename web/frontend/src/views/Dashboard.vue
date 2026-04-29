@@ -49,29 +49,36 @@
     </div>
 
     <div class="stats-row">
-      <div class="stat-card gothic-card">
-        <div class="stat-ornament">◈</div>
-        <div class="stat-icon">📚</div>
-        <div class="stat-value gold-text">{{ stats.novelCount }}</div>
-        <div class="stat-label">小说数</div>
-      </div>
-      <div class="stat-card gothic-card">
-        <div class="stat-ornament">◈</div>
-        <div class="stat-icon">📜</div>
-        <div class="stat-value gold-text">{{ stats.chapterCount }}</div>
-        <div class="stat-label">章节总数</div>
-      </div>
-      <div class="stat-card gothic-card">
+      <div 
+        class="stat-card gothic-card clickable" 
+        :class="{ expanded: showWordsDetail }"
+        @click="showWordsDetail = !showWordsDetail"
+      >
         <div class="stat-ornament">◈</div>
         <div class="stat-icon">✍️</div>
         <div class="stat-value gold-text">{{ stats.totalWords }}</div>
-        <div class="stat-label">总字数</div>
-      </div>
-      <div class="stat-card gothic-card">
-        <div class="stat-ornament">◈</div>
-        <div class="stat-icon">📖</div>
-        <div class="stat-value gold-text">{{ stats.refCount }}</div>
-        <div class="stat-label">参考作品</div>
+        <div class="stat-label">总字数 <span class="expand-hint">{{ showWordsDetail ? '▲' : '▼' }}</span></div>
+        
+        <transition name="slide">
+          <div v-if="showWordsDetail" class="words-detail" @click.stop>
+            <div v-if="novelWordDetails.length === 0" class="words-empty">暂无作品</div>
+            <div 
+              v-for="nw in novelWordDetails" 
+              :key="nw.id" 
+              class="novel-word-card"
+              @click="openNovel(nw.id)"
+            >
+              <div class="nwc-header">
+                <span class="nwc-title">{{ nw.title }}</span>
+                <span class="nwc-genre">{{ nw.genre || '未分类' }}</span>
+              </div>
+              <div class="nwc-total">
+                <span>{{ nw.chapter_count }} 章</span>
+                <span class="nwc-total-words">{{ nw.total_words.toLocaleString() }} 字</span>
+              </div>
+            </div>
+          </div>
+        </transition>
       </div>
     </div>
 
@@ -129,8 +136,8 @@
       </div>
     </div>
 
-    <div v-if="showQuickGenerate" class="modal-overlay" @click.self="showQuickGenerate = false">
-      <div class="modal-content gothic-card">
+    <div v-if="showQuickGenerate" class="modal-overlay" @click.self="showQuickGenerate = false" @keydown.escape="showQuickGenerate = false">
+      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="一键生成全书">
         <h3 class="cinnabar-text" style="margin-bottom: 16px;">🚀 一键生成全书</h3>
 
         <div v-if="quickGenStep === 'select'" class="step-select">
@@ -204,21 +211,29 @@
 <script setup>
 import { ref, onMounted, inject } from 'vue'
 import { useRouter } from 'vue-router'
-import axios from 'axios'
+import { useNovelStore } from '../stores/novel'
+import { useReferenceStore } from '../stores/reference'
+import { useChapterStore } from '../stores/chapter'
 import FullNovelGenerator from '../components/FullNovelGenerator.vue'
+import { GENRE_LIST, getGenreLabel } from '../utils/constants'
 
 const toast = inject('toast')
 const router = useRouter()
+const novelStore = useNovelStore()
+const referenceStore = useReferenceStore()
+const chapterStore = useChapterStore()
 
-const stats = ref({ novelCount: 0, chapterCount: 0, totalWords: 0, refCount: 0 })
+const stats = ref({ totalWords: 0 })
 const recentNovels = ref([])
 const recentRefs = ref([])
 const showQuickGenerate = ref(false)
 const generateNovelId = ref(null)
 const quickGenStep = ref('select')
 const quickNovel = ref({ title: '', author: '', genres: [] })
+const showWordsDetail = ref(false)
+const novelWordDetails = ref([])
 
-const presetGenres = ['都市', '霸道总裁', '言情', '玄幻', '历史', '科幻', '恐怖', '武侠', '仙侠', '赛博朋克', '末世废土', '系统流', '重生']
+const presetGenres = GENRE_LIST.map(g => g.label)
 
 onMounted(() => {
   loadDashboard()
@@ -226,39 +241,49 @@ onMounted(() => {
 
 async function loadDashboard() {
   try {
-    const [novelsRes, refsRes] = await Promise.all([
-      axios.get('/api/novels/'),
-      axios.get('/api/references/')
+    const [novels] = await Promise.all([
+      novelStore.fetchNovels(),
+      referenceStore.fetchReferences()
     ])
 
-    const novels = novelsRes.data.data || novelsRes.data || []
-    const refs = refsRes.data.data || refsRes.data || []
+    const refs = referenceStore.references
 
     recentNovels.value = novels.slice(0, 5)
     recentRefs.value = refs.slice(0, 5)
 
-    let totalChapters = 0
     let totalWords = 0
+    const details = []
 
     for (const novel of novels) {
       try {
-        const chRes = await axios.get('/api/chapters/', { params: { novel_id: novel.id } })
-        const chapters = chRes.data.data || chRes.data || []
+        const chapters = await chapterStore.fetchChapters(novel.id)
         novel.chapter_count = chapters.length
         novel.total_words = chapters.reduce((s, c) => s + (c.word_count || 0), 0)
-        totalChapters += chapters.length
         totalWords += novel.total_words
+
+        details.push({
+          id: novel.id,
+          title: novel.title,
+          genre: novel.genre,
+          chapter_count: chapters.length,
+          total_words: novel.total_words
+        })
       } catch {
         novel.chapter_count = 0
         novel.total_words = 0
+        details.push({
+          id: novel.id,
+          title: novel.title,
+          genre: novel.genre,
+          chapter_count: 0,
+          total_words: 0
+        })
       }
     }
 
+    novelWordDetails.value = details
     stats.value = {
-      novelCount: novels.length,
-      chapterCount: totalChapters,
-      totalWords: totalWords > 10000 ? (totalWords / 10000).toFixed(1) + '万' : totalWords,
-      refCount: refs.length
+      totalWords: totalWords > 10000 ? (totalWords / 10000).toFixed(1) + '万' : totalWords.toLocaleString()
     }
   } catch (error) {
     console.error('加载仪表盘失败:', error)
@@ -287,7 +312,7 @@ async function createAndGenerate() {
   if (!quickNovel.value.title.trim()) return
 
   try {
-    const res = await axios.post('/api/novels/', {
+    const res = await novelStore.createNovel({
       title: quickNovel.value.title.trim(),
       author: quickNovel.value.author.trim() || '匿名',
       genre: quickNovel.value.genres.join(','),
@@ -323,12 +348,7 @@ function onGenerateSuccess() {
 
 <style scoped>
 .dashboard {
-  animation: fadeIn 0.6s ease-in;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
+  animation: fadeInUp 0.6s ease-in;
 }
 
 .dash-hero {
@@ -546,7 +566,7 @@ function onGenerateSuccess() {
 
 .stats-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: 1fr;
   gap: 16px;
   margin-bottom: 24px;
 }
@@ -555,6 +575,111 @@ function onGenerateSuccess() {
   text-align: center;
   padding: 20px 12px;
   position: relative;
+}
+
+.stat-card.clickable {
+  cursor: pointer;
+  transition: all 0.3s;
+}
+
+.stat-card.clickable:hover {
+  border-color: var(--gold-accent);
+  box-shadow: 0 0 12px rgba(212, 168, 67, 0.1);
+}
+
+.stat-card.expanded {
+  border-color: var(--gold-accent);
+}
+
+.expand-hint {
+  font-size: 10px;
+  color: var(--ink-light);
+  margin-left: 4px;
+}
+
+.words-detail {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-ink);
+  text-align: left;
+  max-height: 500px;
+  overflow-y: auto;
+}
+
+.words-empty {
+  text-align: center;
+  padding: 20px;
+  color: var(--ink-light);
+  font-size: 13px;
+}
+
+.novel-word-card {
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--border-ink);
+  border-radius: 6px;
+  padding: 14px 16px;
+  margin-bottom: 10px;
+  cursor: pointer;
+  transition: all 0.3s;
+}
+
+.novel-word-card:hover {
+  border-color: var(--border-gold);
+  background: rgba(212, 168, 67, 0.04);
+}
+
+.nwc-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.nwc-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--paper-white);
+  letter-spacing: 1px;
+}
+
+.nwc-genre {
+  font-size: 11px;
+  color: var(--ink-light);
+  background: rgba(212, 168, 67, 0.1);
+  padding: 2px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--border-gold);
+}
+
+.nwc-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-ink);
+  font-size: 12px;
+  color: var(--ink-light);
+}
+
+.nwc-total-words {
+  color: var(--gold-accent);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.slide-enter-active,
+.slide-leave-active {
+  transition: all 0.3s ease;
+  max-height: 500px;
+  overflow: hidden;
+}
+
+.slide-enter-from,
+.slide-leave-to {
+  max-height: 0;
+  opacity: 0;
+  padding-top: 0;
+  margin-top: 0;
 }
 
 .stat-ornament {

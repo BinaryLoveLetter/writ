@@ -1,29 +1,26 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import Dashboard from '../views/Dashboard.vue'
-import Novels from '../views/Novels.vue'
-import NovelDetail from '../views/NovelDetail.vue'
-import Characters from '../views/Characters.vue'
-import References from '../views/References.vue'
-import Editor from '../views/Editor.vue'
-import CustomAPI from '../views/CustomAPI.vue'
-import DatabaseManager from '../views/DatabaseManager.vue'
-import Help from '../views/Help.vue'
 
 const routes = [
-  { path: '/', component: Dashboard },
-  { path: '/novels', component: Novels },
-  { path: '/novels/:id', component: NovelDetail },
-  { path: '/characters', component: Characters },
-  { path: '/references', component: References },
-  { path: '/editor', component: Editor },
-  { path: '/custom-api', component: CustomAPI },
-  { path: '/database', component: DatabaseManager },
-  { path: '/help', component: Help }
+  { path: '/', name: 'dashboard', component: () => import('../views/Dashboard.vue'), meta: { title: '书阁' } },
+  { path: '/novels', name: 'novels', component: () => import('../views/Novels.vue'), meta: { title: '小说管理' } },
+  { path: '/novels/:id', name: 'novel-detail', component: () => import('../views/NovelDetail.vue'), meta: { title: '小说详情' } },
+  { path: '/characters', name: 'characters', component: () => import('../views/Characters.vue'), meta: { title: '角色管理' } },
+  { path: '/references', name: 'references', component: () => import('../views/References.vue'), meta: { title: '参考资料' } },
+  { path: '/editor', name: 'editor', component: () => import('../views/Editor.vue'), meta: { title: '编辑器' } },
+  { path: '/custom-api', name: 'custom-api', component: () => import('../views/CustomAPI.vue'), meta: { title: 'API配置' } },
+  { path: '/database', name: 'database', component: () => import('../views/DatabaseManager.vue'), meta: { title: '数据库管理' } },
+  { path: '/help', name: 'help', component: () => import('../views/Help.vue'), meta: { title: '帮助' } },
+  { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('../views/NotFound.vue'), meta: { title: '页面未找到' } }
 ]
 
 const router = createRouter({
   history: createWebHistory(),
   routes
+})
+
+router.beforeEach((to, from, next) => {
+  document.title = `${to.meta.title || '暗黑哥特写作系统'} - 暗黑哥特写作系统`
+  next()
 })
 
 export default router

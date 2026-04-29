@@ -2,7 +2,7 @@
   <div class="toast-container">
     <transition-group name="toast">
       <div 
-        v-for="toast in toasts" 
+        v-for="toast in toastStore.toasts" 
         :key="toast.id"
         class="toast gothic-card"
         :class="toast.type"
@@ -11,33 +11,16 @@
         <div class="toast-content">
           <p class="toast-message">{{ toast.message }}</p>
         </div>
-        <button class="toast-close" @click="removeToast(toast.id)">×</button>
+        <button class="toast-close" @click="toastStore.remove(toast.id)" aria-label="关闭通知">×</button>
       </div>
     </transition-group>
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { useToastStore } from '../stores/toast'
 
-const toasts = ref([])
-let toastId = 0
-
-function showToast(message, type = 'info', duration = 3000) {
-  const id = ++toastId
-  toasts.value.push({ id, message, type })
-  
-  if (duration > 0) {
-    setTimeout(() => removeToast(id), duration)
-  }
-}
-
-function removeToast(id) {
-  const index = toasts.value.findIndex(t => t.id === id)
-  if (index > -1) {
-    toasts.value.splice(index, 1)
-  }
-}
+const toastStore = useToastStore()
 
 function getIcon(type) {
   const icons = {
@@ -48,9 +31,6 @@ function getIcon(type) {
   }
   return icons[type] || '💀'
 }
-
-// 暴露方法供全局使用
-defineExpose({ showToast })
 </script>
 
 <style scoped>
@@ -75,18 +55,18 @@ defineExpose({ showToast })
 }
 
 .toast.success {
-  border-color: var(--toxic-green);
-  background: linear-gradient(135deg, rgba(45, 80, 22, 0.2), var(--bg-secondary));
+  border-color: var(--jade-green);
+  background: linear-gradient(135deg, rgba(42, 104, 66, 0.2), var(--bg-secondary));
 }
 
 .toast.error {
-  border-color: var(--blood-crimson);
-  background: linear-gradient(135deg, rgba(139, 0, 0, 0.2), var(--bg-secondary));
+  border-color: var(--cinnabar);
+  background: linear-gradient(135deg, rgba(184, 50, 40, 0.2), var(--bg-secondary));
 }
 
 .toast.warning {
   border-color: var(--gold-accent);
-  background: linear-gradient(135deg, rgba(212, 175, 55, 0.2), var(--bg-secondary));
+  background: linear-gradient(135deg, rgba(160, 120, 40, 0.2), var(--bg-secondary));
 }
 
 .toast-icon {
@@ -98,14 +78,14 @@ defineExpose({ showToast })
 }
 
 .toast-message {
-  color: var(--bone-white);
+  color: var(--paper-white);
   margin: 0;
 }
 
 .toast-close {
   background: none;
   border: none;
-  color: var(--bone-gray);
+  color: var(--ink-light);
   font-size: 24px;
   cursor: pointer;
   padding: 0;
@@ -118,7 +98,7 @@ defineExpose({ showToast })
 }
 
 .toast-close:hover {
-  color: var(--blood-crimson);
+  color: var(--cinnabar);
 }
 
 .toast-enter-active,

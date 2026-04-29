@@ -40,11 +40,11 @@
       <div class="loading-gothic"></div>
     </div>
     
-    <div v-else-if="references.length === 0" class="empty-state gothic-card">
-      <p style="text-align: center; color: var(--ink-medium); padding: 40px;">
-        尚无典籍... 点击「批量导入」或「上传TXT」添入藏书阁
-      </p>
-    </div>
+    <EmptyState v-else-if="references.length === 0"
+      icon="📖"
+      title="尚无典籍"
+      description="点击「批量导入」或「上传TXT」添入藏书阁"
+    />
     
     <div v-else class="reference-grid">
       <div 
@@ -85,8 +85,8 @@
       </div>
     </div>
 
-    <div v-if="showAddDialog" class="modal-overlay" @click.self="showAddDialog = false">
-      <div class="modal-content gothic-card">
+    <div v-if="showAddDialog" class="modal-overlay" @click.self="showAddDialog = false" @keydown.escape="showAddDialog = false">
+      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="添加参考作品">
         <h3 class="cinnabar-text" style="margin-bottom: 20px;">添加参考作品</h3>
         
         <div class="form-group">
@@ -117,8 +117,8 @@
       </div>
     </div>
 
-    <div v-if="showImportDialog" class="modal-overlay" @click.self="showImportDialog = false">
-      <div class="modal-content gothic-card">
+    <div v-if="showImportDialog" class="modal-overlay" @click.self="showImportDialog = false" @keydown.escape="showImportDialog = false">
+      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="批量导入">
         <h3 class="cinnabar-text" style="margin-bottom: 20px;">📂 批量导入参考网文</h3>
         
         <div class="import-tabs">
@@ -177,8 +177,8 @@
       </div>
     </div>
 
-    <div v-if="showPreviewDialog" class="modal-overlay" @click.self="showPreviewDialog = false">
-      <div class="modal-content gothic-card preview-modal">
+    <div v-if="showPreviewDialog" class="modal-overlay" @click.self="showPreviewDialog = false" @keydown.escape="showPreviewDialog = false">
+      <div class="modal-content gothic-card preview-modal" role="dialog" aria-modal="true" aria-label="预览">
         <div class="preview-header">
           <h3>📖 {{ previewRef?.title }}</h3>
           <button class="close-btn" @click="showPreviewDialog = false">×</button>
@@ -199,13 +199,16 @@
 </template>
 
 <script setup>
-import { ref, onMounted, inject } from 'vue'
-import axios from 'axios'
+import { ref, onMounted, inject, computed } from 'vue'
+import axios from '../utils/axios'
+import { useReferenceStore } from '../stores/reference'
+import EmptyState from '../components/EmptyState.vue'
 
 const toast = inject('toast')
+const referenceStore = useReferenceStore()
 
-const references = ref([])
-const loading = ref(false)
+const references = computed(() => referenceStore.references)
+const loading = computed(() => referenceStore.loading)
 const searchQuery = ref('')
 const showAddDialog = ref(false)
 const showImportDialog = ref(false)
@@ -231,20 +234,11 @@ const newRef = ref({
 let searchTimer = null
 
 onMounted(() => {
-  loadReferences()
+  referenceStore.fetchReferences()
 })
 
 async function loadReferences() {
-  loading.value = true
-  try {
-    const response = await axios.get('/api/references/')
-    references.value = response.data.data
-  } catch (error) {
-    console.error('加载失败:', error)
-    if (toast) toast('加载参考列表失败', 'error')
-  } finally {
-    loading.value = false
-  }
+  await referenceStore.fetchReferences()
 }
 
 async function handleSearch() {
@@ -252,37 +246,31 @@ async function handleSearch() {
   
   searchTimer = setTimeout(async () => {
     if (!searchQuery.value.trim()) {
-      loadReferences()
+      referenceStore.fetchReferences()
       return
     }
     
-    loading.value = true
     try {
-      const response = await axios.post('/api/references/smart-search', {
+      const response = await axios.post('/references/smart-search', {
         query: searchQuery.value,
         limit: 20
       })
-      references.value = response.data.data
+      referenceStore.references = response.data.data
       if (toast) toast(`找到 ${response.data.total} 个相关参考`, 'success')
     } catch (error) {
       console.error('搜索失败:', error)
       if (toast) toast('搜索失败', 'error')
-    } finally {
-      loading.value = false
     }
   }, 500)
 }
 
 async function loadPopular() {
-  loading.value = true
   try {
-    const response = await axios.get('/api/references/popular?limit=20')
-    references.value = response.data.data
+    const response = await axios.get('/references/popular?limit=20')
+    referenceStore.references = response.data.data
     if (toast) toast('已加载热门参考', 'success')
   } catch (error) {
     if (toast) toast('加载失败', 'error')
-  } finally {
-    loading.value = false
   }
 }
 
@@ -293,10 +281,9 @@ async function addReference() {
   }
   
   try {
-    await axios.post('/api/references/add-reference', newRef.value)
+    await referenceStore.addReference(newRef.value)
     showAddDialog.value = false
     resetForm()
-    loadReferences()
     if (toast) toast('参考添加成功！', 'success')
   } catch (error) {
     console.error('添加失败:', error)
@@ -308,8 +295,7 @@ async function deleteReference(refId) {
   if (!confirm('确定要删除此参考作品吗？')) return
   
   try {
-    await axios.delete(`/api/references/${refId}`)
-    loadReferences()
+    await referenceStore.deleteReference(refId)
     if (toast) toast('已删除', 'success')
   } catch (error) {
     if (toast) toast('删除失败', 'error')
@@ -321,7 +307,7 @@ async function previewReference(ref) {
   showPreviewDialog.value = true
   
   try {
-    const response = await axios.get(`/api/references/${ref.id}`)
+    const response = await axios.get(`/references/${ref.id}`)
     const data = response.data.data
     previewText.value = data.full_text || data.key_plots || data.summary || '暂无内容'
   } catch (error) {
@@ -340,7 +326,7 @@ async function batchImportJson() {
     }
     
     importing.value = true
-    const response = await axios.post('/api/references/batch-import', items)
+    const response = await axios.post('/references/batch-import', items)
     
     if (toast) toast(response.data.message, response.data.fail_count > 0 ? 'warning' : 'success')
     
@@ -378,7 +364,7 @@ async function handleFileUpload(event) {
   }
   
   try {
-    const response = await axios.post('/api/references/batch-upload-txt', formData, {
+    const response = await axios.post('/references/batch-upload-txt', formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
     
@@ -410,7 +396,7 @@ async function handleBatchUpload(event) {
   }
   
   try {
-    const response = await axios.post('/api/references/batch-upload-txt', formData, {
+    const response = await axios.post('/references/batch-upload-txt', formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
     
@@ -445,7 +431,7 @@ function handleDrop(event) {
   importing.value = true
   uploadResults.value = []
   
-  axios.post('/api/references/batch-upload-txt', formData, {
+  axios.post('/references/batch-upload-txt', formData, {
     headers: { 'Content-Type': 'multipart/form-data' }
   }).then(response => {
     uploadResults.value = response.data.results || []
@@ -500,10 +486,7 @@ async function deepAnalyze(ref) {
   animation: fadeIn 0.6s ease-in;
 }
 
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+
 
 .loading-container {
   display: flex;

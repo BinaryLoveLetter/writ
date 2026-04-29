@@ -2,11 +2,18 @@
 章节管理API路由（简化版）
 """
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Optional
 from uuid import uuid4
+import json
+import logging
+import asyncio
 
 from web.database import execute_query, fetch_one, fetch_all
+from llm_client import LLMClient
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -33,6 +40,7 @@ async def list_chapters(novel_id: str):
 async def create_chapter(chapter: ChapterCreate):
     """创建章节（支持大纲和正文）"""
     results = []
+    created_chapter_id = None
     
     if chapter.outline:
         outline_id = str(uuid4())
@@ -79,12 +87,14 @@ async def create_chapter(chapter: ChapterCreate):
                 "UPDATE chapters SET title = ?, content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP WHERE novel_id = ? AND chapter_number = ?",
                 (chapter.title, chapter.content, word_count, chapter.novel_id, ch_num)
             )
+            created_chapter_id = existing_ch["id"]
             results.append(f"正文第{ch_num}章已更新")
         else:
             execute_query(
                 "INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count) VALUES (?, ?, ?, ?, ?, ?)",
                 (chapter_id, chapter.novel_id, ch_num, chapter.title, chapter.content, word_count)
             )
+            created_chapter_id = chapter_id
             results.append(f"正文第{ch_num}章已创建")
     
     if not results:
@@ -96,17 +106,68 @@ async def create_chapter(chapter: ChapterCreate):
         )
         results.append(f"大纲第{ch_num}章已创建（空大纲）")
     
-    return {"success": True, "message": "；".join(results)}
+    result_data = {"message": "；".join(results)}
+    if created_chapter_id:
+        result_data["chapter_id"] = created_chapter_id
+    
+    return {"success": True, "data": result_data}
 
 
-@router.delete("/{chapter_id}")
-async def delete_chapter(chapter_id: str):
-    """删除章节"""
+@router.get("/detail/{chapter_id}")
+async def get_chapter(chapter_id: str):
     chapter = fetch_one("SELECT * FROM chapters WHERE id = ?", (chapter_id,))
     if not chapter:
         raise HTTPException(status_code=404, detail="章节不存在")
-    execute_query("DELETE FROM chapters WHERE id = ?", (chapter_id,))
-    return {"success": True, "message": "章节已删除"}
+    return {"success": True, "data": chapter}
+
+
+class ChapterReorder(BaseModel):
+    orders: list
+
+
+@router.put("/reorder")
+async def reorder_chapters(data: ChapterReorder):
+    for item in data.orders:
+        execute_query(
+            "UPDATE chapters SET chapter_number = ? WHERE id = ?",
+            (item["chapter_number"], item["id"])
+        )
+    return {"success": True, "message": "章节顺序已更新"}
+
+
+class ChapterUpdate(BaseModel):
+    title: Optional[str] = None
+    content: Optional[str] = None
+    word_count: Optional[int] = None
+
+
+@router.put("/detail/{chapter_id}")
+async def update_chapter(chapter_id: str, data: ChapterUpdate):
+    chapter = fetch_one("SELECT * FROM chapters WHERE id = ?", (chapter_id,))
+    if not chapter:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    
+    updates = []
+    params = []
+    if data.title is not None:
+        updates.append("title = ?")
+        params.append(data.title)
+    if data.content is not None:
+        updates.append("content = ?")
+        params.append(data.content)
+    if data.word_count is not None:
+        updates.append("word_count = ?")
+        params.append(data.word_count)
+    
+    if updates:
+        updates.append("updated_at = CURRENT_TIMESTAMP")
+        params.append(chapter_id)
+        execute_query(
+            f"UPDATE chapters SET {', '.join(updates)} WHERE id = ?",
+            tuple(params)
+        )
+    
+    return {"success": True, "message": "章节已更新"}
 
 
 @router.get("/self-check/{novel_id}/{chapter_number}")
@@ -135,3 +196,407 @@ async def get_all_self_checks(novel_id: str):
         return {"success": True, "data": results}
     except Exception as e:
         return {"success": True, "data": [], "message": f"查询失败: {str(e)}"}
+
+
+# ========== 伏笔管理端点 ==========
+
+class ForeshadowCreate(BaseModel):
+    novel_id: str
+    description: str
+    chapter_planted: int
+    expected_payoff_chapter: Optional[int] = None
+    importance: str = "normal"
+
+
+class ForeshadowUpdate(BaseModel):
+    description: Optional[str] = None
+    expected_payoff_chapter: Optional[int] = None
+    importance: Optional[str] = None
+    status: Optional[str] = None
+    actual_payoff_chapter: Optional[int] = None
+
+
+@router.get("/foreshadows/{novel_id}")
+async def list_foreshadows(novel_id: str):
+    """获取小说的所有伏笔"""
+    memories = fetch_all(
+        'SELECT * FROM novel_memory WHERE novel_id = ? AND memory_type = "foreshadowing"',
+        (novel_id,)
+    )
+    foreshadows = []
+    for m in memories:
+        try:
+            fdata = json.loads(m['memory_data'])
+            fdata['id'] = m['id']
+            fdata['memory_key'] = m['memory_key']
+            foreshadows.append(fdata)
+        except Exception:
+            pass
+    return {"success": True, "data": foreshadows}
+
+
+@router.post("/foreshadows")
+async def create_foreshadow(data: ForeshadowCreate):
+    """手动创建伏笔"""
+    memory_key = f"fs_{data.chapter_planted}_{uuid4().hex[:6]}"
+    fdata = {
+        "description": data.description,
+        "chapter_planted": data.chapter_planted,
+        "expected_payoff_chapter": data.expected_payoff_chapter,
+        "importance": data.importance,
+        "status": "planted"
+    }
+    execute_query(
+        'INSERT OR REPLACE INTO novel_memory (novel_id, memory_type, memory_key, memory_data) VALUES (?, "foreshadowing", ?, ?)',
+        (data.novel_id, memory_key, json.dumps(fdata, ensure_ascii=False))
+    )
+    return {"success": True, "message": "伏笔已创建", "key": memory_key}
+
+
+@router.put("/foreshadows/{novel_id}/{memory_key}")
+async def update_foreshadow(novel_id: str, memory_key: str, data: ForeshadowUpdate):
+    """更新伏笔状态（如标记为已回收）"""
+    existing = fetch_one(
+        'SELECT * FROM novel_memory WHERE novel_id = ? AND memory_type = "foreshadowing" AND memory_key = ?',
+        (novel_id, memory_key)
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail="伏笔不存在")
+    
+    fdata = json.loads(existing['memory_data'])
+    if data.description is not None:
+        fdata['description'] = data.description
+    if data.expected_payoff_chapter is not None:
+        fdata['expected_payoff_chapter'] = data.expected_payoff_chapter
+    if data.importance is not None:
+        fdata['importance'] = data.importance
+    if data.status is not None:
+        fdata['status'] = data.status
+    if data.actual_payoff_chapter is not None:
+        fdata['actual_payoff_chapter'] = data.actual_payoff_chapter
+    
+    execute_query(
+        'UPDATE novel_memory SET memory_data = ?, updated_at = CURRENT_TIMESTAMP WHERE novel_id = ? AND memory_type = "foreshadowing" AND memory_key = ?',
+        (json.dumps(fdata, ensure_ascii=False), novel_id, memory_key)
+    )
+    return {"success": True, "message": "伏笔已更新"}
+
+
+@router.get("/foreshadows-urgent/{novel_id}")
+async def get_urgent_foreshadows(novel_id: str, current_chapter: int = 1):
+    """获取需要紧急回收的伏笔"""
+    memories = fetch_all(
+        'SELECT * FROM novel_memory WHERE novel_id = ? AND memory_type = "foreshadowing"',
+        (novel_id,)
+    )
+    urgent = []
+    for m in memories:
+        try:
+            fdata = json.loads(m['memory_data'])
+            if fdata.get('status') == 'planted':
+                planted = fdata.get('chapter_planted', 0)
+                expected = fdata.get('expected_payoff_chapter')
+                gap = current_chapter - planted
+                if gap > 10 or (expected and current_chapter >= expected):
+                    fdata['id'] = m['id']
+                    fdata['memory_key'] = m['memory_key']
+                    fdata['urgency'] = 'overdue' if (expected and current_chapter >= expected) else 'warning'
+                    urgent.append(fdata)
+        except Exception:
+            pass
+    return {"success": True, "data": urgent}
+
+
+# ========== AI续写端点 ==========
+
+class AIContinueRequest(BaseModel):
+    novel_id: str
+    current_content: str
+    continue_length: int = 500
+    style_hint: str = ""
+    stream: bool = False
+    outline: Optional[str] = ""
+
+
+@router.post("/ai-continue")
+async def ai_continue_writing(request: AIContinueRequest):
+    """
+    AI续写 - 基于当前内容继续写作
+    
+    支持流式(SSE)和非流式两种模式：
+    - stream=False: 一次性返回完整续写内容
+    - stream=True: SSE流式返回，实时推送生成内容
+    """
+    try:
+        novel = fetch_one("SELECT * FROM novels WHERE id = ?", (request.novel_id,))
+        genre = novel.get('genre', '玄幻') if novel else '玄幻'
+        
+        characters = fetch_all(
+            "SELECT name, personality, speech_habits FROM characters WHERE novel_id = ?",
+            (request.novel_id,)
+        )
+        char_brief = ""
+        if characters:
+            char_brief = "当前角色：" + "、".join(
+                f"{c['name']}({c.get('personality', '')})" for c in characters[:5]
+            )
+        
+        outline_block = ""
+        if request.outline:
+            outline_block = f"""
+【本章大纲指引】
+{request.outline}
+
+请严格按照大纲指引的方向续写，确保情节发展与大纲一致。"""
+
+        prompt = f"""请续写以下{genre}小说内容，保持风格和节奏一致。
+
+{char_brief}
+
+{request.style_hint}
+{outline_block}
+
+【当前内容（最后部分）】
+{request.current_content[-2000:]}
+
+【续写要求】
+- 续写约{request.continue_length}字
+- 保持与前文一致的风格和语气
+- 自然衔接，不要重复前文内容
+- 如果在对话中，继续对话；如果在动作中，继续动作
+- 不要写"续写如下"等提示语
+- 避免重复使用前文中已出现的形容词和描写手法
+- 章节结尾必须设置强烈悬念（未解之谜/新威胁/关系变化/身份悬念）
+- 确保每段至少有一个变化点（信息/关系/局势/认知/身份）
+
+请直接输出续写内容："""
+
+        system_prompt = """你是一位专业的网文写手，擅长无缝续写。
+
+核心规则：
+1. 句式长短交替，连续3句以上相同长度必须打破
+2. 不同角色说话方式要有区别
+3. 章尾必须有继续读的理由（新危机/新真相/新选择/新人物登场）
+4. 避免使用"首先""其次""最后""值得注意的是"等机械连接词
+5. 用"展示"而非"讲述"（Show, don't tell）
+6. 紧张场景用短句，舒缓场景用长句"""
+
+        if request.stream:
+            async def generate_stream():
+                llm = LLMClient()
+                full_content = ""
+                loop = asyncio.get_event_loop()
+                queue = asyncio.Queue()
+                
+                def on_chunk(chunk_text):
+                    loop.call_soon_threadsafe(queue.put_nowait, chunk_text)
+                
+                def run_generation():
+                    nonlocal full_content
+                    try:
+                        result = ""
+                        for chunk in llm.generate_with_stream(
+                            prompt=prompt,
+                            system_prompt=system_prompt,
+                            callback=on_chunk
+                        ):
+                            result = chunk
+                        full_content = result
+                    except Exception as e:
+                        loop.call_soon_threadsafe(queue.put_nowait, f"__ERROR__{str(e)}")
+                    finally:
+                        loop.call_soon_threadsafe(queue.put_nowait, "__DONE__")
+                
+                import threading
+                thread = threading.Thread(target=run_generation, daemon=True)
+                thread.start()
+                
+                while True:
+                    try:
+                        item = await asyncio.wait_for(queue.get(), timeout=15)
+                    except asyncio.TimeoutError:
+                        yield ":keepalive\n\n"
+                        continue
+                    
+                    if item == "__DONE__":
+                        yield f"data: {json.dumps({'done': True, 'length': len(full_content)}, ensure_ascii=False)}\n\n"
+                        break
+                    
+                    if item.startswith("__ERROR__"):
+                        yield f"data: {json.dumps({'error': item[9:]}, ensure_ascii=False)}\n\n"
+                        break
+                    
+                    full_content += item
+                    data = json.dumps({"content": item, "length": len(full_content)}, ensure_ascii=False)
+                    yield f"data: {data}\n\n"
+            
+            return StreamingResponse(
+                generate_stream(),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                    "X-Accel-Buffering": "no"
+                }
+            )
+        
+        llm = LLMClient()
+        loop = asyncio.get_event_loop()
+        continuation = await loop.run_in_executor(
+            None,
+            lambda: llm.generate_text(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                temperature=0.75,
+                max_tokens=request.continue_length * 2
+            )
+        )
+        
+        if not continuation:
+            raise HTTPException(status_code=500, detail="AI续写返回为空")
+        
+        return {
+            "success": True,
+            "data": {
+                "continuation": continuation,
+                "length": len(continuation)
+            }
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"AI续写失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/ai-expand")
+async def ai_expand_content(novel_id: str, selected_text: str, expand_type: str = "detail"):
+    """
+    AI扩写 - 对选中文本进行扩写
+    
+    expand_type: detail(细节扩写) / emotion(情感扩写) / action(动作扩写)
+    """
+    try:
+        expand_prompts = {
+            "detail": "请将以下内容扩写，增加感官细节、环境描写和氛围营造：",
+            "emotion": "请将以下内容扩写，增加角色的内心独白、情感波动和心理变化：",
+            "action": "请将以下内容扩写，增加动作细节、招式描写和战斗节奏："
+        }
+        
+        prompt_prefix = expand_prompts.get(expand_type, expand_prompts["detail"])
+        
+        prompt = f"""{prompt_prefix}
+
+【原文】
+{selected_text}
+
+【扩写要求】
+- 保持原文核心意思不变
+- 扩写后约为原文的2-3倍长度
+- 保持与原文一致的风格
+- 不要添加"扩写如下"等提示语
+
+请直接输出扩写后的内容："""
+
+        llm = LLMClient()
+        loop = asyncio.get_event_loop()
+        expanded = await loop.run_in_executor(
+            None,
+            lambda: llm.generate_text(
+                prompt=prompt,
+                system_prompt="你是一位专业的网文润色专家，擅长扩写和细节丰富。",
+                temperature=0.7,
+                max_tokens=2000
+            )
+        )
+        
+        if not expanded:
+            raise HTTPException(status_code=500, detail="AI扩写返回为空")
+        
+        return {
+            "success": True,
+            "data": {
+                "expanded_text": expanded,
+                "original_length": len(selected_text),
+                "expanded_length": len(expanded)
+            }
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"AI扩写失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/export/{novel_id}")
+async def export_novel(novel_id: str, format: str = "txt"):
+    """
+    导出小说 - 支持多种格式
+    
+    format: txt/markdown/json
+    """
+    novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+    
+    chapters = fetch_all(
+        "SELECT * FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
+        (novel_id,)
+    )
+    
+    if not chapters:
+        raise HTTPException(status_code=404, detail="暂无章节可导出")
+    
+    if format == "json":
+        export_data = {
+            "novel": {k: v for k, v in dict(novel).items()},
+            "chapters": [
+                {
+                    "chapter_number": ch.get('chapter_number', 0),
+                    "title": ch.get('title', ''),
+                    "content": ch.get('content', ''),
+                    "word_count": ch.get('word_count', 0)
+                }
+                for ch in chapters
+            ],
+            "total_chapters": len(chapters),
+            "total_words": sum(ch.get('word_count', 0) for ch in chapters)
+        }
+        return {"success": True, "data": export_data, "format": "json"}
+    
+    elif format == "markdown":
+        lines = [f"# {novel['title']}\n"]
+        if novel.get('author'):
+            lines.append(f"作者：{novel['author']}\n")
+        lines.append(f"题材：{novel.get('genre', '未设定')}\n")
+        lines.append(f"总字数：{sum(ch.get('word_count', 0) for ch in chapters)}\n\n---\n")
+        
+        for ch in chapters:
+            lines.append(f"\n## 第{ch['chapter_number']}章 {ch.get('title', '')}\n\n")
+            lines.append(ch.get('content', '') + "\n")
+        
+        return {"success": True, "data": {"content": "\n".join(lines)}, "format": "markdown"}
+    
+    else:
+        lines = [f"{novel['title']}\n{'='*40}\n"]
+        if novel.get('author'):
+            lines.append(f"作者：{novel['author']}\n")
+        lines.append(f"题材：{novel.get('genre', '未设定')}\n")
+        lines.append(f"总字数：{sum(ch.get('word_count', 0) for ch in chapters)}\n\n")
+        
+        for ch in chapters:
+            lines.append(f"\n第{ch['chapter_number']}章 {ch.get('title', '')}\n{'-'*30}\n\n")
+            lines.append(ch.get('content', '') + "\n")
+        
+        return {"success": True, "data": {"content": "\n".join(lines)}, "format": "txt"}
+
+
+@router.delete("/{chapter_id}")
+async def delete_chapter(chapter_id: str):
+    chapter = fetch_one("SELECT * FROM chapters WHERE id = ?", (chapter_id,))
+    if not chapter:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    execute_query("DELETE FROM chapters WHERE id = ?", (chapter_id,))
+    return {"success": True, "message": "章节已删除"}

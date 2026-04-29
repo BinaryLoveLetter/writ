@@ -65,10 +65,10 @@ watch(() => props.status, (newStatus) => {
   padding: 12px 20px;
   border-radius: 8px;
   background: linear-gradient(135deg, var(--bg-secondary), var(--bg-tertiary));
-  border: 2px solid var(--border-blood);
+  border: 2px solid var(--border-cinnabar);
   box-shadow: 
     0 4px 12px rgba(0, 0, 0, 0.4),
-    0 0 20px rgba(139, 0, 0, 0.2);
+    var(--shadow-cinnabar);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -92,7 +92,7 @@ watch(() => props.status, (newStatus) => {
 }
 
 .indicator-text {
-  color: var(--bone-gray);
+  color: var(--ink-light);
   font-size: 14px;
   white-space: nowrap;
 }
@@ -103,11 +103,11 @@ watch(() => props.status, (newStatus) => {
 }
 
 .save-indicator.saving {
-  border-color: var(--blood-primary);
+  border-color: var(--cinnabar);
 }
 
 .save-indicator.error {
-  border-color: var(--blood-crimson);
+  border-color: var(--cinnabar-light);
   animation: shake 0.5s ease-in-out;
 }
 

@@ -1,0 +1,43 @@
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+import axios from '../utils/axios'
+
+export const useDatabaseStore = defineStore('database', () => {
+  const info = ref(null)
+  const backups = ref([])
+  const loading = ref(false)
+
+  async function fetchInfo() {
+    loading.value = true
+    try {
+      const res = await axios.get('/database/info')
+      info.value = res.data.data || res.data
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function fetchBackups() {
+    try {
+      const res = await axios.get('/database/backups')
+      backups.value = res.data.data || res.data || []
+    } catch { /* ignore */ }
+  }
+
+  async function createBackup(name) {
+    const res = await axios.post('/database/backup', { backup_name: name })
+    await fetchBackups()
+    return res.data
+  }
+
+  async function restoreBackup(name) {
+    return await axios.post('/database/restore', { backup_name: name })
+  }
+
+  async function deleteBackup(name) {
+    await axios.delete(`/database/backup/${name}`)
+    backups.value = backups.value.filter(b => b.name !== name)
+  }
+
+  return { info, backups, loading, fetchInfo, fetchBackups, createBackup, restoreBackup, deleteBackup }
+})

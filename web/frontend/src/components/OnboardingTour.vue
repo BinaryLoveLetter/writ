@@ -1,7 +1,7 @@
 <template>
   <div v-if="showTour" class="tour-overlay" @click.self="handleOverlayClick">
     <div class="tour-step" :style="stepPosition">
-      <button class="close-btn" @click="closeTour" title="关闭引导">×</button>
+      <button class="close-btn" @click="closeTour" title="关闭引导" aria-label="关闭引导">×</button>
       <div class="step-content">
         <h3>{{ currentStep.title }}</h3>
         <p>{{ currentStep.description }}</p>
@@ -17,10 +17,10 @@
           ></span>
         </div>
         <div class="step-actions">
-          <button v-if="currentStepIndex > 0" class="btn-gothic btn-prev" @click="prevStep">← 上一步</button>
-          <button class="btn-skip" @click="closeTour">跳过引导</button>
-          <button v-if="!isLast" class="btn-gothic btn-next" @click="nextStep">下一步 →</button>
-          <button v-else class="btn-gothic btn-start" @click="finishTour">🩸 开始创作</button>
+          <button v-if="currentStepIndex > 0" class="btn-gothic btn-prev" @click="prevStep" aria-label="上一步">← 上一步</button>
+          <button class="btn-skip" @click="closeTour" aria-label="跳过引导">跳过引导</button>
+          <button v-if="!isLast" class="btn-gothic btn-next" @click="nextStep" aria-label="下一步">下一步 →</button>
+          <button v-else class="btn-gothic btn-start" @click="finishTour" aria-label="开始创作">🩸 开始创作</button>
         </div>
       </div>
     </div>
@@ -202,15 +202,12 @@ function handleOverlayClick() {
   animation: fadeIn 0.3s ease-in;
 }
 
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+
 
 .tour-step {
   position: absolute;
   background: linear-gradient(135deg, #1a0a0a, #2d1111);
-  border: 2px solid var(--blood-crimson, #8b0000);
+  border: 2px solid var(--cinnabar, #8b0000);
   border-radius: 12px;
   padding: 0;
   max-width: 420px;
@@ -251,7 +248,7 @@ function handleOverlayClick() {
 }
 
 .step-content h3 {
-  color: var(--blood-crimson, #8b0000);
+  color: var(--cinnabar, #8b0000);
   font-size: 18px;
   margin: 0 0 10px;
   padding-right: 30px;

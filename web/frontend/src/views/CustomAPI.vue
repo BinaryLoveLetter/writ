@@ -82,7 +82,7 @@
             class="btn-gothic" 
             @click="saveConfig"
             :disabled="!testResult.success"
-            style="background: var(--toxic-green); border-color: var(--decay-green);"
+            style="background: var(--jade-green); border-color: var(--jade-light);"
           >
             💾 保存配置
           </button>
@@ -122,10 +122,14 @@
 </template>
 
 <script setup>
-import { ref, onMounted, inject } from 'vue'
-import axios from 'axios'
+import { ref, onMounted, inject, computed } from 'vue'
+import { useApiConfigStore } from '../stores/apiConfig'
 
 const toast = inject('toast')
+const apiConfigStore = useApiConfigStore()
+
+const providers = computed(() => apiConfigStore.providers)
+const loadingProviders = computed(() => apiConfigStore.loading)
 
 const config = ref({
   base_url: '',
@@ -135,7 +139,6 @@ const config = ref({
 
 const showKey = ref(false)
 const testing = ref(false)
-const loadingProviders = ref(false)
 const detectedProvider = ref('unknown')
 const testResult = ref({
   success: false,
@@ -144,23 +147,9 @@ const testResult = ref({
   available_models: []
 })
 
-const providers = ref([])
-
 onMounted(() => {
-  loadProviders()
+  apiConfigStore.fetchProviders()
 })
-
-async function loadProviders() {
-  loadingProviders.value = true
-  try {
-    const response = await axios.get('/api/custom-api/providers')
-    providers.value = response.data.data
-  } catch (error) {
-    console.error('加载提供商列表失败:', error)
-  } finally {
-    loadingProviders.value = false
-  }
-}
 
 function autoDetectProvider() {
   if (!config.value.base_url) {
@@ -202,18 +191,18 @@ async function testConnection() {
   testResult.value = { success: false, message: '', provider: null, available_models: [] }
   
   try {
-    const response = await axios.post('/api/custom-api/test-connection', {
+    const result = await apiConfigStore.testConnection({
       api_key: config.value.api_key,
       base_url: config.value.base_url,
       model: config.value.model || undefined
     })
     
-    testResult.value = response.data
+    testResult.value = result
     
-    if (response.data.success) {
+    if (result.success) {
       if (toast) toast('连接测试成功！', 'success')
     } else {
-      if (toast) toast(response.data.message, 'error')
+      if (toast) toast(result.message, 'error')
     }
   } catch (error) {
     console.error('测试失败:', error)
@@ -236,16 +225,12 @@ async function saveConfig() {
   }
   
   try {
-    // 保存到后端
-    await axios.post('/api/custom-api/save-config', {
+    await apiConfigStore.saveConfig({
       api_key: config.value.api_key,
       base_url: config.value.base_url,
       model: config.value.model,
       provider: testResult.value.provider
     })
-    
-    // 同时保存到localStorage作为备份
-    localStorage.setItem('custom_api_config', JSON.stringify(config.value))
     
     if (toast) toast('配置已保存！重启后生效', 'success')
   } catch (error) {
@@ -302,10 +287,7 @@ function getProviderIcon(id) {
   animation: fadeIn 0.6s ease-in;
 }
 
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+
 
 .api-config-container {
   display: grid;

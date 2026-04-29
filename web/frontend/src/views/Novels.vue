@@ -3,7 +3,7 @@
     <!-- 页面头部 -->
     <div class="page-header">
       <h2 class="title-gothic">📚 我的小说</h2>
-      <button class="btn-gothic" @click="showCreateDialog = true">
+      <button class="btn-gothic" @click="showCreateDialog = true" aria-label="创建新小说">
         ✨ 创建新小说
       </button>
     </div>
@@ -14,11 +14,13 @@
     </div>
 
     <!-- 空状态 -->
-    <div v-else-if="novels.length === 0" class="empty-state gothic-card">
-      <p style="text-align: center; color: var(--ink-medium); padding: 60px 20px;">
-        尚无书卷，点击上方按钮开卷创作...
-      </p>
-    </div>
+    <EmptyState v-else-if="novels.length === 0"
+      icon="📚"
+      title="尚无书卷"
+      description="点击上方按钮开卷创作..."
+      action-text="✨ 创建新小说"
+      @action="showCreateDialog = true"
+    />
 
     <!-- 小说列表 -->
     <div v-else class="novel-grid">
@@ -45,15 +47,15 @@
           <span class="date">{{ formatDate(novel.created_at) }}</span>
         </div>
         <div class="card-actions" @click.stop>
-          <button class="btn-small" @click="editNovel(novel)">✏️ 编辑</button>
-          <button class="btn-small btn-delete" @click="confirmDelete(novel)">️ 删除</button>
+          <button class="btn-small" @click="editNovel(novel)" aria-label="编辑小说">✏️ 编辑</button>
+          <button class="btn-small btn-delete" @click="confirmDelete(novel)" aria-label="删除小说">️ 删除</button>
         </div>
       </div>
     </div>
 
     <!-- 创建对话框 -->
-    <div v-if="showCreateDialog" class="modal-overlay" @click.self="closeDialog">
-      <div class="modal-content gothic-card">
+    <div v-if="showCreateDialog" class="modal-overlay" @click.self="closeDialog" @keydown.escape="closeDialog">
+      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="创建新小说">
         <h3 class="cinnabar-text" style="margin-bottom: 20px;">✨ 创建新小说</h3>
         
         <div class="form-group">
@@ -99,7 +101,7 @@
                 placeholder="输入自定义类型（如：赛博朋克、废土...）"
                 @keyup.enter="addCustomGenre"
               />
-              <button class="btn-small" @click="addCustomGenre" style="margin-left: 8px;">
+              <button class="btn-small" @click="addCustomGenre" style="margin-left: 8px;" aria-label="添加自定义类型">
                 ➕ 添加
               </button>
             </div>
@@ -113,17 +115,17 @@
                 class="selected-tag"
               >
                 {{ genre }}
-                <button class="remove-btn" @click="removeGenre(index)">×</button>
+                <button class="remove-btn" @click="removeGenre(index)" aria-label="移除类型">×</button>
               </span>
             </div>
           </div>
         </div>
 
         <div class="modal-actions">
-          <button class="btn-gothic" @click="createNovel" :disabled="!createForm.title.trim()">
+          <button class="btn-gothic" @click="createNovel" :disabled="!createForm.title.trim()" aria-label="创建">
             ✨ 创建
           </button>
-          <button class="btn-gothic" @click="closeDialog" style="border-color: var(--ink-medium);">
+          <button class="btn-gothic" @click="closeDialog" style="border-color: var(--ink-medium);" aria-label="取消">
             取消
           </button>
         </div>
@@ -131,8 +133,8 @@
     </div>
 
     <!-- 编辑对话框 -->
-    <div v-if="showEditDialog" class="modal-overlay" @click.self="closeDialog">
-      <div class="modal-content gothic-card">
+    <div v-if="showEditDialog" class="modal-overlay" @click.self="closeDialog" @keydown.escape="closeDialog">
+      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="编辑小说">
         <h3 class="cinnabar-text" style="margin-bottom: 20px;">✏️ 编辑小说</h3>
         
         <div class="form-group">
@@ -177,7 +179,7 @@
                 placeholder="输入自定义类型..."
                 @keyup.enter="addCustomEditGenre"
               />
-              <button class="btn-small" @click="addCustomEditGenre">➕ 添加</button>
+              <button class="btn-small" @click="addCustomEditGenre" aria-label="添加自定义类型">➕ 添加</button>
             </div>
             
             <!-- 已选类型显示 -->
@@ -185,17 +187,17 @@
               <span>已选：</span>
               <span v-for="(genre, index) in currentNovel.genres" :key="index" class="selected-tag">
                 {{ genre }}
-                <button class="remove-btn" @click="removeEditGenre(index)">×</button>
+                <button class="remove-btn" @click="removeEditGenre(index)" aria-label="移除类型">×</button>
               </span>
             </div>
           </div>
         </div>
 
         <div class="modal-actions">
-          <button class="btn-gothic" @click="updateNovel" :disabled="!currentNovel.title.trim()">
+          <button class="btn-gothic" @click="updateNovel" :disabled="!currentNovel.title.trim()" aria-label="保存">
              保存
           </button>
-          <button class="btn-gothic" @click="closeDialog" style="border-color: var(--ink-medium);">
+          <button class="btn-gothic" @click="closeDialog" style="border-color: var(--ink-medium);" aria-label="取消">
             取消
           </button>
         </div>
@@ -203,18 +205,18 @@
     </div>
 
     <!-- 删除确认对话框 -->
-    <div v-if="showDeleteDialog" class="modal-overlay" @click.self="showDeleteDialog = false">
-      <div class="modal-content gothic-card" style="max-width: 400px;">
+    <div v-if="showDeleteDialog" class="modal-overlay" @click.self="showDeleteDialog = false" @keydown.escape="showDeleteDialog = false">
+      <div class="modal-content gothic-card" style="max-width: 400px;" role="dialog" aria-modal="true" aria-label="确认删除">
         <h3 class="cinnabar-text" style="margin-bottom: 15px;">⚠️ 确认删除</h3>
         <p style="color: var(--ink-light); margin-bottom: 25px; line-height: 1.6;">
           确定要删除《{{ deleteTarget?.title }}》吗？<br>
           此操作不可恢复！
         </p>
         <div class="modal-actions">
-          <button class="btn-gothic" @click="deleteNovel" style="background: var(--cinnabar-dark);">
+          <button class="btn-gothic" @click="deleteNovel" style="background: var(--cinnabar-dark);" aria-label="确认删除">
             🗑️ 确认删除
           </button>
-          <button class="btn-gothic" @click="showDeleteDialog = false" style="border-color: var(--ink-medium);">
+          <button class="btn-gothic" @click="showDeleteDialog = false" style="border-color: var(--ink-medium);" aria-label="取消">
             取消
           </button>
         </div>
@@ -224,16 +226,18 @@
 </template>
 
 <script setup>
-import { ref, onMounted, inject } from 'vue'
+import { ref, onMounted, inject, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import axios from 'axios'
+import { useNovelStore } from '../stores/novel'
+import EmptyState from '../components/EmptyState.vue'
+import { GENRE_LIST, getGenreLabel, formatDate } from '../utils/constants'
 
 const router = useRouter()
-
+const novelStore = useNovelStore()
 const toast = inject('toast')
 
-const novels = ref([])
-const loading = ref(false)
+const novels = computed(() => novelStore.novels)
+const loading = computed(() => novelStore.loading)
 const showCreateDialog = ref(false)
 const showEditDialog = ref(false)
 const showDeleteDialog = ref(false)
@@ -251,39 +255,11 @@ const createForm = ref({
 const customGenre = ref('')
 const customEditGenre = ref('')
 
-const presetGenres = [
-  { value: 'urban', label: '都市' },
-  { value: 'ceo', label: '霸道总裁' },
-  { value: 'romance', label: '言情' },
-  { value: 'fantasy', label: '玄幻' },
-  { value: 'historical', label: '历史' },
-  { value: 'sci_fi', label: '科幻' },
-  { value: 'horror', label: '恐怖' },
-  { value: 'wuxia', label: '武侠' },
-  { value: 'xianxia', label: '仙侠' },
-  { value: 'cyberpunk', label: '赛博朋克' },
-  { value: 'apocalypse', label: '末世废土' },
-  { value: 'system', label: '系统流' },
-  { value: 'rebirth', label: '重生' }
-]
+const presetGenres = GENRE_LIST
 
 onMounted(() => {
-  loadNovels()
+  novelStore.fetchNovels()
 })
-
-async function loadNovels() {
-  loading.value = true
-  try {
-    const response = await axios.get('/api/novels/')
-    // 兼容不同的API响应格式
-    novels.value = response.data.data || response.data || []
-  } catch (error) {
-    console.error('加载失败:', error)
-    if (toast) toast('加载小说列表失败', 'error')
-  } finally {
-    loading.value = false
-  }
-}
 
 async function createNovel() {
   if (!createForm.value.title.trim()) {
@@ -297,17 +273,15 @@ async function createNovel() {
   }
   
   try {
-    // 将genres数组转换为逗号分隔的字符串
     const novelData = {
       ...createForm.value,
-      genre: createForm.value.genres.join(',')  // 后端存储为字符串
+      genre: createForm.value.genres.join(',')
     }
-    delete novelData.genres  // 删除临时字段
+    delete novelData.genres
     
-    await axios.post('/api/novels/', novelData)
+    await novelStore.createNovel(novelData)
     showCreateDialog.value = false
     resetCreateForm()
-    loadNovels()
     if (toast) toast('小说创建成功！', 'success')
   } catch (error) {
     console.error('创建失败:', error)
@@ -412,16 +386,14 @@ async function updateNovel() {
   }
   
   try {
-    // 将genres数组转换为逗号分隔的字符串
     const updateData = {
       ...currentNovel.value,
       genre: currentNovel.value.genres.join(',')
     }
     delete updateData.genres
     
-    await axios.put(`/api/novels/${currentNovel.value.id}`, updateData)
+    await novelStore.updateNovel(currentNovel.value.id, updateData)
     showEditDialog.value = false
-    loadNovels()
     if (toast) toast('小说更新成功！', 'success')
   } catch (error) {
     console.error('更新失败:', error)
@@ -442,10 +414,9 @@ async function deleteNovel() {
   if (!deleteTarget.value) return
   
   try {
-    await axios.delete(`/api/novels/${deleteTarget.value.id}`)
+    await novelStore.deleteNovel(deleteTarget.value.id)
     showDeleteDialog.value = false
     deleteTarget.value = null
-    loadNovels()
     if (toast) toast('小说已删除', 'success')
   } catch (error) {
     console.error('删除失败:', error)
@@ -460,28 +431,6 @@ function closeDialog() {
   customEditGenre.value = ''  // 清理自定义输入
 }
 
-function getGenreLabel(genre) {
-  const labels = {
-    'urban': '都市',
-    'ceo': '霸道总裁',
-    'romance': '言情',
-    'fantasy': '玄幻',
-    'historical': '历史',
-    'sci_fi': '科幻',
-    'horror': '恐怖',
-    'wuxia': '武侠',
-    'xianxia': '仙侠'
-  }
-  return labels[genre] || genre
-}
-
-function formatDate(dateStr) {
-  if (!dateStr) return '未知'
-  const date = new Date(dateStr)
-  return date.toLocaleDateString('zh-CN')
-}
-
-// 将逗号分隔的类型字符串转换为数组
 function getGenreList(genreStr) {
   if (!genreStr) return []
   return genreStr.split(',').map(g => g.trim()).filter(g => g)
@@ -490,12 +439,7 @@ function getGenreList(genreStr) {
 
 <style scoped>
 .novels-page {
-  animation: fadeIn 0.6s ease-in;
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; transform: translateY(20px); }
-  to { opacity: 1; transform: translateY(0); }
+  animation: slideUp 0.6s ease-in;
 }
 
 .page-header {

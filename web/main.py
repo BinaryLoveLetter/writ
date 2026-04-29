@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import init_config
 init_config()
 
-from web.api.routes import novels, chapters, references, api_config, characters, db_management, examples, generator, websocket
+from web.api.routes import novels, chapters, references, api_config, characters, db_management, examples, generator, websocket, presets
 from web.api.services import ai_generation, custom_api, auto_backup
 from web.database import init_db
 
@@ -57,9 +57,13 @@ app = FastAPI(
 )
 
 # 配置CORS（允许前端跨域访问）
+import os
+
+ALLOWED_ORIGINS = os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001").split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # 生产环境应该限制具体域名
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -82,6 +86,9 @@ app.include_router(examples.router, prefix="/api", tags=["示例数据"])
 
 # 小说生成路由
 app.include_router(generator.router, tags=["一键生成"])
+
+# 预设/模板路由
+app.include_router(presets.router, tags=["预设/模板"])
 
 # WebSocket路由
 app.include_router(websocket.router)
@@ -117,5 +124,6 @@ if __name__ == "__main__":
         host="0.0.0.0",
         port=8000,
         reload=True,
+        reload_dirs=["web"],
         log_level="info"
     )

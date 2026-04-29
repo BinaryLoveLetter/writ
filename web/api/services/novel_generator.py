@@ -330,24 +330,24 @@ class RateLimiter:
     
     async def acquire(self):
         """获取许可（如果超限则等待）"""
+        wait_time = 0
         async with self._lock:
             now = datetime.now()
             
-            # 清理1分钟前的请求记录
             self.requests = [
                 req_time for req_time in self.requests
                 if (now - req_time).total_seconds() < 60
             ]
             
-            # 如果达到限流，等待
             if len(self.requests) >= self.rate_limit:
                 oldest_request = min(self.requests)
                 wait_time = 60 - (now - oldest_request).total_seconds()
-                if wait_time > 0:
-                    logger.info(f"Rate limit reached, waiting {wait_time:.2f}s")
-                    await asyncio.sleep(wait_time)
-            
-            # 记录本次请求
+        
+        if wait_time > 0:
+            logger.info(f"Rate limit reached, waiting {wait_time:.2f}s")
+            await asyncio.sleep(wait_time)
+        
+        async with self._lock:
             self.requests.append(datetime.now())
 
 
