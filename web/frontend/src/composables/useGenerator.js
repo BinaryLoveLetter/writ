@@ -258,6 +258,46 @@ export function useGenerator(novelId) {
     if (ws) { ws.close(); ws = null }
   }
 
+  const checkpoints = ref([])
+  const pipelineId = ref(null)
+
+  async function fetchCheckpoints() {
+    try {
+      const res = await axios.get('/generator/checkpoints')
+      checkpoints.value = res.data.data || []
+    } catch (error) {
+      console.error('获取断点失败:', error)
+    }
+  }
+
+  async function resumeFromCheckpoint(taskId) {
+    try {
+      addLog('正在从断点恢复...', 'info')
+      const res = await axios.post(`/generator/resume/${taskId}`)
+      taskId.value = res.data.new_task_id
+      isGenerating.value = true
+      addLog(`✅ 已从第 ${res.data.resumed_from_chapter} 章恢复`, 'success')
+      connectWebSocket()
+    } catch (error) {
+      showToast('断点续传失败', 'error')
+    }
+  }
+
+  async function oneClickGenerate(params) {
+    try {
+      isGenerating.value = true
+      addLog('正在启动一键全流程生成...', 'info')
+      const res = await axios.post('/generator/one-click', params)
+      pipelineId.value = res.data.pipeline_id
+      addLog(`✅ 全流程已启动: ${res.data.pipeline_id}`, 'success')
+      addLog(`小说ID: ${res.data.novel_id}`, 'info')
+      return res.data
+    } catch (error) {
+      showToast('一键生成失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+      isGenerating.value = false
+    }
+  }
+
   function reset() {
     cleanup()
     isGenerating.value = false
@@ -288,6 +328,11 @@ export function useGenerator(novelId) {
     formatTime,
     addLog,
     cleanup,
-    reset
+    reset,
+    checkpoints,
+    pipelineId,
+    fetchCheckpoints,
+    resumeFromCheckpoint,
+    oneClickGenerate
   }
 }

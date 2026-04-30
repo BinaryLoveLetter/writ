@@ -46,6 +46,13 @@
         <span class="action-label">机关术</span>
         <span class="action-desc">巧夺天工</span>
       </button>
+      <button class="action-card" @click="importExampleData" aria-label="导入示例">
+        <div class="action-icon-wrap">
+          <span class="action-icon">📦</span>
+        </div>
+        <span class="action-label">示例数据</span>
+        <span class="action-desc">快速体验</span>
+      </button>
     </div>
 
     <div class="stats-row">
@@ -213,7 +220,6 @@ import { ref, onMounted, inject } from 'vue'
 import { useRouter } from 'vue-router'
 import { useNovelStore } from '../stores/novel'
 import { useReferenceStore } from '../stores/reference'
-import { useChapterStore } from '../stores/chapter'
 import FullNovelGenerator from '../components/FullNovelGenerator.vue'
 import { GENRE_LIST, getGenreLabel } from '../utils/constants'
 
@@ -221,7 +227,6 @@ const toast = inject('toast')
 const router = useRouter()
 const novelStore = useNovelStore()
 const referenceStore = useReferenceStore()
-const chapterStore = useChapterStore()
 
 const stats = ref({ totalWords: 0 })
 const recentNovels = ref([])
@@ -241,12 +246,14 @@ onMounted(() => {
 
 async function loadDashboard() {
   try {
-    const [novels] = await Promise.all([
+    const [novels, statsRes] = await Promise.all([
       novelStore.fetchNovels(),
-      referenceStore.fetchReferences()
+      referenceStore.fetchReferences(),
+      axios.get('/novels/stats/summary')
     ])
 
     const refs = referenceStore.references
+    const novelStats = (statsRes && statsRes.data && (statsRes.data.data || statsRes.data)) || []
 
     recentNovels.value = novels.slice(0, 5)
     recentRefs.value = refs.slice(0, 5)
@@ -254,30 +261,20 @@ async function loadDashboard() {
     let totalWords = 0
     const details = []
 
-    for (const novel of novels) {
-      try {
-        const chapters = await chapterStore.fetchChapters(novel.id)
-        novel.chapter_count = chapters.length
-        novel.total_words = chapters.reduce((s, c) => s + (c.word_count || 0), 0)
-        totalWords += novel.total_words
+    for (const ns of novelStats) {
+      totalWords += ns.total_words || 0
+      details.push({
+        id: ns.id,
+        title: ns.title,
+        genre: ns.genre,
+        chapter_count: ns.chapter_count || 0,
+        total_words: ns.total_words || 0
+      })
 
-        details.push({
-          id: novel.id,
-          title: novel.title,
-          genre: novel.genre,
-          chapter_count: chapters.length,
-          total_words: novel.total_words
-        })
-      } catch {
-        novel.chapter_count = 0
-        novel.total_words = 0
-        details.push({
-          id: novel.id,
-          title: novel.title,
-          genre: novel.genre,
-          chapter_count: 0,
-          total_words: 0
-        })
+      const novel = novels.find(n => n.id === ns.id)
+      if (novel) {
+        novel.chapter_count = ns.chapter_count || 0
+        novel.total_words = ns.total_words || 0
       }
     }
 
@@ -305,6 +302,20 @@ function toggleQuickGenre(genre) {
     quickNovel.value.genres.splice(idx, 1)
   } else {
     quickNovel.value.genres.push(genre)
+  }
+}
+
+async function importExampleData() {
+  if (!confirm('确定要导入示例小说数据吗？这将创建一部示例小说用于体验功能。')) return
+  try {
+    const res = await axios.post('/examples/import')
+    const data = res.data
+    if (data.success) {
+      if (toast) toast(`示例数据导入成功！创建了 ${data.count || 1} 部小说`, 'success')
+      await loadDashboard()
+    }
+  } catch (error) {
+    if (toast) toast('导入失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   }
 }
 
