@@ -95,8 +95,14 @@
           <h3 class="cinnabar-text">📝 最近创作</h3>
           <router-link to="/novels" class="link-more">查看全部 →</router-link>
         </div>
-        <div v-if="recentNovels.length === 0" class="empty-hint">
+        <div v-if="recentNovels.length === 0 && !novelStore.loading" class="empty-hint">
           还没有小说，<router-link to="/novels">点击创建</router-link>
+        </div>
+        <div v-else-if="novelStore.loading" class="skeleton-list">
+          <div v-for="i in 3" :key="i" class="skeleton-item">
+            <div class="skeleton-line skeleton-line-title"></div>
+            <div class="skeleton-line skeleton-line-short"></div>
+          </div>
         </div>
         <div v-else class="novel-list">
           <div 
@@ -216,17 +222,20 @@
 </template>
 
 <script setup>
-import { ref, onMounted, inject } from 'vue'
+import { ref, onMounted, inject, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useNovelStore } from '../stores/novel'
 import { useReferenceStore } from '../stores/reference'
+import { usePresetStore } from '../stores/preset'
 import FullNovelGenerator from '../components/FullNovelGenerator.vue'
 import { GENRE_LIST, getGenreLabel } from '../utils/constants'
+import axios from '../utils/axios'
 
 const toast = inject('toast')
 const router = useRouter()
 const novelStore = useNovelStore()
 const referenceStore = useReferenceStore()
+const presetStore = usePresetStore()
 
 const stats = ref({ totalWords: 0 })
 const recentNovels = ref([])
@@ -238,7 +247,13 @@ const quickNovel = ref({ title: '', author: '', genres: [] })
 const showWordsDetail = ref(false)
 const novelWordDetails = ref([])
 
-const presetGenres = GENRE_LIST.map(g => g.label)
+const presetGenres = computed(() => {
+  const genres = presetStore.genres
+  if (genres && Object.keys(genres).length > 0) {
+    return Object.keys(genres)
+  }
+  return GENRE_LIST.map(g => g.label)
+})
 
 onMounted(() => {
   loadDashboard()
@@ -309,8 +324,8 @@ async function importExampleData() {
   if (!confirm('确定要导入示例小说数据吗？这将创建一部示例小说用于体验功能。')) return
   try {
     const res = await axios.post('/examples/import')
-    const data = res.data
-    if (data.success) {
+    const data = res.data.data || res.data
+    if (res.data.success) {
       if (toast) toast(`示例数据导入成功！创建了 ${data.count || 1} 部小说`, 'success')
       await loadDashboard()
     }
@@ -330,7 +345,7 @@ async function createAndGenerate() {
       description: ''
     })
 
-    const novelId = res.data.novel_id || res.data.id || res.data?.data?.id
+    const novelId = res.data?.data?.novel_id || res.data?.data?.id || res.data?.id
     if (!novelId) {
       toast('小说创建成功但未获取到ID，请手动选择', 'warning')
       showQuickGenerate.value = false
@@ -767,6 +782,39 @@ function onGenerateSuccess() {
 .empty-hint a {
   color: var(--gold-accent);
   text-decoration: none;
+}
+
+.skeleton-list {
+  padding: 10px 0;
+}
+
+.skeleton-item {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.skeleton-line {
+  background: linear-gradient(90deg, var(--border-subtle) 25%, var(--bg-secondary) 50%, var(--border-subtle) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.5s infinite;
+  border-radius: 4px;
+  height: 16px;
+  margin-bottom: 8px;
+}
+
+.skeleton-line-title {
+  width: 60%;
+  height: 20px;
+}
+
+.skeleton-line-short {
+  width: 40%;
+  height: 12px;
+}
+
+@keyframes skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 .novel-list, .ref-list {

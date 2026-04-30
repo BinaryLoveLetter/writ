@@ -4,15 +4,22 @@
 
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Optional, List, Dict
 import logging
 import json
 import asyncio
+import re
+import uuid
 
 from web.api.services.novel_generator import GenerationConfig, NovelScale, SCALE_PRESETS, VolumeConfig
 from web.api.services.task_manager import task_manager
 from llm_client import LLMClient
-from web.api.services.quality_prompts import PromptAssembler, get_genre_rules_block, OUTLINE_GENERATION_PROMPT
+from web.api.services.quality_prompts import (
+    get_genre_rules_block, OUTLINE_GENERATION_PROMPT,
+    PLOT_STRUCTURE_TEMPLATES, THRILL_DENSITY_PRESETS,
+    WRITING_STYLE_PRESETS, WORLD_SETTING_TEMPLATES,
+    CHARACTER_TEMPLATES, detect_genre
+)
 from web.database import fetch_one, fetch_all, execute_query
 
 logger = logging.getLogger(__name__)
@@ -120,13 +127,15 @@ async def start_full_novel_generation(request: StartGenerationRequest):
         estimated_hours = request.total_chapters * 3 / 60
         
         return {
-            "success": True,
+        "success": True,
+        "data": {
             "task_id": task_id,
             "message": f"已启动生成任务：{scale_label}，共{request.total_chapters}章",
             "scale": request.scale,
             "estimated_time": f"{estimated_hours:.1f}小时",
             "generation_mode": "分卷顺序" if volumes else ("顺序" if sequential else "并发")
         }
+    }
     
     except HTTPException:
         raise
@@ -143,7 +152,7 @@ async def get_task_status(task_id: str):
     if not status:
         raise HTTPException(status_code=404, detail="任务不存在")
     
-    return status
+    return {"success": True, "data": status}
 
 
 @router.post("/cancel/{task_id}")
@@ -156,7 +165,7 @@ async def cancel_task(task_id: str):
     
     return {
         "success": True,
-        "message": "任务已取消"
+        "data": {"message": "任务已取消"}
     }
 
 
@@ -167,8 +176,7 @@ async def list_tasks():
         active_tasks = task_manager.get_all_tasks()
         return {
             "success": True,
-            "data": active_tasks,
-            "total": len(active_tasks)
+            "data": active_tasks
         }
     except Exception as e:
         logger.error(f"获取任务列表失败: {e}")
@@ -215,11 +223,6 @@ async def generate_ai_outline(request: AIOutlineRequest):
                 main_char += f"，表层目标：{mc['surface_goal']}"
             if mc.get('deep_obsession'):
                 main_char += f"，深层执念：{mc['deep_obsession']}"
-        
-        from web.api.services.quality_prompts import (
-            PLOT_STRUCTURE_TEMPLATES, THRILL_DENSITY_PRESETS,
-            WRITING_STYLE_PRESETS, WORLD_SETTING_TEMPLATES
-        )
         
         plot_structure = request.plot_structure or novel.get('plot_structure', '')
         thrill_density = request.thrill_density or novel.get('thrill_density', '')
@@ -312,7 +315,6 @@ async def generate_ai_outline(request: AIOutlineRequest):
 async def save_ai_outline(novel_id: str, outline_text: str):
     """将AI生成的大纲解析并保存到chapter_outlines表"""
     try:
-        import re
         chapters = re.findall(
             r'第(\d+)章[：:]\s*(.+?)(?:\n|$)',
             outline_text
@@ -340,7 +342,6 @@ async def save_ai_outline(novel_id: str, outline_text: str):
                     (ch_title, outline_text, novel_id, ch_num)
                 )
             else:
-                import uuid
                 outline_id = str(uuid.uuid4())
                 execute_query(
                     "INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline) VALUES (?, ?, ?, ?, ?)",
@@ -350,8 +351,10 @@ async def save_ai_outline(novel_id: str, outline_text: str):
         
         return {
             "success": True,
-            "saved_chapters": saved,
-            "message": f"已保存{saved}章大纲"
+            "data": {
+                "saved_chapters": saved,
+                "message": f"已保存{saved}章大纲"
+            }
         }
     
     except Exception as e:
@@ -421,9 +424,11 @@ async def resume_from_checkpoint(task_id: str):
         
         return {
             "success": True,
-            "task_id": new_task_id,
-            "resumed_from_chapter": completed + 1,
-            "message": f"已从第{completed + 1}章恢复生成任务"
+            "data": {
+                "task_id": new_task_id,
+                "resumed_from_chapter": completed + 1,
+                "message": f"已从第{completed + 1}章恢复生成任务"
+            }
         }
     
     except HTTPException:
@@ -488,11 +493,6 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
             "task_id": None,
             "error": None
         }
-
-        from web.api.services.quality_prompts import (
-            WORLD_SETTING_TEMPLATES, WRITING_STYLE_PRESETS,
-            CHARACTER_TEMPLATES, detect_genre
-        )
 
         detected_genre = detect_genre(request.genre)
 
@@ -588,19 +588,21 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
 
         return {
             "success": True,
-            "pipeline_id": pipeline_id,
-            "novel_id": novel_id,
-            "message": "一键全流程已启动，后续步骤在后台执行",
-            "completed_steps": ["create_novel", "create_characters"],
-            "pending_steps": ["generate_outline", "save_outline", "start_generation"],
-            "auto_config": {
-                "genre": detected_genre,
-                "writing_style": writing_style,
-                "plot_structure": plot_structure,
-                "thrill_density": thrill_density,
-                "quality_threshold": quality_threshold,
-                "world_setting_auto": bool(world_setting),
-                "characters_created": len(created_chars)
+            "data": {
+                "pipeline_id": pipeline_id,
+                "novel_id": novel_id,
+                "message": "一键全流程已启动，后续步骤在后台执行",
+                "completed_steps": ["create_novel", "create_characters"],
+                "pending_steps": ["generate_outline", "save_outline", "start_generation"],
+                "auto_config": {
+                    "genre": detected_genre,
+                    "writing_style": writing_style,
+                    "plot_structure": plot_structure,
+                    "thrill_density": thrill_density,
+                    "quality_threshold": quality_threshold,
+                    "world_setting_auto": bool(world_setting),
+                    "characters_created": len(created_chars)
+                }
             }
         }
 
@@ -633,11 +635,6 @@ async def _pipeline_generate_outline_and_start(
                 main_char += f"，表层目标：{mc['surface_goal']}"
             if mc.get('deep_obsession'):
                 main_char += f"，深层执念：{mc['deep_obsession']}"
-
-        from web.api.services.quality_prompts import (
-            PLOT_STRUCTURE_TEMPLATES, THRILL_DENSITY_PRESETS,
-            WRITING_STYLE_PRESETS, WORLD_SETTING_TEMPLATES
-        )
 
         plot_structure = novel.get('plot_structure', '')
         thrill_density = novel.get('thrill_density', '')
@@ -711,7 +708,6 @@ async def _pipeline_generate_outline_and_start(
         _pipeline_store[pipeline_id]["status"] = "saving_outline"
         logger.info(f"[一键全流程] 步骤3完成: 大纲生成 {len(outline_text)}字")
 
-        import re
         chapters = re.findall(r'第(\d+)章[：:]\s*(.+?)(?:\n|$)', outline_text)
         if not chapters:
             chapters = re.findall(r'(\d+)[.、]\s*(.+?)(?:\n|$)', outline_text)

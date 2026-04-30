@@ -2,13 +2,16 @@
 Web后端主应用 - FastAPI
 暗黑哥特风格网文写作系统
 """
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 import logging
 import sys
+import time
 from pathlib import Path
+from collections import defaultdict
 
 # 添加项目根目录到路径
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -68,6 +71,36 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+_rate_limit_store = defaultdict(list)
+RATE_LIMIT_WINDOW = 60
+RATE_LIMIT_MAX_REQUESTS = 120
+RATE_LIMIT_AI_MAX = 20
+
+
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    client_ip = request.client.host if request.client else "unknown"
+    path = request.url.path
+    now = time.time()
+
+    is_ai_endpoint = "/ai/" in path or "/generator/" in path
+    max_requests = RATE_LIMIT_AI_MAX if is_ai_endpoint else RATE_LIMIT_MAX_REQUESTS
+    window = RATE_LIMIT_WINDOW
+
+    key = f"{client_ip}:{path if is_ai_endpoint else 'global'}"
+    timestamps = _rate_limit_store[key]
+    _rate_limit_store[key] = [t for t in timestamps if now - t < window]
+    _rate_limit_store[key].append(now)
+
+    if len(_rate_limit_store[key]) > max_requests:
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "请求过于频繁，请稍后再试"}
+        )
+
+    response = await call_next(request)
+    return response
 
 # 注册路由
 app.include_router(novels.router, prefix="/api/novels", tags=["小说管理"])

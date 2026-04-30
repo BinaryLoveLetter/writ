@@ -128,7 +128,7 @@
       
       <div v-else class="chapter-list">
         <div 
-          v-for="chapter in chapters" 
+          v-for="chapter in displayedChapters" 
           :key="chapter.id"
           class="chapter-item"
           @click="openChapter(chapter)"
@@ -151,6 +151,14 @@
             </button>
           </div>
         </div>
+        <button 
+          v-if="chapters.length > chapterDisplayCount" 
+          class="btn-gothic btn-small load-more-btn" 
+          @click="chapterDisplayCount += 20"
+          aria-label="加载更多章节"
+        >
+          📖 加载更多（剩余 {{ chapters.length - chapterDisplayCount }} 章）
+        </button>
       </div>
     </div>
 
@@ -281,6 +289,7 @@ import axios from '../utils/axios'
 import { useNovelStore } from '../stores/novel'
 import { useChapterStore } from '../stores/chapter'
 import { useCharacterStore } from '../stores/character'
+import { usePresetStore } from '../stores/preset'
 import { showToast } from '../utils/toast'
 import FullNovelGenerator from '../components/FullNovelGenerator.vue'
 
@@ -289,6 +298,10 @@ const router = useRouter()
 const novelStore = useNovelStore()
 const chapterStore = useChapterStore()
 const characterStore = useCharacterStore()
+const presetStore = usePresetStore()
+
+const chapterDisplayCount = ref(20)
+const displayedChapters = computed(() => chapters.value.slice(0, chapterDisplayCount.value))
 
 const novelId = computed(() => route.params.id)
 const novel = computed(() => novelStore.currentNovel)
@@ -358,15 +371,31 @@ async function generateNextChapter() {
     showToast('正在生成...', 'info')
     
     const nextNum = (chapters.value.length || 0) + 1
+    const genre = novel.value?.genre || ''
+    
+    let worldSetting = ''
+    let genreRules = ''
+    try {
+      const wsData = await presetStore.fetchWorldSettings(genre)
+      worldSetting = wsData.template || ''
+      genreRules = wsData.power_system || ''
+    } catch (e) {
+      // 预设加载失败不影响生成
+    }
+
+    const charsInfo = characters.value.map(c =>
+      `${c.name}(${c.role}): ${c.description || ''}`
+    ).join('; ')
+
     const response = await axios.post('/ai/generate-chapter', {
       novel_id: novelId.value,
       chapter_title: `第${nextNum}章`,
       chapter_number: nextNum,
       outline: '',
       previous_chapter: '',
-      genre: novel.value?.genre || '',
-      world_setting: '',
-      characters_info: ''
+      genre: genre,
+      world_setting: worldSetting,
+      characters_info: charsInfo
     })
     
     showToast('章节生成成功！', 'success')
@@ -778,6 +807,13 @@ onMounted(() => {
 
 .chapter-content {
   flex: 1;
+}
+
+.load-more-btn {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  text-align: center;
 }
 
 .chapter-content h4 {

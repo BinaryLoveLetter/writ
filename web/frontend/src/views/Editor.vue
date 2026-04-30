@@ -129,12 +129,16 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from '../utils/axios'
 import { useChapterStore } from '../stores/chapter'
+import { useNovelStore } from '../stores/novel'
+import { usePresetStore } from '../stores/preset'
 import { showToast } from '../utils/toast'
 import SaveIndicator from '../components/SaveIndicator.vue'
 
 const route = useRoute()
 const router = useRouter()
 const chapterStore = useChapterStore()
+const novelStore = useNovelStore()
+const presetStore = usePresetStore()
 
 const content = ref('')
 const chapterTitle = ref('')
@@ -178,6 +182,10 @@ async function loadEditorData() {
   if (!novelId.value) return
 
   try {
+    if (!novelStore.currentNovel || novelStore.currentNovel.id !== novelId.value) {
+      await novelStore.fetchNovelById(novelId.value)
+    }
+
     const chapters = await chapterStore.fetchChapters(novelId.value)
     chapterList.value = chapters
 
@@ -288,14 +296,21 @@ async function generateChapter() {
 
   aiLoading.value = true
   try {
+    const genre = novelStore.currentNovel?.genre || ''
+    let worldSetting = ''
+    try {
+      const wsData = await presetStore.fetchWorldSettings(genre)
+      worldSetting = wsData.template || ''
+    } catch (e) {}
+
     const res = await axios.post('/ai/generate-chapter', {
       novel_id: novelId.value,
       chapter_title: chapterTitle.value || `第${chapterList.value.length + 1}章`,
       chapter_number: currentChapter.value ? currentChapter.value.chapter_number : chapterList.value.length + 1,
-      outline: '',
+      outline: outlineText.value || '',
       previous_chapter: content.value ? content.value.slice(-2000) : '',
-      genre: '',
-      world_setting: '',
+      genre: genre,
+      world_setting: worldSetting,
       characters_info: ''
     })
     aiResult.value = res.data.content || res.data.data?.content || ''
@@ -409,7 +424,7 @@ async function selfCheckChapter() {
     const res = await axios.post('/ai/self-check', {
       content: content.value,
       chapter_num: currentChapter.value?.chapter_number || 1,
-      genre: ''
+      genre: novelStore.currentNovel?.genre || ''
     })
     const data = res.data
     const checkResult = data.check_result || data.data?.check_result || ''

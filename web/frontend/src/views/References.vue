@@ -181,7 +181,7 @@
       <div class="modal-content gothic-card preview-modal" role="dialog" aria-modal="true" aria-label="预览">
         <div class="preview-header">
           <h3>📖 {{ previewRef?.title }}</h3>
-          <button class="close-btn" @click="showPreviewDialog = false">×</button>
+          <button class="close-btn" @click="showPreviewDialog = false" aria-label="关闭预览">×</button>
         </div>
         <div class="preview-meta">
           <span v-if="previewRef?.author">✍️ {{ previewRef.author }}</span>
@@ -327,11 +327,12 @@ async function batchImportJson() {
     
     importing.value = true
     const response = await axios.post('/references/batch-import', items)
+    const d = response.data.data
     
-    if (toast) toast(response.data.message, response.data.fail_count > 0 ? 'warning' : 'success')
+    if (toast) toast(d.message, d.fail_count > 0 ? 'warning' : 'success')
     
-    if (response.data.errors && response.data.errors.length > 0) {
-      console.warn('导入错误:', response.data.errors)
+    if (d.errors && d.errors.length > 0) {
+      console.warn('导入错误:', d.errors)
     }
     
     jsonImportData.value = ''
@@ -368,7 +369,7 @@ async function handleFileUpload(event) {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
     
-    if (toast) toast(response.data.message, response.data.fail_count > 0 ? 'warning' : 'success')
+    if (toast) toast(response.data.data.message, response.data.data.fail_count > 0 ? 'warning' : 'success')
     loadReferences()
   } catch (error) {
     console.error('上传失败:', error)
@@ -400,8 +401,8 @@ async function handleBatchUpload(event) {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
     
-    uploadResults.value = response.data.results || []
-    if (toast) toast(response.data.message, response.data.fail_count > 0 ? 'warning' : 'success')
+    uploadResults.value = response.data.data.results || []
+    if (toast) toast(response.data.data.message, response.data.data.fail_count > 0 ? 'warning' : 'success')
     loadReferences()
   } catch (error) {
     console.error('上传失败:', error)
@@ -434,8 +435,8 @@ function handleDrop(event) {
   axios.post('/references/batch-upload-txt', formData, {
     headers: { 'Content-Type': 'multipart/form-data' }
   }).then(response => {
-    uploadResults.value = response.data.results || []
-    if (toast) toast(response.data.message, response.data.fail_count > 0 ? 'warning' : 'success')
+    uploadResults.value = response.data.data.results || []
+    if (toast) toast(response.data.data.message, response.data.data.fail_count > 0 ? 'warning' : 'success')
     loadReferences()
   }).catch(error => {
     if (toast) toast('上传失败', 'error')
@@ -469,8 +470,9 @@ async function deepAnalyze(ref) {
   try {
     const response = await axios.post(`/references/deep-analyze/${ref.id}`)
     if (response.data.success) {
-      toast(response.data.message, 'success')
-      ref.style_notes = JSON.stringify(response.data.analysis)
+      const d = response.data.data
+      toast(d.message, 'success')
+      ref.style_notes = JSON.stringify(d.analysis)
     }
   } catch (error) {
     console.error('深度分析失败:', error)

@@ -117,6 +117,20 @@
                 {{ genre }}
                 <button class="remove-btn" @click="removeGenre(index)" aria-label="移除类型">×</button>
               </span>
+              <button 
+                v-if="createForm.genres.length > 0 && !quickSetupData" 
+                class="btn-quick-setup" 
+                @click="applyQuickSetup"
+                aria-label="快速配置"
+              >
+                ⚡ 快速配置
+              </button>
+            </div>
+            <div v-if="quickSetupData" class="quick-setup-preview">
+              <span class="qs-label">📋 推荐配置：</span>
+              <span class="qs-item">风格: {{ quickSetupData.recommended_writing_style }}</span>
+              <span class="qs-item">结构: {{ quickSetupData.recommended_plot_structure }}</span>
+              <span class="qs-item">节奏: {{ quickSetupData.recommended_thrill_density }}</span>
             </div>
           </div>
         </div>
@@ -226,40 +240,61 @@
 </template>
 
 <script setup>
-import { ref, onMounted, inject, computed } from 'vue'
+import { ref, onMounted, inject, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useNovelStore } from '../stores/novel'
+import { usePresetStore } from '../stores/preset'
 import EmptyState from '../components/EmptyState.vue'
 import { GENRE_LIST, getGenreLabel, formatDate } from '../utils/constants'
 
 const router = useRouter()
 const novelStore = useNovelStore()
+const presetStore = usePresetStore()
 const toast = inject('toast')
 
 const novels = computed(() => novelStore.novels)
 const loading = computed(() => novelStore.loading)
+
+const presetGenres = computed(() => {
+  const genres = presetStore.genres
+  if (genres && Object.keys(genres).length > 0) {
+    return Object.entries(genres).map(([key, val]) => ({
+      value: key,
+      label: val.label || key
+    }))
+  }
+  return GENRE_LIST
+})
 const showCreateDialog = ref(false)
 const showEditDialog = ref(false)
 const showDeleteDialog = ref(false)
 const currentNovel = ref({})
 const deleteTarget = ref(null)
+const quickSetupData = ref(null)
 
-// 创建表单数据
 const createForm = ref({
   title: '',
   author: '',
-  genres: []  // 改为数组，支持多类型
+  genres: []
 })
 
-// 自定义类型输入
 const customGenre = ref('')
 const customEditGenre = ref('')
-
-const presetGenres = GENRE_LIST
 
 onMounted(() => {
   novelStore.fetchNovels()
 })
+
+async function applyQuickSetup() {
+  const primaryGenre = createForm.value.genres[0]
+  if (!primaryGenre) return
+  try {
+    quickSetupData.value = await presetStore.quickSetup(primaryGenre)
+    if (toast) toast('已获取推荐配置', 'success')
+  } catch (error) {
+    if (toast) toast('获取推荐配置失败', 'error')
+  }
+}
 
 async function createNovel() {
   if (!createForm.value.title.trim()) {
@@ -278,6 +313,13 @@ async function createNovel() {
       genre: createForm.value.genres.join(',')
     }
     delete novelData.genres
+
+    if (quickSetupData.value) {
+      novelData.writing_style = quickSetupData.value.recommended_writing_style
+      novelData.plot_structure = quickSetupData.value.recommended_plot_structure
+      novelData.thrill_density = quickSetupData.value.recommended_thrill_density
+      novelData.world_setting = quickSetupData.value.world_setting
+    }
     
     await novelStore.createNovel(novelData)
     showCreateDialog.value = false
@@ -359,6 +401,7 @@ function resetCreateForm() {
     genres: []
   }
   customGenre.value = ''
+  quickSetupData.value = null
 }
 
 function editNovel(novel) {
@@ -630,6 +673,49 @@ function getGenreList(genreStr) {
 
 .remove-btn:hover {
   background: rgba(0, 0, 0, 0.3);
+}
+
+.btn-quick-setup {
+  padding: 4px 10px;
+  background: rgba(212, 168, 67, 0.15);
+  border: 1px solid var(--gold-accent);
+  color: var(--gold-light);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  transition: all 0.3s;
+  white-space: nowrap;
+}
+
+.btn-quick-setup:hover {
+  background: rgba(212, 168, 67, 0.25);
+  box-shadow: 0 0 8px rgba(212, 168, 67, 0.2);
+}
+
+.quick-setup-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  background: rgba(212, 168, 67, 0.08);
+  border: 1px solid var(--border-gold);
+  border-radius: 4px;
+  margin-top: 4px;
+}
+
+.qs-label {
+  color: var(--gold-light);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.qs-item {
+  padding: 2px 8px;
+  background: rgba(212, 168, 67, 0.12);
+  border-radius: 3px;
+  font-size: 11px;
+  color: var(--ink-light);
 }
 
 .modal-overlay {

@@ -1,6 +1,7 @@
 import { ref, computed } from 'vue'
 import axios from '../utils/axios'
 import { showToast } from '../utils/toast'
+import { usePresetStore } from '../stores/preset'
 
 const SCALE_PRESETS = [
   { value: 'short_story', label: '20万短故事', detail: '67章·3卷', icon: '📖' },
@@ -17,6 +18,14 @@ const PRESET_CONFIGS = {
   novel: { total_chapters: 200, chapter_length: 4000, volumes: 6, chapters_per_volume: 33 },
   long_novel: { total_chapters: 250, chapter_length: 4000, volumes: 8, chapters_per_volume: 31 },
   epic: { total_chapters: 500, chapter_length: 4000, volumes: 10, chapters_per_volume: 50 },
+}
+
+const VOLUME_PRESET_MAP = {
+  short_story: '短篇(20章)',
+  novella: '中篇(50章)',
+  novel: '长篇(100章)',
+  long_novel: '超长篇(200章)',
+  epic: '超长篇(200章)'
 }
 
 export function useGenerator(novelId) {
@@ -96,6 +105,23 @@ export function useGenerator(novelId) {
     config.value.sequential_generation = true
     config.value.context_window = scale === 'short_story' ? 3 : 5
     config.value.enable_volume_summary = true
+
+    try {
+      const presetStore = usePresetStore()
+      const backendKey = VOLUME_PRESET_MAP[scale]
+      const backendVolumes = presetStore.volumePresets?.[backendKey]
+      if (backendVolumes && Array.isArray(backendVolumes) && backendVolumes.length > 0) {
+        volumeList.value = backendVolumes.map(v => ({
+          volume_number: v.volume_number,
+          title: v.title || `第${v.volume_number}卷`,
+          outline: v.outline || '',
+          start_chapter: v.start_chapter,
+          end_chapter: v.end_chapter
+        }))
+        return
+      }
+    } catch (e) {}
+
     buildVolumeList(preset.volumes, preset.chapters_per_volume, preset.total_chapters)
   }
 
@@ -150,10 +176,11 @@ export function useGenerator(novelId) {
       if (volumeList.value.length > 0) payload.volumes = volumeList.value
 
       const response = await axios.post('/generator/start', payload)
-      taskId.value = response.data.task_id
+      const d = response.data.data
+      taskId.value = d.task_id
       addLog(`✅ 任务已启动: ${taskId.value}`, 'success')
-      addLog(response.data.message, 'info')
-      addLog(`生成模式: ${response.data.generation_mode}`, 'info')
+      addLog(d.message, 'info')
+      addLog(`生成模式: ${d.generation_mode}`, 'info')
       connectWebSocket()
     } catch (error) {
       console.error('启动生成失败:', error)
@@ -166,7 +193,7 @@ export function useGenerator(novelId) {
     pollInterval = setInterval(async () => {
       try {
         const response = await axios.get(`/generator/status/${taskId.value}`)
-        const status = response.data
+        const status = response.data.data
         progressPercent.value = status.progress_percent
         completedChapters.value = status.completed_chapters
         failedChapters.value = status.failed_chapters
@@ -274,9 +301,10 @@ export function useGenerator(novelId) {
     try {
       addLog('正在从断点恢复...', 'info')
       const res = await axios.post(`/generator/resume/${taskId}`)
-      taskId.value = res.data.new_task_id
+      const d = res.data.data
+      taskId.value = d.new_task_id || d.task_id
       isGenerating.value = true
-      addLog(`✅ 已从第 ${res.data.resumed_from_chapter} 章恢复`, 'success')
+      addLog(`✅ 已从第 ${d.resumed_from_chapter} 章恢复`, 'success')
       connectWebSocket()
     } catch (error) {
       showToast('断点续传失败', 'error')
@@ -288,10 +316,11 @@ export function useGenerator(novelId) {
       isGenerating.value = true
       addLog('正在启动一键全流程生成...', 'info')
       const res = await axios.post('/generator/one-click', params)
-      pipelineId.value = res.data.pipeline_id
-      addLog(`✅ 全流程已启动: ${res.data.pipeline_id}`, 'success')
-      addLog(`小说ID: ${res.data.novel_id}`, 'info')
-      return res.data
+      const d = res.data.data
+      pipelineId.value = d.pipeline_id
+      addLog(`✅ 全流程已启动: ${d.pipeline_id}`, 'success')
+      addLog(`小说ID: ${d.novel_id}`, 'info')
+      return d
     } catch (error) {
       showToast('一键生成失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
       isGenerating.value = false
@@ -302,6 +331,15 @@ export function useGenerator(novelId) {
     cleanup()
     isGenerating.value = false
     logs.value = []
+  }
+
+  function getThrillDensityPresets() {
+    try {
+      const presetStore = usePresetStore()
+      return presetStore.thrillDensity || {}
+    } catch (e) {
+      return {}
+    }
   }
 
   return {
@@ -333,6 +371,7 @@ export function useGenerator(novelId) {
     pipelineId,
     fetchCheckpoints,
     resumeFromCheckpoint,
-    oneClickGenerate
+    oneClickGenerate,
+    getThrillDensityPresets
   }
 }

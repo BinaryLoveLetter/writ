@@ -250,10 +250,10 @@ async def update_character(character_id: str, character: CharacterUpdate):
     query = f"UPDATE characters SET {', '.join(updates)} WHERE id = ?"
     execute_query(query, tuple(params))
     
-    return {"success": True, "message": "角色更新成功"}
+    return {"success": True, "data": {"message": "角色更新成功"}}
 
 
 @router.delete("/{character_id}")
 async def delete_character(character_id: str):
     execute_query("DELETE FROM characters WHERE id = ?", (character_id,))
-    return {"success": True, "message": "角色已删除"}
+    return {"success": True, "data": {"message": "角色已删除"}}

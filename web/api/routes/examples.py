@@ -88,16 +88,18 @@ async def import_example_novels():
         
         return {
             "success": True,
-            "message": f"成功导入 {imported_count} 部示例小说",
-            "count": imported_count,
-            "novels": [
-                {
-                    "id": n["id"],
-                    "title": n["title"],
-                    "genre": n["genre"]
-                }
-                for n in examples[:imported_count]
-            ]
+            "data": {
+                "message": f"成功导入 {imported_count} 部示例小说",
+                "count": imported_count,
+                "novels": [
+                    {
+                        "id": n["id"],
+                        "title": n["title"],
+                        "genre": n["genre"]
+                    }
+                    for n in examples[:imported_count]
+                ]
+            }
         }
         
     except Exception as e:
@@ -130,8 +132,7 @@ async def preview_examples():
         
         return {
             "success": True,
-            "data": preview_data,
-            "count": len(preview_data)
+            "data": preview_data
         }
         
     except Exception as e:

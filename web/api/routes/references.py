@@ -153,7 +153,7 @@ async def popular_references(limit: int = Query(default=20, ge=1, le=100)):
         'SELECT * FROM "references" ORDER BY view_count DESC, rating DESC LIMIT ?',
         (limit,)
     )
-    return {"success": True, "data": references, "total": len(references)}
+    return {"success": True, "data": references}
 
 
 @router.get("/by-type/{plot_type}")
@@ -178,7 +178,7 @@ async def get_reference(ref_id: str):
 async def smart_search(request: SmartSearchRequest):
     if not request.query:
         references = fetch_all('SELECT * FROM "references" ORDER BY created_at DESC LIMIT ?', (request.limit,))
-        return {"success": True, "data": references, "total": len(references)}
+        return {"success": True, "data": references}
 
     all_references = fetch_all('SELECT * FROM "references"')
     if not all_references:
@@ -211,7 +211,7 @@ async def smart_search(request: SmartSearchRequest):
     results.sort(key=lambda x: x.get('relevance_score', 0), reverse=True)
     results = results[:request.limit]
 
-    return {"success": True, "data": results, "total": len(results)}
+    return {"success": True, "data": results}
 
 
 @router.post("/add-reference")
@@ -223,7 +223,7 @@ async def add_reference(ref: ReferenceCreate):
         'INSERT INTO "references" (id, title, author, plot_types, tags, summary, key_plots, style_notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         (ref_id, ref.title, ref.author, ref.plot_types, ref.tags, ref.summary, ref.key_plots or "", ref.style_notes or "")
     )
-    return {"success": True, "message": "参考作品添加成功", "reference_id": ref_id}
+    return {"success": True, "data": {"message": "参考作品添加成功", "reference_id": ref_id}}
 
 
 @router.put("/increment-view/{ref_id}")
@@ -232,7 +232,7 @@ async def increment_view(ref_id: str):
         'UPDATE "references" SET view_count = view_count + 1 WHERE id = ?',
         (ref_id,)
     )
-    return {"success": True, "message": "浏览计数已更新"}
+    return {"success": True, "data": {"message": "浏览计数已更新"}}
 
 
 @router.delete("/{ref_id}")
@@ -241,7 +241,7 @@ async def delete_reference(ref_id: str):
     if not ref:
         raise HTTPException(status_code=404, detail="参考作品不存在")
     execute_query('DELETE FROM "references" WHERE id = ?', (ref_id,))
-    return {"success": True, "message": "参考作品已删除"}
+    return {"success": True, "data": {"message": "参考作品已删除"}}
 
 
 @router.post("/batch-import")
@@ -279,10 +279,12 @@ async def batch_import(items: List[BatchImportItem]):
 
     return {
         "success": True,
-        "message": f"导入完成：{success_count}条成功，{fail_count}条失败",
-        "success_count": success_count,
-        "fail_count": fail_count,
-        "errors": errors
+        "data": {
+            "message": f"导入完成：{success_count}条成功，{fail_count}条失败",
+            "success_count": success_count,
+            "fail_count": fail_count,
+            "errors": errors
+        }
     }
 
 
@@ -303,7 +305,7 @@ async def upload_txt_file(file: UploadFile = File(...)):
             (parsed["title"],)
         )
         if existing:
-            return {"success": False, "message": f"标题「{parsed['title']}」已存在", "reference_id": existing['id']}
+            raise HTTPException(status_code=409, detail=f"标题「{parsed['title']}」已存在")
 
         ref_id = str(uuid4())
         execute_query(
@@ -313,14 +315,16 @@ async def upload_txt_file(file: UploadFile = File(...)):
 
         return {
             "success": True,
-            "message": f"文件「{file.filename}」导入成功",
-            "reference_id": ref_id,
-            "title": parsed["title"],
-            "author": parsed["author"],
-            "word_count": parsed["word_count"],
-            "chapter_count": parsed["chapter_count"],
-            "style_notes": parsed["style_notes"],
-            "chapters_preview": parsed["chapters"][:5]
+            "data": {
+                "message": f"文件「{file.filename}」导入成功",
+                "reference_id": ref_id,
+                "title": parsed["title"],
+                "author": parsed["author"],
+                "word_count": parsed["word_count"],
+                "chapter_count": parsed["chapter_count"],
+                "style_notes": parsed["style_notes"],
+                "chapters_preview": parsed["chapters"][:5]
+            }
         }
 
     except Exception as e:
@@ -394,10 +398,12 @@ async def batch_upload_txt(files: List[UploadFile] = File(...)):
 
     return {
         "success": True,
-        "message": f"批量导入完成：{success_count}个成功，{fail_count}个失败",
-        "success_count": success_count,
-        "fail_count": fail_count,
-        "results": results
+        "data": {
+            "message": f"批量导入完成：{success_count}个成功，{fail_count}个失败",
+            "success_count": success_count,
+            "fail_count": fail_count,
+            "results": results
+        }
     }
 
 
@@ -409,7 +415,6 @@ async def deep_analyze_reference(ref_id: str):
         from pathlib import Path
         sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
         from llm_client import LLMClient
-        from web.api.services.quality_prompts import SYSTEM_PROMPT_LOW_AI
 
         ref = fetch_one('SELECT * FROM "references" WHERE id = ?', (ref_id,))
         if not ref:
@@ -471,18 +476,17 @@ async def deep_analyze_reference(ref_id: str):
             temperature=0.3
         )
 
-        import json as json_lib
         try:
             start = style_result.find('{')
             end = style_result.rfind('}') + 1
             if start >= 0 and end > start:
-                analysis_data = json_lib.loads(style_result[start:end])
+                analysis_data = json.loads(style_result[start:end])
             else:
                 analysis_data = {"raw_analysis": style_result}
-        except json_lib.JSONDecodeError:
+        except json.JSONDecodeError:
             analysis_data = {"raw_analysis": style_result}
 
-        style_notes = json_lib.dumps(analysis_data, ensure_ascii=False)
+        style_notes = json.dumps(analysis_data, ensure_ascii=False)
 
         execute_query(
             'UPDATE "references" SET style_notes = ? WHERE id = ?',
@@ -491,8 +495,10 @@ async def deep_analyze_reference(ref_id: str):
 
         return {
             "success": True,
-            "message": f"《{ref['title']}》深度分析完成",
-            "analysis": analysis_data
+            "data": {
+                "message": f"《{ref['title']}》深度分析完成",
+                "analysis": analysis_data
+            }
         }
 
     except HTTPException:

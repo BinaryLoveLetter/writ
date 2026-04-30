@@ -122,9 +122,11 @@ import OnboardingTour from './components/OnboardingTour.vue'
 import { ref, computed, provide, watch, onMounted, onUnmounted, onErrorCaptured } from 'vue'
 import { useRoute } from 'vue-router'
 import { useToastStore } from './stores/toast'
+import { usePresetStore } from './stores/preset'
 
 const route = useRoute()
 const toastStore = useToastStore()
+const presetStore = usePresetStore()
 const globalLoading = ref(false)
 const hasError = ref(false)
 const errorMsg = ref('')
@@ -152,6 +154,7 @@ onErrorCaptured((err) => {
 onMounted(() => {
   window.addEventListener('loading-change', onLoadingChange)
   document.documentElement.setAttribute('data-theme', isDark.value ? 'dark' : 'light')
+  presetStore.fetchAll().catch(() => {})
 })
 
 onUnmounted(() => {

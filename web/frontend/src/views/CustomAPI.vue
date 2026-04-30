@@ -32,7 +32,7 @@
               class="input-gothic" 
               placeholder="输入您的API密钥"
             />
-            <button class="toggle-btn" @click="showKey = !showKey">
+            <button class="toggle-btn" @click="showKey = !showKey" :aria-label="showKey ? '隐藏密码' : '显示密码'">
               {{ showKey ? '🙈' : '👁️' }}
             </button>
           </div>

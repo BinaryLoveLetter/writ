@@ -3,7 +3,7 @@
 """
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import Optional
 import sys
 import os
 from pathlib import Path
@@ -84,9 +84,11 @@ async def create_backup(request: Request, backup_req: BackupRequest = None):
         if backup_path:
             return {
                 "success": True,
-                "message": "备份成功",
-                "backup_path": str(backup_path),
-                "backup_name": backup_path.name
+                "data": {
+                    "message": "备份成功",
+                    "backup_path": str(backup_path),
+                    "backup_name": backup_path.name
+                }
             }
         else:
             raise HTTPException(status_code=500, detail="备份失败")
@@ -100,7 +102,7 @@ async def list_db_backups():
     """列出所有备份"""
     try:
         backups = list_backups()
-        return {"success": True, "data": backups, "count": len(backups)}
+        return {"success": True, "data": backups}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"获取备份列表失败: {str(e)}")
 
@@ -109,6 +111,8 @@ async def list_db_backups():
 async def restore_from_backup(http_request: Request, request: RestoreRequest):
     _verify_admin(http_request)
     """从备份恢复数据库"""
+    if ".." in request.backup_name or "/" in request.backup_name or "\\" in request.backup_name:
+        raise HTTPException(status_code=400, detail="非法的备份文件名")
     try:
         # 构建完整的备份文件路径
         from web.database import BACKUP_DIR
@@ -119,7 +123,7 @@ async def restore_from_backup(http_request: Request, request: RestoreRequest):
         if success:
             return {
                 "success": True,
-                "message": f"数据库已从 {request.backup_name} 恢复"
+                "data": {"message": f"数据库已从 {request.backup_name} 恢复"}
             }
         else:
             raise HTTPException(status_code=500, detail="恢复失败")
@@ -132,13 +136,15 @@ async def restore_from_backup(http_request: Request, request: RestoreRequest):
 async def remove_backup(http_request: Request, backup_name: str):
     _verify_admin(http_request)
     """删除指定备份"""
+    if ".." in backup_name or "/" in backup_name or "\\" in backup_name:
+        raise HTTPException(status_code=400, detail="非法的备份文件名")
     try:
         success = delete_backup(backup_name)
         
         if success:
             return {
                 "success": True,
-                "message": f"备份 {backup_name} 已删除"
+                "data": {"message": f"备份 {backup_name} 已删除"}
             }
         else:
             raise HTTPException(status_code=404, detail="备份文件不存在")
@@ -162,8 +168,10 @@ async def export_db(http_request: Request, request: ExportRequest = None):
         
         return {
             "success": True,
-            "message": "导出成功",
-            "export_path": str(exported_path)
+            "data": {
+                "message": "导出成功",
+                "export_path": str(exported_path)
+            }
         }
         
     except Exception as e:
@@ -174,13 +182,15 @@ async def export_db(http_request: Request, request: ExportRequest = None):
 async def import_db(http_request: Request, request: ImportRequest):
     _verify_admin(http_request)
     """导入数据库"""
+    if ".." in request.source_path:
+        raise HTTPException(status_code=400, detail="非法的源路径")
     try:
         success = import_database(request.source_path)
         
         if success:
             return {
                 "success": True,
-                "message": f"数据库已从 {request.source_path} 导入"
+                "data": {"message": f"数据库已从 {request.source_path} 导入"}
             }
         else:
             raise HTTPException(status_code=500, detail="导入失败")
@@ -207,8 +217,10 @@ async def update_auto_backup_settings(request: AutoBackupSettings):
         
         return {
             "success": True,
-            "message": "自动备份设置已更新",
-            "data": scheduler.settings
+            "data": {
+                "message": "自动备份设置已更新",
+                "settings": scheduler.settings
+            }
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"更新设置失败: {str(e)}")
@@ -221,7 +233,7 @@ async def trigger_auto_backup():
         scheduler._perform_backup()
         return {
             "success": True,
-            "message": "自动备份已触发"
+            "data": {"message": "自动备份已触发"}
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"触发备份失败: {str(e)}")

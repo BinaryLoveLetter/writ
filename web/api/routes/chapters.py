@@ -132,7 +132,7 @@ async def reorder_chapters(data: ChapterReorder):
             "UPDATE chapters SET chapter_number = ? WHERE id = ?",
             (item["chapter_number"], item["id"])
         )
-    return {"success": True, "message": "章节顺序已更新"}
+    return {"success": True, "data": {"message": "章节顺序已更新"}}
 
 
 class ChapterUpdate(BaseModel):
@@ -167,7 +167,7 @@ async def update_chapter(chapter_id: str, data: ChapterUpdate):
             tuple(params)
         )
     
-    return {"success": True, "message": "章节已更新"}
+    return {"success": True, "data": {"message": "章节已更新"}}
 
 
 @router.get("/self-check/{novel_id}/{chapter_number}")
@@ -182,7 +182,7 @@ async def get_self_check_result(novel_id: str, chapter_number: int):
             return {"success": True, "has_check": False, "message": "暂无自检结果"}
         return {"success": True, "has_check": True, "data": result}
     except Exception as e:
-        return {"success": True, "has_check": False, "message": f"查询失败: {str(e)}"}
+        raise HTTPException(status_code=500, detail=f"查询失败: {str(e)}")
 
 
 @router.get("/self-checks/{novel_id}")
@@ -195,7 +195,7 @@ async def get_all_self_checks(novel_id: str):
         )
         return {"success": True, "data": results}
     except Exception as e:
-        return {"success": True, "data": [], "message": f"查询失败: {str(e)}"}
+        raise HTTPException(status_code=500, detail=f"查询失败: {str(e)}")
 
 
 # ========== 伏笔管理端点 ==========
@@ -250,7 +250,7 @@ async def create_foreshadow(data: ForeshadowCreate):
         'INSERT OR REPLACE INTO novel_memory (novel_id, memory_type, memory_key, memory_data) VALUES (?, "foreshadowing", ?, ?)',
         (data.novel_id, memory_key, json.dumps(fdata, ensure_ascii=False))
     )
-    return {"success": True, "message": "伏笔已创建", "key": memory_key}
+    return {"success": True, "data": {"message": "伏笔已创建", "key": memory_key}}
 
 
 @router.put("/foreshadows/{novel_id}/{memory_key}")
@@ -279,7 +279,7 @@ async def update_foreshadow(novel_id: str, memory_key: str, data: ForeshadowUpda
         'UPDATE novel_memory SET memory_data = ?, updated_at = CURRENT_TIMESTAMP WHERE novel_id = ? AND memory_type = "foreshadowing" AND memory_key = ?',
         (json.dumps(fdata, ensure_ascii=False), novel_id, memory_key)
     )
-    return {"success": True, "message": "伏笔已更新"}
+    return {"success": True, "data": {"message": "伏笔已更新"}}
 
 
 @router.get("/foreshadows-urgent/{novel_id}")
@@ -472,6 +472,10 @@ async def ai_continue_writing(request: AIContinueRequest):
 
 @router.post("/ai-expand")
 async def ai_expand_content(novel_id: str, selected_text: str, expand_type: str = "detail"):
+    if expand_type not in ("detail", "emotion", "action"):
+        raise HTTPException(status_code=400, detail="expand_type 必须是 detail/emotion/action")
+    if not selected_text.strip():
+        raise HTTPException(status_code=400, detail="selected_text 不能为空")
     """
     AI扩写 - 对选中文本进行扩写
     
@@ -532,6 +536,8 @@ async def ai_expand_content(novel_id: str, selected_text: str, expand_type: str 
 
 @router.get("/export/{novel_id}")
 async def export_novel(novel_id: str, format: str = "txt"):
+    if format not in ("txt", "markdown", "json"):
+        raise HTTPException(status_code=400, detail="format 必须是 txt/markdown/json")
     """
     导出小说 - 支持多种格式
     
@@ -599,4 +605,4 @@ async def delete_chapter(chapter_id: str):
     if not chapter:
         raise HTTPException(status_code=404, detail="章节不存在")
     execute_query("DELETE FROM chapters WHERE id = ?", (chapter_id,))
-    return {"success": True, "message": "章节已删除"}
+    return {"success": True, "data": {"message": "章节已删除"}}

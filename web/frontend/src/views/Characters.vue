@@ -182,12 +182,14 @@ import { useRoute } from 'vue-router'
 import axios from '../utils/axios'
 import { useCharacterStore } from '../stores/character'
 import { useToastStore } from '../stores/toast'
+import { usePresetStore } from '../stores/preset'
 import EmptyState from '../components/EmptyState.vue'
 import GothicModal from '../components/GothicModal.vue'
 
 const route = useRoute()
 const characterStore = useCharacterStore()
 const toastStore = useToastStore()
+const presetStore = usePresetStore()
 
 const showDialog = ref(false)
 const showTemplateDialog = ref(false)
@@ -230,13 +232,23 @@ function openCreateDialog() {
 async function openTemplateDialog() {
   showTemplateDialog.value = true
   templateChar.value = { name: '', template_key: '' }
-  if (characterTemplates.value.length === 0) {
-    try {
-      const res = await axios.get('/characters/templates/list')
-      characterTemplates.value = res.data.data || []
-    } catch (error) {
-      toastStore.show('加载模板失败', 'error')
-    }
+  if (characterTemplates.value.length > 0) return
+
+  const presets = presetStore.characterTemplates
+  if (presets && Object.keys(presets).length > 0) {
+    characterTemplates.value = Object.entries(presets).map(([key, val]) => ({
+      key,
+      label: val.label || key,
+      role: val.role || 'supporting'
+    }))
+    return
+  }
+
+  try {
+    const res = await axios.get('/characters/templates/list')
+    characterTemplates.value = res.data.data || []
+  } catch (error) {
+    toastStore.show('加载模板失败', 'error')
   }
 }
 

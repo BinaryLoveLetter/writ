@@ -3,9 +3,8 @@
 """
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import Optional
 from uuid import uuid4
-from datetime import datetime
 import json
 
 from web.database import execute_query, fetch_one, fetch_all
@@ -125,7 +124,7 @@ async def create_novel(novel: NovelCreate):
     if writing_style:
         result["writing_style"] = writing_style
     
-    return {"success": True, "message": "小说创建成功", "data": result}
+    return {"success": True, "data": result}
 
 
 @router.put("/{novel_id}")
@@ -152,14 +151,14 @@ async def update_novel(novel_id: str, novel: NovelUpdate):
     query = f"UPDATE novels SET {', '.join(updates)} WHERE id = ?"
     execute_query(query, tuple(params))
     
-    return {"success": True, "message": "小说更新成功"}
+    return {"success": True, "data": {"message": "小说更新成功"}}
 
 
 @router.delete("/{novel_id}")
 async def delete_novel(novel_id: str):
     """删除小说"""
     execute_query("DELETE FROM novels WHERE id = ?", (novel_id,))
-    return {"success": True, "message": "小说已删除"}
+    return {"success": True, "data": {"message": "小说已删除"}}
 
 
 @router.get("/health/{novel_id}")
