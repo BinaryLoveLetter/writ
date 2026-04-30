@@ -43,6 +43,12 @@
           <button class="btn-gothic btn-small btn-danger" @click="deleteNovel" aria-label="删除小说">
             🗑️ 删除
           </button>
+          <button class="btn-gothic btn-small" @click="exportNovel('txt')" aria-label="导出TXT">
+            📄 导出TXT
+          </button>
+          <button class="btn-gothic btn-small" @click="exportNovel('markdown')" aria-label="导出Markdown">
+            📑 导出MD
+          </button>
         </div>
       </div>
     </div>
@@ -65,6 +71,46 @@
         <div class="stat-icon">✍️</div>
         <div class="stat-value">{{ totalWords }}</div>
         <div class="stat-label">总字数</div>
+      </div>
+    </div>
+
+    <div v-if="healthData" class="health-panel gothic-card">
+      <div class="section-header">
+        <h3>🩺 小说健康度</h3>
+        <button class="btn-gothic btn-small" @click="loadHealthData" aria-label="刷新健康度">🔄 刷新</button>
+      </div>
+      <div class="health-overview">
+        <div class="health-score" :class="healthLevel">
+          <span class="score-number">{{ healthData.overall_health }}</span>
+          <span class="score-label">/ 100</span>
+        </div>
+        <div class="health-dimensions">
+          <div class="dim-item">
+            <span class="dim-label">📊 进度</span>
+            <span class="dim-value">{{ healthData.progress.progress_pct }}%</span>
+            <span class="dim-detail">{{ healthData.progress.written_chapters }}/{{ healthData.progress.total_target }}章 · 均字{{ healthData.progress.avg_words_per_chapter }}</span>
+            <span class="dim-badge" :class="healthData.progress.word_health">{{ healthData.progress.word_health }}</span>
+          </div>
+          <div class="dim-item">
+            <span class="dim-label">👥 角色</span>
+            <span class="dim-value">{{ healthData.characters.active }}/{{ healthData.characters.total }}活跃</span>
+          </div>
+          <div class="dim-item">
+            <span class="dim-label">🎭 伏笔</span>
+            <span class="dim-value">{{ healthData.foreshadowing.planted }}埋 / {{ healthData.foreshadowing.resolved }}收</span>
+            <span class="dim-badge" :class="healthData.foreshadowing.health">{{ healthData.foreshadowing.health }}</span>
+            <span v-if="healthData.foreshadowing.overdue > 0" class="dim-warn">⚠️ {{ healthData.foreshadowing.overdue }}逾期</span>
+          </div>
+          <div class="dim-item">
+            <span class="dim-label">✅ 质量</span>
+            <span class="dim-value">{{ healthData.quality.avg_score || '未检测' }}</span>
+            <span class="dim-badge" :class="healthData.quality.trend">{{ healthData.quality.trend }}</span>
+          </div>
+          <div class="dim-item">
+            <span class="dim-label">🎵 节奏</span>
+            <span class="dim-value">钩子{{ healthData.rhythm.hook_rate }}% · 冲突{{ healthData.rhythm.conflict_rate }}%</span>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -135,6 +181,83 @@
         </div>
       </div>
     </div>
+
+    <div id="section-foreshadows" class="section gothic-card">
+      <div class="section-header">
+        <h3>🎭 伏笔管理</h3>
+        <div class="foreshadow-actions">
+          <button class="btn-gothic btn-small" @click="showForeshadowDialog = true" aria-label="添加伏笔">➕ 添加伏笔</button>
+          <button class="btn-gothic btn-small" @click="loadForeshadows" aria-label="刷新伏笔">🔄 刷新</button>
+        </div>
+      </div>
+
+      <div v-if="urgentForeshadows.length > 0" class="urgent-foreshadows">
+        <h4 class="urgent-title">⚠️ 需要回收的伏笔</h4>
+        <div v-for="fs in urgentForeshadows" :key="fs.memory_key" class="foreshadow-item urgent">
+          <div class="fs-desc">{{ fs.description }}</div>
+          <div class="fs-meta">
+            <span class="fs-badge" :class="fs.urgency">{{ fs.urgency === 'overdue' ? '已逾期' : '即将到期' }}</span>
+            <span>埋设于第{{ fs.chapter_planted }}章</span>
+          </div>
+          <button class="btn-gothic btn-small" @click="resolveForeshadow(fs)" aria-label="标记回收">✅ 标记回收</button>
+        </div>
+      </div>
+
+      <div v-if="foreshadows.length === 0" class="empty-hint">
+        <p>暂无伏笔记录。伏笔可以让故事更有深度和悬念。</p>
+      </div>
+
+      <div v-else class="foreshadow-list">
+        <div v-for="fs in foreshadows" :key="fs.memory_key || fs.id" class="foreshadow-item" :class="fs.status">
+          <div class="fs-header">
+            <span class="fs-status-badge" :class="fs.status">{{ foreshadowStatusText(fs.status) }}</span>
+            <span class="fs-importance" v-if="fs.importance">{{ fs.importance === 'high' ? '🔴' : fs.importance === 'normal' ? '🟡' : '🟢' }}</span>
+          </div>
+          <div class="fs-desc">{{ fs.description }}</div>
+          <div class="fs-meta">
+            <span>埋设：第{{ fs.chapter_planted }}章</span>
+            <span v-if="fs.expected_payoff_chapter">预计回收：第{{ fs.expected_payoff_chapter }}章</span>
+            <span v-if="fs.actual_payoff_chapter">实际回收：第{{ fs.actual_payoff_chapter }}章</span>
+          </div>
+          <div class="fs-actions" v-if="fs.status !== 'resolved'">
+            <button class="btn-gothic btn-small" @click="resolveForeshadow(fs)" aria-label="标记回收">✅ 回收</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showForeshadowDialog" class="modal-overlay" @click.self="showForeshadowDialog = false">
+      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="添加伏笔">
+        <div class="modal-header">
+          <h3>🎭 添加伏笔</h3>
+          <button class="close-btn" @click="showForeshadowDialog = false" aria-label="关闭">×</button>
+        </div>
+        <div class="form-group">
+          <label>伏笔描述</label>
+          <textarea v-model="newForeshadow.description" class="input-gothic" rows="3" placeholder="描述这个伏笔的内容..."></textarea>
+        </div>
+        <div class="form-group">
+          <label>埋设章节</label>
+          <input type="number" v-model.number="newForeshadow.chapter_planted" class="input-gothic" min="1" />
+        </div>
+        <div class="form-group">
+          <label>预计回收章节（可选）</label>
+          <input type="number" v-model.number="newForeshadow.expected_payoff_chapter" class="input-gothic" min="1" />
+        </div>
+        <div class="form-group">
+          <label>重要程度</label>
+          <select v-model="newForeshadow.importance" class="input-gothic">
+            <option value="high">🔴 高</option>
+            <option value="normal">🟡 中</option>
+            <option value="low">🟢 低</option>
+          </select>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-gothic" @click="showForeshadowDialog = false" aria-label="取消">取消</button>
+          <button class="btn-gothic btn-primary" @click="createForeshadow" aria-label="创建伏笔">🎭 创建伏笔</button>
+        </div>
+      </div>
+    </div>
   </div>
   
   <div v-else class="loading-state">
@@ -172,9 +295,27 @@ const novel = computed(() => novelStore.currentNovel)
 const chapters = computed(() => chapterStore.chapters)
 const characters = computed(() => characterStore.characters)
 const showFullGenerator = ref(false)
+const foreshadows = ref([])
+const urgentForeshadows = ref([])
+const showForeshadowDialog = ref(false)
+const healthData = ref(null)
+const newForeshadow = ref({
+  description: '',
+  chapter_planted: 1,
+  expected_payoff_chapter: null,
+  importance: 'normal'
+})
 
 const totalWords = computed(() => {
   return chapters.value.reduce((sum, ch) => sum + (ch.word_count || 0), 0)
+})
+
+const healthLevel = computed(() => {
+  if (!healthData.value) return ''
+  const s = healthData.value.overall_health
+  if (s >= 80) return 'good'
+  if (s >= 60) return 'warning'
+  return 'danger'
 })
 
 // 加载小说详情
@@ -192,6 +333,8 @@ async function loadNovelDetail() {
     }
     await chapterStore.fetchChapters(novelId.value)
     await characterStore.fetchCharacters(novelId.value)
+    await loadForeshadows()
+    await loadHealthData()
   } catch (error) {
     showToast('加载失败: ' + (error.response?.data?.detail || error.message), 'error')
   }
@@ -214,9 +357,16 @@ async function generateNextChapter() {
   try {
     showToast('正在生成...', 'info')
     
+    const nextNum = (chapters.value.length || 0) + 1
     const response = await axios.post('/ai/generate-chapter', {
       novel_id: novelId.value,
-      creativity: 0.7
+      chapter_title: `第${nextNum}章`,
+      chapter_number: nextNum,
+      outline: '',
+      previous_chapter: '',
+      genre: novel.value?.genre || '',
+      world_setting: '',
+      characters_info: ''
     })
     
     showToast('章节生成成功！', 'success')
@@ -259,9 +409,112 @@ async function deleteNovel() {
   }
 }
 
+async function exportNovel(format = 'txt') {
+  try {
+    showToast('正在导出...', 'info')
+    const res = await axios.get(`/chapters/export/${novelId.value}`, {
+      params: { format }
+    })
+    
+    const data = res.data.data || res.data
+    let content = ''
+    let filename = ''
+    let mimeType = ''
+    
+    if (format === 'json') {
+      content = JSON.stringify(data, null, 2)
+      filename = `${novel.value.title}.json`
+      mimeType = 'application/json'
+    } else if (format === 'markdown') {
+      content = data.content || data
+      filename = `${novel.value.title}.md`
+      mimeType = 'text/markdown'
+    } else {
+      content = data.content || data
+      filename = `${novel.value.title}.txt`
+      mimeType = 'text/plain'
+    }
+    
+    const blob = new Blob([content], { type: mimeType + ';charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+    
+    showToast(`已导出为 ${format.toUpperCase()} 格式`, 'success')
+  } catch (error) {
+    console.error('导出失败:', error)
+    showToast('导出失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  }
+}
+
 // 新建章节
 function createNewChapter() {
   enterEditor()
+}
+
+async function loadForeshadows() {
+  try {
+    const [fsRes, urgentRes] = await Promise.all([
+      axios.get(`/chapters/foreshadows/${novelId.value}`),
+      axios.get(`/chapters/foreshadows-urgent/${novelId.value}`, {
+        params: { current_chapter: chapters.value.length }
+      })
+    ])
+    foreshadows.value = fsRes.data.data || []
+    urgentForeshadows.value = urgentRes.data.data || []
+  } catch (error) {
+    console.error('加载伏笔失败:', error)
+  }
+}
+
+async function createForeshadow() {
+  if (!newForeshadow.value.description.trim()) {
+    showToast('请输入伏笔描述', 'warning')
+    return
+  }
+  try {
+    await axios.post('/chapters/foreshadows', {
+      novel_id: novelId.value,
+      ...newForeshadow.value
+    })
+    showToast('伏笔已创建', 'success')
+    showForeshadowDialog.value = false
+    newForeshadow.value = { description: '', chapter_planted: 1, expected_payoff_chapter: null, importance: 'normal' }
+    await loadForeshadows()
+  } catch (error) {
+    showToast('创建伏笔失败', 'error')
+  }
+}
+
+async function resolveForeshadow(fs) {
+  const currentChapter = chapters.value.length
+  try {
+    await axios.put(`/chapters/foreshadows/${novelId.value}/${fs.memory_key}`, {
+      status: 'resolved',
+      actual_payoff_chapter: currentChapter
+    })
+    showToast('伏笔已标记为回收', 'success')
+    await loadForeshadows()
+  } catch (error) {
+    showToast('更新伏笔失败', 'error')
+  }
+}
+
+function foreshadowStatusText(status) {
+  const map = { planted: '已埋设', resolved: '已回收', abandoned: '已放弃' }
+  return map[status] || status
+}
+
+async function loadHealthData() {
+  try {
+    const res = await axios.get(`/novels/health/${novelId.value}`)
+    healthData.value = res.data.data || res.data
+  } catch (error) {
+    console.error('加载健康度失败:', error)
+  }
 }
 
 // 打开章节
@@ -658,5 +911,112 @@ onMounted(() => {
   .character-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.foreshadow-actions { display: flex; gap: 8px; }
+
+.urgent-foreshadows {
+  background: rgba(255, 193, 7, 0.08);
+  border: 1px solid rgba(255, 193, 7, 0.3);
+  border-radius: 6px;
+  padding: 14px;
+  margin-bottom: 16px;
+}
+.urgent-title { color: #ffc107; margin: 0 0 10px 0; font-size: 14px; }
+
+.foreshadow-list { display: flex; flex-direction: column; gap: 10px; }
+
+.foreshadow-item {
+  padding: 12px 14px;
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 6px;
+  border-left: 3px solid var(--border-gold);
+}
+.foreshadow-item.planted { border-left-color: var(--gold-accent); }
+.foreshadow-item.resolved { border-left-color: #4caf50; opacity: 0.7; }
+.foreshadow-item.urgent { border-left-color: #ffc107; background: rgba(255, 193, 7, 0.05); }
+
+.fs-header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.fs-status-badge {
+  font-size: 11px; padding: 2px 8px; border-radius: 10px;
+  font-weight: 600; letter-spacing: 0.5px;
+}
+.fs-status-badge.planted { background: rgba(212, 168, 67, 0.2); color: var(--gold-light); }
+.fs-status-badge.resolved { background: rgba(76, 175, 80, 0.2); color: #81c784; }
+.fs-status-badge.abandoned { background: rgba(158, 158, 158, 0.2); color: #9e9e9e; }
+
+.fs-badge {
+  font-size: 11px; padding: 2px 8px; border-radius: 10px; font-weight: 600;
+}
+.fs-badge.overdue { background: rgba(244, 67, 54, 0.2); color: #ef5350; }
+.fs-badge.warning { background: rgba(255, 193, 7, 0.2); color: #ffc107; }
+
+.fs-desc { color: var(--paper-white); font-size: 14px; margin-bottom: 6px; line-height: 1.5; }
+.fs-meta { display: flex; gap: 14px; color: var(--ink-light); font-size: 12px; flex-wrap: wrap; }
+.fs-actions { margin-top: 8px; }
+
+.modal-overlay {
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0, 0, 0, 0.85); backdrop-filter: blur(6px);
+  display: flex; align-items: center; justify-content: center; z-index: 9999;
+}
+.modal-content {
+  width: 90%; max-width: 500px; max-height: 85vh; overflow-y: auto; padding: 24px;
+}
+.modal-header {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 20px; padding-bottom: 12px; border-bottom: 1px solid var(--border-gold);
+}
+.modal-header h3 { margin: 0; color: var(--cinnabar); }
+.close-btn {
+  background: none; border: none; color: var(--ink-light); font-size: 28px;
+  cursor: pointer; line-height: 1;
+}
+.close-btn:hover { color: var(--cinnabar); }
+.form-group { margin-bottom: 16px; }
+.form-group label { display: block; color: var(--paper-white); margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.input-gothic {
+  width: 100%; padding: 10px 12px; background: var(--bg-dark);
+  border: 1px solid var(--border-gold); border-radius: 4px;
+  color: var(--paper-white); font-size: 14px; font-family: var(--font-primary);
+  box-sizing: border-box;
+}
+.input-gothic:focus { outline: none; border-color: var(--gold-accent); box-shadow: 0 0 8px rgba(212, 168, 67, 0.15); }
+.modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--border-ink); }
+
+.health-panel { margin-top: 16px; }
+.health-overview { display: flex; gap: 24px; align-items: flex-start; }
+.health-score {
+  display: flex; align-items: baseline; gap: 4px;
+  padding: 16px 24px; border-radius: 8px; font-weight: 700;
+  min-width: 100px; justify-content: center;
+}
+.health-score.good { background: rgba(76, 175, 80, 0.15); color: #81c784; }
+.health-score.warning { background: rgba(255, 193, 7, 0.15); color: #ffc107; }
+.health-score.danger { background: rgba(244, 67, 54, 0.15); color: #ef5350; }
+.score-number { font-size: 36px; }
+.score-label { font-size: 14px; opacity: 0.7; }
+
+.health-dimensions { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+.dim-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 12px; background: rgba(0, 0, 0, 0.15); border-radius: 4px;
+  font-size: 13px;
+}
+.dim-label { color: var(--paper-white); font-weight: 600; min-width: 60px; }
+.dim-value { color: var(--gold-light); }
+.dim-detail { color: var(--ink-light); font-size: 12px; }
+.dim-badge {
+  font-size: 11px; padding: 1px 8px; border-radius: 10px; font-weight: 600;
+}
+.dim-badge.优秀, .dim-badge.健康, .dim-badge.上升 { background: rgba(76, 175, 80, 0.2); color: #81c784; }
+.dim-badge.良好, .dim-badge.稳定 { background: rgba(212, 168, 67, 0.2); color: var(--gold-light); }
+.dim-badge.不足, .dim-badge.警告, .dim-badge.下降 { background: rgba(255, 193, 7, 0.2); color: #ffc107; }
+.dim-badge.危险 { background: rgba(244, 67, 54, 0.2); color: #ef5350; }
+.dim-warn { color: #ffc107; font-size: 12px; }
+
+@media (max-width: 768px) {
+  .health-overview { flex-direction: column; }
+  .health-score { align-self: center; }
 }
 </style>

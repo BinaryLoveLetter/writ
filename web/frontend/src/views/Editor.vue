@@ -74,6 +74,9 @@
           <button class="btn-gothic btn-small" @click="suggestContinuation" aria-label="续写建议">💡 续写建议</button>
           <button class="btn-gothic btn-small" @click="checkConsistency" aria-label="一致性检查">🔍 一致性检查</button>
           <button class="btn-gothic btn-small" @click="summarizeText" aria-label="生成总结">📝 生成总结</button>
+          <button class="btn-gothic btn-small" @click="expandSelection('detail')" aria-label="细节扩写">🎨 细节扩写</button>
+          <button class="btn-gothic btn-small" @click="expandSelection('emotion')" aria-label="情感扩写">💕 情感扩写</button>
+          <button class="btn-gothic btn-small" @click="expandSelection('action')" aria-label="动作扩写">⚔️ 动作扩写</button>
         </div>
 
         <div class="ai-outline-input" v-if="showOutlineInput">
@@ -286,8 +289,13 @@ async function generateChapter() {
   try {
     const res = await axios.post('/ai/generate-chapter', {
       novel_id: novelId.value,
-      chapter_number: chapterList.value.length + 1,
-      creativity: 0.7
+      chapter_title: chapterTitle.value || `第${chapterList.value.length + 1}章`,
+      chapter_number: currentChapter.value ? currentChapter.value.chapter_number : chapterList.value.length + 1,
+      outline: '',
+      previous_chapter: content.value ? content.value.slice(-2000) : '',
+      genre: '',
+      world_setting: '',
+      characters_info: ''
     })
     aiResult.value = res.data.content || res.data.data?.content || ''
     showToast('章节生成成功！', 'success')
@@ -356,6 +364,34 @@ async function summarizeText() {
     showToast('总结生成成功', 'success')
   } catch (error) {
     showToast('总结失败', 'error')
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+async function expandSelection(expandType) {
+  const textarea = document.querySelector('.editor-textarea')
+  const selectedText = textarea ? textarea.value.substring(textarea.selectionStart, textarea.selectionEnd) : ''
+
+  if (!selectedText.trim()) {
+    showToast('请先在编辑器中选中要扩写的文本', 'warning')
+    return
+  }
+
+  aiLoading.value = true
+  try {
+    const res = await axios.post('/chapters/ai-expand', null, {
+      params: {
+        novel_id: novelId.value,
+        selected_text: selectedText,
+        expand_type: expandType
+      }
+    })
+    const data = res.data.data || res.data
+    aiResult.value = data.expanded_text || ''
+    showToast(`扩写成功（${data.original_length}→${data.expanded_length}字）`, 'success')
+  } catch (error) {
+    showToast('扩写失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   } finally {
     aiLoading.value = false
   }

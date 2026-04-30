@@ -6,10 +6,10 @@ export const useReferenceStore = defineStore('reference', () => {
   const references = ref([])
   const loading = ref(false)
 
-  async function fetchReferences(novelId) {
+  async function fetchReferences() {
     loading.value = true
     try {
-      const res = await axios.get('/references/', { params: { novel_id: novelId } })
+      const res = await axios.get('/references/')
       references.value = res.data.data || res.data || []
     } finally {
       loading.value = false
@@ -17,8 +17,8 @@ export const useReferenceStore = defineStore('reference', () => {
   }
 
   async function addReference(data) {
-    const res = await axios.post('/references/', data)
-    await fetchReferences(data.novel_id)
+    const res = await axios.post('/references/add-reference', data)
+    await fetchReferences()
     return res.data
   }
 

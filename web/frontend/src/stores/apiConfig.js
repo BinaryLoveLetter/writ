@@ -3,7 +3,6 @@ import { ref } from 'vue'
 import axios from '../utils/axios'
 
 export const useApiConfigStore = defineStore('apiConfig', () => {
-  const configs = ref([])
   const providers = ref([])
   const loading = ref(false)
 
@@ -27,20 +26,5 @@ export const useApiConfigStore = defineStore('apiConfig', () => {
     return res.data
   }
 
-  async function fetchConfigs() {
-    loading.value = true
-    try {
-      const res = await axios.get('/config/')
-      configs.value = res.data.data || res.data || []
-    } finally {
-      loading.value = false
-    }
-  }
-
-  async function deleteConfig(id) {
-    await axios.delete(`/config/${id}`)
-    configs.value = configs.value.filter(c => c.id !== id)
-  }
-
-  return { configs, providers, loading, fetchProviders, testConnection, saveConfig, fetchConfigs, deleteConfig }
+  return { providers, loading, fetchProviders, testConnection, saveConfig }
 })
