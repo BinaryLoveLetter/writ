@@ -6,6 +6,12 @@
       <button class="btn-gothic" @click="openCreateDialog" aria-label="创建新角色">
         💀 创建新角色
       </button>
+      <button class="btn-gothic" @click="openTemplateDialog" aria-label="从模板创建">
+        📋 从模板创建
+      </button>
+      <button class="btn-gothic" @click="showRelationshipGraph = true" aria-label="角色关系图">
+        🔗 关系图
+      </button>
     </div>
 
     <div v-if="characterStore.loading" class="loading-container">
@@ -111,12 +117,69 @@
         </button>
       </template>
     </GothicModal>
+
+    <div v-if="showTemplateDialog" class="modal-overlay" @click.self="showTemplateDialog = false">
+      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="从模板创建角色">
+        <div class="modal-header">
+          <h3>📋 从模板创建角色</h3>
+          <button class="close-btn" @click="showTemplateDialog = false" aria-label="关闭">×</button>
+        </div>
+        <div class="form-group">
+          <label>角色名称</label>
+          <input v-model="templateChar.name" class="input-gothic" placeholder="输入角色名称" />
+        </div>
+        <div class="form-group">
+          <label>选择模板</label>
+          <div class="template-grid">
+            <div v-for="tpl in characterTemplates" :key="tpl.key"
+              class="template-card" :class="{ active: templateChar.template_key === tpl.key }"
+              @click="templateChar.template_key = tpl.key">
+              <div class="tpl-role">{{ tpl.role === 'protagonist' ? '🦸' : tpl.role === 'antagonist' ? '🦹' : tpl.role === 'mentor' ? '🧙' : '🧑‍🤝‍🧑' }}</div>
+              <div class="tpl-label">{{ tpl.label }}</div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-gothic" @click="showTemplateDialog = false" aria-label="取消">取消</button>
+          <button class="btn-gothic btn-primary" @click="createFromTemplate" :disabled="!templateChar.template_key || !templateChar.name" aria-label="创建">📋 创建</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showRelationshipGraph" class="modal-overlay" @click.self="showRelationshipGraph = false">
+      <div class="modal-content gothic-card wide" role="dialog" aria-modal="true" aria-label="角色关系图">
+        <div class="modal-header">
+          <h3>🔗 角色关系图</h3>
+          <button class="close-btn" @click="showRelationshipGraph = false" aria-label="关闭">×</button>
+        </div>
+        <div v-if="relNodes.length === 0" class="empty-hint">
+          <p>暂无角色关系数据。在角色编辑中添加「关系」字段（格式：角色名:关系类型;角色名:关系类型）</p>
+        </div>
+        <div v-else class="relationship-graph">
+          <div class="graph-nodes">
+            <div v-for="node in relNodes" :key="node.id" class="graph-node" :class="node.role">
+              <span class="node-icon">{{ node.role === 'protagonist' ? '🦸' : node.role === 'antagonist' ? '🦹' : '👤' }}</span>
+              <span class="node-name">{{ node.name }}</span>
+            </div>
+          </div>
+          <div v-if="relLinks.length > 0" class="graph-links">
+            <h4>关系连线</h4>
+            <div v-for="(link, idx) in relLinks" :key="idx" class="graph-link">
+              <span class="link-source">{{ getNodeName(link.source) }}</span>
+              <span class="link-type">{{ link.type }}</span>
+              <span class="link-target">{{ getNodeName(link.target) }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import axios from '../utils/axios'
 import { useCharacterStore } from '../stores/character'
 import { useToastStore } from '../stores/toast'
 import EmptyState from '../components/EmptyState.vue'
@@ -127,6 +190,12 @@ const characterStore = useCharacterStore()
 const toastStore = useToastStore()
 
 const showDialog = ref(false)
+const showTemplateDialog = ref(false)
+const showRelationshipGraph = ref(false)
+const characterTemplates = ref([])
+const templateChar = ref({ name: '', template_key: '' })
+const relNodes = ref([])
+const relLinks = ref([])
 const isEditing = ref(false)
 const editingId = ref(null)
 
@@ -157,6 +226,55 @@ function openCreateDialog() {
   formData.value = { ...defaultForm }
   showDialog.value = true
 }
+
+async function openTemplateDialog() {
+  showTemplateDialog.value = true
+  templateChar.value = { name: '', template_key: '' }
+  if (characterTemplates.value.length === 0) {
+    try {
+      const res = await axios.get('/characters/templates/list')
+      characterTemplates.value = res.data.data || []
+    } catch (error) {
+      toastStore.show('加载模板失败', 'error')
+    }
+  }
+}
+
+async function createFromTemplate() {
+  if (!templateChar.value.name || !templateChar.value.template_key) return
+  try {
+    await axios.post('/characters/from-template', {
+      novel_id: novelId.value,
+      template_key: templateChar.value.template_key,
+      name: templateChar.value.name
+    })
+    toastStore.show('角色创建成功', 'success')
+    showTemplateDialog.value = false
+    characterStore.fetchCharacters(novelId.value)
+  } catch (error) {
+    toastStore.show('创建失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  }
+}
+
+async function loadRelationships() {
+  try {
+    const res = await axios.get(`/characters/relationships/${novelId.value}`)
+    const data = res.data.data || res.data
+    relNodes.value = data.nodes || []
+    relLinks.value = data.links || []
+  } catch (error) {
+    console.error('加载关系图失败:', error)
+  }
+}
+
+function getNodeName(nodeId) {
+  const node = relNodes.value.find(n => n.id === nodeId)
+  return node ? node.name : '未知'
+}
+
+watch(showRelationshipGraph, (val) => {
+  if (val) loadRelationships()
+})
 
 function openEditDialog(char) {
   isEditing.value = true
@@ -386,4 +504,61 @@ textarea.input-gothic {
     grid-template-columns: 1fr;
   }
 }
+
+.modal-overlay {
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0, 0, 0, 0.85); backdrop-filter: blur(6px);
+  display: flex; align-items: center; justify-content: center; z-index: 9999;
+}
+.modal-content { width: 90%; max-width: 500px; max-height: 85vh; overflow-y: auto; padding: 24px; }
+.modal-content.wide { max-width: 700px; }
+.modal-header {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 20px; padding-bottom: 12px; border-bottom: 1px solid var(--border-gold);
+}
+.modal-header h3 { margin: 0; color: var(--cinnabar); }
+.close-btn { background: none; border: none; color: var(--ink-light); font-size: 28px; cursor: pointer; line-height: 1; }
+.close-btn:hover { color: var(--cinnabar); }
+.form-group { margin-bottom: 16px; }
+.form-group label { display: block; color: var(--paper-white); margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.input-gothic {
+  width: 100%; padding: 10px 12px; background: var(--bg-dark);
+  border: 1px solid var(--border-gold); border-radius: 4px;
+  color: var(--paper-white); font-size: 14px; font-family: var(--font-primary);
+  box-sizing: border-box;
+}
+.input-gothic:focus { outline: none; border-color: var(--gold-accent); }
+.modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--border-ink); }
+
+.template-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.template-card {
+  display: flex; flex-direction: column; align-items: center; padding: 14px 8px;
+  background: var(--bg-dark); border: 2px solid var(--border-gold); border-radius: 8px;
+  cursor: pointer; transition: all 0.3s; text-align: center;
+}
+.template-card:hover { border-color: var(--gold-accent); transform: translateY(-2px); }
+.template-card.active { border-color: var(--cinnabar); background: rgba(194, 58, 43, 0.12); }
+.tpl-role { font-size: 28px; margin-bottom: 6px; }
+.tpl-label { color: var(--paper-white); font-size: 13px; font-weight: 600; }
+
+.relationship-graph { padding: 10px; }
+.graph-nodes { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+.graph-node {
+  display: flex; align-items: center; gap: 6px; padding: 8px 14px;
+  background: rgba(0, 0, 0, 0.2); border: 1px solid var(--border-gold);
+  border-radius: 20px; font-size: 13px;
+}
+.graph-node.protagonist { border-color: var(--gold-accent); }
+.graph-node.antagonist { border-color: var(--cinnabar); }
+.node-icon { font-size: 18px; }
+.node-name { color: var(--paper-white); font-weight: 600; }
+
+.graph-links h4 { color: var(--gold-accent); margin: 0 0 10px 0; font-size: 14px; }
+.graph-link {
+  display: flex; align-items: center; gap: 10px; padding: 6px 10px;
+  background: rgba(0, 0, 0, 0.15); border-radius: 4px; margin-bottom: 6px; font-size: 13px;
+}
+.link-source, .link-target { color: var(--paper-white); font-weight: 600; }
+.link-type { color: var(--gold-light); padding: 1px 8px; background: rgba(212, 168, 67, 0.1); border-radius: 10px; font-size: 12px; }
+.empty-hint { color: var(--ink-light); text-align: center; padding: 30px; font-size: 14px; }
 </style>

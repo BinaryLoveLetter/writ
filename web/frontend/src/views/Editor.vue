@@ -77,6 +77,7 @@
           <button class="btn-gothic btn-small" @click="expandSelection('detail')" aria-label="细节扩写">🎨 细节扩写</button>
           <button class="btn-gothic btn-small" @click="expandSelection('emotion')" aria-label="情感扩写">💕 情感扩写</button>
           <button class="btn-gothic btn-small" @click="expandSelection('action')" aria-label="动作扩写">⚔️ 动作扩写</button>
+          <button class="btn-gothic btn-small" @click="selfCheckChapter" aria-label="章节自检">🩺 章节自检</button>
         </div>
 
         <div class="ai-outline-input" v-if="showOutlineInput">
@@ -392,6 +393,38 @@ async function expandSelection(expandType) {
     showToast(`扩写成功（${data.original_length}→${data.expanded_length}字）`, 'success')
   } catch (error) {
     showToast('扩写失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+async function selfCheckChapter() {
+  if (!content.value.trim()) {
+    showToast('请先输入章节内容', 'warning')
+    return
+  }
+
+  aiLoading.value = true
+  try {
+    const res = await axios.post('/ai/self-check', {
+      content: content.value,
+      chapter_num: currentChapter.value?.chapter_number || 1,
+      genre: ''
+    })
+    const data = res.data
+    const checkResult = data.check_result || data.data?.check_result || ''
+    const overall = data.verdict || data.data?.verdict || ''
+    const rating = data.overall_rating || data.data?.overall_rating || ''
+
+    let resultText = `🩺 章节自检结果\n`
+    if (overall) resultText += `综合判定：${overall === 'PASS' ? '✅ 通过' : overall === 'PARTIAL' ? '⚠️ 部分通过' : '❌ 未通过'}\n`
+    if (rating) resultText += `评分：${rating}\n\n`
+    resultText += checkResult
+
+    aiResult.value = resultText
+    showToast('自检完成', 'success')
+  } catch (error) {
+    showToast('自检失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   } finally {
     aiLoading.value = false
   }
