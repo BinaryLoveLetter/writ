@@ -3,15 +3,29 @@
     <div class="page-header">
       <button class="btn-back" @click="$router.back()" aria-label="返回">← 返回</button>
       <h2 class="title-gothic">👥 角色管理</h2>
-      <button class="btn-gothic" @click="openCreateDialog" aria-label="创建新角色">
-        💀 创建新角色
-      </button>
-      <button class="btn-gothic" @click="openTemplateDialog" aria-label="从模板创建">
-        📋 从模板创建
-      </button>
-      <button class="btn-gothic" @click="showRelationshipGraph = true" aria-label="角色关系图">
-        🔗 关系图
-      </button>
+      <div class="novel-selector" v-if="!route.query.novel_id">
+        <select v-model="selectedNovelId" class="input-gothic novel-select" aria-label="选择小说">
+          <option value="">-- 选择小说 --</option>
+          <option v-for="novel in novelStore.novels" :key="novel.id" :value="novel.id">
+            {{ novel.title }}
+          </option>
+        </select>
+      </div>
+      <template v-if="novelId">
+        <button class="btn-gothic" @click="openCreateDialog" aria-label="创建新角色">
+          💀 创建新角色
+        </button>
+        <button class="btn-gothic" @click="openTemplateDialog" aria-label="从模板创建">
+          📋 从模板创建
+        </button>
+        <button class="btn-gothic" @click="showRelationshipGraph = true" aria-label="角色关系图">
+          🔗 关系图
+        </button>
+      </template>
+    </div>
+
+    <div v-if="!novelId" class="no-novel-hint gothic-card">
+      <p>请先选择一部小说来管理角色</p>
     </div>
 
     <div v-if="characterStore.loading" class="loading-container">
@@ -183,6 +197,7 @@ import axios from '../utils/axios'
 import { useCharacterStore } from '../stores/character'
 import { useToastStore } from '../stores/toast'
 import { usePresetStore } from '../stores/preset'
+import { useNovelStore } from '../stores/novel'
 import EmptyState from '../components/EmptyState.vue'
 import GothicModal from '../components/GothicModal.vue'
 
@@ -190,6 +205,7 @@ const route = useRoute()
 const characterStore = useCharacterStore()
 const toastStore = useToastStore()
 const presetStore = usePresetStore()
+const novelStore = useNovelStore()
 
 const showDialog = ref(false)
 const showTemplateDialog = ref(false)
@@ -201,7 +217,7 @@ const relLinks = ref([])
 const isEditing = ref(false)
 const editingId = ref(null)
 
-const novelId = computed(() => route.query.novel_id || '')
+const novelId = computed(() => route.query.novel_id || selectedNovelId.value || '')
 
 const defaultForm = {
   name: '',
@@ -215,10 +231,18 @@ const defaultForm = {
 }
 
 const formData = ref({ ...defaultForm })
+const selectedNovelId = ref('')
 
 onMounted(() => {
+  novelStore.fetchNovels()
   if (novelId.value) {
     characterStore.fetchCharacters(novelId.value)
+  }
+})
+
+watch(novelId, (newVal) => {
+  if (newVal) {
+    characterStore.fetchCharacters(newVal)
   }
 })
 
@@ -356,6 +380,24 @@ function getRoleName(role) {
 <style scoped>
 .characters-page {
   animation: fadeIn 0.6s ease-in;
+}
+
+.novel-selector {
+  flex: 0 0 auto;
+}
+
+.novel-select {
+  width: 200px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+
+.no-novel-hint {
+  text-align: center;
+  padding: 60px 20px;
+  color: var(--ink-light);
+  font-size: 15px;
+  letter-spacing: 1px;
 }
 
 .page-header {

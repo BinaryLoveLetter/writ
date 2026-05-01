@@ -1,4 +1,11 @@
 # -*- coding: utf-8 -*-
+import os
+os.environ['NO_PROXY'] = 'localhost,127.0.0.1'
+os.environ.pop('HTTP_PROXY', None)
+os.environ.pop('HTTPS_PROXY', None)
+os.environ.pop('http_proxy', None)
+os.environ.pop('https_proxy', None)
+
 import requests
 import time
 import json

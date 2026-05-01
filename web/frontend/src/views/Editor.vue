@@ -90,6 +90,33 @@
           ></textarea>
         </div>
 
+        <div class="reference-selector">
+          <div class="ref-selector-header" @click="showRefSelector = !showRefSelector">
+            <span>📚 参考风格</span>
+            <span class="toggle-icon">{{ showRefSelector ? '▼' : '▶' }}</span>
+          </div>
+          <div v-if="showRefSelector" class="ref-selector-body">
+            <div v-if="refLoading" class="ref-loading">⏳ 加载中...</div>
+            <div v-else-if="availableRefs.length === 0" class="ref-empty">暂无已分析的参考小说</div>
+            <div v-else class="ref-list">
+              <div
+                v-for="ref in availableRefs"
+                :key="ref.id"
+                class="ref-item"
+                :class="{ selected: selectedRefIds.includes(ref.id) }"
+                @click="toggleRef(ref.id)"
+              >
+                <span class="ref-check">{{ selectedRefIds.includes(ref.id) ? '✅' : '⬜' }}</span>
+                <span class="ref-title">{{ ref.title }}</span>
+                <span class="ref-genre">{{ ref.plot_types }}</span>
+              </div>
+            </div>
+            <div v-if="selectedRefIds.length > 0" class="ref-selected-info">
+              已选 {{ selectedRefIds.length }}/3 本参考
+            </div>
+          </div>
+        </div>
+
         <div v-if="aiResult" class="ai-result">
           <h4>AI输出：</h4>
           <div class="result-content">{{ aiResult }}</div>
@@ -149,6 +176,10 @@ const aiLoadingText = ref('AI思考中...')
 const streamProgress = ref(0)
 const showOutlineInput = ref(true)
 const outlineText = ref('')
+const showRefSelector = ref(false)
+const availableRefs = ref([])
+const selectedRefIds = ref([])
+const refLoading = ref(false)
 const saveStatus = ref('saved')
 const mobileTab = ref('editor')
 const dragIndex = ref(-1)
@@ -197,6 +228,42 @@ async function loadEditorData() {
   } catch (error) {
     console.error('加载章节数据失败:', error)
     showToast('加载章节数据失败', 'error')
+  }
+
+  loadAvailableRefs()
+}
+
+async function loadAvailableRefs() {
+  refLoading.value = true
+  try {
+    const genre = novelStore.currentNovel?.genre || ''
+    const res = await axios.post('/references/smart-search', {
+      query: genre,
+      limit: 20,
+    })
+    const refs = res.data.data || []
+    availableRefs.value = refs.filter(r => {
+      if (!r.style_notes) return false
+      try {
+        const parsed = JSON.parse(r.style_notes)
+        return !!(parsed.language_style || parsed.rhythm || parsed.plot_patterns)
+      } catch { return false }
+    })
+  } catch {
+    availableRefs.value = []
+  } finally {
+    refLoading.value = false
+  }
+}
+
+function toggleRef(refId) {
+  const idx = selectedRefIds.value.indexOf(refId)
+  if (idx >= 0) {
+    selectedRefIds.value.splice(idx, 1)
+  } else if (selectedRefIds.value.length < 3) {
+    selectedRefIds.value.push(refId)
+  } else {
+    showToast('最多选择3本参考小说', 'warning')
   }
 }
 
@@ -311,7 +378,8 @@ async function generateChapter() {
       previous_chapter: content.value ? content.value.slice(-2000) : '',
       genre: genre,
       world_setting: worldSetting,
-      characters_info: ''
+      characters_info: '',
+      reference_ids: selectedRefIds.value.length > 0 ? selectedRefIds.value : undefined
     })
     aiResult.value = res.data.content || res.data.data?.content || ''
     showToast('章节生成成功！', 'success')
@@ -944,6 +1012,104 @@ async function saveChapterOrder() {
 
 .ai-outline-input {
   margin-top: 10px;
+}
+
+.reference-selector {
+  margin-top: 10px;
+  border: 1px solid var(--border-ink);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.ref-selector-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  background: rgba(212, 168, 67, 0.08);
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--gold-light);
+  user-select: none;
+}
+
+.ref-selector-header:hover {
+  background: rgba(212, 168, 67, 0.15);
+}
+
+.toggle-icon {
+  font-size: 10px;
+}
+
+.ref-selector-body {
+  padding: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.ref-loading, .ref-empty {
+  text-align: center;
+  padding: 12px;
+  color: var(--ink-light);
+  font-size: 12px;
+}
+
+.ref-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ref-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ink-light);
+  transition: all 0.15s ease;
+}
+
+.ref-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ref-item.selected {
+  background: rgba(212, 168, 67, 0.12);
+  color: var(--gold-light);
+  border: 1px solid rgba(212, 168, 67, 0.3);
+}
+
+.ref-check {
+  flex-shrink: 0;
+  width: 16px;
+}
+
+.ref-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-genre {
+  flex-shrink: 0;
+  font-size: 10px;
+  padding: 1px 5px;
+  background: rgba(194, 58, 43, 0.15);
+  border-radius: 8px;
+  border: 1px solid var(--border-gold);
+}
+
+.ref-selected-info {
+  text-align: center;
+  padding: 6px;
+  font-size: 11px;
+  color: var(--gold-accent);
+  border-top: 1px solid var(--border-ink);
+  margin-top: 6px;
 }
 
 .ai-outline-input label {

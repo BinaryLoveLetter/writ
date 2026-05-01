@@ -25,18 +25,21 @@
       <button class="btn-gothic btn-small" @click="triggerFileUpload" style="border-color: #2196f3;">
         📄 上传TXT
       </button>
+      <button class="btn-gothic btn-small" @click="scanDuplicates" style="border-color: #ff9800;" :disabled="scanningDupes">
+        {{ scanningDupes ? '⏳ 扫描中...' : '🔍 查重扫描' }}
+      </button>
       <input 
         ref="fileInput"
         type="file" 
         multiple 
-        accept=".txt"
+        accept=".txt,.epub,.pdf,.mobi,.azw3,.html,.htm"
         style="display: none;"
         @change="handleFileUpload"
       />
       <span v-if="importing" class="import-status">⏳ 导入中...</span>
     </div>
 
-    <div v-if="loading" class="loading-container">
+    <div v-if="loading && references.length === 0" class="loading-container">
       <div class="loading-gothic"></div>
     </div>
     
@@ -45,48 +48,49 @@
       title="尚无典籍"
       description="点击「批量导入」或「上传TXT」添入藏书阁"
     />
-    
-    <div v-else class="reference-grid">
+
+    <div v-else class="ref-list-container" ref="scrollContainer" @scroll="onScroll">
+      <div class="ref-list-header">
+        <span class="col-title">标题</span>
+        <span class="col-author">作者</span>
+        <span class="col-words">字数</span>
+        <span class="col-chapters">章节</span>
+        <span class="col-genre">题材</span>
+        <span class="col-status">状态</span>
+        <span class="col-actions">操作</span>
+      </div>
       <div 
         v-for="ref in references" 
         :key="ref.id"
-        class="reference-card gothic-card"
+        class="ref-list-row"
+        @click="previewReference(ref)"
       >
-        <div class="card-header">
-          <h3>{{ ref.title }}</h3>
-          <button class="delete-btn" @click="deleteReference(ref.id)" title="删除">✕</button>
-        </div>
-        <p class="ref-author">{{ ref.author || '匿名' }}</p>
-        <div class="ref-stats" v-if="ref.word_count || ref.chapter_count">
-          <span v-if="ref.word_count">📝 {{ (ref.word_count / 10000).toFixed(1) }}万字</span>
-          <span v-if="ref.chapter_count">📖 {{ ref.chapter_count }}章</span>
-          <span v-if="ref.style_notes">
-            <span v-if="isDeepAnalyzed(ref)" class="deep-analyzed-badge">🔬 已深挖</span>
-            <span v-else>🎨 {{ ref.style_notes }}</span>
-          </span>
-        </div>
-        <p class="ref-summary">{{ (ref.summary || '暂无简介').substring(0, 200) }}{{ (ref.summary || '').length > 200 ? '...' : '' }}</p>
-        <div class="ref-meta">
-          <span v-if="ref.plot_types" class="tag">📚 {{ ref.plot_types }}</span>
-          <span v-if="ref.tags" class="tag">🏷️ {{ ref.tags }}</span>
-        </div>
-        <div class="card-actions">
-          <button class="preview-btn" @click="previewReference(ref)">👁️ 预览</button>
-          <button 
-            v-if="ref.full_text || ref.word_count > 0" 
-            class="analyze-btn" 
-            :class="{ analyzing: analyzingRefId === ref.id }"
-            @click="deepAnalyze(ref)"
-            :disabled="analyzingRefId === ref.id"
-          >
-            {{ analyzingRefId === ref.id ? '⏳ 深挖中...' : (isDeepAnalyzed(ref) ? '🔬 重新深挖' : '🔬 深挖风格') }}
-          </button>
-        </div>
+        <span class="col-title" :title="ref.title">{{ ref.title }}</span>
+        <span class="col-author">{{ ref.author || '匿名' }}</span>
+        <span class="col-words">{{ ref.word_count ? (ref.word_count / 10000).toFixed(1) + '万' : '-' }}</span>
+        <span class="col-chapters">{{ ref.chapter_count || '-' }}</span>
+        <span class="col-genre">
+          <span v-if="ref.plot_types" class="tag-mini" @click.stop="editTags(ref, 'plot_types')">{{ ref.plot_types }}</span>
+          <span v-else class="tag-add" @click.stop="editTags(ref, 'plot_types')">+题材</span>
+        </span>
+        <span class="col-status">
+          <span v-if="ref.analysis_status === 'analyzing'" class="status-analyzing">⏳</span>
+          <span v-else-if="ref.analysis_status === 'completed' && isDeepAnalyzed(ref)" class="status-done">🔬</span>
+          <span v-else-if="ref.analysis_status === 'failed'" class="status-fail">❌</span>
+          <span v-else class="status-pending">○</span>
+        </span>
+        <span class="col-actions" @click.stop>
+          <button class="action-btn" @click="previewReference(ref)" title="预览全文">👁️</button>
+          <button class="action-btn" @click="deepAnalyze(ref)" :disabled="analyzingRefId === ref.id || ref.analysis_status === 'analyzing'" title="深挖风格">🔬</button>
+          <button class="action-btn action-delete" @click="deleteReference(ref.id)" title="删除">🗑️</button>
+        </span>
       </div>
+      <div v-if="referenceStore.loading" class="scroll-loading">⏳ 加载中...</div>
+      <div v-else-if="!referenceStore.hasMore" class="scroll-end">共 {{ referenceStore.totalCount }} 部典籍</div>
     </div>
 
     <div v-if="showAddDialog" class="modal-overlay" @click.self="showAddDialog = false" @keydown.escape="showAddDialog = false">
-      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="添加参考作品">
+        <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="添加参考作品">
         <h3 class="cinnabar-text" style="margin-bottom: 20px;">添加参考作品</h3>
         
         <div class="form-group">
@@ -161,10 +165,10 @@
             选择一个或多个 .txt 文件，系统会自动从文件名和内容提取标题和摘要。支持批量选择。
           </p>
           <div class="upload-area" @click="triggerBatchUpload" @dragover.prevent @drop.prevent="handleDrop">
-            <input ref="batchFileInput" type="file" multiple accept=".txt" style="display: none;" @change="handleBatchUpload" />
+            <input ref="batchFileInput" type="file" multiple accept=".txt,.epub,.pdf,.mobi,.azw3,.html,.htm" style="display: none;" @change="handleBatchUpload" />
             <p class="upload-icon">📁</p>
             <p>点击选择文件 或 拖拽文件到此处</p>
-            <p class="upload-hint">支持 .txt 格式，可多选</p>
+            <p class="upload-hint">支持 txt/epub/pdf/mobi/azw3/html，可多选</p>
           </div>
           <div v-if="uploadResults.length > 0" class="upload-results">
             <h4>导入结果：</h4>
@@ -178,20 +182,131 @@
     </div>
 
     <div v-if="showPreviewDialog" class="modal-overlay" @click.self="showPreviewDialog = false" @keydown.escape="showPreviewDialog = false">
-      <div class="modal-content gothic-card preview-modal" role="dialog" aria-modal="true" aria-label="预览">
+      <div class="modal-content gothic-card preview-modal" role="dialog" aria-modal="true" aria-label="全文阅读">
         <div class="preview-header">
           <h3>📖 {{ previewRef?.title }}</h3>
-          <button class="close-btn" @click="showPreviewDialog = false" aria-label="关闭预览">×</button>
+          <div class="preview-header-actions">
+            <button class="toggle-chapters-btn" @click="showChapterList = !showChapterList" :title="showChapterList ? '隐藏目录' : '显示目录'">
+              📋
+            </button>
+            <button class="close-btn" @click="showPreviewDialog = false" aria-label="关闭预览">×</button>
+          </div>
         </div>
         <div class="preview-meta">
           <span v-if="previewRef?.author">✍️ {{ previewRef.author }}</span>
           <span v-if="previewRef?.word_count">📝 {{ (previewRef.word_count / 10000).toFixed(1) }}万字</span>
           <span v-if="previewRef?.chapter_count">📖 {{ previewRef.chapter_count }}章</span>
-          <span v-if="previewRef?.style_notes">🎨 {{ previewRef.style_notes }}</span>
           <span v-if="previewRef?.plot_types">📚 {{ previewRef.plot_types }}</span>
         </div>
-        <div class="preview-content">
-          <pre>{{ previewText }}</pre>
+        <div class="reader-layout">
+          <div v-if="showChapterList" class="chapter-sidebar">
+            <div class="chapter-sidebar-header">
+              <span>📋 目录</span>
+              <span class="chapter-count">{{ chapterList.length }}章</span>
+            </div>
+            <div v-if="chapterLoading" class="chapter-loading">⏳ 加载目录...</div>
+            <div v-else class="chapter-list">
+              <div
+                v-for="ch in chapterList"
+                :key="ch.index"
+                :class="['chapter-item', { active: currentChapterIndex === ch.index }]"
+                @click="jumpToChapter(ch.index)"
+                :title="ch.title"
+              >
+                <span class="chapter-index">{{ ch.index + 1 }}</span>
+                <span class="chapter-title">{{ ch.title }}</span>
+              </div>
+            </div>
+          </div>
+          <div class="reader-main">
+            <div v-if="currentChapterTitle" class="current-chapter-title">{{ currentChapterTitle }}</div>
+            <div class="preview-content" ref="previewContentRef" @scroll="onReaderScroll">
+              <div v-if="previewLoading" class="preview-loading">⏳ 加载中...</div>
+              <pre v-else>{{ previewText || '暂无内容' }}</pre>
+              <div v-if="previewLoadingMore" class="preview-loading-more">⏳ 加载更多...</div>
+            </div>
+            <div class="reader-nav">
+              <button
+                class="btn-gothic btn-small"
+                @click="prevChapter"
+                :disabled="currentChapterIndex <= 0 || previewLoading"
+              >
+                ⬅ 上一章
+              </button>
+              <span class="reader-progress" v-if="chapterList.length > 0">
+                {{ currentChapterIndex + 1 }} / {{ chapterList.length }}
+              </span>
+              <span class="reader-progress" v-else-if="previewTotalLength > 0">
+                已读 {{ Math.min(previewOffset + previewText.length, previewTotalLength).toLocaleString() }} / {{ previewTotalLength.toLocaleString() }} 字
+              </span>
+              <button
+                class="btn-gothic btn-small"
+                @click="nextChapter"
+                :disabled="!hasNextChapter || previewLoading"
+              >
+                下一章 ➡
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showDupeDialog" class="modal-overlay" @click.self="showDupeDialog = false" @keydown.escape="showDupeDialog = false">
+      <div class="modal-content gothic-card dupe-modal" role="dialog" aria-modal="true" aria-label="查重扫描">
+        <div class="preview-header">
+          <h3>🔍 重复扫描结果</h3>
+          <button class="close-btn" @click="showDupeDialog = false" aria-label="关闭">×</button>
+        </div>
+
+        <div v-if="dupeStats" class="dupe-stats">
+          <span>📚 总计 {{ dupeStats.total_refs }} 部</span>
+          <span>🔴 内容完全相同 {{ dupeStats.content_exact_groups }} 组</span>
+          <span>🟠 标题完全相同 {{ dupeStats.title_exact_groups }} 组</span>
+          <span>🟡 内容相似 {{ dupeStats.content_similar_groups }} 组</span>
+          <span>🔵 标题相似 {{ dupeStats.title_fuzzy_groups }} 组</span>
+          <span>🗑️ 可删除 {{ dupeStats.total_removable }} 条</span>
+        </div>
+
+        <div v-if="dupeGroups.length === 0" class="dupe-empty">
+          🎉 未发现重复小说，典籍库非常整洁！
+        </div>
+
+        <div v-else class="dupe-groups">
+          <div v-for="(group, gi) in dupeGroups" :key="gi" class="dupe-group">
+            <div class="dupe-group-header" :class="group.match_type">
+              <span v-if="group.match_type === 'content_exact'">🔴 内容完全相同</span>
+              <span v-else-if="group.match_type === 'title_exact'">🟠 标题完全相同</span>
+              <span v-else-if="group.match_type === 'content_similar'">🟡 内容相似 ({{ (group.similarity * 100).toFixed(0) }}%)</span>
+              <span v-else>🔵 标题相似 ({{ (group.similarity * 100).toFixed(0) }}%)</span>
+              <span class="dupe-group-title">{{ group.normalized_title }}</span>
+            </div>
+            <div v-if="group.match_detail" class="dupe-match-detail">{{ group.match_detail }}</div>
+            <div v-if="group.content_preview" class="dupe-content-preview">「{{ group.content_preview }}...」</div>
+            <div v-for="item in group.items" :key="item.id" class="dupe-item" :class="{ 'selected': dupeSelectedIds.includes(item.id) }">
+              <label class="dupe-item-label">
+                <input
+                  type="checkbox"
+                  :checked="dupeSelectedIds.includes(item.id)"
+                  @change="toggleDupeSelection(item.id)"
+                />
+                <span class="dupe-item-info">
+                  <strong>{{ item.title }}</strong>
+                  <span class="dupe-item-meta">
+                    {{ item.author || '匿名' }} · {{ item.word_count ? (item.word_count / 10000).toFixed(1) + '万字' : '未知' }}
+                  </span>
+                </span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="dupeSelectedIds.length > 0" class="dupe-actions">
+          <span class="dupe-selected-count">已选 {{ dupeSelectedIds.length }} 条待删除</span>
+          <button class="btn-gothic" @click="removeSelectedDupes" style="border-color: #f44336; color: #f44336;">
+            🗑️ 删除选中 ({{ dupeSelectedIds.length }})
+          </button>
+          <button class="btn-gothic" @click="showDupeDialog = false" style="border-color: var(--ink-medium);">取消</button>
         </div>
       </div>
     </div>
@@ -221,7 +336,25 @@ const fileInput = ref(null)
 const batchFileInput = ref(null)
 const previewRef = ref(null)
 const previewText = ref('')
+const previewLoading = ref(false)
+const previewLoadingMore = ref(false)
+const previewOffset = ref(0)
+const previewTotalLength = ref(0)
+const previewHasMore = ref(false)
+const previewContentRef = ref(null)
+const showChapterList = ref(false)
+const chapterList = ref([])
+const chapterLoading = ref(false)
+const currentChapterIndex = ref(-1)
+const currentChapterTitle = ref('')
+const hasNextChapter = ref(false)
+const scrollContainer = ref(null)
 const analyzingRefId = ref(null)
+const scanningDupes = ref(false)
+const showDupeDialog = ref(false)
+const dupeGroups = ref([])
+const dupeStats = ref(null)
+const dupeSelectedIds = ref([])
 
 const newRef = ref({
   title: '',
@@ -305,13 +438,107 @@ async function deleteReference(refId) {
 async function previewReference(ref) {
   previewRef.value = ref
   showPreviewDialog.value = true
-  
+  previewText.value = ''
+  previewOffset.value = 0
+  previewTotalLength.value = 0
+  previewHasMore.value = false
+  previewLoading.value = true
+  currentChapterIndex.value = -1
+  currentChapterTitle.value = ''
+  chapterList.value = []
+  showChapterList.value = false
+
   try {
-    const response = await axios.get(`/references/${ref.id}`)
+    const chResponse = await axios.get(`/references/${ref.id}/chapters`)
+    const chData = chResponse.data.data
+    if (chData.chapters && chData.chapters.length > 0) {
+      chapterList.value = chData.chapters
+      showChapterList.value = true
+      await loadChapterText(0)
+      return
+    }
+
+    const response = await axios.get(`/references/${ref.id}/full-text?offset=0&limit=100000`)
     const data = response.data.data
-    previewText.value = data.full_text || data.key_plots || data.summary || '暂无内容'
+    previewText.value = data.text || '暂无内容'
+    previewOffset.value = data.offset || 0
+    previewTotalLength.value = data.total_length || 0
+    previewHasMore.value = data.has_more || false
+    currentChapterIndex.value = -1
+    hasNextChapter.value = false
   } catch (error) {
-    previewText.value = ref.summary || ref.key_plots || '暂无内容'
+    console.error('加载全文失败:', error)
+    previewText.value = ref.summary || '暂无内容'
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+async function loadChapterText(chapterIndex) {
+  if (!previewRef.value) return
+  previewLoading.value = true
+  previewText.value = ''
+
+  try {
+    const response = await axios.get(`/references/${previewRef.value.id}/chapters/${chapterIndex}`)
+    const data = response.data.data
+    previewText.value = data.text || '暂无内容'
+    currentChapterIndex.value = data.chapter_index
+    currentChapterTitle.value = data.chapter_title || ''
+    hasNextChapter.value = data.next_index !== null && data.next_index !== undefined
+    previewTotalLength.value = 0
+    previewHasMore.value = false
+
+    if (previewContentRef.value) {
+      previewContentRef.value.scrollTop = 0
+    }
+  } catch (error) {
+    console.error('加载章节失败:', error)
+    previewText.value = '加载失败'
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+function jumpToChapter(index) {
+  loadChapterText(index)
+}
+
+function prevChapter() {
+  if (currentChapterIndex.value > 0) {
+    loadChapterText(currentChapterIndex.value - 1)
+  }
+}
+
+function nextChapter() {
+  if (hasNextChapter.value) {
+    loadChapterText(currentChapterIndex.value + 1)
+  }
+}
+
+async function loadMoreText() {
+  if (!previewRef.value || previewLoadingMore.value || !previewHasMore.value) return
+  previewLoadingMore.value = true
+
+  try {
+    const nextOffset = previewOffset.value + previewText.value.length
+    const response = await axios.get(`/references/${previewRef.value.id}/full-text?offset=${nextOffset}&limit=100000`)
+    const data = response.data.data
+    previewText.value += data.text || ''
+    previewOffset.value = nextOffset
+    previewHasMore.value = data.has_more || false
+  } catch (error) {
+    console.error('加载更多失败:', error)
+  } finally {
+    previewLoadingMore.value = false
+  }
+}
+
+function onReaderScroll() {
+  const el = previewContentRef.value
+  if (!el || previewLoadingMore.value || !previewHasMore.value) return
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 200) {
+    loadMoreText()
   }
 }
 
@@ -465,6 +692,80 @@ function isDeepAnalyzed(ref) {
   }
 }
 
+async function scanDuplicates() {
+  scanningDupes.value = true
+  dupeSelectedIds.value = []
+  try {
+    const response = await axios.get('/references/scan-duplicates?similarity=0.85')
+    if (response.data.success) {
+      dupeGroups.value = response.data.data.duplicate_groups
+      dupeStats.value = response.data.data.stats
+      showDupeDialog.value = true
+
+      for (const group of dupeGroups.value) {
+        if ((group.match_type === 'content_exact' || group.match_type === 'title_exact') && group.items.length > 1) {
+          for (let i = 1; i < group.items.length; i++) {
+            dupeSelectedIds.value.push(group.items[i].id)
+          }
+        }
+      }
+
+      if (dupeGroups.value.length === 0) {
+        toast('🎉 未发现重复小说！', 'success')
+      } else {
+        const ce = dupeStats.value.content_exact_groups
+        const te = dupeStats.value.title_exact_groups
+        const cs = dupeStats.value.content_similar_groups
+        const tf = dupeStats.value.title_fuzzy_groups
+        toast(`发现 ${ce}组内容相同、${te}组标题相同、${cs}组内容相似、${tf}组标题相似`, 'info')
+      }
+    }
+  } catch (error) {
+    toast('查重扫描失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    scanningDupes.value = false
+  }
+}
+
+function toggleDupeSelection(refId) {
+  const idx = dupeSelectedIds.value.indexOf(refId)
+  if (idx >= 0) {
+    dupeSelectedIds.value.splice(idx, 1)
+  } else {
+    dupeSelectedIds.value.push(refId)
+  }
+}
+
+function onScroll() {
+  const el = scrollContainer.value
+  if (!el || referenceStore.loading || !referenceStore.hasMore) return
+  const threshold = 100
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < threshold) {
+    referenceStore.loadMore()
+  }
+}
+
+async function removeSelectedDupes() {
+  if (dupeSelectedIds.value.length === 0) {
+    toast('请先选择要删除的重复项', 'warning')
+    return
+  }
+
+  const confirmed = confirm(`确定删除 ${dupeSelectedIds.value.length} 条重复参考小说？此操作不可撤销。`)
+  if (!confirmed) return
+
+  try {
+    const response = await axios.post('/references/remove-duplicates', dupeSelectedIds.value)
+    if (response.data.success) {
+      toast(response.data.data.message, 'success')
+      showDupeDialog.value = false
+      referenceStore.fetchReferences()
+    }
+  } catch (error) {
+    toast('删除失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  }
+}
+
 async function deepAnalyze(ref) {
   analyzingRefId.value = ref.id
   try {
@@ -473,12 +774,28 @@ async function deepAnalyze(ref) {
       const d = response.data.data
       toast(d.message, 'success')
       ref.style_notes = JSON.stringify(d.analysis)
+      ref.analysis_status = 'completed'
     }
   } catch (error) {
     console.error('深度分析失败:', error)
     toast('深度分析失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+    ref.analysis_status = 'failed'
   } finally {
     analyzingRefId.value = null
+  }
+}
+
+async function editTags(ref, field) {
+  const label = field === 'plot_types' ? '题材类型' : '自定义标签'
+  const currentValue = ref[field] || ''
+  const newValue = prompt(`编辑${label}（多个用逗号分隔）：`, currentValue)
+  if (newValue === null) return
+  try {
+    await axios.put(`/references/${ref.id}/tags`, { [field]: newValue })
+    ref[field] = newValue
+    toast(`${label}已更新`, 'success')
+  } catch (error) {
+    toast('更新失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   }
 }
 </script>
@@ -496,20 +813,171 @@ async function deepAnalyze(ref) {
   padding: 60px;
 }
 
-.reference-grid {
+.ref-list-container {
+  max-height: calc(100vh - 260px);
+  overflow-y: auto;
+  border: 1px solid var(--border-gold);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.15);
+}
+
+.ref-list-header {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 20px;
+  grid-template-columns: 1fr 80px 60px 50px 100px 40px 90px;
+  gap: 4px;
+  padding: 8px 12px;
+  background: rgba(212, 168, 67, 0.1);
+  border-bottom: 1px solid var(--border-gold);
+  font-size: 11px;
+  font-weight: bold;
+  color: var(--gold-light);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.ref-list-row {
+  display: grid;
+  grid-template-columns: 1fr 80px 60px 50px 100px 40px 90px;
+  gap: 4px;
+  padding: 6px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  font-size: 12px;
+  color: var(--paper-white);
+  cursor: pointer;
+  transition: background 0.15s;
+  align-items: center;
+}
+
+.ref-list-row:hover {
+  background: rgba(212, 168, 67, 0.08);
+}
+
+.ref-list-row:nth-child(even) {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.ref-list-row:nth-child(even):hover {
+  background: rgba(212, 168, 67, 0.08);
+}
+
+.col-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.col-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-light);
+  font-size: 11px;
+}
+
+.col-words, .col-chapters {
+  text-align: center;
+  color: var(--ink-light);
+  font-size: 11px;
+}
+
+.col-genre {
+  overflow: hidden;
+}
+
+.col-status {
+  text-align: center;
+}
+
+.col-actions {
+  display: flex;
+  gap: 2px;
+  justify-content: center;
+}
+
+.tag-mini {
+  display: inline-block;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(212, 168, 67, 0.15);
+  color: var(--gold-light);
+  cursor: pointer;
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-mini:hover {
+  background: rgba(212, 168, 67, 0.3);
+}
+
+.tag-add {
+  display: inline-block;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px dashed rgba(212, 168, 67, 0.3);
+  color: var(--ink-light);
+  cursor: pointer;
+}
+
+.tag-add:hover {
+  border-color: var(--gold-light);
+  color: var(--gold-light);
+}
+
+.status-analyzing { color: #ff9800; }
+.status-done { color: #4caf50; }
+.status-fail { color: #f44336; }
+.status-pending { color: var(--ink-light); opacity: 0.4; }
+
+.action-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 2px 4px;
+  border-radius: 3px;
+  opacity: 0.6;
+  transition: opacity 0.15s;
+}
+
+.action-btn:hover {
+  opacity: 1;
+}
+
+.action-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.action-delete:hover {
+  color: #f44336;
+}
+
+.scroll-loading, .scroll-end {
+  text-align: center;
+  padding: 12px;
+  font-size: 12px;
+  color: var(--ink-light);
+}
+
+.scroll-end {
+  color: var(--gold-light);
+  opacity: 0.6;
+}
+
+.reference-grid {
+  display: none;
 }
 
 .reference-card {
-  transition: all 0.3s;
-  position: relative;
-}
-
-.reference-card:hover {
-  transform: translateY(-5px);
-  box-shadow: 0 8px 24px rgba(194, 58, 43, 0.25), 0 0 1px var(--gold-accent);
+  display: none;
 }
 
 .card-header {
@@ -569,6 +1037,17 @@ async function deepAnalyze(ref) {
   border-radius: 12px;
   font-size: 12px;
   border: 1px solid var(--border-gold);
+}
+
+.tag.clickable {
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.tag.clickable:hover {
+  background: rgba(212, 168, 67, 0.25);
+  border-color: var(--gold-accent);
+  color: var(--gold-light);
 }
 
 .btn-small {
@@ -814,25 +1293,84 @@ textarea.input-gothic {
   letter-spacing: 1px;
 }
 
+.analysis-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+
+.analysis-status.analyzing {
+  background: rgba(59, 130, 246, 0.15);
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  color: #93c5fd;
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+.analysis-status.failed {
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
 .preview-modal {
-  max-width: 900px;
-  width: 95%;
-  max-height: 90vh;
+  max-width: 1100px;
+  width: 98%;
+  max-height: 95vh;
+  display: flex;
+  flex-direction: column;
 }
 
 .preview-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
-  padding-bottom: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--border-gold);
+  flex-shrink: 0;
 }
 
 .preview-header h3 {
   color: var(--cinnabar);
   margin: 0;
   letter-spacing: 1px;
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.preview-header-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.toggle-chapters-btn {
+  background: none;
+  border: 1px solid var(--border-gold);
+  color: var(--ink-light);
+  font-size: 16px;
+  cursor: pointer;
+  padding: 2px 8px;
+  border-radius: 4px;
+  transition: all 0.2s;
+}
+
+.toggle-chapters-btn:hover {
+  border-color: var(--gold-light);
+  color: var(--gold-light);
 }
 
 .close-btn {
@@ -852,9 +1390,118 @@ textarea.input-gothic {
   display: flex;
   gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
   color: var(--ink-light);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.reader-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.chapter-sidebar {
+  width: 220px;
+  min-width: 220px;
+  border-right: 1px solid var(--border-gold);
+  display: flex;
+  flex-direction: column;
+  background: rgba(0, 0, 0, 0.15);
+  flex-shrink: 0;
+}
+
+.chapter-sidebar-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-gold);
+  color: var(--gold-light);
   font-size: 13px;
+  font-weight: bold;
+}
+
+.chapter-count {
+  font-size: 11px;
+  color: var(--ink-light);
+  font-weight: normal;
+}
+
+.chapter-loading {
+  text-align: center;
+  padding: 20px;
+  color: var(--ink-light);
+}
+
+.chapter-list {
+  overflow-y: auto;
+  flex: 1;
+}
+
+.chapter-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  transition: background 0.15s;
+  font-size: 12px;
+  color: var(--ink-light);
+}
+
+.chapter-item:hover {
+  background: rgba(212, 168, 67, 0.08);
+  color: var(--paper-white);
+}
+
+.chapter-item.active {
+  background: rgba(212, 168, 67, 0.15);
+  color: var(--gold-light);
+  border-left: 2px solid var(--gold-accent);
+}
+
+.chapter-index {
+  font-size: 10px;
+  color: var(--ink-light);
+  min-width: 24px;
+  text-align: right;
+  opacity: 0.5;
+}
+
+.chapter-item.active .chapter-index {
+  color: var(--gold-light);
+  opacity: 1;
+}
+
+.chapter-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.reader-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.current-chapter-title {
+  text-align: center;
+  padding: 8px 16px;
+  color: var(--gold-light);
+  font-size: 15px;
+  font-weight: bold;
+  letter-spacing: 2px;
+  border-bottom: 1px solid rgba(212, 168, 67, 0.2);
+  flex-shrink: 0;
+  background: rgba(212, 168, 67, 0.05);
 }
 
 .preview-content {
@@ -862,8 +1509,9 @@ textarea.input-gothic {
   border: 1px solid var(--border-gold);
   border-radius: 4px;
   padding: 20px;
-  max-height: 60vh;
+  flex: 1;
   overflow-y: auto;
+  min-height: 0;
 }
 
 .preview-content pre {
@@ -874,6 +1522,213 @@ textarea.input-gothic {
   line-height: 1.8;
   color: var(--paper-white);
   margin: 0;
+}
+
+.preview-loading {
+  text-align: center;
+  padding: 40px;
+  color: var(--ink-light);
+  font-size: 16px;
+}
+
+.preview-loading-more {
+  text-align: center;
+  padding: 12px;
+  color: var(--ink-light);
+  font-size: 13px;
+}
+
+.reader-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--border-gold);
+  margin-top: 12px;
+  flex-shrink: 0;
+}
+
+.reader-progress {
+  color: var(--gold-light);
+  font-size: 12px;
+  background: rgba(212, 168, 67, 0.1);
+  padding: 4px 12px;
+  border-radius: 3px;
+}
+
+.dupe-modal {
+  max-width: 750px;
+  max-height: 85vh;
+}
+
+.dupe-stats {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 6px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  color: var(--ink-light);
+}
+
+.dupe-empty {
+  text-align: center;
+  padding: 40px;
+  font-size: 16px;
+  color: var(--gold-light);
+}
+
+.dupe-groups {
+  max-height: 50vh;
+  overflow-y: auto;
+  padding-right: 8px;
+}
+
+.dupe-group {
+  margin-bottom: 16px;
+  border: 1px solid var(--border-gold);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.dupe-group-header {
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: bold;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dupe-group-header.exact {
+  background: rgba(244, 67, 54, 0.15);
+  color: #f44336;
+}
+
+.dupe-group-header.fuzzy {
+  background: rgba(255, 152, 0, 0.15);
+  color: #ff9800;
+}
+
+.dupe-group-header.content_exact {
+  background: rgba(244, 67, 54, 0.2);
+  color: #f44336;
+}
+
+.dupe-group-header.title_exact {
+  background: rgba(255, 87, 34, 0.15);
+  color: #ff5722;
+}
+
+.dupe-group-header.content_similar {
+  background: rgba(255, 152, 0, 0.15);
+  color: #ff9800;
+}
+
+.dupe-group-header.title_fuzzy {
+  background: rgba(33, 150, 243, 0.15);
+  color: #2196f3;
+}
+
+.dupe-match-detail {
+  padding: 4px 12px;
+  font-size: 11px;
+  color: var(--ink-light);
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.dupe-content-preview {
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--gold-light);
+  background: rgba(212, 168, 67, 0.05);
+  font-style: italic;
+  max-height: 40px;
+  overflow: hidden;
+}
+
+.dupe-group-title {
+  color: var(--paper-white);
+  font-weight: normal;
+  font-size: 12px;
+}
+
+.dupe-item {
+  padding: 8px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  transition: background 0.2s;
+}
+
+.dupe-item.selected {
+  background: rgba(244, 67, 54, 0.08);
+}
+
+.dupe-item-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.dupe-item-label input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #f44336;
+  cursor: pointer;
+}
+
+.dupe-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dupe-item-info strong {
+  font-size: 13px;
+  color: var(--paper-white);
+}
+
+.dupe-item-meta {
+  font-size: 11px;
+  color: var(--ink-light);
+}
+
+.dupe-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--border-gold);
+  margin-top: 16px;
+}
+
+.dupe-selected-count {
+  color: var(--ink-light);
+  font-size: 13px;
+  flex: 1;
+}
+
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 20px 0;
+  margin-top: 16px;
+  border-top: 1px solid var(--border-gold);
+}
+
+.pagination-info {
+  color: var(--ink-light);
+  font-size: 13px;
+}
+
+.pagination-done {
+  color: var(--gold-light);
+  font-size: 13px;
 }
 
 .cinnabar-text {

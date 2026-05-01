@@ -302,10 +302,11 @@ async function deleteBackup() {
     if (toast) toast('备份已删除', 'success')
     showDeleteDialog.value = false
     deleteTarget.value = ''
+    await databaseStore.fetchBackups()
     await databaseStore.fetchInfo()
   } catch (error) {
     console.error('删除失败:', error)
-    if (toast) toast('删除失败', 'error')
+    if (toast) toast('删除失败: ' + (error.response?.data?.detail || error.message), 'error')
   }
 }
 

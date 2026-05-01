@@ -19,7 +19,7 @@ const router = createRouter({
 })
 
 router.beforeEach((to, from, next) => {
-  document.title = `${to.meta.title || '暗黑哥特写作系统'} - 暗黑哥特写作系统`
+  document.title = `${to.meta.title || '天章云锦'} - 天章云锦`
   next()
 })
 

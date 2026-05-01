@@ -1,8 +1,8 @@
 """
-暗黑奢华复古风QSS样式定义
+天章云锦风格QSS样式定义
 """
 
-# 暗黑哥特风格颜色方案（骷髅、血色、阴森）
+# 天章云锦风格颜色方案
 COLORS = {
     # 主背景 - 深邃黑暗
     "bg_primary": "#050505",
@@ -43,10 +43,10 @@ COLORS = {
 
 
 def get_global_stylesheet() -> str:
-    """获取暗黑哥特风格全局QSS样式表"""
+    """获取天章云锦风格全局QSS样式表"""
     
     return f"""
-    /* ===== 暗黑哥特全局样式 ===== */
+    /* ===== 天章云锦全局样式 ===== */
     /* 主题：骷髅、血色、阴森、神秘 */
     
     QMainWindow, QWidget {{
@@ -400,7 +400,7 @@ def get_global_stylesheet() -> str:
 
 
 def get_sidebar_stylesheet() -> str:
-    """获取暗黑哥特侧边栏专用样式"""
+    """获取天章云锦侧边栏专用样式"""
     
     return f"""
     /* 侧边栏容器 - 深邃黑暗 */
@@ -454,7 +454,7 @@ def get_sidebar_stylesheet() -> str:
 
 
 def get_editor_stylesheet() -> str:
-    """获取暗黑哥特编辑器专用样式"""
+    """获取天章云锦编辑器专用样式"""
     
     return f"""
     /* 暗黑文本编辑器 */

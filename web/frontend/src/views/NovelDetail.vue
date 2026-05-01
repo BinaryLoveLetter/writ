@@ -398,9 +398,21 @@ async function generateNextChapter() {
       characters_info: charsInfo
     })
     
-    showToast('章节生成成功！', 'success')
+    const generatedContent = response.data.content || response.data.data?.content || ''
     
-    // 重新加载数据
+    if (generatedContent) {
+      await chapterStore.createChapter({
+        novel_id: novelId.value,
+        chapter_number: nextNum,
+        title: `第${nextNum}章`,
+        content: generatedContent,
+        word_count: generatedContent.length
+      })
+      showToast(`第${nextNum}章生成并保存成功！`, 'success')
+    } else {
+      showToast('生成成功但内容为空', 'warning')
+    }
+    
     await loadNovelDetail()
     
     // 询问是否进入编辑器查看

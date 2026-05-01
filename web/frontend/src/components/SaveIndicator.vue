@@ -8,7 +8,7 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, watch, computed } from 'vue'
 
 const props = defineProps({
   status: {
@@ -21,17 +21,20 @@ const props = defineProps({
 const visible = ref(false)
 const autoHideTimer = ref(null)
 
-const icon = {
+const iconMap = {
   saved: '✅',
   saving: '⏳',
   error: '❌'
 }
 
-const text = {
+const textMap = {
   saved: '已自动保存',
   saving: '保存中...',
   error: '保存失败'
 }
+
+const icon = computed(() => iconMap[props.status] || '✅')
+const text = computed(() => textMap[props.status] || '')
 
 watch(() => props.status, (newStatus) => {
   visible.value = true

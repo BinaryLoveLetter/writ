@@ -1,0 +1,381 @@
+"""
+统一参考小说搜索服务
+
+提供参考小说的智能检索、评分排序、风格格式化等功能，
+供 references.py 路由和 chapter_engine.py 共同使用。
+"""
+
+import json
+import logging
+from typing import List, Optional, Dict, Any
+from web.database import fetch_all, fetch_one
+
+METADATA_FIELDS = (
+    "id, title, author, plot_types, tags, summary, key_plots, "
+    "chapter_count, word_count, style_notes, analysis_status, "
+    "rating, view_count, storage_path, storage_type, created_at"
+)
+
+logger = logging.getLogger(__name__)
+
+GENRE_TAXONOMY = {
+    "玄幻": {
+        "subtypes": ["东方玄幻", "异界大陆", "洪荒封神", "异术超能"],
+        "keywords": ["灵气", "修炼", "境界", "丹药", "法宝", "宗门", "大陆", "天赋", "灵石", "秘境"],
+    },
+    "修仙": {
+        "subtypes": ["仙侠修真", "古典仙侠", "凡人修仙", "洪荒修仙"],
+        "keywords": ["修仙", "元婴", "金丹", "筑基", "渡劫", "飞升", "灵根", "道友", "天劫", "仙界"],
+    },
+    "都市": {
+        "subtypes": ["都市生活", "都市异能", "商战职场", "校园青春"],
+        "keywords": ["公司", "总裁", "校园", "都市", "商业", "投资", "医院", "警察", "律师", "明星"],
+    },
+    "言情": {
+        "subtypes": ["古代言情", "现代言情", "穿越重生", "宫斗宅斗"],
+        "keywords": ["王妃", "公主", "将军", "皇帝", "府邸", "嫁", "宠爱", "嫡女", "庶女", "后宫"],
+    },
+    "科幻": {
+        "subtypes": ["硬科幻", "软科幻", "末世废土", "星际文明"],
+        "keywords": ["飞船", "星球", "人工智能", "基因", "量子", "虫洞", "外星", "机甲", "末日", "变异"],
+    },
+    "历史": {
+        "subtypes": ["历史穿越", "历史架空", "军事战争", "争霸天下"],
+        "keywords": ["朝代", "皇帝", "将军", "战争", "谋略", "变法", "科举", "边疆", "藩镇", "起义"],
+    },
+    "武侠": {
+        "subtypes": ["传统武侠", "新派武侠", "江湖恩怨", "侠客行"],
+        "keywords": ["武功", "江湖", "侠客", "门派", "剑法", "内力", "掌门", "比武", "恩怨", "义气"],
+    },
+    "恐怖": {
+        "subtypes": ["灵异鬼怪", "悬疑推理", "惊悚恐怖", "克苏鲁"],
+        "keywords": ["鬼", "灵异", "诅咒", "诡异", "阴森", "恐怖", "尸体", "凶杀", "谜团", "暗夜"],
+    },
+    "游戏": {
+        "subtypes": ["网游竞技", "电竞职业", "虚拟现实", "无限流"],
+        "keywords": ["游戏", "副本", "等级", "装备", "公会", "PK", "技能", "任务", "NPC", "升级"],
+    },
+}
+
+GENRE_SYNONYMS = {}
+for genre, info in GENRE_TAXONOMY.items():
+    GENRE_SYNONYMS[genre] = info["subtypes"]
+
+
+def infer_genre(text: str, title: str = "") -> tuple:
+    """从文本和标题自动推断题材类型
+
+    Args:
+        text: 小说文本内容
+        title: 小说标题
+
+    Returns:
+        (primary_genre, plot_types_str) 主题材和完整题材标签字符串
+    """
+    combined = f"{title} {text[:3000]}"
+    combined_lower = combined.lower()
+
+    genre_scores = {}
+    for genre, info in GENRE_TAXONOMY.items():
+        score = 0
+        for kw in info["keywords"]:
+            count = combined_lower.count(kw)
+            score += count
+        for sub in info["subtypes"]:
+            if sub in combined:
+                score += 3
+        if genre in combined:
+            score += 5
+        genre_scores[genre] = score
+
+    sorted_genres = sorted(genre_scores.items(), key=lambda x: x[1], reverse=True)
+
+    if not sorted_genres or sorted_genres[0][1] == 0:
+        return ("其他", "其他")
+
+    primary = sorted_genres[0][0]
+    subtypes = []
+    for genre, score in sorted_genres[:3]:
+        if score > 0:
+            subtypes.append(genre)
+            for sub in GENRE_TAXONOMY[genre]["subtypes"][:1]:
+                if sub not in subtypes:
+                    subtypes.append(sub)
+
+    return (primary, ",".join(subtypes[:5]))
+
+
+def calculate_relevance_score(
+    query: str,
+    ref: Dict[str, Any],
+    plot_types: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+) -> float:
+    """计算参考小说与查询的相关度评分
+
+    Args:
+        query: 搜索关键词
+        ref: 参考小说记录（dict）
+        plot_types: 用户指定的题材类型列表
+        tags: 用户指定的标签列表
+
+    Returns:
+        相关度评分 (0.0 ~ 1.0)
+    """
+    score = 0.0
+    query_lower = query.lower()
+
+    keywords = _tokenize_query(query)
+
+    title_lower = ref.get('title', '').lower()
+    if query_lower in title_lower:
+        score += 0.4
+    elif any(kw in title_lower for kw in keywords):
+        score += 0.25
+
+    summary = (ref.get('summary') or '').lower()
+    if query_lower in summary:
+        score += 0.3
+    elif any(kw in summary for kw in keywords):
+        score += 0.2
+
+    key_plots = (ref.get('key_plots') or '').lower()
+    if query_lower in key_plots:
+        score += 0.2
+    elif any(kw in key_plots for kw in keywords):
+        score += 0.12
+
+    expanded_keywords = set(keywords)
+    for kw in keywords:
+        for genre_key, synonyms in GENRE_SYNONYMS.items():
+            if kw in synonyms or kw == genre_key:
+                expanded_keywords.add(genre_key)
+                expanded_keywords.update(synonyms)
+                break
+
+    if plot_types and ref.get('plot_types'):
+        ref_type_list = [t.strip() for t in ref['plot_types'].split(',') if t.strip()]
+        matching_types = [t for t in plot_types if t.strip() in ref_type_list]
+        score += len(matching_types) * 0.1
+        expanded_matches = [t for t in expanded_keywords if t in ref_type_list]
+        score += len(expanded_matches) * 0.05
+
+    if tags and ref.get('tags'):
+        ref_tag_list = [t.strip() for t in ref['tags'].split(',') if t.strip()]
+        matching_tags = [t for t in tags if t.strip() in ref_tag_list]
+        score += len(matching_tags) * 0.05
+
+    return min(score, 1.0)
+
+
+def smart_search_references(
+    query: str = "",
+    plot_types: Optional[List[str]] = None,
+    tags: Optional[List[str]] = None,
+    limit: int = 20,
+    only_analyzed: bool = False,
+) -> List[Dict[str, Any]]:
+    """智能搜索参考小说
+
+    Args:
+        query: 搜索关键词
+        plot_types: 题材类型列表
+        tags: 标签列表
+        limit: 返回数量上限
+        only_analyzed: 是否只返回已完成深度分析的
+
+    Returns:
+        按相关度排序的参考小说列表
+    """
+    all_references = fetch_all(f'SELECT {METADATA_FIELDS} FROM "references"')
+    if not all_references:
+        return []
+
+    if only_analyzed:
+        all_references = [
+            r for r in all_references
+            if r.get('style_notes') and r['style_notes'].strip()
+        ]
+
+    if not query and not plot_types and not tags:
+        results = all_references
+        if only_analyzed:
+            results.sort(key=lambda x: x.get('view_count', 0), reverse=True)
+        else:
+            results.sort(key=lambda x: x.get('created_at', ''), reverse=True)
+        return results[:limit]
+
+    results = []
+    for ref in all_references:
+        score = calculate_relevance_score(query, ref, plot_types, tags)
+        if score > 0:
+            ref_copy = dict(ref)
+            ref_copy['relevance_score'] = score
+            results.append(ref_copy)
+
+    results.sort(key=lambda x: x.get('relevance_score', 0), reverse=True)
+    return results[:limit]
+
+
+def search_references_for_generation(
+    genre: str = "",
+    reference_ids: Optional[List[str]] = None,
+    limit: int = 3,
+) -> List[Dict[str, Any]]:
+    """为章节生成检索参考小说（带评分排序和风格冲突检测）
+
+    优先使用用户指定的参考ID，否则按题材自动匹配。
+    自动检测风格冲突，冲突时降级为只取最相关的1条。
+
+    Args:
+        genre: 当前小说的题材
+        reference_ids: 用户指定的参考小说ID列表
+        limit: 返回数量上限
+
+    Returns:
+        参考小说列表
+    """
+    if reference_ids:
+        refs = []
+        for ref_id in reference_ids[:limit]:
+            ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
+            if ref and ref.get('style_notes') and ref['style_notes'].strip():
+                refs.append(dict(ref))
+        if refs:
+            return _check_style_conflict(refs)
+
+    if genre:
+        expanded_types = _expand_genre(genre)
+        results = smart_search_references(
+            query=genre,
+            plot_types=expanded_types,
+            limit=limit,
+            only_analyzed=True,
+        )
+        if results:
+            return _check_style_conflict(results)
+
+    results = smart_search_references(limit=limit, only_analyzed=True)
+    return _check_style_conflict(results)
+
+
+def _check_style_conflict(refs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """检测参考小说之间的风格冲突
+
+    如果多条参考的风格关键词重叠率过低，说明风格差异过大，
+    混合使用会导致AI输出四不像，此时降级为只取最相关的1条。
+
+    Args:
+        refs: 参考小说列表
+
+    Returns:
+        经过冲突检测后的参考小说列表
+    """
+    if len(refs) <= 1:
+        return refs
+
+    keywords_list = []
+    for ref in refs:
+        style_notes = ref.get('style_notes', '')
+        if not style_notes:
+            keywords_list.append(set())
+            continue
+        try:
+            analysis = json.loads(style_notes)
+            kw = analysis.get('style_keywords', [])
+            keywords_list.append(set(kw) if isinstance(kw, list) else set())
+        except (json.JSONDecodeError, TypeError):
+            keywords_list.append(set())
+
+    conflict_count = 0
+    total_pairs = 0
+    for i in range(len(keywords_list)):
+        for j in range(i + 1, len(keywords_list)):
+            total_pairs += 1
+            kw_i = keywords_list[i]
+            kw_j = keywords_list[j]
+            if not kw_i or not kw_j:
+                continue
+            overlap = len(kw_i & kw_j)
+            union = len(kw_i | kw_j)
+            if union > 0:
+                overlap_ratio = overlap / union
+                if overlap_ratio < 0.2:
+                    conflict_count += 1
+
+    if total_pairs > 0 and conflict_count / total_pairs > 0.5:
+        logger.info(f"检测到风格冲突 ({conflict_count}/{total_pairs} 对冲突)，降级为只取Top1参考")
+        return refs[:1]
+
+    return refs
+
+
+def _tokenize_query(query: str) -> List[str]:
+    """将搜索查询拆分为关键词列表
+
+    支持空格分隔、逗号分隔、以及中文2-4字组合
+
+    Args:
+        query: 原始搜索字符串
+
+    Returns:
+        关键词列表
+    """
+    import re
+    parts = re.split(r'[,，\s]+', query.strip())
+    keywords = [p for p in parts if len(p) >= 2]
+    if not keywords and len(query.strip()) >= 2:
+        keywords = [query.strip()]
+    return keywords
+
+
+def format_reference_styles(refs: List[Dict[str, Any]]) -> str:
+    """将参考小说列表格式化为可注入Prompt的风格文本
+
+    Args:
+        refs: 参考小说列表
+
+    Returns:
+        格式化后的风格文本
+    """
+    if not refs:
+        return ""
+
+    ref_parts = []
+    for r in refs:
+        style_notes = r.get('style_notes', '')
+        if not style_notes:
+            continue
+        try:
+            analysis = json.loads(style_notes)
+            ref_parts.append(
+                f"《{r.get('title', '')}》({r.get('plot_types', '')})：\n"
+                f"  语言风格：{analysis.get('language_style', '')}\n"
+                f"  节奏特征：{analysis.get('rhythm', '')}\n"
+                f"  角色模式：{analysis.get('character_patterns', '')}\n"
+                f"  剧情模式：{analysis.get('plot_patterns', '')}\n"
+                f"  模仿建议：{analysis.get('imitation_guide', '')}"
+            )
+        except (json.JSONDecodeError, TypeError):
+            if style_notes:
+                ref_parts.append(f"《{r.get('title', '')}》：{style_notes[:500]}")
+
+    return "\n\n".join(ref_parts)
+
+
+def _expand_genre(genre: str) -> List[str]:
+    """扩展题材关键词（含同义词）
+
+    Args:
+        genre: 原始题材标签
+
+    Returns:
+        扩展后的题材列表
+    """
+    expanded = [genre]
+    for key, synonyms in GENRE_SYNONYMS.items():
+        if genre in synonyms or genre == key:
+            expanded.append(key)
+            expanded.extend(synonyms)
+            break
+    return list(set(expanded))

@@ -36,7 +36,7 @@ export const useDatabaseStore = defineStore('database', () => {
 
   async function deleteBackup(name) {
     await axios.delete(`/database/backup/${name}`)
-    backups.value = backups.value.filter(b => b.name !== name)
+    backups.value = backups.value.filter(b => b.filename !== name)
   }
 
   return { info, backups, loading, fetchInfo, fetchBackups, createBackup, restoreBackup, deleteBackup }

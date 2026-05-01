@@ -1,0 +1,693 @@
+"""
+参考小说文件存储服务
+
+将小说全文从SQLite迁移到文件系统，数据库只存元数据。
+支持90G+大规模参考库。
+
+存储策略：
+- "keep": 保留全文（默认，占用磁盘最大）
+- "compress": 分析后压缩全文（gzip，节省约70%空间）
+- "purge": 分析后删除全文（最省空间，分析结果已保存在style_notes中）
+"""
+
+import gzip
+import json
+import logging
+import shutil
+import re
+from pathlib import Path
+from typing import Optional, List, Tuple, Dict
+from web.database import REF_TEXT_DIR, fetch_one, execute_query, fetch_all
+
+logger = logging.getLogger(__name__)
+
+METADATA_FIELDS = (
+    "id, title, author, plot_types, tags, summary, key_plots, "
+    "chapter_count, word_count, style_notes, analysis_status, "
+    "rating, view_count, storage_path, storage_type, created_at"
+)
+
+DEFAULT_STORAGE_POLICY = "compress"
+
+
+def save_ref_text_to_file(ref_id: str, text: str) -> str:
+    """将参考小说全文保存到文件系统
+
+    Args:
+        ref_id: 参考小说ID
+        text: 完整文本
+
+    Returns:
+        文件存储路径
+    """
+    ref_dir = REF_TEXT_DIR / ref_id
+    ref_dir.mkdir(parents=True, exist_ok=True)
+
+    file_path = ref_dir / "full_text.txt"
+    file_path.write_text(text, encoding='utf-8')
+
+    return str(file_path)
+
+
+def read_ref_text(ref_id: str) -> str:
+    """读取参考小说全文（支持txt/gz/数据库三种来源）"""
+    ref = fetch_one(
+        'SELECT storage_path, storage_type, full_text FROM "references" WHERE id = ?',
+        (ref_id,)
+    )
+    if not ref:
+        return ""
+
+    if ref.get('storage_type') == 'file' and ref.get('storage_path'):
+        path = Path(ref['storage_path'])
+        gz_path = path.parent / "full_text.txt.gz"
+
+        if gz_path.exists():
+            return gzip.decompress(gz_path.read_bytes()).decode('utf-8', errors='ignore')
+        if path.exists():
+            return path.read_text(encoding='utf-8', errors='ignore')
+
+    return ref.get('full_text') or ''
+
+
+def sample_ref_text(ref_id: str, sample_size: int = 3000) -> List[Tuple[str, str]]:
+    """从参考小说中流式采样文本片段，不加载全文到内存
+
+    支持从txt/gz/数据库三种来源采样。
+    """
+    ref = fetch_one(
+        'SELECT storage_path, storage_type, full_text, word_count FROM "references" WHERE id = ?',
+        (ref_id,)
+    )
+    if not ref:
+        return []
+
+    text_len = ref.get('word_count', 0) or 0
+
+    if ref.get('storage_type') == 'file' and ref.get('storage_path'):
+        path = Path(ref['storage_path'])
+        gz_path = path.parent / "full_text.txt.gz"
+
+        if gz_path.exists():
+            return _sample_from_gz(gz_path, text_len, sample_size)
+        if path.exists():
+            return _sample_from_file(path, text_len, sample_size)
+
+    full_text = ref.get('full_text') or ''
+    if not full_text:
+        return []
+
+    return _sample_from_text(full_text, sample_size)
+
+
+def apply_storage_policy(ref_id: str, policy: str = None):
+    """分析完成后应用存储策略
+
+    Args:
+        ref_id: 参考小说ID
+        policy: 存储策略 "keep"/"compress"/"purge"，None则使用默认
+    """
+    if policy is None:
+        policy = DEFAULT_STORAGE_POLICY
+
+    ref = fetch_one(
+        'SELECT storage_path, storage_type FROM "references" WHERE id = ?',
+        (ref_id,)
+    )
+    if not ref or ref.get('storage_type') != 'file' or not ref.get('storage_path'):
+        return
+
+    path = Path(ref['storage_path'])
+    ref_dir = path.parent
+
+    if not ref_dir.exists():
+        return
+
+    if policy == "compress":
+        gz_path = ref_dir / "full_text.txt.gz"
+        if path.exists() and not gz_path.exists():
+            with open(path, 'rb') as f_in:
+                with gzip.open(gz_path, 'wb', compresslevel=6) as f_out:
+                    shutil.copyfileobj(f_in, f_out)
+            original_size = path.stat().st_size
+            path.unlink()
+            compressed_size = gz_path.stat().st_size
+            ratio = (1 - compressed_size / original_size) * 100 if original_size > 0 else 0
+            logger.info(f"参考 {ref_id} 已压缩: {original_size//1024}KB → {compressed_size//1024}KB (节省{ratio:.0f}%)")
+
+    elif policy == "purge":
+        if ref_dir.exists():
+            shutil.rmtree(ref_dir, ignore_errors=True)
+            execute_query(
+                'UPDATE "references" SET storage_path = NULL, storage_type = "purged" WHERE id = ?',
+                (ref_id,)
+            )
+            logger.info(f"参考 {ref_id} 全文已删除（分析结果保留在style_notes中）")
+
+
+def get_storage_stats() -> dict:
+    """获取参考小说存储统计信息"""
+    refs = fetch_all(f'SELECT id, storage_path, storage_type, word_count FROM "references"')
+
+    total_count = len(refs)
+    total_size = 0
+    file_count = 0
+    compressed_count = 0
+    purged_count = 0
+    db_count = 0
+
+    for ref in refs:
+        st = ref.get('storage_type', 'db')
+        if st == 'file' and ref.get('storage_path'):
+            path = Path(ref['storage_path'])
+            gz_path = path.parent / "full_text.txt.gz"
+            if gz_path.exists():
+                total_size += gz_path.stat().st_size
+                compressed_count += 1
+            elif path.exists():
+                total_size += path.stat().st_size
+                file_count += 1
+            else:
+                purged_count += 1
+        elif st == 'purged':
+            purged_count += 1
+        else:
+            db_count += 1
+
+    return {
+        "total_count": total_count,
+        "total_size_mb": round(total_size / 1024 / 1024, 1),
+        "file_count": file_count,
+        "compressed_count": compressed_count,
+        "purged_count": purged_count,
+        "db_count": db_count,
+    }
+
+
+def _sample_from_file(file_path: Path, text_len: int, sample_size: int) -> List[Tuple[str, str]]:
+    """从文件中流式采样，不加载全文"""
+    samples = []
+    try:
+        with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+            positions = [("开头", 0)]
+            if text_len > 12000:
+                positions.append(("前段", text_len // 4))
+            if text_len > 12000:
+                positions.append(("中段", text_len // 2))
+            if text_len > 24000:
+                positions.append(("后段", 3 * text_len // 4))
+            if text_len > 6000:
+                positions.append(("结尾", -1))
+
+            for label, pos in positions:
+                if pos == -1:
+                    f.seek(0, 2)
+                    end_pos = f.tell()
+                    seek_pos = max(0, end_pos - sample_size * 3)
+                    f.seek(seek_pos)
+                    text = f.read(sample_size * 3)[-sample_size:]
+                else:
+                    f.seek(pos)
+                    text = f.read(sample_size * 3)[:sample_size]
+                samples.append((label, text))
+    except Exception as e:
+        logger.error(f"文件采样失败 {file_path}: {e}")
+
+    return samples
+
+
+def _sample_from_gz(gz_path: Path, text_len: int, sample_size: int) -> List[Tuple[str, str]]:
+    """从gzip压缩文件中采样（需解压到内存，但只保留采样片段）"""
+    try:
+        full_text = gzip.decompress(gz_path.read_bytes()).decode('utf-8', errors='ignore')
+        return _sample_from_text(full_text, sample_size)
+    except Exception as e:
+        logger.error(f"压缩文件采样失败 {gz_path}: {e}")
+        return []
+
+
+def _sample_from_text(full_text: str, sample_size: int) -> List[Tuple[str, str]]:
+    """从内存文本中采样"""
+    text_len = len(full_text)
+    samples = [("开头", full_text[:sample_size])]
+    if text_len > 12000:
+        samples.append(("前段", full_text[text_len // 4:text_len // 4 + sample_size]))
+    if text_len > 12000:
+        samples.append(("中段", full_text[text_len // 2:text_len // 2 + sample_size]))
+    if text_len > 24000:
+        samples.append(("后段", full_text[3 * text_len // 4:3 * text_len // 4 + sample_size]))
+    if text_len > 6000:
+        samples.append(("结尾", full_text[-sample_size:]))
+    return samples
+
+
+def migrate_existing_to_files():
+    """将已有的数据库内full_text数据迁移到文件系统"""
+    refs = fetch_all(
+        'SELECT id, full_text FROM "references" WHERE full_text IS NOT NULL AND (storage_type IS NULL OR storage_type = "db") AND length(full_text) > 0'
+    )
+    if not refs:
+        logger.info("无需迁移，所有参考小说已使用文件存储")
+        return 0
+
+    migrated = 0
+    for ref in refs:
+        try:
+            text = ref['full_text']
+            if not text:
+                continue
+
+            file_path = save_ref_text_to_file(ref['id'], text)
+
+            execute_query(
+                'UPDATE "references" SET storage_path = ?, storage_type = "file", full_text = NULL WHERE id = ?',
+                (file_path, ref['id'])
+            )
+            migrated += 1
+        except Exception as e:
+            logger.error(f"迁移参考 {ref['id']} 失败: {e}")
+
+    logger.info(f"迁移完成：{migrated} 条参考小说全文已迁移到文件系统")
+    return migrated
+
+
+def delete_ref_files(ref_id: str):
+    """删除参考小说的文件系统数据"""
+    ref = fetch_one('SELECT storage_path FROM "references" WHERE id = ?', (ref_id,))
+    if ref and ref.get('storage_path'):
+        path = Path(ref['storage_path'])
+        if path.parent.exists():
+            shutil.rmtree(path.parent, ignore_errors=True)
+
+
+CHAPTER_PATTERN = re.compile(
+    r'^(第[零一二三四五六七八九十百千万\d]+[章回卷集部篇]|'
+    r'Chapter[_\s]*\d+|'
+    r'『\d+』|'
+    r'「\d+」|'
+    r'[\d]+[\.、]\s*\S.+|'
+    r'卷[零一二三四五六七八九十百千万\d]+|'
+    r'序[章篇言]|'
+    r'楔子|引子|尾声|后记|番外)',
+    re.MULTILINE
+)
+
+
+def _get_text_source(ref_id: str):
+    """获取参考小说的文本源（文件路径或数据库文本）
+
+    Returns:
+        (source_type, source) - "file"/"gz"/"db", 对应的Path或str
+    """
+    ref = fetch_one(
+        'SELECT storage_path, storage_type, full_text FROM "references" WHERE id = ?',
+        (ref_id,)
+    )
+    if not ref:
+        return (None, None)
+
+    if ref.get('storage_type') == 'file' and ref.get('storage_path'):
+        path = Path(ref['storage_path'])
+        gz_path = path.parent / "full_text.txt.gz"
+        if gz_path.exists():
+            return ("gz", gz_path)
+        if path.exists():
+            return ("file", path)
+
+    full_text = ref.get('full_text') or ''
+    if full_text:
+        return ("db", full_text)
+    return (None, None)
+
+
+def read_text_range(ref_id: str, char_offset: int = 0, char_limit: int = 100000) -> Dict:
+    """流式分段读取参考小说文本，不加载全文到内存
+
+    Args:
+        ref_id: 参考小说ID
+        char_offset: 字符偏移量
+        char_limit: 读取字符数上限
+
+    Returns:
+        {"text": str, "offset": int, "total_length": int, "has_more": bool}
+    """
+    source_type, source = _get_text_source(ref_id)
+    if not source_type:
+        return {"text": "", "offset": 0, "total_length": 0, "has_more": False}
+
+    if source_type == "file":
+        return _read_range_from_file(source, char_offset, char_limit)
+    elif source_type == "gz":
+        return _read_range_from_gz(source, char_offset, char_limit)
+    else:
+        return _read_range_from_text(source, char_offset, char_limit)
+
+
+def _read_range_from_file(file_path: Path, char_offset: int, char_limit: int) -> Dict:
+    """从文本文件流式读取指定范围，不加载全文"""
+    try:
+        total_length = 0
+        result_text = ""
+        with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+            if char_offset > 0:
+                f.read(char_offset)
+            result_text = f.read(char_limit)
+            remaining = f.read(1)
+            has_more = len(remaining) > 0
+
+            f.seek(0, 2)
+            total_length = f.tell()
+
+        import os
+        file_size = os.path.getsize(file_path)
+        if total_length == 0 and file_size > 0:
+            total_length = file_size
+
+        return {
+            "text": result_text,
+            "offset": char_offset,
+            "total_length": total_length,
+            "has_more": has_more
+        }
+    except Exception as e:
+        logger.error(f"流式读取文件失败 {file_path}: {e}")
+        return {"text": "", "offset": 0, "total_length": 0, "has_more": False}
+
+
+def _read_range_from_gz(gz_path: Path, char_offset: int, char_limit: int) -> Dict:
+    """从gzip压缩文件读取指定范围"""
+    try:
+        full_text = gzip.decompress(gz_path.read_bytes()).decode('utf-8', errors='ignore')
+        total_length = len(full_text)
+        chunk = full_text[char_offset:char_offset + char_limit]
+        has_more = char_offset + char_limit < total_length
+        return {
+            "text": chunk,
+            "offset": char_offset,
+            "total_length": total_length,
+            "has_more": has_more
+        }
+    except Exception as e:
+        logger.error(f"压缩文件读取失败 {gz_path}: {e}")
+        return {"text": "", "offset": 0, "total_length": 0, "has_more": False}
+
+
+def _read_range_from_text(full_text: str, char_offset: int, char_limit: int) -> Dict:
+    """从内存文本读取指定范围"""
+    total_length = len(full_text)
+    chunk = full_text[char_offset:char_offset + char_limit]
+    has_more = char_offset + char_limit < total_length
+    return {
+        "text": chunk,
+        "offset": char_offset,
+        "total_length": total_length,
+        "has_more": has_more
+    }
+
+
+def get_chapter_index(ref_id: str) -> List[Dict]:
+    """获取参考小说的章节索引（章节标题和字符偏移量）
+
+    扫描全文中的章节标记，返回每个章节的标题和起始位置。
+    结果会缓存到文件系统中，避免重复扫描。
+
+    Returns:
+        [{"title": str, "char_offset": int, "index": int}, ...]
+    """
+    cache_path = _get_chapter_cache_path(ref_id)
+    if cache_path and cache_path.exists():
+        try:
+            return json.loads(cache_path.read_text(encoding='utf-8'))
+        except Exception:
+            pass
+
+    source_type, source = _get_text_source(ref_id)
+    if not source_type:
+        return []
+
+    chapters = []
+
+    if source_type == "file":
+        chapters = _scan_chapters_from_file(source)
+    elif source_type == "gz":
+        chapters = _scan_chapters_from_gz(source)
+    else:
+        chapters = _scan_chapters_from_text(source)
+
+    if cache_path and chapters:
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            cache_path.write_text(json.dumps(chapters, ensure_ascii=False), encoding='utf-8')
+        except Exception:
+            pass
+
+    return chapters
+
+
+def _get_chapter_cache_path(ref_id: str) -> Optional[Path]:
+    """获取章节索引缓存文件路径"""
+    ref = fetch_one('SELECT storage_path FROM "references" WHERE id = ?', (ref_id,))
+    if ref and ref.get('storage_path'):
+        return Path(ref['storage_path']).parent / "chapter_index.json"
+    return None
+
+
+def _scan_chapters_from_file(file_path: Path) -> List[Dict]:
+    """流式扫描文件中的章节标记，不加载全文到内存"""
+    chapters = []
+    char_pos = 0
+
+    try:
+        with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+            for line in f:
+                stripped = line.rstrip('\n\r')
+                match = CHAPTER_PATTERN.match(stripped)
+                if match:
+                    chapters.append({
+                        "title": stripped.strip(),
+                        "char_offset": char_pos,
+                        "index": len(chapters)
+                    })
+                char_pos += len(line)
+    except Exception as e:
+        logger.error(f"扫描章节失败 {file_path}: {e}")
+
+    return chapters
+
+
+def _scan_chapters_from_gz(gz_path: Path) -> List[Dict]:
+    """扫描gzip压缩文件中的章节标记"""
+    try:
+        full_text = gzip.decompress(gz_path.read_bytes()).decode('utf-8', errors='ignore')
+        return _scan_chapters_from_text(full_text)
+    except Exception as e:
+        logger.error(f"压缩文件章节扫描失败 {gz_path}: {e}")
+        return []
+
+
+def _scan_chapters_from_text(full_text: str) -> List[Dict]:
+    """扫描文本中的章节标记，自动跳过目录区域
+
+    目录区域特征：
+    1. 以"目录"/"Contents"等关键词开头
+    2. 包含大量连续的短行章节标题
+    3. 这些标题与正文中的章节标题重复
+    """
+    raw_chapters = []
+    for match in CHAPTER_PATTERN.finditer(full_text):
+        start = match.start()
+        line_end = full_text.find('\n', start)
+        if line_end == -1:
+            line_end = len(full_text)
+        title = full_text[start:line_end].strip()
+        raw_chapters.append({
+            "title": title,
+            "char_offset": start,
+        })
+
+    if not raw_chapters:
+        return []
+
+    toc_end_offset = _detect_toc_end(full_text, raw_chapters)
+
+    chapters = []
+    for ch in raw_chapters:
+        if ch["char_offset"] < toc_end_offset:
+            continue
+        chapters.append({
+            "title": ch["title"],
+            "char_offset": ch["char_offset"],
+            "index": len(chapters)
+        })
+
+    if len(chapters) > 1:
+        chapters = _merge_short_chapters(chapters, full_text)
+
+    return chapters
+
+
+def _merge_short_chapters(chapters: List[Dict], full_text: str, min_chars: int = 200) -> List[Dict]:
+    """合并过短的章节（通常是mobi分节标记或格式残留）
+
+    策略：如果一个章节的内容少于min_chars字，将其合并到前一个章节。
+    反复扫描直到没有可合并的短章节为止。
+    """
+    if not chapters or len(chapters) <= 1:
+        return chapters
+
+    changed = True
+    while changed:
+        changed = False
+        merged = [chapters[0]]
+
+        for i in range(1, len(chapters)):
+            curr = chapters[i]
+            prev = merged[-1]
+
+            curr_start = curr["char_offset"]
+            prev_start = prev["char_offset"]
+            prev_len = curr_start - prev_start
+
+            if prev_len < min_chars and len(merged) > 1:
+                changed = True
+                continue
+
+            merged.append(curr)
+
+        chapters = merged
+
+    result = []
+    for i, ch in enumerate(chapters):
+        result.append({
+            "title": ch["title"],
+            "char_offset": ch["char_offset"],
+            "index": i
+        })
+
+    return result
+
+
+def _detect_toc_end(full_text: str, raw_chapters: List[Dict]) -> int:
+    """检测目录区域的结束位置
+
+    目录区域通常在文本开头，包含"目录"关键词，
+    且后续的章节标题之间间距很小（每行一个标题）。
+    正文中的章节标题之间间距较大（有实际内容）。
+
+    Returns:
+        目录结束的字符偏移量，如果没有目录则返回0
+    """
+    toc_keywords = ['目录', '目　录', 'Contents', 'CONTENTS', 'Content', '目 录']
+
+    toc_keyword_offset = -1
+    for kw in toc_keywords:
+        pos = full_text.find(kw)
+        if pos >= 0 and pos < min(5000, len(full_text)):
+            if toc_keyword_offset < 0 or pos < toc_keyword_offset:
+                toc_keyword_offset = pos
+
+    if toc_keyword_offset < 0:
+        return 0
+
+    first_content_chapter = None
+    for i in range(1, len(raw_chapters)):
+        gap = raw_chapters[i]["char_offset"] - raw_chapters[i - 1]["char_offset"]
+        if gap > 500:
+            first_content_chapter = i
+            break
+
+    if first_content_chapter is None:
+        return 0
+
+    toc_candidates = [ch for ch in raw_chapters if ch["char_offset"] < raw_chapters[first_content_chapter]["char_offset"]]
+
+    if len(toc_candidates) < 3:
+        return 0
+
+    avg_gap = sum(
+        toc_candidates[i + 1]["char_offset"] - toc_candidates[i]["char_offset"]
+        for i in range(len(toc_candidates) - 1)
+    ) / max(len(toc_candidates) - 1, 1)
+
+    if avg_gap < 200:
+        return raw_chapters[first_content_chapter]["char_offset"]
+
+    return 0
+
+
+def read_chapter(ref_id: str, chapter_index: int) -> Dict:
+    """读取指定章节的文本
+
+    Args:
+        ref_id: 参考小说ID
+        chapter_index: 章节索引（0-based）
+
+    Returns:
+        {"title": str, "text": str, "chapter_index": int, "total_chapters": int,
+         "prev_index": int|None, "next_index": int|None}
+    """
+    chapters = get_chapter_index(ref_id)
+    if not chapters:
+        return {"title": "全文", "text": "", "chapter_index": 0, "total_chapters": 0,
+                "prev_index": None, "next_index": None}
+
+    if chapter_index < 0 or chapter_index >= len(chapters):
+        chapter_index = 0
+
+    ch = chapters[chapter_index]
+    start = ch["char_offset"]
+
+    if chapter_index + 1 < len(chapters):
+        end = chapters[chapter_index + 1]["char_offset"]
+    else:
+        end = None
+
+    source_type, source = _get_text_source(ref_id)
+    text = ""
+
+    if source_type == "file":
+        text = _read_chapter_from_file(source, start, end)
+    elif source_type == "gz":
+        text = _read_chapter_from_gz(source, start, end)
+    elif source_type == "db":
+        text = source[start:end] if end else source[start:]
+
+    prev_idx = chapter_index - 1 if chapter_index > 0 else None
+    next_idx = chapter_index + 1 if chapter_index + 1 < len(chapters) else None
+
+    return {
+        "title": ch["title"],
+        "text": text.strip(),
+        "char_offset": start,
+        "char_end": end,
+        "chapter_index": chapter_index,
+        "total_chapters": len(chapters),
+        "prev_index": prev_idx,
+        "next_index": next_idx
+    }
+
+
+def _read_chapter_from_file(file_path: Path, start: int, end: Optional[int]) -> str:
+    """从文件中读取指定章节范围"""
+    try:
+        with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
+            if start > 0:
+                f.read(start)
+            if end:
+                length = end - start
+                return f.read(length)
+            else:
+                return f.read()
+    except Exception as e:
+        logger.error(f"读取章节失败 {file_path}: {e}")
+        return ""
+
+
+def _read_chapter_from_gz(gz_path: Path, start: int, end: Optional[int]) -> str:
+    """从gzip压缩文件中读取指定章节"""
+    try:
+        full_text = gzip.decompress(gz_path.read_bytes()).decode('utf-8', errors='ignore')
+        return full_text[start:end] if end else full_text[start:]
+    except Exception as e:
+        logger.error(f"压缩文件章节读取失败 {gz_path}: {e}")
+        return ""

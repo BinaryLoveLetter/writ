@@ -12,6 +12,18 @@ import asyncio
 
 from web.database import execute_query, fetch_one, fetch_all
 from llm_client import LLMClient
+from web.api.services.quality_prompts import STATIC_SYSTEM_PROMPT
+
+EXPAND_SYSTEM_PROMPT = """你是一位专业的网文润色专家，擅长扩写和细节丰富。
+
+核心规则：
+1. 只输出扩写后的正文，不要输出任何分析、思考过程或字数统计
+2. 禁止使用抽象量词：一丝、一股、一抹、一缕、一道、一阵——用具体描写替代
+3. 禁止使用模糊副词：微微、缓缓、渐渐、默默、轻轻、淡淡——用具体动作替代
+4. 禁止使用比喻连接词超过1次：仿佛、宛如、犹如、好似、恍若
+5. 禁止AI经典表达：嘴角微微上扬、心中一惊、瞳孔一缩、眼中闪过一丝
+6. 用"展示"而非"讲述"（Show, don't tell）
+7. 句式长短交替，避免整齐划一"""
 
 logger = logging.getLogger(__name__)
 
@@ -361,25 +373,19 @@ async def ai_continue_writing(request: AIContinueRequest):
 
 【续写要求】
 - 续写约{request.continue_length}字
+- **对话占比必须达到15-25%**，每写2-3段叙述后必须穿插角色对话，通过对话推进剧情、展现性格、传递信息
 - 保持与前文一致的风格和语气
 - 自然衔接，不要重复前文内容
-- 如果在对话中，继续对话；如果在动作中，继续动作
-- 不要写"续写如下"等提示语
-- 避免重复使用前文中已出现的形容词和描写手法
 - 章节结尾必须设置强烈悬念（未解之谜/新威胁/关系变化/身份悬念）
 - 确保每段至少有一个变化点（信息/关系/局势/认知/身份）
+- 用具体感官细节替代抽象量词，用具体动作替代模糊副词
+- 禁止使用"嘴角微微上扬""心中一惊""瞳孔一缩"等AI经典表达
+- "忽然""突然"每千字最多出现1次，用具体动作或环境变化替代突转
+- 不要写"续写如下"等提示语
 
 请直接输出续写内容："""
 
-        system_prompt = """你是一位专业的网文写手，擅长无缝续写。
-
-核心规则：
-1. 句式长短交替，连续3句以上相同长度必须打破
-2. 不同角色说话方式要有区别
-3. 章尾必须有继续读的理由（新危机/新真相/新选择/新人物登场）
-4. 避免使用"首先""其次""最后""值得注意的是"等机械连接词
-5. 用"展示"而非"讲述"（Show, don't tell）
-6. 紧张场景用短句，舒缓场景用长句"""
+        system_prompt = STATIC_SYSTEM_PROMPT
 
         if request.stream:
             async def generate_stream():
@@ -482,26 +488,41 @@ async def ai_expand_content(novel_id: str, selected_text: str, expand_type: str 
     expand_type: detail(细节扩写) / emotion(情感扩写) / action(动作扩写)
     """
     try:
+        original_len = len(selected_text)
+        target_min = max(original_len * 2, 100)
+        target_max = max(original_len * 3, 200)
+
         expand_prompts = {
-            "detail": "请将以下内容扩写，增加感官细节、环境描写和氛围营造：",
-            "emotion": "请将以下内容扩写，增加角色的内心独白、情感波动和心理变化：",
-            "action": "请将以下内容扩写，增加动作细节、招式描写和战斗节奏："
+            "detail": {
+                "prefix": "请将以下内容扩写，增加感官细节、环境描写和氛围营造。",
+                "guide": "扩写方向：视觉细节（光影/色彩/形状）、听觉细节（声响/音调）、触觉细节（温度/质感）、嗅觉细节（气味）、环境氛围（天气/光线/空间感）"
+            },
+            "emotion": {
+                "prefix": "请将以下内容扩写，增加角色的内心独白、情感波动和心理变化。",
+                "guide": "扩写方向：当下的情绪感受→情绪的来源和触发→内心独白或回忆闪回→情绪对行为的影响→情绪的转化或决定"
+            },
+            "action": {
+                "prefix": "请将以下内容扩写，增加动作细节、招式描写和战斗节奏。",
+                "guide": "扩写方向：动作分解（起手/发力/收招）、力量感和速度感、招式效果和环境反馈、对手反应、节奏变化（快慢交替）"
+            }
         }
         
-        prompt_prefix = expand_prompts.get(expand_type, expand_prompts["detail"])
+        expand_config = expand_prompts.get(expand_type, expand_prompts["detail"])
         
-        prompt = f"""{prompt_prefix}
+        prompt = f"""{expand_config['prefix']}
 
 【原文】
 {selected_text}
 
-【扩写要求】
-- 保持原文核心意思不变
-- 扩写后约为原文的2-3倍长度
-- 保持与原文一致的风格
-- 不要添加"扩写如下"等提示语
+【扩写指引】
+{expand_config['guide']}
 
-请直接输出扩写后的内容："""
+【要求】
+- 扩写后至少{target_min}字，不超过{target_max}字
+- 保持原文核心意思不变，风格一致
+- 直接输出扩写后的正文，不要输出任何分析、说明或字数统计"""
+
+        max_tokens = max(min(original_len * 6, 1500), 400)
 
         llm = LLMClient()
         loop = asyncio.get_event_loop()
@@ -509,9 +530,9 @@ async def ai_expand_content(novel_id: str, selected_text: str, expand_type: str 
             None,
             lambda: llm.generate_text(
                 prompt=prompt,
-                system_prompt="你是一位专业的网文润色专家，擅长扩写和细节丰富。",
+                system_prompt=EXPAND_SYSTEM_PROMPT,
                 temperature=0.7,
-                max_tokens=2000
+                max_tokens=max_tokens
             )
         )
         

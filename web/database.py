@@ -17,6 +17,7 @@ import os
 DB_DIR = Path(os.getenv('DB_DIR', 'data'))
 DB_PATH = DB_DIR / "novel_writer.db"
 BACKUP_DIR = DB_DIR / "backups"
+REF_TEXT_DIR = DB_DIR / "reference_texts"
 
 _local = threading.local()
 
@@ -215,7 +216,28 @@ def init_db():
     
     _migrate_db()
     
+    _create_indexes()
+    
     logger.info("✅ 数据库初始化完成")
+
+
+def _create_indexes():
+    """创建数据库索引（在迁移之后执行）"""
+    conn = get_connection()
+    cursor = conn.cursor()
+    
+    try:
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_refs_plot_types ON "references"(plot_types)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_refs_title ON "references"(title)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_refs_analysis_status ON "references"(analysis_status)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_novels_genre ON novels(genre)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapters_novel_id ON chapters(novel_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapters_number ON chapters(novel_id, chapter_number)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_characters_novel_id ON characters(novel_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_memory_novel_type ON novel_memory(novel_id, memory_type)')
+        conn.commit()
+    except Exception as e:
+        logger.warning(f"创建索引失败（可忽略）: {e}")
 
 
 def _migrate_db():
@@ -235,6 +257,12 @@ def _migrate_db():
             cursor.execute('ALTER TABLE "references" ADD COLUMN word_count INTEGER DEFAULT 0')
         if 'style_notes' not in columns:
             cursor.execute('ALTER TABLE "references" ADD COLUMN style_notes TEXT')
+        if 'analysis_status' not in columns:
+            cursor.execute('ALTER TABLE "references" ADD COLUMN analysis_status TEXT DEFAULT "pending"')
+        if 'storage_path' not in columns:
+            cursor.execute('ALTER TABLE "references" ADD COLUMN storage_path TEXT')
+        if 'storage_type' not in columns:
+            cursor.execute('ALTER TABLE "references" ADD COLUMN storage_type TEXT DEFAULT "db"')
         
         cursor.execute("PRAGMA table_info('chapters')")
         ch_columns = [col[1] for col in cursor.fetchall()]

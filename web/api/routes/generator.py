@@ -277,9 +277,9 @@ async def generate_ai_outline(request: AIOutlineRequest):
             None,
             lambda: llm.generate_text(
                 prompt=prompt,
-                system_prompt="你是一位资深网文大纲策划师，擅长设计让读者欲罢不能的节奏和伏笔。严格按照用户选择的结构模板和节奏预设来设计大纲。",
+                system_prompt="你是一位资深网文大纲策划师，擅长设计让读者欲罢不能的节奏和伏笔。严格按照用户选择的结构模板和节奏预设来设计大纲。输出简洁高效的大纲，每章只需标题+核心事件+钩子。",
                 temperature=0.8,
-                max_tokens=8000
+                max_tokens=4000
             )
         )
         
@@ -689,9 +689,9 @@ async def _pipeline_generate_outline_and_start(
             None,
             lambda: llm.generate_text(
                 prompt=prompt,
-                system_prompt="你是一位资深网文大纲策划师，擅长设计让读者欲罢不能的节奏和伏笔。严格按照用户选择的结构模板和节奏预设来设计大纲。",
+                system_prompt="你是一位资深网文大纲策划师，擅长设计让读者欲罢不能的节奏和伏笔。严格按照用户选择的结构模板和节奏预设来设计大纲。输出简洁高效的大纲，每章只需标题+核心事件+钩子。",
                 temperature=0.8,
-                max_tokens=8000
+                max_tokens=4000
             )
         )
 

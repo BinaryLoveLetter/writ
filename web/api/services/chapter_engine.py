@@ -21,6 +21,7 @@ from web.api.services.novel_generator import (
     VolumeConfig
 )
 from web.database import get_connection, fetch_one, fetch_all, execute_query
+from web.api.services.reference_search import search_references_for_generation, format_reference_styles
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
@@ -624,39 +625,13 @@ class ChapterGenerationEngine:
             reference_styles = ""
             try:
                 genre = dict(novel).get('genre', '') if novel else ''
-                if genre:
-                    cursor.execute("""
-                        SELECT title, style_notes, plot_types FROM "references"
-                        WHERE style_notes IS NOT NULL AND style_notes != ''
-                        AND plot_types LIKE ?
-                        LIMIT 3
-                    """, (f'%{genre}%',))
-                else:
-                    cursor.execute("""
-                        SELECT title, style_notes, plot_types FROM "references"
-                        WHERE style_notes IS NOT NULL AND style_notes != ''
-                        LIMIT 3
-                    """)
-                refs = cursor.fetchall()
-                if refs:
-                    ref_parts = []
-                    for r in refs:
-                        try:
-                            import json as json_lib
-                            analysis = json_lib.loads(r['style_notes'])
-                            ref_parts.append(
-                                f"《{r['title']}》({r.get('plot_types', '')})：\n"
-                                f"  语言风格：{analysis.get('language_style', '')}\n"
-                                f"  节奏特征：{analysis.get('rhythm', '')}\n"
-                                f"  角色模式：{analysis.get('character_patterns', '')}\n"
-                                f"  剧情模式：{analysis.get('plot_patterns', '')}\n"
-                                f"  模仿建议：{analysis.get('imitation_guide', '')}"
-                            )
-                        except Exception:
-                            if r['style_notes']:
-                                ref_parts.append(f"《{r['title']}》：{r['style_notes'][:500]}")
-                    if ref_parts:
-                        reference_styles = "\n\n".join(ref_parts)
+                ref_ids = context.get('reference_ids')
+                refs = search_references_for_generation(
+                    genre=genre,
+                    reference_ids=ref_ids,
+                    limit=3,
+                )
+                reference_styles = format_reference_styles(refs)
             except Exception:
                 pass
             

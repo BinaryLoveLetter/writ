@@ -1,6 +1,6 @@
 """
 Web后端主应用 - FastAPI
-暗黑哥特风格网文写作系统
+天章云锦 - AI网文写作系统
 """
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -42,7 +42,7 @@ async def lifespan(app: FastAPI):
     logger.info("⚙️ 启动自动备份调度器...")
     auto_backup.init_auto_backup()
     
-    logger.info("💀 暗黑哥特网文写作系统已启动")
+    logger.info("✨ 天章云锦 - AI网文写作系统已启动")
     yield
     # 关闭时清理
     logger.info("⏹️ 停止自动备份调度器...")
@@ -53,8 +53,8 @@ async def lifespan(app: FastAPI):
 
 # 创建FastAPI应用
 app = FastAPI(
-    title="暗黑哥特网文写作系统",
-    description="基于AI的自动化网文创作平台 - 暗黑哥特风格",
+    title="天章云锦 - AI网文写作系统",
+    description="基于AI的自动化网文创作平台",
     version="2.0.0",
     lifespan=lifespan
 )
@@ -131,7 +131,7 @@ app.include_router(websocket.router)
 async def api_root():
     """API根路径"""
     return {
-        "message": "🩸 暗黑哥特网文写作系统 API",
+        "message": "✨ 天章云锦 - AI网文写作系统 API",
         "version": "2.0.0",
         "docs": "/docs"
     }
@@ -140,7 +140,7 @@ async def api_root():
 @app.get("/health")
 async def health_check():
     """健康检查"""
-    return {"status": "healthy", "theme": "dark_gothic"}
+    return {"status": "healthy", "theme": "tianzhang_yunjin"}
 
 
 # 挂载静态文件（前端构建产物）- 必须放在所有路由之后

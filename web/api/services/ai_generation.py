@@ -37,6 +37,7 @@ class ChapterGenerateRequest(BaseModel):
     genre: Optional[str] = "玄幻"
     world_setting: Optional[str] = ""
     characters_info: Optional[str] = ""
+    reference_ids: Optional[List[str]] = None
 
 
 class ChapterGenerateResponse(BaseModel):
@@ -87,6 +88,18 @@ async def generate_chapter(request: ChapterGenerateRequest):
     try:
         llm_client = LLMClient()
 
+        reference_style = ""
+        if request.reference_ids:
+            from web.api.services.reference_search import search_references_for_generation, format_reference_styles
+            refs = search_references_for_generation(
+                genre=request.genre or "",
+                reference_ids=request.reference_ids,
+                limit=3,
+            )
+            reference_style = format_reference_styles(refs)
+            if reference_style:
+                reference_style = "## 参考风格（请模仿以下风格特征创作）\n" + reference_style
+
         assembled = PromptAssembler.assemble_chapter_prompt(
             chapter_num=request.chapter_number,
             chapter_title=request.chapter_title,
@@ -95,6 +108,7 @@ async def generate_chapter(request: ChapterGenerateRequest):
             outline=request.outline or "自由发挥",
             characters_info=request.characters_info or "暂无角色设定",
             previous_summary=request.previous_chapter or "这是第一章，无需前文上下文。",
+            reference_style=reference_style,
             word_count=3000
         )
 

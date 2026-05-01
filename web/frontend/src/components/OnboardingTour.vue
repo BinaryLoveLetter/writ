@@ -50,7 +50,7 @@ const hlHeight = ref('0')
 
 const steps = [
   {
-    title: "👋 欢迎来到暗黑哥特写作系统",
+    title: "👋 欢迎来到天章云锦",
     description: "这是一个强大的AI辅助创作工具，支持百万字长篇自动生成。让我带你快速了解核心功能，只需1分钟。",
     target: null
   },

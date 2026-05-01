@@ -5,14 +5,71 @@ from fastapi import APIRouter, HTTPException, Query, UploadFile, File
 from pydantic import BaseModel
 from typing import Optional, List
 from uuid import uuid4
+from pathlib import Path
 import re
 import json
 import logging
 from web.database import execute_query, fetch_all, fetch_one
+from web.api.services.reference_search import smart_search_references, infer_genre
+from web.api.services.ref_storage import (
+    save_ref_text_to_file, read_ref_text, sample_ref_text,
+    delete_ref_files, migrate_existing_to_files, apply_storage_policy,
+    get_storage_stats, METADATA_FIELDS, DEFAULT_STORAGE_POLICY,
+    read_text_range, get_chapter_index, read_chapter
+)
+from web.api.services.text_extractor import extract_text, SUPPORTED_EXTENSIONS
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _check_content_duplicate(title: str, new_text: str) -> dict:
+    """检查标题重复时是否内容也重复
+
+    策略：
+    1. 标题不重复 → 直接允许
+    2. 标题重复 → 比较内容（前2000字的相似度）
+       - 相似度 >= 90% → 确认重复，拦截
+       - 相似度 < 90% → 不同版本，允许导入，标题加后缀
+
+    Returns:
+        {"is_duplicate": True, "reason": str}  — 内容相同，真重复，应拦截
+        {"is_duplicate": False, "new_title": str} — 内容不同，允许导入
+    """
+    from difflib import SequenceMatcher
+
+    existing = fetch_one('SELECT id FROM "references" WHERE title = ?', (title,))
+    if not existing:
+        return {"is_duplicate": False, "new_title": title}
+
+    existing_text = read_ref_text(existing['id'])
+    if not existing_text:
+        return {"is_duplicate": False, "new_title": f"{title}（另一版本）"}
+
+    new_sample = re.sub(r'\s+', '', new_text.strip()[:3000])
+    existing_sample = re.sub(r'\s+', '', existing_text.strip()[:3000])
+
+    if not new_sample or not existing_sample:
+        return {"is_duplicate": False, "new_title": f"{title}（另一版本）"}
+
+    similarity = SequenceMatcher(None, new_sample, existing_sample).ratio()
+
+    if similarity >= 0.9:
+        return {"is_duplicate": True, "reason": f"标题「{title}」已存在且内容相似度{similarity*100:.0f}%，确认为重复"}
+
+    return {"is_duplicate": False, "new_title": f"{title}（另一版本）"}
+
+_analyze_semaphore = None
+_MAX_CONCURRENT_ANALYSIS = 2
+
+
+def _get_analyze_semaphore():
+    global _analyze_semaphore
+    if _analyze_semaphore is None:
+        import asyncio
+        _analyze_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_ANALYSIS)
+    return _analyze_semaphore
 
 
 class ReferenceCreate(BaseModel):
@@ -40,6 +97,31 @@ class BatchImportItem(BaseModel):
     summary: Optional[str] = ""
     key_plots: Optional[str] = ""
     style_notes: Optional[str] = ""
+
+
+def _infer_genre_from_path(file_path, root_dir, genre_folder_map) -> str:
+    """从文件路径的文件夹名称推断题材
+
+    例如: D:\\小说\\玄幻\\修仙\\凡人修仙传.txt → "玄幻,修仙"
+    """
+    try:
+        rel_path = file_path.relative_to(root_dir)
+        parts = [p for p in rel_path.parent.parts if p != "."]
+
+        matched_genres = []
+        for part in parts:
+            for key, genre in genre_folder_map.items():
+                if key in part:
+                    if genre not in matched_genres:
+                        matched_genres.append(genre)
+                    break
+
+        if matched_genres:
+            return ",".join(matched_genres[:3])
+    except Exception:
+        pass
+
+    return ""
 
 
 CHAPTER_PATTERN = re.compile(
@@ -121,13 +203,41 @@ def parse_novel_text(text: str, filename: str = "") -> dict:
     else:
         result["style_notes"] = "短章节风格，节奏紧凑"
 
+    if not result.get("plot_types"):
+        _, plot_types = infer_genre(text, result["title"])
+        result["plot_types"] = plot_types
+
     return result
 
 
 @router.get("/")
-async def search_references():
-    references = fetch_all('SELECT * FROM "references" ORDER BY created_at DESC LIMIT 20')
-    return {"success": True, "data": references}
+async def search_references(page: int = Query(default=1, ge=1), page_size: int = Query(default=50, ge=1, le=200)):
+    """获取参考小说列表（分页）"""
+    offset = (page - 1) * page_size
+    references = fetch_all(
+        f'SELECT {METADATA_FIELDS} FROM "references" ORDER BY created_at DESC LIMIT ? OFFSET ?',
+        (page_size, offset)
+    )
+    total = fetch_one('SELECT COUNT(*) as count FROM "references"')
+    return {
+        "success": True,
+        "data": references,
+        "pagination": {
+            "page": page,
+            "page_size": page_size,
+            "total": total['count'] if total else 0,
+            "total_pages": (total['count'] + page_size - 1) // page_size if total else 0
+        }
+    }
+
+
+@router.get("/analysis-status/{ref_id}")
+async def get_analysis_status(ref_id: str):
+    """查询参考小说的分析状态"""
+    ref = fetch_one('SELECT id, analysis_status, style_notes FROM "references" WHERE id = ?', (ref_id,))
+    if not ref:
+        raise HTTPException(status_code=404, detail="参考作品不存在")
+    return {"success": True, "data": {"id": ref['id'], "analysis_status": ref.get('analysis_status', 'pending'), "style_notes": ref.get('style_notes', '')}}
 
 
 @router.get("/stats")
@@ -147,10 +257,297 @@ async def reference_stats():
     }
 
 
+class DirectoryImportRequest(BaseModel):
+    directory: str
+    recursive: bool = True
+    auto_analyze: bool = True
+    max_files: int = 1000
+
+
+class LinkImportRequest(BaseModel):
+    urls: List[str]
+    auto_analyze: bool = True
+
+
+@router.post("/import-links")
+async def import_from_links(request: LinkImportRequest):
+    """从链接批量导入小说
+
+    支持thunder://迅雷链接和HTTP/HTTPS直链。
+    磁力/ed2k链接无法直接下载，会返回提示。
+    支持ZIP压缩包自动解压。
+    """
+    from web.api.services.link_downloader import download_and_import
+
+    results = []
+    imported = 0
+    failed = 0
+    p2p_hint = 0
+
+    for url in request.urls:
+        url = url.strip()
+        if not url:
+            continue
+
+        try:
+            result = await download_and_import(url)
+
+            if not result["success"]:
+                results.append({
+                    "url": url[:100],
+                    "success": False,
+                    "message": result.get("message", "导入失败"),
+                    "link_type": result.get("link_type", "unknown")
+                })
+                if result.get("link_type") in ("magnet", "ed2k"):
+                    p2p_hint += 1
+                else:
+                    failed += 1
+                continue
+
+            if result.get("is_archive"):
+                for file_info in result["files"]:
+                    try:
+                        parsed = parse_novel_text(file_info["text"], file_info["filename"])
+                        existing = fetch_one('SELECT id FROM "references" WHERE title = ?', (parsed["title"],))
+                        if existing:
+                            continue
+
+                        ref_id = str(uuid4())
+                        storage_path = save_ref_text_to_file(ref_id, file_info["text"])
+                        execute_query(
+                            'INSERT INTO "references" (id, title, author, plot_types, summary, key_plots, chapter_count, word_count, style_notes, analysis_status, storage_path, storage_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                            (ref_id, parsed["title"], parsed["author"], parsed.get("plot_types", ""), parsed["summary"], parsed["key_plots"], parsed["chapter_count"], parsed["word_count"], parsed["style_notes"], "pending", storage_path, "file")
+                        )
+
+                        if request.auto_analyze:
+                            import asyncio
+                            asyncio.create_task(_auto_analyze(ref_id))
+
+                        imported += 1
+                        results.append({
+                            "url": url[:100],
+                            "filename": file_info["filename"],
+                            "success": True,
+                            "title": parsed["title"],
+                            "reference_id": ref_id
+                        })
+                    except Exception as e:
+                        failed += 1
+                        results.append({"url": url[:100], "filename": file_info["filename"], "success": False, "message": str(e)[:100]})
+            else:
+                parsed = parse_novel_text(result["text"], result["filename"])
+                dup_check = _check_content_duplicate(parsed["title"], result["text"])
+                if dup_check["is_duplicate"]:
+                    results.append({"url": url[:100], "success": False, "message": dup_check["reason"]})
+                    failed += 1
+                    continue
+                parsed["title"] = dup_check["new_title"]
+
+                ref_id = str(uuid4())
+                storage_path = save_ref_text_to_file(ref_id, result["text"])
+                execute_query(
+                    'INSERT INTO "references" (id, title, author, plot_types, summary, key_plots, chapter_count, word_count, style_notes, analysis_status, storage_path, storage_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    (ref_id, parsed["title"], parsed["author"], parsed.get("plot_types", ""), parsed["summary"], parsed["key_plots"], parsed["chapter_count"], parsed["word_count"], parsed["style_notes"], "pending", storage_path, "file")
+                )
+
+                if request.auto_analyze:
+                    import asyncio
+                    asyncio.create_task(_auto_analyze(ref_id))
+
+                imported += 1
+                results.append({
+                    "url": url[:100],
+                    "success": True,
+                    "title": parsed["title"],
+                    "format_info": result.get("format_info", ""),
+                    "reference_id": ref_id
+                })
+
+        except Exception as e:
+            failed += 1
+            results.append({"url": url[:100], "success": False, "message": str(e)[:200]})
+
+    message = f"链接导入完成：成功{imported}部，失败{failed}部"
+    if p2p_hint > 0:
+        message += f"，{p2p_hint}个P2P链接需用迅雷下载后本地导入"
+
+    return {
+        "success": True,
+        "data": {
+            "message": message,
+            "imported": imported,
+            "failed": failed,
+            "p2p_hint": p2p_hint,
+            "results": results
+        }
+    }
+
+
+@router.post("/import-directory")
+async def import_from_directory(request: DirectoryImportRequest):
+    """从本地目录批量扫描导入小说（支持90G+大规模导入）
+
+    扫描指定目录下的所有支持格式文件（txt/epub/pdf/mobi/azw3/html等），
+    自动解析并存储。不将全文载入内存，逐文件流式处理。
+    """
+    from pathlib import Path as PPath
+    import os
+
+    dir_path = PPath(request.directory)
+    if not dir_path.exists():
+        raise HTTPException(status_code=400, detail=f"目录不存在: {request.directory}")
+    if not dir_path.is_dir():
+        raise HTTPException(status_code=400, detail=f"路径不是目录: {request.directory}")
+
+    all_files = []
+    if request.recursive:
+        for ext in SUPPORTED_EXTENSIONS:
+            all_files.extend(dir_path.rglob(f"*{ext}"))
+    else:
+        for ext in SUPPORTED_EXTENSIONS:
+            all_files.extend(dir_path.glob(f"*{ext}"))
+    all_files = list(set(all_files))[:request.max_files]
+
+    if not all_files:
+        return {"success": True, "data": {"message": f"目录中未找到支持的格式文件({', '.join(sorted(SUPPORTED_EXTENSIONS))})", "imported": 0, "skipped": 0, "failed": 0}}
+
+    imported = 0
+    skipped = 0
+    failed = 0
+    errors = []
+
+    from web.api.services.reference_search import GENRE_TAXONOMY
+
+    genre_folder_map = {}
+    for genre in GENRE_TAXONOMY:
+        genre_folder_map[genre] = genre
+        for sub in GENRE_TAXONOMY[genre]["subtypes"]:
+            genre_folder_map[sub] = genre
+        for kw in GENRE_TAXONOMY[genre]["keywords"]:
+            if len(kw) >= 2:
+                genre_folder_map[kw] = genre
+
+    for file_path in all_files:
+        try:
+            file_size = file_path.stat().st_size
+            if file_size > 100 * 1024 * 1024:
+                errors.append(f"{file_path.name}: 文件过大({file_size // 1024 // 1024}MB)，跳过")
+                skipped += 1
+                continue
+
+            text, format_info = extract_text(file_path=str(file_path))
+
+            if not text or len(text.strip()) < 100:
+                skipped += 1
+                continue
+
+            parsed = parse_novel_text(text, file_path.name)
+
+            folder_genre = _infer_genre_from_path(file_path, dir_path, genre_folder_map)
+            if folder_genre and (not parsed.get("plot_types") or parsed["plot_types"] == "其他"):
+                parsed["plot_types"] = folder_genre
+
+            existing = fetch_one(
+                'SELECT id FROM "references" WHERE title = ?',
+                (parsed["title"],)
+            )
+            if existing:
+                skipped += 1
+                continue
+
+            ref_id = str(uuid4())
+            storage_path = save_ref_text_to_file(ref_id, text)
+            execute_query(
+                'INSERT INTO "references" (id, title, author, plot_types, summary, key_plots, chapter_count, word_count, style_notes, analysis_status, storage_path, storage_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (ref_id, parsed["title"], parsed["author"], parsed.get("plot_types", ""), parsed["summary"], parsed["key_plots"], parsed["chapter_count"], parsed["word_count"], parsed["style_notes"], "pending", storage_path, "file")
+            )
+
+            if request.auto_analyze:
+                import asyncio
+                asyncio.create_task(_auto_analyze(ref_id))
+
+            imported += 1
+
+            if imported % 50 == 0:
+                logger.info(f"目录导入进度: {imported}/{len(all_files)}")
+
+        except Exception as e:
+            failed += 1
+            if len(errors) < 20:
+                errors.append(f"{file_path.name}: {str(e)[:100]}")
+
+    return {
+        "success": True,
+        "data": {
+            "message": f"目录扫描完成：导入{imported}部，跳过{skipped}部，失败{failed}部",
+            "imported": imported,
+            "skipped": skipped,
+            "failed": failed,
+            "total_found": len(all_files),
+            "errors": errors[:10]
+        }
+    }
+
+
+@router.post("/migrate-to-files")
+async def migrate_to_files():
+    """将已有的数据库内full_text数据迁移到文件系统"""
+    count = migrate_existing_to_files()
+    return {"success": True, "data": {"message": f"迁移完成，共处理{count}条记录", "migrated": count}}
+
+
+@router.get("/storage-stats")
+async def storage_stats():
+    """获取参考小说存储统计信息"""
+    stats = get_storage_stats()
+    return {"success": True, "data": stats}
+
+
+class StoragePolicyRequest(BaseModel):
+    policy: str = "compress"
+    ref_ids: Optional[List[str]] = None
+
+
+@router.post("/apply-storage-policy")
+async def apply_storage_policy_endpoint(request: StoragePolicyRequest):
+    """批量应用存储策略
+
+    policy: "keep" | "compress" | "purge"
+    ref_ids: 指定参考ID列表，为空则对所有已分析的参考生效
+    """
+    if request.policy not in ("keep", "compress", "purge"):
+        raise HTTPException(status_code=400, detail="策略必须是 keep/compress/purge 之一")
+
+    if request.ref_ids:
+        target_ids = request.ref_ids
+    else:
+        refs = fetch_all(
+            f'SELECT id FROM "references" WHERE analysis_status = "completed" AND storage_type = "file"'
+        )
+        target_ids = [r['id'] for r in refs]
+
+    processed = 0
+    for ref_id in target_ids:
+        try:
+            apply_storage_policy(ref_id, request.policy)
+            processed += 1
+        except Exception as e:
+            logger.error(f"应用存储策略失败 {ref_id}: {e}")
+
+    policy_names = {"keep": "保留原文", "compress": "压缩存储", "purge": "删除全文"}
+    return {
+        "success": True,
+        "data": {
+            "message": f"已对{processed}部参考小说应用「{policy_names[request.policy]}」策略",
+            "processed": processed,
+            "policy": request.policy
+        }
+    }
 @router.get("/popular")
 async def popular_references(limit: int = Query(default=20, ge=1, le=100)):
     references = fetch_all(
-        'SELECT * FROM "references" ORDER BY view_count DESC, rating DESC LIMIT ?',
+        f'SELECT {METADATA_FIELDS} FROM "references" ORDER BY view_count DESC, rating DESC LIMIT ?',
         (limit,)
     )
     return {"success": True, "data": references}
@@ -159,58 +556,355 @@ async def popular_references(limit: int = Query(default=20, ge=1, le=100)):
 @router.get("/by-type/{plot_type}")
 async def get_by_type(plot_type: str, limit: int = 10):
     references = fetch_all(
-        'SELECT * FROM "references" WHERE plot_types LIKE ? LIMIT ?',
+        f'SELECT {METADATA_FIELDS} FROM "references" WHERE plot_types LIKE ? LIMIT ?',
         (f'%{plot_type}%', limit)
     )
     return {"success": True, "data": references}
 
 
+@router.get("/scan-duplicates")
+async def scan_duplicates(similarity: float = Query(default=0.85, ge=0.5, le=1.0)):
+    """扫描重复的参考小说（标题+内容双重检测）
+
+    检测策略：
+    1. 内容指纹匹配：取前2000字计算MD5，完全相同=确定重复
+    2. 标准化标题匹配：去除作者、格式后缀、序号等干扰项
+    3. 模糊标题相似度：SequenceMatcher，阈值0.85
+    4. 内容相似度：对字数相近的进行内容采样对比
+    """
+    import hashlib
+    from difflib import SequenceMatcher
+    from web.api.services.ref_storage import read_ref_text
+
+    refs = fetch_all('SELECT id, title, author, word_count, storage_type, created_at FROM "references"')
+
+    def normalize_title(title):
+        t = re.sub(r'[《》【】\[\]（）]', '', title)
+        t = re.sub(r'作者[：:]\s*\S+', '', t)
+        t = re.sub(r'\.(txt|mobi|epub|pdf|azw3|html|htm)$', '', t, flags=re.IGNORECASE)
+        t = re.sub(r'\(\d+\)$', '', t)
+        t = re.sub(r'[\(（]\d+[\)）]$', '', t)
+        t = re.sub(r'^[推荐+！!★☆·\s]+', '', t)
+        t = t.strip()
+        return t
+
+    ref_data = {}
+    for ref in refs:
+        text = read_ref_text(ref['id'])
+        sample = text.strip()[:2000] if text else ""
+        fp = hashlib.md5(sample.encode('utf-8')).hexdigest() if sample else ""
+        ref_data[ref['id']] = {
+            **ref,
+            'content_fingerprint': fp,
+            'content_sample': sample[:300],
+            'actual_length': len(text) if text else 0
+        }
+
+    duplicate_groups = []
+    seen_ids = set()
+
+    # === 第1层：内容指纹完全相同 ===
+    fp_map = {}
+    for rid, data in ref_data.items():
+        fp = data['content_fingerprint']
+        if fp:
+            if fp not in fp_map:
+                fp_map[fp] = []
+            fp_map[fp].append(data)
+
+    for fp, items in fp_map.items():
+        if len(items) > 1:
+            group_ids = set(item['id'] for item in items)
+            if group_ids & seen_ids:
+                continue
+            seen_ids |= group_ids
+
+            items_sorted = sorted(items, key=lambda r: r.get('word_count') or 0, reverse=True)
+
+            duplicate_groups.append({
+                "normalized_title": normalize_title(items_sorted[0]['title']),
+                "match_type": "content_exact",
+                "similarity": 1.0,
+                "match_detail": f"内容指纹完全相同（前2000字MD5一致）",
+                "content_preview": items_sorted[0]['content_sample'][:100],
+                "items": items_sorted,
+                "suggestion": "keep_first",
+                "removable_count": len(items_sorted) - 1
+            })
+
+    # === 第2层：标准化标题相同 ===
+    norm_map = {}
+    for rid, data in ref_data.items():
+        nt = normalize_title(data['title'])
+        if nt not in norm_map:
+            norm_map[nt] = []
+        norm_map[nt].append(data)
+
+    for norm_title, items in norm_map.items():
+        if len(items) > 1:
+            group_ids = set(item['id'] for item in items)
+            if group_ids & seen_ids:
+                continue
+            seen_ids |= group_ids
+
+            items_sorted = sorted(items, key=lambda r: r.get('word_count') or 0, reverse=True)
+
+            duplicate_groups.append({
+                "normalized_title": norm_title,
+                "match_type": "title_exact",
+                "similarity": 1.0,
+                "match_detail": f"标准化标题完全相同",
+                "content_preview": items_sorted[0]['content_sample'][:100],
+                "items": items_sorted,
+                "suggestion": "keep_first",
+                "removable_count": len(items_sorted) - 1
+            })
+
+    # === 第3层：模糊标题相似 ===
+    norm_titles = list(norm_map.keys())
+    for i in range(len(norm_titles)):
+        for j in range(i + 1, len(norm_titles)):
+            if norm_map[norm_titles[i]] and norm_map[norm_titles[j]]:
+                ratio = SequenceMatcher(None, norm_titles[i], norm_titles[j]).ratio()
+                if ratio >= similarity and ratio < 1.0:
+                    group_ids = set()
+                    for r in norm_map[norm_titles[i]]:
+                        group_ids.add(r['id'])
+                    for r in norm_map[norm_titles[j]]:
+                        group_ids.add(r['id'])
+
+                    if group_ids & seen_ids:
+                        continue
+                    seen_ids |= group_ids
+
+                    all_items = norm_map[norm_titles[i]] + norm_map[norm_titles[j]]
+                    all_sorted = sorted(all_items, key=lambda r: r.get('word_count') or 0, reverse=True)
+
+                    duplicate_groups.append({
+                        "normalized_title": f"{norm_titles[i]} / {norm_titles[j]}",
+                        "match_type": "title_fuzzy",
+                        "similarity": round(ratio, 3),
+                        "match_detail": f"标题相似度 {ratio*100:.0f}%，可能是系列或同名不同版",
+                        "content_preview": all_sorted[0]['content_sample'][:100],
+                        "items": all_sorted,
+                        "suggestion": "review",
+                        "removable_count": 0
+                    })
+
+    # === 第4层：内容相似度（字数接近+内容采样对比）===
+    ref_list = list(ref_data.values())
+    for i in range(len(ref_list)):
+        for j in range(i + 1, len(ref_list)):
+            a, b = ref_list[i], ref_list[j]
+            if a['id'] in seen_ids and b['id'] in seen_ids:
+                continue
+
+            wc_a = a.get('word_count') or a.get('actual_length') or 0
+            wc_b = b.get('word_count') or b.get('actual_length') or 0
+            if wc_a < 1000 or wc_b < 1000:
+                continue
+
+            wc_ratio = min(wc_a, wc_b) / max(wc_a, wc_b)
+            if wc_ratio < 0.9:
+                continue
+
+            sample_a = a.get('content_sample', '')
+            sample_b = b.get('content_sample', '')
+            if not sample_a or not sample_b:
+                continue
+
+            content_ratio = SequenceMatcher(None, sample_a, sample_b).ratio()
+            if content_ratio >= 0.8:
+                group_ids = {a['id'], b['id']}
+                if group_ids & seen_ids:
+                    continue
+                seen_ids |= group_ids
+
+                items_sorted = sorted([a, b], key=lambda r: r.get('word_count') or 0, reverse=True)
+
+                duplicate_groups.append({
+                    "normalized_title": f"{normalize_title(a['title'])} / {normalize_title(b['title'])}",
+                    "match_type": "content_similar",
+                    "similarity": round(content_ratio, 3),
+                    "match_detail": f"内容相似度 {content_ratio*100:.0f}%，字数比 {wc_ratio*100:.0f}%",
+                    "content_preview": items_sorted[0]['content_sample'][:100],
+                    "items": items_sorted,
+                    "suggestion": "review",
+                    "removable_count": 0
+                })
+
+    duplicate_groups.sort(key=lambda g: (
+        0 if g['match_type'] == 'content_exact' else
+        1 if g['match_type'] == 'title_exact' else
+        2 if g['match_type'] == 'content_similar' else 3,
+        -g['similarity']
+    ))
+
+    content_exact = sum(1 for g in duplicate_groups if g['match_type'] == 'content_exact')
+    title_exact = sum(1 for g in duplicate_groups if g['match_type'] == 'title_exact')
+    content_similar = sum(1 for g in duplicate_groups if g['match_type'] == 'content_similar')
+    title_fuzzy = sum(1 for g in duplicate_groups if g['match_type'] == 'title_fuzzy')
+    total_removable = sum(g['removable_count'] for g in duplicate_groups
+                         if g['match_type'] in ('content_exact', 'title_exact'))
+
+    return {
+        "success": True,
+        "data": {
+            "duplicate_groups": duplicate_groups,
+            "stats": {
+                "total_refs": len(refs),
+                "content_exact_groups": content_exact,
+                "title_exact_groups": title_exact,
+                "content_similar_groups": content_similar,
+                "title_fuzzy_groups": title_fuzzy,
+                "total_removable": total_removable
+            }
+        }
+    }
+
+
+@router.post("/remove-duplicates")
+async def remove_duplicates(ref_ids: List[str] = None):
+    """批量删除重复的参考小说"""
+    if not ref_ids:
+        return {"success": True, "data": {"message": "未指定要删除的ID", "removed": 0}}
+
+    removed = 0
+    errors = []
+    for ref_id in ref_ids:
+        ref = fetch_one('SELECT id, title FROM "references" WHERE id = ?', (ref_id,))
+        if not ref:
+            errors.append(f"{ref_id}: 不存在")
+            continue
+        delete_ref_files(ref_id)
+        execute_query('DELETE FROM "references" WHERE id = ?', (ref_id,))
+        removed += 1
+
+    return {
+        "success": True,
+        "data": {
+            "message": f"已删除 {removed} 条重复参考小说",
+            "removed": removed,
+            "errors": errors
+        }
+    }
+
+
 @router.get("/{ref_id}")
 async def get_reference(ref_id: str):
-    """获取单条参考详情（含全文）"""
-    ref = fetch_one('SELECT * FROM "references" WHERE id = ?', (ref_id,))
+    """获取单条参考详情（不含全文，全文通过 /{ref_id}/full-text 获取）"""
+    ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
     if not ref:
         raise HTTPException(status_code=404, detail="参考作品不存在")
     return {"success": True, "data": ref}
 
 
+@router.get("/{ref_id}/full-text")
+async def get_full_text(ref_id: str, offset: int = Query(default=0, ge=0), limit: int = Query(default=100000, ge=1, le=1000000)):
+    """获取参考小说全文（分段读取，支持千万字级大文件）
+
+    Args:
+        ref_id: 参考小说ID
+        offset: 字符偏移量
+        limit: 最大返回字符数（默认10万，最大100万）
+    """
+    ref = fetch_one(f'SELECT id, title, word_count, storage_type, storage_path FROM "references" WHERE id = ?', (ref_id,))
+    if not ref:
+        raise HTTPException(status_code=404, detail="参考作品不存在")
+
+    result = read_text_range(ref_id, offset, limit)
+
+    execute_query(
+        'UPDATE "references" SET view_count = view_count + 1 WHERE id = ?',
+        (ref_id,)
+    )
+
+    return {
+        "success": True,
+        "data": {
+            "title": ref["title"],
+            **result
+        }
+    }
+
+
+@router.get("/{ref_id}/chapters")
+async def get_chapters(ref_id: str):
+    """获取参考小说的章节索引列表
+
+    返回所有章节的标题和字符偏移量，前端可据此实现章节导航。
+    首次请求会扫描全文生成索引并缓存，后续请求直接读取缓存。
+    """
+    ref = fetch_one(f'SELECT id, title, chapter_count FROM "references" WHERE id = ?', (ref_id,))
+    if not ref:
+        raise HTTPException(status_code=404, detail="参考作品不存在")
+
+    chapters = get_chapter_index(ref_id)
+
+    return {
+        "success": True,
+        "data": {
+            "title": ref["title"],
+            "total_chapters": len(chapters),
+            "chapters": chapters
+        }
+    }
+
+
+@router.get("/{ref_id}/chapters/{chapter_index}")
+async def get_chapter_text(ref_id: str, chapter_index: int):
+    """读取指定章节的文本内容
+
+    支持按章节索引读取，不加载全文到内存。
+    适合千万字级长篇小说的逐章阅读。
+    """
+    ref = fetch_one(f'SELECT id, title FROM "references" WHERE id = ?', (ref_id,))
+    if not ref:
+        raise HTTPException(status_code=404, detail="参考作品不存在")
+
+    result = read_chapter(ref_id, chapter_index)
+
+    if not result["text"] and result["total_chapters"] == 0:
+        return {
+            "success": True,
+            "data": {
+                "title": ref["title"],
+                "chapter_title": "全文",
+                "text": read_ref_text(ref_id)[:100000] or "暂无内容",
+                "chapter_index": 0,
+                "total_chapters": 0,
+                "prev_index": None,
+                "next_index": None
+            }
+        }
+
+    return {
+        "success": True,
+        "data": {
+            "title": ref["title"],
+            "chapter_title": result["title"],
+            "text": result["text"],
+            "char_offset": result["char_offset"],
+            "char_end": result.get("char_end"),
+            "chapter_index": result["chapter_index"],
+            "total_chapters": result["total_chapters"],
+            "prev_index": result["prev_index"],
+            "next_index": result["next_index"]
+        }
+    }
+
+
 @router.post("/smart-search")
 async def smart_search(request: SmartSearchRequest):
-    if not request.query:
-        references = fetch_all('SELECT * FROM "references" ORDER BY created_at DESC LIMIT ?', (request.limit,))
-        return {"success": True, "data": references}
-
-    all_references = fetch_all('SELECT * FROM "references"')
-    if not all_references:
-        return {"success": True, "data": [], "message": "暂无参考数据"}
-
-    results = []
-    query_lower = request.query.lower()
-
-    for ref in all_references:
-        score = 0.0
-
-        if query_lower in ref['title'].lower():
-            score += 0.4
-        if ref['summary'] and query_lower in ref['summary'].lower():
-            score += 0.3
-        if ref.get('key_plots') and query_lower in (ref['key_plots'] or '').lower():
-            score += 0.2
-        if request.plot_types and ref.get('plot_types'):
-            ref_types = ref['plot_types'].split(',')
-            matching_types = [t for t in request.plot_types if t in ref_types]
-            score += len(matching_types) * 0.1
-        if request.tags and ref.get('tags'):
-            ref_tags = ref['tags'].split(',')
-            matching_tags = [t for t in request.tags if t in ref_tags]
-            score += len(matching_tags) * 0.05
-
-        if score > 0:
-            results.append({**ref, 'relevance_score': min(score, 1.0)})
-
-    results.sort(key=lambda x: x.get('relevance_score', 0), reverse=True)
-    results = results[:request.limit]
-
+    results = smart_search_references(
+        query=request.query,
+        plot_types=request.plot_types,
+        tags=request.tags,
+        limit=request.limit,
+        only_analyzed=False,
+    )
+    if not request.query and not request.plot_types and not request.tags:
+        return {"success": True, "data": results}
     return {"success": True, "data": results}
 
 
@@ -237,11 +931,48 @@ async def increment_view(ref_id: str):
 
 @router.delete("/{ref_id}")
 async def delete_reference(ref_id: str):
+    ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
+    if not ref:
+        raise HTTPException(status_code=404, detail="参考作品不存在")
+    delete_ref_files(ref_id)
+    execute_query('DELETE FROM "references" WHERE id = ?', (ref_id,))
+    return {"success": True, "data": {"message": "参考作品已删除"}}
+
+
+class UpdateTagsRequest(BaseModel):
+    plot_types: Optional[str] = None
+    tags: Optional[str] = None
+
+
+@router.put("/{ref_id}/tags")
+async def update_tags(ref_id: str, request: UpdateTagsRequest):
+    """更新参考小说的题材标签和自定义标签"""
     ref = fetch_one('SELECT * FROM "references" WHERE id = ?', (ref_id,))
     if not ref:
         raise HTTPException(status_code=404, detail="参考作品不存在")
-    execute_query('DELETE FROM "references" WHERE id = ?', (ref_id,))
-    return {"success": True, "data": {"message": "参考作品已删除"}}
+
+    updates = []
+    params = []
+    if request.plot_types is not None:
+        updates.append("plot_types = ?")
+        params.append(request.plot_types)
+    if request.tags is not None:
+        updates.append("tags = ?")
+        params.append(request.tags)
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="至少需要更新一个字段")
+
+    params.append(ref_id)
+    execute_query(f'UPDATE "references" SET {", ".join(updates)} WHERE id = ?', params)
+    return {"success": True, "data": {"message": "标签更新成功"}}
+
+
+@router.get("/genre-taxonomy")
+async def get_genre_taxonomy():
+    """获取标准题材标签体系"""
+    from web.api.services.reference_search import GENRE_TAXONOMY
+    return {"success": True, "data": GENRE_TAXONOMY}
 
 
 @router.post("/batch-import")
@@ -258,14 +989,12 @@ async def batch_import(items: List[BatchImportItem]):
                 fail_count += 1
                 continue
 
-            existing = fetch_one(
-                'SELECT id FROM "references" WHERE title = ?',
-                (item.title,)
-            )
-            if existing:
-                errors.append(f"第{i+1}条：标题「{item.title}」已存在，跳过")
+            dup_check = _check_content_duplicate(item.title, item.summary or "")
+            if dup_check["is_duplicate"]:
+                errors.append(f"第{i+1}条：{dup_check['reason']}")
                 fail_count += 1
                 continue
+            item.title = dup_check["new_title"]
 
             ref_id = str(uuid4())
             execute_query(
@@ -290,101 +1019,124 @@ async def batch_import(items: List[BatchImportItem]):
 
 @router.post("/upload-txt")
 async def upload_txt_file(file: UploadFile = File(...)):
-    """上传整篇TXT网文，自动解析分章和元数据"""
-    if not file.filename.endswith('.txt'):
-        raise HTTPException(status_code=400, detail="仅支持.txt文件")
+    """上传小说文件，支持txt/epub/pdf/mobi/azw3/html等格式，自动解析分章和元数据"""
+    ext = Path(file.filename).suffix.lower() if file.filename else ""
+    if ext not in SUPPORTED_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"不支持的格式{ext}，支持: {', '.join(sorted(SUPPORTED_EXTENSIONS))}")
 
     try:
         content = await file.read()
-        text = content.decode('utf-8', errors='ignore')
+        text, format_info = extract_text(file_content=content, filename=file.filename)
+
+        if not text or len(text.strip()) < 50:
+            raise HTTPException(status_code=400, detail=f"无法从{format_info}文件中提取有效文本")
 
         parsed = parse_novel_text(text, file.filename)
 
-        existing = fetch_one(
-            'SELECT id FROM "references" WHERE title = ?',
-            (parsed["title"],)
-        )
-        if existing:
-            raise HTTPException(status_code=409, detail=f"标题「{parsed['title']}」已存在")
+        dup_check = _check_content_duplicate(parsed["title"], text)
+        if dup_check["is_duplicate"]:
+            raise HTTPException(status_code=409, detail=dup_check["reason"])
+        parsed["title"] = dup_check["new_title"]
 
         ref_id = str(uuid4())
+        storage_path = save_ref_text_to_file(ref_id, text)
         execute_query(
-            'INSERT INTO "references" (id, title, author, summary, key_plots, full_text, chapter_count, word_count, style_notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            (ref_id, parsed["title"], parsed["author"], parsed["summary"], parsed["key_plots"], text, parsed["chapter_count"], parsed["word_count"], parsed["style_notes"])
+            'INSERT INTO "references" (id, title, author, plot_types, summary, key_plots, chapter_count, word_count, style_notes, analysis_status, storage_path, storage_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (ref_id, parsed["title"], parsed["author"], parsed.get("plot_types", ""), parsed["summary"], parsed["key_plots"], parsed["chapter_count"], parsed["word_count"], parsed["style_notes"], "pending", storage_path, "file")
         )
+
+        import asyncio
+        asyncio.create_task(_auto_analyze(ref_id))
 
         return {
             "success": True,
             "data": {
-                "message": f"文件「{file.filename}」导入成功",
+                "message": f"文件「{file.filename}」({format_info})导入成功，正在自动分析风格...",
                 "reference_id": ref_id,
                 "title": parsed["title"],
                 "author": parsed["author"],
                 "word_count": parsed["word_count"],
                 "chapter_count": parsed["chapter_count"],
                 "style_notes": parsed["style_notes"],
+                "analysis_status": "analyzing",
+                "format_info": format_info,
                 "chapters_preview": parsed["chapters"][:5]
             }
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"上传TXT文件失败: {e}")
+        logger.error(f"上传文件失败: {e}")
         raise HTTPException(status_code=500, detail=f"文件处理失败: {str(e)}")
 
 
 @router.post("/batch-upload-txt")
 async def batch_upload_txt(files: List[UploadFile] = File(...)):
-    """批量上传多个TXT网文，自动解析分章和元数据"""
+    """批量上传多个小说文件，支持txt/epub/pdf/mobi/azw3/html等格式"""
     results = []
     success_count = 0
     fail_count = 0
 
     for file in files:
-        if not file.filename.endswith('.txt'):
+        ext = Path(file.filename).suffix.lower() if file.filename else ""
+        if ext not in SUPPORTED_EXTENSIONS:
             results.append({
                 "filename": file.filename,
                 "success": False,
-                "message": "仅支持.txt文件"
+                "message": f"不支持{ext}格式"
             })
             fail_count += 1
             continue
 
         try:
             content = await file.read()
-            text = content.decode('utf-8', errors='ignore')
+            text, format_info = extract_text(file_content=content, filename=file.filename)
 
-            parsed = parse_novel_text(text, file.filename)
-
-            existing = fetch_one(
-                'SELECT id FROM "references" WHERE title = ?',
-                (parsed["title"],)
-            )
-            if existing:
+            if not text or len(text.strip()) < 50:
                 results.append({
                     "filename": file.filename,
                     "success": False,
-                    "message": f"标题「{parsed['title']}」已存在",
-                    "reference_id": existing['id']
+                    "message": f"无法从{format_info}提取有效文本"
                 })
                 fail_count += 1
                 continue
 
+            parsed = parse_novel_text(text, file.filename)
+
+            dup_check = _check_content_duplicate(parsed["title"], text)
+            if dup_check["is_duplicate"]:
+                results.append({
+                    "filename": file.filename,
+                    "success": False,
+                    "message": dup_check["reason"],
+                })
+                fail_count += 1
+                continue
+            parsed["title"] = dup_check["new_title"]
+
             ref_id = str(uuid4())
+            storage_path = save_ref_text_to_file(ref_id, text)
             execute_query(
-                'INSERT INTO "references" (id, title, author, summary, key_plots, full_text, chapter_count, word_count, style_notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                (ref_id, parsed["title"], parsed["author"], parsed["summary"], parsed["key_plots"], text, parsed["chapter_count"], parsed["word_count"], parsed["style_notes"])
+                'INSERT INTO "references" (id, title, author, plot_types, summary, key_plots, chapter_count, word_count, style_notes, analysis_status, storage_path, storage_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (ref_id, parsed["title"], parsed["author"], parsed.get("plot_types", ""), parsed["summary"], parsed["key_plots"], parsed["chapter_count"], parsed["word_count"], parsed["style_notes"], "pending", storage_path, "file")
             )
+
+            import asyncio
+            asyncio.create_task(_auto_analyze(ref_id))
 
             results.append({
                 "filename": file.filename,
                 "success": True,
-                "message": "导入成功",
+                "message": f"导入成功({format_info})，正在自动分析风格...",
                 "reference_id": ref_id,
                 "title": parsed["title"],
                 "author": parsed["author"],
                 "word_count": parsed["word_count"],
                 "chapter_count": parsed["chapter_count"],
-                "style_notes": parsed["style_notes"]
+                "style_notes": parsed["style_notes"],
+                "analysis_status": "analyzing",
+                "format_info": format_info
             })
             success_count += 1
 
@@ -407,26 +1159,41 @@ async def batch_upload_txt(files: List[UploadFile] = File(...)):
     }
 
 
-@router.post("/deep-analyze/{ref_id}")
-async def deep_analyze_reference(ref_id: str):
-    """AI深度分析参考作品 - 提取写作风格、剧情模式、角色原型、节奏特征"""
+async def _auto_analyze(ref_id: str):
+    """后台自动深度分析任务（带并发控制）"""
+    sem = _get_analyze_semaphore()
+    async with sem:
+        try:
+            await _do_deep_analyze(ref_id)
+            logger.info(f"参考 {ref_id} 自动深度分析完成")
+        except Exception as e:
+            logger.error(f"参考 {ref_id} 自动深度分析失败: {e}")
+
+
+async def _do_deep_analyze(ref_id: str):
+    """执行深度分析（可被上传端点和手动端点共用）"""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
+    from llm_client import LLMClient
+
+    ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
+    if not ref:
+        return None
+
+    samples = sample_ref_text(ref_id, sample_size=3000)
+    if not samples:
+        return None
+
+    execute_query(
+        'UPDATE "references" SET analysis_status = ? WHERE id = ?',
+        ("analyzing", ref_id)
+    )
+
     try:
-        import sys
-        from pathlib import Path
-        sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
-        from llm_client import LLMClient
-
-        ref = fetch_one('SELECT * FROM "references" WHERE id = ?', (ref_id,))
-        if not ref:
-            raise HTTPException(status_code=404, detail="参考作品不存在")
-
-        full_text = ref['full_text'] or ''
-        if not full_text:
-            raise HTTPException(status_code=400, detail="该参考作品无全文内容，无法深度分析")
-
-        sample_text = full_text[:8000]
-        mid_sample = full_text[len(full_text)//2:len(full_text)//2+4000] if len(full_text) > 12000 else ''
-        end_sample = full_text[-4000:] if len(full_text) > 8000 else ''
+        sample_sections = ""
+        for label, text in samples:
+            sample_sections += f"\n【{label}片段】\n{text}\n"
 
         llm_client = LLMClient()
 
@@ -438,15 +1205,7 @@ async def deep_analyze_reference(ref_id: str):
 类型：{ref.get('plot_types', '未知')}
 总字数：{ref.get('word_count', 0)}
 章节数：{ref.get('chapter_count', 0)}
-
-【开头片段】
-{sample_text}
-
-【中段片段】
-{mid_sample}
-
-【结尾片段】
-{end_sample}
+{sample_sections}
 
 请从以下6个维度进行详细分析，每个维度给出具体特征和示例：
 
@@ -456,6 +1215,7 @@ async def deep_analyze_reference(ref_id: str):
 4. **角色塑造**：主要角色原型（如：废柴逆袭/天才崛起/隐世高手）、角色对话风格差异度、角色成长弧线类型
 5. **剧情模式**：核心冲突类型、反转频率和方式、伏笔回收周期、爽点分布规律
 6. **独特技法**：该作品最突出的写作技巧、可借鉴的创新手法、区别于同类作品的特色
+7. **题材分类**：判断这部作品属于哪个题材类型，从以下选项中选择最匹配的（可多选）：玄幻、修仙、都市、言情、科幻、历史、武侠、恐怖、游戏。如果混合题材，按主次排列。
 
 请用JSON格式输出，结构如下：
 {{
@@ -466,7 +1226,9 @@ async def deep_analyze_reference(ref_id: str):
   "plot_patterns": "剧情模式描述",
   "unique_techniques": "独特技法描述",
   "style_keywords": ["关键词1", "关键词2", "关键词3", "关键词4", "关键词5"],
-  "imitation_guide": "给AI模仿此风格的3条核心建议"
+  "imitation_guide": "给AI模仿此风格的3条核心建议",
+  "genre_classification": ["主题材", "副题材"],
+  "genre_confidence": 0.9
 }}"""
 
         style_result = llm_client.generate_text(
@@ -488,24 +1250,55 @@ async def deep_analyze_reference(ref_id: str):
 
         style_notes = json.dumps(analysis_data, ensure_ascii=False)
 
+        genre_update = ""
+        genre_params = []
+        if "genre_classification" in analysis_data:
+            genres = analysis_data["genre_classification"]
+            if isinstance(genres, list) and genres:
+                new_plot_types = ",".join(genres[:3])
+                genre_update = ", plot_types = ?"
+                genre_params.append(new_plot_types)
+
         execute_query(
-            'UPDATE "references" SET style_notes = ? WHERE id = ?',
-            (style_notes, ref_id)
+            f'UPDATE "references" SET style_notes = ?, analysis_status = ?{genre_update} WHERE id = ?',
+            (*genre_params, style_notes, "completed", ref_id)
         )
 
-        return {
-            "success": True,
-            "data": {
-                "message": f"《{ref['title']}》深度分析完成",
-                "analysis": analysis_data
-            }
-        }
+        apply_storage_policy(ref_id)
 
-    except HTTPException:
-        raise
+        return analysis_data
+
     except Exception as e:
         logger.error(f"深度分析失败: {e}")
-        raise HTTPException(status_code=500, detail=f"深度分析失败: {str(e)}")
+        execute_query(
+            'UPDATE "references" SET analysis_status = ? WHERE id = ?',
+            ("failed", ref_id)
+        )
+        return None
+
+
+@router.post("/deep-analyze/{ref_id}")
+async def deep_analyze_reference(ref_id: str):
+    """AI深度分析参考作品 - 提取写作风格、剧情模式、角色原型、节奏特征"""
+    ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
+    if not ref:
+        raise HTTPException(status_code=404, detail="参考作品不存在")
+
+    samples = sample_ref_text(ref_id)
+    if not samples:
+        raise HTTPException(status_code=400, detail="该参考作品无全文内容，无法深度分析")
+
+    analysis_data = await _do_deep_analyze(ref_id)
+    if analysis_data is None:
+        raise HTTPException(status_code=500, detail="深度分析失败")
+
+    return {
+        "success": True,
+        "data": {
+            "message": f"《{ref['title']}》深度分析完成",
+            "analysis": analysis_data
+        }
+    }
 
 
 
