@@ -263,6 +263,12 @@ def _migrate_db():
             cursor.execute('ALTER TABLE "references" ADD COLUMN storage_path TEXT')
         if 'storage_type' not in columns:
             cursor.execute('ALTER TABLE "references" ADD COLUMN storage_type TEXT DEFAULT "db"')
+        if 'content_hash' not in columns:
+            cursor.execute('ALTER TABLE "references" ADD COLUMN content_hash TEXT DEFAULT ""')
+        if 'original_file_path' not in columns:
+            cursor.execute('ALTER TABLE "references" ADD COLUMN original_file_path TEXT')
+        if 'preview' not in columns:
+            cursor.execute('ALTER TABLE "references" ADD COLUMN preview TEXT')
         
         cursor.execute("PRAGMA table_info('chapters')")
         ch_columns = [col[1] for col in cursor.fetchall()]

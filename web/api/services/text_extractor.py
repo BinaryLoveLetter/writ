@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 SUPPORTED_EXTENSIONS = {
     ".txt", ".epub", ".pdf", ".mobi", ".azw3",
     ".html", ".htm", ".shtml",
+    ".zip",
 }
 
 EXTENSION_NAMES = {
@@ -40,6 +41,8 @@ EXTENSION_NAMES = {
     ".azw3": "Kindle AZW3",
     ".html": "网页HTML",
     ".htm": "网页HTML",
+    ".shtml": "网页HTML",
+    ".zip": "ZIP压缩包",
 }
 
 _CJK_RANGES = [
@@ -196,6 +199,9 @@ def extract_text(file_path: str = None, file_content: bytes = None,
 
     elif ext in (".html", ".htm", ".shtml"):
         return _extract_html(file_path, file_content), EXTENSION_NAMES[ext]
+
+    elif ext == ".zip":
+        return _extract_zip(file_path, file_content), "ZIP压缩包"
 
     else:
         if file_content:
@@ -660,6 +666,51 @@ def _extract_html_from_binary(data: bytes) -> str:
                 return _html_to_text(html_chunk)
         return ""
     except Exception:
+        return ""
+
+
+def _extract_zip(file_path: str = None, file_content: bytes = None) -> str:
+    """提取ZIP压缩包中的小说文本
+
+    遍历ZIP中的所有文件，提取支持的格式的文本内容并合并。
+    """
+    import zipfile
+    import io
+
+    try:
+        if file_path:
+            zf = zipfile.ZipFile(file_path, 'r')
+        elif file_content:
+            zf = zipfile.ZipFile(io.BytesIO(file_content), 'r')
+        else:
+            return ""
+
+        texts = []
+        with zf:
+            for name in sorted(zf.namelist()):
+                ext = Path(name).suffix.lower()
+                if ext not in {".txt", ".html", ".htm", ".shtml"}:
+                    continue
+                if name.startswith('__MACOSX') or name.startswith('.'):
+                    continue
+                try:
+                    data = zf.read(name)
+                    if ext == ".txt":
+                        text = _try_decode(data)
+                    else:
+                        text = _html_to_text(data.decode('utf-8', errors='replace'))
+                    if text and len(text.strip()) > 50:
+                        texts.append(text.strip())
+                except Exception:
+                    continue
+
+        if not texts:
+            return ""
+
+        return "\n\n".join(texts)
+
+    except Exception as e:
+        logger.debug(f"ZIP提取失败: {e}")
         return ""
 
 

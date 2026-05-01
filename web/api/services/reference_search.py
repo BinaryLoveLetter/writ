@@ -222,10 +222,12 @@ def search_references_for_generation(
     reference_ids: Optional[List[str]] = None,
     limit: int = 3,
 ) -> List[Dict[str, Any]]:
-    """为章节生成检索参考小说（带评分排序和风格冲突检测）
+    """为章节生成检索参考小说（语义检索 + 按需分析 + 风格冲突检测）
 
-    优先使用用户指定的参考ID，否则按题材自动匹配。
-    自动检测风格冲突，冲突时降级为只取最相关的1条。
+    3层架构：
+    1. 语义检索：从向量数据库找到最相关的候选
+    2. 质量筛选：按字数/完整度过滤
+    3. 按需分析：未分析过的自动触发LLM风格分析
 
     Args:
         genre: 当前小说的题材
@@ -233,30 +235,97 @@ def search_references_for_generation(
         limit: 返回数量上限
 
     Returns:
-        参考小说列表
+        参考小说列表（已包含style_notes）
     """
     if reference_ids:
         refs = []
         for ref_id in reference_ids[:limit]:
             ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
-            if ref and ref.get('style_notes') and ref['style_notes'].strip():
+            if ref:
                 refs.append(dict(ref))
         if refs:
+            refs = _ensure_analyzed(refs)
             return _check_style_conflict(refs)
 
-    if genre:
-        expanded_types = _expand_genre(genre)
-        results = smart_search_references(
-            query=genre,
-            plot_types=expanded_types,
-            limit=limit,
-            only_analyzed=True,
-        )
-        if results:
-            return _check_style_conflict(results)
+    candidates = _semantic_search_candidates(genre, n=50)
+    if not candidates:
+        results = smart_search_references(limit=limit, only_analyzed=True)
+        return _check_style_conflict(results)
 
-    results = smart_search_references(limit=limit, only_analyzed=True)
-    return _check_style_conflict(results)
+    filtered = _quality_filter(candidates, min_words=10000)
+    top_refs = filtered[:limit * 3]
+
+    ref_ids = [r["id"] for r in top_refs]
+    refs = []
+    for rid in ref_ids[:limit * 3]:
+        ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (rid,))
+        if ref:
+            refs.append(dict(ref))
+
+    if not refs:
+        results = smart_search_references(limit=limit, only_analyzed=True)
+        return _check_style_conflict(results)
+
+    refs = _ensure_analyzed(refs)
+
+    analyzed = [r for r in refs if r.get('style_notes') and r['style_notes'].strip()]
+    if analyzed:
+        refs = analyzed
+
+    return _check_style_conflict(refs[:limit])
+
+
+def _semantic_search_candidates(genre: str, n: int = 50) -> List[Dict]:
+    try:
+        from web.api.services.vector_search import semantic_search
+        query = genre if genre else "热门小说"
+        results = semantic_search(query=query, n_results=n)
+        return results
+    except Exception as e:
+        logger.warning(f"语义检索失败，降级为关键词搜索: {e}")
+        return []
+
+
+def _quality_filter(candidates: List[Dict], min_words: int = 0) -> List[Dict]:
+    filtered = []
+    for c in candidates:
+        wc = c.get("word_count", 0) or 0
+        if min_words > 0 and wc < min_words:
+            continue
+        score = c.get("similarity", 0) * 0.6
+        if wc > 50000:
+            score += 0.2
+        elif wc > 20000:
+            score += 0.1
+        if c.get("analysis_status") == "completed":
+            score += 0.2
+        c["quality_score"] = round(score, 4)
+        filtered.append(c)
+
+    filtered.sort(key=lambda x: x.get("quality_score", 0), reverse=True)
+    return filtered
+
+
+def _ensure_analyzed(refs: List[Dict]) -> List[Dict]:
+    for ref in refs:
+        if ref.get('style_notes') and ref['style_notes'].strip():
+            continue
+        if ref.get('analysis_status') == 'analyzing':
+            continue
+        try:
+            import asyncio
+            from web.api.routes.references import _do_deep_analyze
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                asyncio.ensure_future(_do_deep_analyze(ref['id']))
+            else:
+                loop.run_until_complete(_do_deep_analyze(ref['id']))
+            ref_updated = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref['id'],))
+            if ref_updated:
+                ref.update(dict(ref_updated))
+        except Exception as e:
+            logger.warning(f"自动分析参考 {ref.get('title', '')} 失败: {e}")
+    return refs
 
 
 def _check_style_conflict(refs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

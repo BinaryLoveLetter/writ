@@ -50,9 +50,9 @@ def save_ref_text_to_file(ref_id: str, text: str) -> str:
 
 
 def read_ref_text(ref_id: str) -> str:
-    """读取参考小说全文（支持txt/gz/数据库三种来源）"""
+    """读取参考小说全文（支持txt/gz/数据库/on_demand四种来源）"""
     ref = fetch_one(
-        'SELECT storage_path, storage_type, full_text FROM "references" WHERE id = ?',
+        'SELECT storage_path, storage_type, full_text, original_file_path FROM "references" WHERE id = ?',
         (ref_id,)
     )
     if not ref:
@@ -66,6 +66,14 @@ def read_ref_text(ref_id: str) -> str:
             return gzip.decompress(gz_path.read_bytes()).decode('utf-8', errors='ignore')
         if path.exists():
             return path.read_text(encoding='utf-8', errors='ignore')
+
+    if ref.get('storage_type') == 'on_demand' and ref.get('original_file_path'):
+        from web.api.services.text_extractor import extract_text
+        orig = Path(ref['original_file_path'])
+        if orig.exists():
+            text, _ = extract_text(file_path=str(orig))
+            if text:
+                return text
 
     return ref.get('full_text') or ''
 
@@ -297,10 +305,10 @@ def _get_text_source(ref_id: str):
     """获取参考小说的文本源（文件路径或数据库文本）
 
     Returns:
-        (source_type, source) - "file"/"gz"/"db", 对应的Path或str
+        (source_type, source) - "file"/"gz"/"db"/"on_demand", 对应的Path或str
     """
     ref = fetch_one(
-        'SELECT storage_path, storage_type, full_text FROM "references" WHERE id = ?',
+        'SELECT storage_path, storage_type, full_text, original_file_path FROM "references" WHERE id = ?',
         (ref_id,)
     )
     if not ref:
@@ -313,6 +321,11 @@ def _get_text_source(ref_id: str):
             return ("gz", gz_path)
         if path.exists():
             return ("file", path)
+
+    if ref.get('storage_type') == 'on_demand' and ref.get('original_file_path'):
+        orig = Path(ref['original_file_path'])
+        if orig.exists():
+            return ("on_demand", orig)
 
     full_text = ref.get('full_text') or ''
     if full_text:
@@ -339,6 +352,10 @@ def read_text_range(ref_id: str, char_offset: int = 0, char_limit: int = 100000)
         return _read_range_from_file(source, char_offset, char_limit)
     elif source_type == "gz":
         return _read_range_from_gz(source, char_offset, char_limit)
+    elif source_type == "on_demand":
+        from web.api.services.text_extractor import extract_text
+        text, _ = extract_text(file_path=str(source))
+        return _read_range_from_text(text, char_offset, char_limit)
     else:
         return _read_range_from_text(source, char_offset, char_limit)
 

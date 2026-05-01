@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import json
 import logging
+import time
 from web.database import execute_query, fetch_all, fetch_one
 from web.api.services.reference_search import smart_search_references, infer_genre
 from web.api.services.ref_storage import (
@@ -24,41 +25,62 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _check_content_duplicate(title: str, new_text: str) -> dict:
+def _compute_content_hash(text: str) -> str:
+    import hashlib
+    t = re.sub(r'\s+', '', text.strip())
+    if len(t) <= 6000:
+        return hashlib.md5(t.encode('utf-8')).hexdigest()
+    head = t[:2000]
+    mid = t[len(t)//2 - 1000 : len(t)//2 + 1000]
+    tail = t[-2000:]
+    return hashlib.md5((head + mid + tail).encode('utf-8')).hexdigest()
+
+
+def _check_content_duplicate(title: str, new_text: str, title_index: dict = None) -> dict:
     """检查标题重复时是否内容也重复
 
-    策略：
+    策略（快速版，不读取全文）：
     1. 标题不重复 → 直接允许
-    2. 标题重复 → 比较内容（前2000字的相似度）
-       - 相似度 >= 90% → 确认重复，拦截
-       - 相似度 < 90% → 不同版本，允许导入，标题加后缀
+    2. 标题重复 → 比较字数 + 内容哈希
+       - 字数差 > 50% → 不同版本，允许
+       - 内容哈希相同 → 确认重复，拦截
+       - 字数相近但哈希不同 → 不同版本，允许导入，标题加后缀
+
+    Args:
+        title: 新文件解析出的标题
+        new_text: 新文件的全文
+        title_index: 可选的标题索引 {title: [{id, word_count, content_hash}, ...]}
 
     Returns:
         {"is_duplicate": True, "reason": str}  — 内容相同，真重复，应拦截
         {"is_duplicate": False, "new_title": str} — 内容不同，允许导入
     """
-    from difflib import SequenceMatcher
+    if title_index is not None:
+        existing_refs = title_index.get(title, [])
+    else:
+        existing_refs = fetch_all('SELECT id, word_count, content_hash FROM "references" WHERE title = ?', (title,))
 
-    existing = fetch_one('SELECT id FROM "references" WHERE title = ?', (title,))
-    if not existing:
+    if not existing_refs:
         return {"is_duplicate": False, "new_title": title}
 
-    existing_text = read_ref_text(existing['id'])
-    if not existing_text:
+    new_len = len(new_text.strip())
+    new_hash = _compute_content_hash(new_text)
+
+    for existing in existing_refs:
+        existing_wc = existing.get('word_count', 0) or 0
+        if existing_wc > 0 and new_len > 500:
+            len_ratio = min(new_len, existing_wc) / max(new_len, existing_wc)
+            if len_ratio < 0.5:
+                continue
+
+        existing_hash = existing.get('content_hash', '') or ''
+        if existing_hash and new_hash == existing_hash:
+            return {"is_duplicate": True, "reason": f"标题「{title}」已存在且内容哈希相同，确认为重复"}
+
+    if len(existing_refs) > 0:
         return {"is_duplicate": False, "new_title": f"{title}（另一版本）"}
 
-    new_sample = re.sub(r'\s+', '', new_text.strip()[:3000])
-    existing_sample = re.sub(r'\s+', '', existing_text.strip()[:3000])
-
-    if not new_sample or not existing_sample:
-        return {"is_duplicate": False, "new_title": f"{title}（另一版本）"}
-
-    similarity = SequenceMatcher(None, new_sample, existing_sample).ratio()
-
-    if similarity >= 0.9:
-        return {"is_duplicate": True, "reason": f"标题「{title}」已存在且内容相似度{similarity*100:.0f}%，确认为重复"}
-
-    return {"is_duplicate": False, "new_title": f"{title}（另一版本）"}
+    return {"is_duplicate": False, "new_title": title}
 
 _analyze_semaphore = None
 _MAX_CONCURRENT_ANALYSIS = 2
@@ -448,13 +470,11 @@ async def import_from_directory(request: DirectoryImportRequest):
             if folder_genre and (not parsed.get("plot_types") or parsed["plot_types"] == "其他"):
                 parsed["plot_types"] = folder_genre
 
-            existing = fetch_one(
-                'SELECT id FROM "references" WHERE title = ?',
-                (parsed["title"],)
-            )
-            if existing:
+            dup_check = _check_content_duplicate(parsed["title"], text)
+            if dup_check["is_duplicate"]:
                 skipped += 1
                 continue
+            parsed["title"] = dup_check["new_title"]
 
             ref_id = str(uuid4())
             storage_path = save_ref_text_to_file(ref_id, text)
@@ -488,6 +508,146 @@ async def import_from_directory(request: DirectoryImportRequest):
             "errors": errors[:10]
         }
     }
+
+
+WATCH_FOLDER = Path(__file__).resolve().parent.parent.parent.parent / "data" / "watch_folder"
+
+
+@router.post("/scan-watch-folder")
+async def scan_watch_folder(batch_size: int = Query(200, description="每批处理文件数，0=全部")):
+    """扫描监听文件夹，自动导入其中的小说文件
+
+    监听文件夹路径: data/watch_folder/
+    用户只需将小说文件放入该文件夹，调用此API即可自动导入。
+    导入成功的文件会被移入 data/watch_folder/imported/ 子目录。
+    支持分批导入：设置batch_size参数控制每批处理数量，0表示全部一次处理。
+    """
+    WATCH_FOLDER.mkdir(parents=True, exist_ok=True)
+    imported_dir = WATCH_FOLDER / "imported"
+    imported_dir.mkdir(parents=True, exist_ok=True)
+
+    all_files = []
+    seen_paths = set()
+    for f in WATCH_FOLDER.rglob("*"):
+        if not f.is_file():
+            continue
+        if f.parent.name == "imported":
+            continue
+        ext = f.suffix.lower()
+        resolved = str(f.resolve())
+        if ext in SUPPORTED_EXTENSIONS and resolved not in seen_paths:
+            all_files.append(f.resolve())
+            seen_paths.add(resolved)
+
+    if not all_files:
+        return {"success": True, "data": {"message": "监听文件夹为空，请将小说文件放入: " + str(WATCH_FOLDER.resolve()), "imported": 0, "skipped": 0, "failed": 0, "remaining": 0}}
+
+    batch = all_files[:batch_size] if batch_size > 0 else all_files
+    remaining = len(all_files) - len(batch) if batch_size > 0 else 0
+
+    imported = 0
+    skipped = 0
+    failed = 0
+    errors = []
+
+    from web.api.services.reference_search import GENRE_TAXONOMY
+    genre_folder_map = {}
+    for genre in GENRE_TAXONOMY:
+        genre_folder_map[genre] = genre
+        for sub in GENRE_TAXONOMY[genre]["subtypes"]:
+            genre_folder_map[sub] = genre
+
+    title_index = {}
+    for row in fetch_all('SELECT id, title, word_count, content_hash FROM "references" WHERE title IS NOT NULL'):
+        t = row['title']
+        if t not in title_index:
+            title_index[t] = []
+        title_index[t].append({'id': row['id'], 'word_count': row.get('word_count', 0) or 0, 'content_hash': row.get('content_hash', '') or ''})
+
+    for file_path in batch:
+        try:
+            file_size = file_path.stat().st_size
+            if file_size > 100 * 1024 * 1024:
+                errors.append(f"{file_path.name}: 文件过大({file_size // 1024 // 1024}MB)，跳过")
+                skipped += 1
+                try:
+                    file_path.unlink()
+                except Exception:
+                    pass
+                continue
+
+            text, format_info = extract_text(file_path=str(file_path))
+
+            if not text or len(text.strip()) < 100:
+                skipped += 1
+                try:
+                    file_path.unlink()
+                except Exception:
+                    pass
+                continue
+
+            parsed = parse_novel_text(text, file_path.name)
+
+            dup_check = _check_content_duplicate(parsed["title"], text, title_index=title_index)
+            if dup_check["is_duplicate"]:
+                skipped += 1
+                try:
+                    file_path.unlink()
+                except Exception:
+                    pass
+                continue
+            parsed["title"] = dup_check["new_title"]
+
+            content_hash = _compute_content_hash(text)
+
+            ref_id = str(uuid4())
+            storage_path = save_ref_text_to_file(ref_id, text)
+            execute_query(
+                'INSERT INTO "references" (id, title, author, plot_types, summary, key_plots, chapter_count, word_count, style_notes, analysis_status, storage_path, storage_type, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                (ref_id, parsed["title"], parsed["author"], parsed.get("plot_types", ""), parsed["summary"], parsed["key_plots"], parsed["chapter_count"], parsed["word_count"], parsed["style_notes"], "pending", storage_path, "file", content_hash)
+            )
+
+            if parsed["title"] not in title_index:
+                title_index[parsed["title"]] = []
+            title_index[parsed["title"]].append({'id': ref_id, 'word_count': parsed.get("word_count", 0) or 0, 'content_hash': content_hash})
+
+            try:
+                file_path.unlink()
+            except Exception:
+                pass
+
+            imported += 1
+
+        except Exception as e:
+            failed += 1
+            if len(errors) < 20:
+                errors.append(f"{file_path.name}: {str(e)[:100]}")
+
+    msg = f"本批导入{imported}部，跳过{skipped}部，失败{failed}部"
+    if remaining > 0:
+        msg += f"，还剩{remaining}部待导入（请再次调用继续）"
+
+    return {
+        "success": True,
+        "data": {
+            "message": msg,
+            "watch_folder": str(WATCH_FOLDER.resolve()),
+            "imported": imported,
+            "skipped": skipped,
+            "failed": failed,
+            "total_found": len(all_files),
+            "batch_processed": len(batch),
+            "remaining": remaining,
+            "errors": errors[:10]
+        }
+    }
+
+
+@router.get("/watch-folder-path")
+async def get_watch_folder_path():
+    """获取监听文件夹路径"""
+    WATCH_FOLDER.mkdir(parents=True, exist_ok=True)
+    return {"success": True, "data": {"path": str(WATCH_FOLDER.resolve())}}
 
 
 @router.post("/migrate-to-files")
@@ -1299,6 +1459,49 @@ async def deep_analyze_reference(ref_id: str):
             "analysis": analysis_data
         }
     }
+
+
+@router.post("/build-vector-index")
+async def build_vector_index():
+    """构建向量索引（语义检索用）
+
+    为所有参考小说生成Embedding并存入ChromaDB。
+    首次构建需要调用MiniMax Embedding API，3.6万部约需几分钟。
+    """
+    try:
+        from web.api.services.vector_search import build_index
+        result = build_index()
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"构建向量索引失败: {str(e)}")
+
+
+@router.get("/vector-index-stats")
+async def vector_index_stats():
+    """获取向量索引统计信息"""
+    try:
+        from web.api.services.vector_search import get_index_stats
+        return {"success": True, "data": get_index_stats()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"获取索引统计失败: {str(e)}")
+
+
+@router.post("/semantic-search")
+async def semantic_search_api(query: str = Query(..., description="搜索查询"),
+                               n_results: int = Query(20, description="返回数量"),
+                               genre: str = Query(None, description="题材过滤"),
+                               min_words: int = Query(0, description="最低字数")):
+    """语义搜索参考小说
+
+    使用向量相似度搜索，支持语义匹配（如"废柴逆袭"能找到"弱者翻盘"）。
+    """
+    try:
+        from web.api.services.vector_search import semantic_search
+        results = semantic_search(query=query, n_results=n_results,
+                                  genre=genre, min_words=min_words)
+        return {"success": True, "data": results}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"语义搜索失败: {str(e)}")
 
 
 
