@@ -141,7 +141,7 @@ async def start_full_novel_generation(request: StartGenerationRequest):
         raise
     except Exception as e:
         logger.error(f"启动生成任务失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="操作失败，请查看服务端日志")
 
 
 @router.get("/status/{task_id}")
@@ -308,7 +308,7 @@ async def generate_ai_outline(request: AIOutlineRequest):
         raise
     except Exception as e:
         logger.error(f"AI大纲生成失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="操作失败，请查看服务端日志")
 
 
 @router.post("/save-outline")
@@ -359,7 +359,7 @@ async def save_ai_outline(novel_id: str, outline_text: str):
     
     except Exception as e:
         logger.error(f"保存大纲失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="操作失败，请查看服务端日志")
 
 
 @router.get("/checkpoints")
@@ -435,7 +435,7 @@ async def resume_from_checkpoint(task_id: str):
         raise
     except Exception as e:
         logger.error(f"断点续传失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="操作失败，请查看服务端日志")
 
 
 # ==================== 一键全流程 API ====================
@@ -608,7 +608,7 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
 
     except Exception as e:
         logger.error(f"一键全流程启动失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="操作失败，请查看服务端日志")
 
 
 async def _pipeline_generate_outline_and_start(

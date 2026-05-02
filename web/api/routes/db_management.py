@@ -70,7 +70,7 @@ async def get_db_info():
         info = get_database_info()
         return {"success": True, "data": info}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"获取数据库信息失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="获取数据库信息失败")
 
 
 @router.post("/backup")
@@ -94,7 +94,7 @@ async def create_backup(request: Request, backup_req: BackupRequest = None):
             raise HTTPException(status_code=500, detail="备份失败")
             
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"备份失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="备份失败")
 
 
 @router.get("/backups")
@@ -104,7 +104,7 @@ async def list_db_backups():
         backups = list_backups()
         return {"success": True, "data": backups}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"获取备份列表失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="获取备份列表失败")
 
 
 @router.post("/restore")
@@ -129,7 +129,7 @@ async def restore_from_backup(http_request: Request, request: RestoreRequest):
             raise HTTPException(status_code=500, detail="恢复失败")
             
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"恢复失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="恢复失败")
 
 
 @router.delete("/backup/{backup_name}")
@@ -150,7 +150,7 @@ async def remove_backup(http_request: Request, backup_name: str):
             raise HTTPException(status_code=404, detail="备份文件不存在")
             
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"删除备份失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="删除备份失败")
 
 
 @router.post("/export")
@@ -175,7 +175,7 @@ async def export_db(http_request: Request, request: ExportRequest = None):
         }
         
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"导出失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="导出失败")
 
 
 @router.post("/import")
@@ -196,7 +196,7 @@ async def import_db(http_request: Request, request: ImportRequest):
             raise HTTPException(status_code=500, detail="导入失败")
             
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"导入失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="导入失败")
 
 
 @router.get("/auto-backup/settings")
@@ -223,7 +223,7 @@ async def update_auto_backup_settings(request: AutoBackupSettings):
             }
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"更新设置失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="更新设置失败")
 
 
 @router.post("/auto-backup/trigger")
@@ -236,4 +236,4 @@ async def trigger_auto_backup():
             "data": {"message": "自动备份已触发"}
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"触发备份失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="触发备份失败")

@@ -159,7 +159,7 @@ async def generate_chapter(request: ChapterGenerateRequest):
         )
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"生成失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="生成失败")
 
 
 @router.post("/generate-outline")
@@ -195,7 +195,7 @@ async def generate_outline(novel_id: str, concept: str, genre: str = "玄幻"):
         }
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"生成失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="生成失败")
 
 
 @router.post("/summarize")
@@ -234,7 +234,7 @@ async def generate_summary(request: SummaryRequest):
         }
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"总结生成失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="总结生成失败")
 
 
 @router.post("/suggest-continuation")
@@ -260,7 +260,7 @@ async def suggest_continuation(request: ContinuationRequest):
         }
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"续写建议生成失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="续写建议生成失败")
 
 
 @router.post("/check-consistency")
@@ -296,7 +296,7 @@ async def check_consistency(request: ConsistencyCheckRequest):
         }
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"检查失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="检查失败")
 
 
 @router.post("/self-check")
@@ -350,7 +350,7 @@ async def self_check_chapter(request: SelfCheckRequest):
         }
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"自检失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="自检失败")
 
 
 @router.get("/genre-rules/{genre}")

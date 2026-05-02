@@ -683,7 +683,8 @@ async def apply_storage_policy_endpoint(request: StoragePolicyRequest):
         target_ids = request.ref_ids
     else:
         refs = fetch_all(
-            f'SELECT id FROM "references" WHERE analysis_status = "completed" AND storage_type = "file"'
+            f'SELECT id FROM "references" WHERE storage_type = "file" '
+            f'AND storage_path IS NOT NULL AND storage_path != ""'
         )
         target_ids = [r['id'] for r in refs]
 
@@ -962,7 +963,7 @@ async def build_vector_index():
         result = build_index()
         return {"success": True, "data": result}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"构建向量索引失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="构建向量索引失败")
 
 
 @router.get("/vector-index-stats")
@@ -972,7 +973,7 @@ async def vector_index_stats():
         from web.api.services.vector_search import get_index_stats
         return {"success": True, "data": get_index_stats()}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"获取索引统计失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="获取索引统计失败")
 
 
 @router.post("/semantic-search")
@@ -990,7 +991,7 @@ async def semantic_search_api(query: str = Query(..., description="搜索查询"
                                   genre=genre, min_words=min_words)
         return {"success": True, "data": results}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"语义搜索失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="语义搜索失败")
 
 
 @router.get("/{ref_id}")
@@ -1271,7 +1272,7 @@ async def upload_txt_file(file: UploadFile = File(...)):
         raise
     except Exception as e:
         logger.error(f"上传文件失败: {e}")
-        raise HTTPException(status_code=500, detail=f"文件处理失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="文件处理失败")
 
 
 @router.post("/batch-upload-txt")

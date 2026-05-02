@@ -194,7 +194,7 @@ async def get_self_check_result(novel_id: str, chapter_number: int):
             return {"success": True, "has_check": False, "message": "暂无自检结果"}
         return {"success": True, "has_check": True, "data": result}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"查询失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="查询失败")
 
 
 @router.get("/self-checks/{novel_id}")
@@ -207,7 +207,7 @@ async def get_all_self_checks(novel_id: str):
         )
         return {"success": True, "data": results}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"查询失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="查询失败")
 
 
 # ========== 伏笔管理端点 ==========
@@ -473,7 +473,7 @@ async def ai_continue_writing(request: AIContinueRequest):
         raise
     except Exception as e:
         logger.error(f"AI续写失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="操作失败，请查看服务端日志")
 
 
 @router.post("/ai-expand")
@@ -552,7 +552,7 @@ async def ai_expand_content(novel_id: str, selected_text: str, expand_type: str 
         raise
     except Exception as e:
         logger.error(f"AI扩写失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="操作失败，请查看服务端日志")
 
 
 @router.get("/export/{novel_id}")

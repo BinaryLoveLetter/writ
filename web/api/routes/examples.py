@@ -103,7 +103,7 @@ async def import_example_novels():
         
     except Exception as e:
         logger.error(f"❌ 导入示例数据失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"导入失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="导入失败")
 
 
 @router.get("/examples/preview")
@@ -136,4 +136,4 @@ async def preview_examples():
         
     except Exception as e:
         logger.error(f"❌ 获取示例预览失败: {e}")
-        raise HTTPException(status_code=500, detail=f"获取失败: {str(e)}")
+        raise HTTPException(status_code=500, detail="获取失败")

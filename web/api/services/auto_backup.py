@@ -25,16 +25,24 @@ class AutoBackupScheduler:
     
     def _load_settings(self) -> dict:
         """加载自动备份设置"""
-        # 默认配置
+        import json
+
         default_settings = {
-            "enabled": False,
-            "frequency": "daily",  # daily/weekly/monthly
+            "enabled": True,
+            "frequency": "daily",
             "time": "02:00",
-            "retention_days": 30
+            "retention_days": 7
         }
-        
-        # TODO: 从配置文件或数据库加载
-        # 这里使用默认值
+
+        settings_file = Path("data/auto_backup_settings.json")
+        if settings_file.exists():
+            try:
+                with open(settings_file, "r", encoding="utf-8") as f:
+                    saved = json.load(f)
+                default_settings.update(saved)
+            except Exception as e:
+                logger.warning(f"加载备份设置失败，使用默认值: {e}")
+
         return default_settings
     
     def start(self):
@@ -80,9 +88,13 @@ class AutoBackupScheduler:
             replace_existing=True
         )
         
-        # 启动调度器
         self.scheduler.start()
         logger.info("✅ 自动备份调度器已启动")
+
+        try:
+            self._perform_backup()
+        except Exception as e:
+            logger.warning(f"首次备份失败（不影响调度器运行）: {e}")
     
     def stop(self):
         """停止调度器"""
