@@ -116,11 +116,18 @@
 
     <div id="section-chapters" class="section gothic-card">
       <div class="section-header">
-        <h3>📜 章节列表</h3>
-        <button class="btn-gothic btn-small" @click="createNewChapter" aria-label="新建章节">
-          ➕ 新建章节
-        </button>
+        <div class="tab-group">
+          <button class="tab-btn" :class="{ active: activeTab === 'chapters' }" @click="activeTab = 'chapters'">📜 章节</button>
+          <button class="tab-btn" :class="{ active: activeTab === 'outlines' }" @click="activeTab = 'outlines'; loadOutlines()">📋 大纲</button>
+        </div>
+        <div>
+          <button v-if="activeTab === 'chapters'" class="btn-gothic btn-small" @click="createNewChapter" aria-label="新建章节">➕ 新建章节</button>
+          <button v-if="activeTab === 'outlines'" class="btn-gothic btn-small" @click="addOutlineRow" aria-label="添加大纲">➕ 添加大纲</button>
+        </div>
       </div>
+
+      <!-- 章节列表 Tab -->
+      <template v-if="activeTab === 'chapters'">
       
       <div v-if="chapters.length === 0" class="empty-hint">
         <p>暂无章节，点击"新建章节"或"生成下一章"开始创作</p>
@@ -160,6 +167,27 @@
           📖 加载更多（剩余 {{ chapters.length - chapterDisplayCount }} 章）
         </button>
       </div>
+      </template>
+
+      <!-- 大纲列表 Tab -->
+      <template v-if="activeTab === 'outlines'">
+        <div v-if="outlines.length === 0" class="empty-hint">
+          <p>暂无大纲，点击"添加大纲"为章节规划内容走向</p>
+        </div>
+        <div v-else class="outline-list">
+          <div v-for="(ol, idx) in outlines" :key="idx" class="outline-item">
+            <div class="outline-header">
+              <span class="outline-chapter">第{{ ol.chapter_number }}章</span>
+              <input v-model="ol.title" class="outline-title-input" placeholder="章节标题" />
+              <div class="outline-actions">
+                <button class="btn-gothic btn-small" @click="saveOutline(ol)" aria-label="保存大纲">💾 保存</button>
+                <button class="btn-gothic btn-small btn-danger" @click="deleteOutline(ol)" aria-label="删除大纲">🗑️</button>
+              </div>
+            </div>
+            <textarea v-model="ol.outline" class="outline-textarea" placeholder="输入本章大纲内容..." rows="3"></textarea>
+          </div>
+        </div>
+      </template>
     </div>
 
     <div id="section-characters" class="section gothic-card">
@@ -302,6 +330,8 @@ const presetStore = usePresetStore()
 
 const chapterDisplayCount = ref(20)
 const displayedChapters = computed(() => chapters.value.slice(0, chapterDisplayCount.value))
+const activeTab = ref('chapters')
+const outlines = ref([])
 
 const novelId = computed(() => route.params.id)
 const novel = computed(() => novelStore.currentNovel)
@@ -587,6 +617,58 @@ async function deleteChapter(chapter) {
   } catch (error) {
     console.error('删除失败:', error)
     showToast('删除失败', 'error')
+  }
+}
+
+async function loadOutlines() {
+  if (!novelId.value) return
+  try {
+    const res = await axios.get(`/api/chapters/outlines/${novelId.value}`)
+    if (res.data?.success) {
+      outlines.value = res.data.data || []
+    }
+  } catch (error) {
+    console.error('加载大纲失败:', error)
+  }
+}
+
+function addOutlineRow() {
+  const nextNum = outlines.value.length > 0
+    ? Math.max(...outlines.value.map(o => o.chapter_number || 0)) + 1
+    : (chapters.value.length + 1)
+  outlines.value.push({
+    chapter_number: nextNum,
+    title: '',
+    outline: '',
+    isNew: true
+  })
+}
+
+async function saveOutline(ol) {
+  if (!novelId.value) return
+  try {
+    await axios.put(`/api/chapters/outlines/${novelId.value}/${ol.chapter_number}`, {
+      title: ol.title || '',
+      outline: ol.outline || ''
+    })
+    ol.isNew = false
+    showToast('大纲已保存', 'success')
+    await loadOutlines()
+  } catch (error) {
+    console.error('保存大纲失败:', error)
+    showToast('保存大纲失败', 'error')
+  }
+}
+
+async function deleteOutline(ol) {
+  if (!confirm('确定要删除此大纲吗？')) return
+  try {
+    await axios.delete(`/api/chapters/outlines/${novelId.value}/${ol.chapter_number}`)
+    showToast('大纲已删除', 'success')
+    await loadOutlines()
+  } catch (error) {
+    console.error('删除大纲失败:', error)
+    showToast('删除大纲失败', 'error')
   }
 }
 
@@ -1066,5 +1148,75 @@ onMounted(() => {
 @media (max-width: 768px) {
   .health-overview { flex-direction: column; }
   .health-score { align-self: center; }
+}
+
+.tab-group {
+  display: flex;
+  gap: 0;
+  border-bottom: 2px solid rgba(255, 255, 255, 0.1);
+}
+.tab-btn {
+  padding: 8px 20px;
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 15px;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -2px;
+  transition: all 0.2s;
+}
+.tab-btn:hover { color: rgba(255, 255, 255, 0.8); }
+.tab-btn.active {
+  color: var(--accent, #c9a96e);
+  border-bottom-color: var(--accent, #c9a96e);
+}
+.outline-list { display: flex; flex-direction: column; gap: 12px; }
+.outline-item {
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 12px;
+}
+.outline-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.outline-chapter {
+  font-weight: bold;
+  color: var(--accent, #c9a96e);
+  min-width: 60px;
+}
+.outline-title-input {
+  flex: 1;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  padding: 6px 10px;
+  color: #fff;
+  font-size: 14px;
+}
+.outline-title-input:focus {
+  outline: none;
+  border-color: var(--accent, #c9a96e);
+}
+.outline-actions { display: flex; gap: 6px; }
+.outline-textarea {
+  width: 100%;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  padding: 8px 10px;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+  font-family: inherit;
+}
+.outline-textarea:focus {
+  outline: none;
+  border-color: var(--accent, #c9a96e);
 }
 </style>

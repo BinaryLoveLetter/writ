@@ -87,28 +87,66 @@ async def _llm_generate(llm_client, **kwargs):
 async def generate_chapter(request: ChapterGenerateRequest):
     """AI生成章节内容 - 使用PromptAssembler管道架构"""
     try:
+        from web.database import fetch_one, fetch_all
         llm_client = LLMClient()
 
         reference_style = ""
-        if request.reference_ids:
+        try:
             from web.api.services.reference_search import search_references_for_generation, format_reference_styles
-            refs = search_references_for_generation(
+            ref_ids = [rid.strip() for rid in (request.reference_ids or []) if rid.strip()] or None
+            refs = await search_references_for_generation(
                 genre=request.genre or "",
-                reference_ids=request.reference_ids,
+                reference_ids=ref_ids,
                 limit=3,
             )
             reference_style = format_reference_styles(refs)
             if reference_style:
                 reference_style = "## 参考风格（请模仿以下风格特征创作）\n" + reference_style
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(f"参考风格检索失败（不影响生成）: {e}")
+
+        outline = request.outline or ""
+        if not outline and request.novel_id:
+            outline_row = fetch_one(
+                "SELECT outline FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
+                (request.novel_id, request.chapter_number)
+            )
+            if outline_row and outline_row.get('outline'):
+                outline = outline_row['outline']
+
+        previous_chapter = request.previous_chapter or ""
+        if not previous_chapter and request.novel_id:
+            prev_row = fetch_one(
+                "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+                (request.novel_id, request.chapter_number - 1)
+            )
+            if prev_row and prev_row.get('content'):
+                previous_chapter = prev_row['content'][-3000:]
+
+        characters_info = request.characters_info or ""
+        if not characters_info and request.novel_id:
+            chars = fetch_all(
+                "SELECT name, type, personality, appearance FROM characters WHERE novel_id = ?",
+                (request.novel_id,)
+            )
+            if chars:
+                char_lines = []
+                for c in chars:
+                    line = f"- {c['name']}（{c.get('type', '角色')}）"
+                    if c.get('personality'):
+                        line += f"：{c['personality']}"
+                    char_lines.append(line)
+                characters_info = "\n".join(char_lines)
 
         assembled = PromptAssembler.assemble_chapter_prompt(
             chapter_num=request.chapter_number,
             chapter_title=request.chapter_title,
             genre=request.genre or "玄幻",
             world_setting=request.world_setting or "暂无",
-            outline=request.outline or "自由发挥",
-            characters_info=request.characters_info or "暂无角色设定",
-            previous_summary=request.previous_chapter or "这是第一章，无需前文上下文。",
+            outline=outline or "自由发挥",
+            characters_info=characters_info or "暂无角色设定",
+            previous_summary=previous_chapter or "这是第一章，无需前文上下文。",
             reference_style=reference_style,
             word_count=3000
         )

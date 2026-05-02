@@ -217,7 +217,7 @@ def smart_search_references(
     return results[:limit]
 
 
-def search_references_for_generation(
+async def search_references_for_generation(
     genre: str = "",
     reference_ids: Optional[List[str]] = None,
     limit: int = 3,
@@ -244,7 +244,7 @@ def search_references_for_generation(
             if ref:
                 refs.append(dict(ref))
         if refs:
-            refs = _ensure_analyzed(refs)
+            refs = await _ensure_analyzed(refs)
             return _check_style_conflict(refs)
 
     candidates = _semantic_search_candidates(genre, n=50)
@@ -266,7 +266,7 @@ def search_references_for_generation(
         results = smart_search_references(limit=limit, only_analyzed=True)
         return _check_style_conflict(results)
 
-    refs = _ensure_analyzed(refs)
+    refs = await _ensure_analyzed(refs)
 
     analyzed = [r for r in refs if r.get('style_notes') and r['style_notes'].strip()]
     if analyzed:
@@ -306,20 +306,21 @@ def _quality_filter(candidates: List[Dict], min_words: int = 0) -> List[Dict]:
     return filtered
 
 
-def _ensure_analyzed(refs: List[Dict]) -> List[Dict]:
+async def _ensure_analyzed(refs: List[Dict]) -> List[Dict]:
     for ref in refs:
         if ref.get('style_notes') and ref['style_notes'].strip():
             continue
-        if ref.get('analysis_status') == 'analyzing':
-            continue
+        analysis_status = ref.get('analysis_status', '')
+        if analysis_status and analysis_status not in ('pending', '', None):
+            try:
+                parsed = json.loads(analysis_status) if isinstance(analysis_status, str) and analysis_status.startswith('{') else None
+                if parsed and parsed.get('language_style'):
+                    continue
+            except Exception:
+                pass
         try:
-            import asyncio
             from web.api.routes.references import _do_deep_analyze
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                asyncio.ensure_future(_do_deep_analyze(ref['id']))
-            else:
-                loop.run_until_complete(_do_deep_analyze(ref['id']))
+            await _do_deep_analyze(ref['id'])
             ref_updated = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref['id'],))
             if ref_updated:
                 ref.update(dict(ref_updated))

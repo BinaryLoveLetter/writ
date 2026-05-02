@@ -620,7 +620,7 @@ class ChapterGenerationEngine:
                 genre = dict(novel).get('genre', '') if novel else ''
                 ref_ids_str = dict(novel).get('reference_ids', '') if novel else ''
                 ref_ids = [rid.strip() for rid in ref_ids_str.split(',') if rid.strip()] if ref_ids_str else None
-                refs = search_references_for_generation(
+                refs = await search_references_for_generation(
                     genre=genre,
                     reference_ids=ref_ids,
                     limit=3,

@@ -292,6 +292,23 @@ function switchChapter(ch) {
     query: { novel_id: novelId.value, chapter_id: ch.id }
   })
   loadChapterContent(ch.id)
+  loadOutlineForChapter(ch.chapter_number)
+}
+
+async function loadOutlineForChapter(chapterNumber) {
+  if (!novelId.value || !chapterNumber) {
+    outlineText.value = ''
+    return
+  }
+  try {
+    const res = await axios.get(`/api/chapters/outlines/${novelId.value}`)
+    if (res.data?.success && res.data.data) {
+      const found = res.data.data.find(o => o.chapter_number === chapterNumber)
+      outlineText.value = found?.outline || ''
+    }
+  } catch (error) {
+    // 静默失败，不影响编辑
+  }
 }
 
 async function saveContent() {

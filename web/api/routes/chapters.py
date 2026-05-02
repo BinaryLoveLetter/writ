@@ -620,6 +620,51 @@ async def export_novel(novel_id: str, format: str = "txt"):
         return {"success": True, "data": {"content": "\n".join(lines)}, "format": "txt"}
 
 
+class OutlineUpdate(BaseModel):
+    title: Optional[str] = ""
+    outline: Optional[str] = ""
+
+
+@router.get("/outlines/{novel_id}")
+async def list_outlines(novel_id: str):
+    """获取小说的大纲列表"""
+    outlines = fetch_all(
+        "SELECT * FROM chapter_outlines WHERE novel_id = ? ORDER BY chapter_number",
+        (novel_id,)
+    )
+    return {"success": True, "data": [dict(o) for o in outlines]}
+
+
+@router.put("/outlines/{novel_id}/{chapter_number}")
+async def update_outline(novel_id: str, chapter_number: int, data: OutlineUpdate):
+    """创建或更新大纲"""
+    existing = fetch_one(
+        "SELECT id FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, chapter_number)
+    )
+    if existing:
+        execute_query(
+            "UPDATE chapter_outlines SET title = ?, outline = ? WHERE novel_id = ? AND chapter_number = ?",
+            (data.title, data.outline, novel_id, chapter_number)
+        )
+    else:
+        execute_query(
+            "INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline) VALUES (?, ?, ?, ?, ?)",
+            (str(uuid4()), novel_id, chapter_number, data.title, data.outline)
+        )
+    return {"success": True, "data": {"message": "大纲已保存"}}
+
+
+@router.delete("/outlines/{novel_id}/{chapter_number}")
+async def delete_outline(novel_id: str, chapter_number: int):
+    """删除大纲"""
+    execute_query(
+        "DELETE FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, chapter_number)
+    )
+    return {"success": True, "data": {"message": "大纲已删除"}}
+
+
 @router.delete("/{chapter_id}")
 async def delete_chapter(chapter_id: str):
     chapter = fetch_one("SELECT * FROM chapters WHERE id = ?", (chapter_id,))
