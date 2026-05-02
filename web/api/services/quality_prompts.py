@@ -540,6 +540,8 @@ CHAPTER_DYNAMIC_TEMPLATE = """
 **章节**：第{chapter_num}章《{chapter_title}》
 **字数要求**：{word_count}字左右
 
+{compact_memory}
+
 {genre_rules}
 
 {golden_three_rules}
@@ -550,15 +552,25 @@ CHAPTER_DYNAMIC_TEMPLATE = """
 
 **世界观**：{world_setting}
 
+{world_setting_enhanced}
+
 {volume_context}
 
 {story_arcs_info}
 
+{main_promise_check}
+
 ## 主要角色
 {characters_info}
 
+{emotional_direction}
+
+{resource_constraints}
+
 ## 前情提要
 {previous_summary}
+
+{foreshadowing_reminder}
 
 {reference_style}
 
@@ -870,7 +882,12 @@ class PromptAssembler:
         character_states: str = "",
         writing_style: str = "",
         custom_rules: str = "",
-        thrill_density: str = ""
+        thrill_density: str = "",
+        compact_memory: str = "",
+        resource_constraints: str = "",
+        emotional_direction: str = "",
+        main_promise_check: str = "",
+        world_setting_enhanced: str = ""
     ) -> dict:
         """
         组装章节生成Prompt
@@ -924,18 +941,24 @@ class PromptAssembler:
             chapter_title=chapter_title,
             genre=genre,
             world_setting=world_setting,
+            world_setting_enhanced=world_setting_enhanced,
             volume_context=volume_context,
             story_arcs_info=story_arcs_info,
+            main_promise_check=main_promise_check,
             outline=outline,
             characters_info=characters_info,
+            emotional_direction=emotional_direction,
+            resource_constraints=resource_constraints,
             previous_summary=previous_summary,
+            foreshadowing_reminder=foreshadowing_reminder,
             reference_style=reference_style,
             style_injection=style_injection,
             genre_rules=genre_rules,
             golden_three_rules=golden_three_rules,
             rhythm_template=rhythm_template,
             self_check_rules=self_check_rules,
-            word_count=word_count
+            word_count=word_count,
+            compact_memory=compact_memory
         )
 
         full_prompt = CHAPTER_STATIC_PREFIX + CACHE_BOUNDARY + dynamic_zone

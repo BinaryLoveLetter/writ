@@ -559,66 +559,32 @@ class ChapterGenerationEngine:
         novel_id: str,
         chapter_number: int
     ) -> Optional[Dict]:
-        """获取生成上下文"""
-        conn = get_connection()
-        cursor = conn.cursor()
-        
+        """获取生成上下文（HEMA+ Truth记忆架构）"""
         try:
-            cursor.execute("SELECT * FROM novels WHERE id = ?", (novel_id,))
-            novel = cursor.fetchone()
-            
+            novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
             if not novel:
                 return None
-            
-            cursor.execute("""
-                SELECT * FROM chapter_outlines 
-                WHERE novel_id = ? AND chapter_number = ?
-            """, (novel_id, chapter_number))
-            outline = cursor.fetchone()
-            
-            cursor.execute("""
-                SELECT * FROM characters WHERE novel_id = ?
-            """, (novel_id,))
-            characters = [dict(row) for row in cursor.fetchall()]
-            
-            previous_summary = await self._get_previous_summary(
-                novel_id, chapter_number
+            novel = dict(novel)
+
+            outline = fetch_one(
+                "SELECT * FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
+                (novel_id, chapter_number)
             )
-            
-            cursor.execute("""
-                SELECT * FROM novel_memory WHERE novel_id = ?
-                ORDER BY created_at DESC LIMIT 10
-            """, (novel_id,))
-            memories = [dict(row) for row in cursor.fetchall()]
-            
-            volume_info = None
-            cursor.execute("""
-                SELECT * FROM volumes WHERE novel_id = ? 
-                AND start_chapter <= ? AND end_chapter >= ?
-            """, (novel_id, chapter_number, chapter_number))
-            volume_row = cursor.fetchone()
-            if volume_row:
-                volume_info = dict(volume_row)
-            
-            volume_summary = None
-            if volume_info and volume_info.get('volume_number', 0) > 1:
-                cursor.execute("""
-                    SELECT summary FROM volumes WHERE novel_id = ? 
-                    AND volume_number = ? AND summary IS NOT NULL
-                """, (novel_id, volume_info['volume_number'] - 1))
-                prev_vol = cursor.fetchone()
-                if prev_vol and prev_vol['summary']:
-                    volume_summary = prev_vol['summary']
-            
-            cursor.execute("""
-                SELECT * FROM story_arcs WHERE novel_id = ? AND status = 'active'
-            """, (novel_id,))
-            story_arcs = [dict(row) for row in cursor.fetchall()]
-            
+
+            from web.api.services.memory_system import NovelMemorySystem
+            memory = NovelMemorySystem(novel_id)
+
+            truth_existing = memory.get_all_truth_files()
+            if not truth_existing:
+                characters = fetch_all("SELECT * FROM characters WHERE novel_id = ?", (novel_id,))
+                await memory.init_truth_files(novel, [dict(c) for c in characters])
+
+            memory_context = await memory.build_context(chapter_number)
+
             reference_styles = ""
             try:
-                genre = dict(novel).get('genre', '') if novel else ''
-                ref_ids_str = dict(novel).get('reference_ids', '') if novel else ''
+                genre = novel.get('genre', '')
+                ref_ids_str = novel.get('reference_ids', '')
                 ref_ids = [rid.strip() for rid in ref_ids_str.split(',') if rid.strip()] if ref_ids_str else None
                 refs = await search_references_for_generation(
                     genre=genre,
@@ -628,120 +594,77 @@ class ChapterGenerationEngine:
                 reference_styles = format_reference_styles(refs)
             except Exception as e:
                 logger.warning(f"参考风格检索失败: {e}")
-            
-            foreshadowing_reminder = ""
-            try:
-                cursor.execute("""
-                    SELECT memory_data FROM novel_memory
-                    WHERE novel_id = ? AND memory_type = 'foreshadowing'
-                """, (novel_id,))
-                foreshadow_rows = cursor.fetchall()
-                active_foreshadows = []
-                for row in foreshadow_rows:
-                    try:
-                        import json as json_lib
-                        fdata = json_lib.loads(row['memory_data'])
-                        if fdata.get('status') == 'planted' and fdata.get('chapter_planted', 0) < chapter_number:
-                            chapters_passed = chapter_number - fdata.get('chapter_planted', 0)
-                            urgency = "紧急" if chapters_passed > 10 else "注意" if chapters_passed > 5 else ""
-                            if urgency:
-                                active_foreshadows.append(
-                                    f"[{urgency}] {fdata.get('description', '')} (第{fdata.get('chapter_planted', '?')}章埋下)"
-                                )
-                    except Exception:
-                        pass
-                if active_foreshadows:
-                    foreshadowing_reminder = "【重要伏笔提醒】\n以下伏笔需要在后续章节中回收或呼应：\n" + "\n".join(active_foreshadows[:5])
-            except Exception:
-                pass
-            
-            character_states_text = ""
-            try:
-                cursor.execute("""
-                    SELECT memory_key, memory_data FROM novel_memory
-                    WHERE novel_id = ? AND memory_type = 'character_states'
-                    ORDER BY updated_at DESC
-                """, (novel_id,))
-                char_state_rows = cursor.fetchall()
-                char_states = []
-                seen_chars = set()
-                for row in char_state_rows:
-                    try:
-                        import json as json_lib
-                        sdata = json_lib.loads(row['memory_data'])
-                        char_name = row['memory_key']
-                        if char_name not in seen_chars:
-                            seen_chars.add(char_name)
-                            changes = sdata.get('changes', {})
-                            if changes:
-                                char_states.append(f"{char_name}：{json_lib.dumps(changes, ensure_ascii=False)}")
-                    except Exception:
-                        pass
-                if char_states:
-                    character_states_text = "\n".join(char_states[:5])
-            except Exception:
-                pass
-            
-            mid_term_memory = ""
+
+            volume_info = None
+            vol_row = fetch_one(
+                "SELECT * FROM volumes WHERE novel_id = ? AND start_chapter <= ? AND end_chapter >= ?",
+                (novel_id, chapter_number, chapter_number)
+            )
+            if vol_row:
+                volume_info = dict(vol_row)
+
+            volume_summary = None
+            if volume_info and volume_info.get('volume_number', 0) > 1:
+                prev_vol = fetch_one(
+                    "SELECT summary FROM volumes WHERE novel_id = ? AND volume_number = ? AND summary IS NOT NULL",
+                    (novel_id, volume_info['volume_number'] - 1)
+                )
+                if prev_vol and prev_vol['summary']:
+                    volume_summary = prev_vol['summary']
+
+            story_arcs = []
+            arc_rows = fetch_all(
+                "SELECT * FROM story_arcs WHERE novel_id = ? AND status = 'active'",
+                (novel_id,)
+            )
+            story_arcs = [dict(r) for r in arc_rows]
+
+            formatted = NovelMemorySystem.format_truth_files_for_prompt(
+                memory_context.get('truth_files', {})
+            )
+
+            episodic = memory_context.get('episodic', {})
+            previous_summary = ""
+            if episodic.get('far'):
+                previous_summary += f"【已完成卷摘要】\n{episodic['far']}\n\n"
+            if episodic.get('mid'):
+                previous_summary += f"【中期记忆】\n{episodic['mid']}\n\n"
+            if episodic.get('recent'):
+                previous_summary += f"【近期章节摘要】\n{episodic['recent']}"
+
             if chapter_number > 5:
                 try:
                     lookback = min(20, chapter_number - 1)
-                    cursor.execute("""
-                        SELECT chapter_number, title, content FROM chapters
-                        WHERE novel_id = ? AND chapter_number < ? AND chapter_number >= ?
-                        ORDER BY chapter_number DESC LIMIT 10
-                    """, (novel_id, chapter_number, chapter_number - lookback))
-                    mid_chapters = [dict(row) for row in cursor.fetchall()]
+                    mid_chapters = fetch_all(
+                        "SELECT chapter_number, title, content FROM chapters WHERE novel_id = ? AND chapter_number < ? AND chapter_number >= ? ORDER BY chapter_number DESC LIMIT 10",
+                        (novel_id, chapter_number, chapter_number - lookback)
+                    )
                     if mid_chapters:
+                        mid_chapters = [dict(r) for r in mid_chapters]
                         collapsed = ContextHygienePipeline.run_collapse(mid_chapters, limit=8)
                         if collapsed:
-                            mid_term_memory = collapsed
+                            previous_summary += f"\n\n【紧邻前文压缩】\n{collapsed}"
                 except Exception:
                     pass
-            
-            long_term_memory = ""
-            if chapter_number > 20:
-                try:
-                    cursor.execute("""
-                        SELECT memory_data FROM novel_memory
-                        WHERE novel_id = ? AND memory_type = 'chapter_summaries'
-                        ORDER BY updated_at DESC LIMIT 30
-                    """, (novel_id,))
-                    summary_rows = cursor.fetchall()
-                    if summary_rows:
-                        import json as json_lib
-                        long_parts = []
-                        for row in summary_rows:
-                            try:
-                                sdata = json_lib.loads(row['memory_data'])
-                                summary_text = sdata.get('summary', '')
-                                if summary_text:
-                                    long_parts.append(summary_text[:100])
-                            except Exception:
-                                pass
-                        if long_parts:
-                            long_term_memory = "【全书关键事件回顾】\n" + "\n".join(long_parts[:15])
-                except Exception:
-                    pass
-            
-            if mid_term_memory:
-                previous_summary = f"【中期记忆（近{lookback}章关键节点）】\n{mid_term_memory}\n\n【紧邻前文】\n{previous_summary}"
-            
-            if long_term_memory:
-                previous_summary = long_term_memory + "\n\n" + previous_summary
-            
+
             return {
-                "novel": dict(novel),
+                "novel": novel,
                 "outline": dict(outline) if outline else None,
-                "characters": characters,
+                "characters": [],
                 "previous_summary": previous_summary,
-                "memories": memories,
+                "memories": [],
                 "volume_info": volume_info,
                 "volume_summary": volume_summary,
                 "story_arcs": story_arcs,
                 "reference_styles": reference_styles,
-                "foreshadowing_reminder": foreshadowing_reminder,
-                "character_states_text": character_states_text
+                "foreshadowing_reminder": formatted.get('foreshadowing_reminder', ''),
+                "character_states_text": formatted.get('characters_info', ''),
+                "compact_memory": memory_context.get('compact', ''),
+                "resource_constraints": formatted.get('resource_constraints', ''),
+                "emotional_direction": formatted.get('emotional_direction', ''),
+                "main_promise_check": formatted.get('main_promise_check', ''),
+                "world_setting_enhanced": formatted.get('world_setting_enhanced', ''),
+                "vector_recall": memory_context.get('vector_recall', ''),
             }
         except Exception as e:
             logger.error(f"获取生成上下文失败: {e}")
@@ -793,9 +716,11 @@ class ChapterGenerationEngine:
         """调用AI API生成章节 - 使用PromptAssembler管道架构"""
         try:
             outline_text = context['outline']['outline'] if context['outline'] else ''
-            characters_info = "\n".join([
-                self._format_character_info(ch) for ch in context['characters'][:5]
-            ])
+            characters_info = context.get('character_states_text', '')
+            if not characters_info:
+                characters_info = "\n".join([
+                    self._format_character_info(ch) for ch in context.get('characters', [])[:5]
+                ])
             
             volume_context = ""
             if context.get('volume_info'):
@@ -855,7 +780,12 @@ class ChapterGenerationEngine:
                 character_states=character_states,
                 writing_style=writing_style,
                 custom_rules=custom_rules,
-                thrill_density=thrill_density
+                thrill_density=thrill_density,
+                compact_memory=context.get('compact_memory', ''),
+                resource_constraints=context.get('resource_constraints', ''),
+                emotional_direction=context.get('emotional_direction', ''),
+                main_promise_check=context.get('main_promise_check', ''),
+                world_setting_enhanced=context.get('world_setting_enhanced', '')
             )
             
             prompt = assembled['full_prompt']
@@ -1176,8 +1106,14 @@ class ChapterGenerationEngine:
             conn.commit()
             logger.info(f"第{chapter_number}章已保存到数据库")
             
-            self._extract_character_states(novel_id, chapter_number, chapter_data['content'])
-            self._extract_foreshadowing(novel_id, chapter_number, chapter_data['content'])
+            try:
+                from web.api.services.memory_system import NovelMemorySystem
+                memory = NovelMemorySystem(novel_id)
+                await memory.post_chapter_update(chapter_number, chapter_data['content'])
+            except Exception as me:
+                logger.warning(f"记忆系统更新失败，回退到旧逻辑: {me}")
+                self._extract_character_states(novel_id, chapter_number, chapter_data['content'])
+                self._extract_foreshadowing(novel_id, chapter_number, chapter_data['content'])
         except Exception as e:
             logger.error(f"保存章节失败: {e}")
 

@@ -189,6 +189,15 @@ async def generate_chapter(request: ChapterGenerateRequest):
                 import logging
                 logging.getLogger(__name__).warning(f"自动保存章节失败: {e}")
 
+            if saved:
+                try:
+                    from web.api.services.memory_system import NovelMemorySystem
+                    memory = NovelMemorySystem(request.novel_id)
+                    await memory.post_chapter_update(request.chapter_number, content)
+                except Exception as me:
+                    import logging
+                    logging.getLogger(__name__).warning(f"记忆系统更新失败: {me}")
+
         return ChapterGenerateResponse(
             success=True,
             content=content,
