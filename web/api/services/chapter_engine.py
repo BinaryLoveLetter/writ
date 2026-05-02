@@ -391,6 +391,51 @@ def _check_timeline_consistency(content: str, truth_files: dict, chapter_number:
                                 suggestion=f"确认{a['name']}和{b['name']}是否已移动到同一地点"
                             ))
 
+    subplot_board = truth_files.get('subplot_board', {})
+    event_relations = subplot_board.get('event_relations', [])
+    if len(event_relations) >= 3:
+        before_graph = {}
+        for rel in event_relations:
+            rel_type = rel.get('relation_type', '')
+            if rel_type in ('BEFORE', 'AFTER'):
+                f = rel.get('from_event', '')
+                t = rel.get('to_event', '')
+                if f and t:
+                    if rel_type == 'AFTER':
+                        f, t = t, f
+                    if f not in before_graph:
+                        before_graph[f] = set()
+                    before_graph[f].add(t)
+
+        def has_path(graph, start, end, visited=None):
+            if visited is None:
+                visited = set()
+            if start == end:
+                return True
+            if start in visited:
+                return False
+            visited.add(start)
+            for neighbor in graph.get(start, set()):
+                if has_path(graph, neighbor, end, visited):
+                    return True
+            return False
+
+        for event_a in before_graph:
+            for event_b in before_graph.get(event_a, set()):
+                if has_path(before_graph, event_b, event_a):
+                    issues.append(QualityIssue(
+                        category="timeline",
+                        subcategory="event_order_contradiction",
+                        severity="warning",
+                        description=f"事件顺序矛盾：{event_a}应在{event_b}之前，但也存在反向路径",
+                        evidence=f"{event_a} → {event_b} (BEFORE)，但{event_b}也能到达{event_a}",
+                        suggestion="检查事件的时间顺序是否一致"
+                    ))
+                    break
+            else:
+                continue
+            break
+
     time_expressions = {
         '三天后': 3, '五天后': 5, '七天后': 7, '十天后': 10,
         '半月后': 15, '一个月后': 30, '半年后': 180, '一年后': 365,
@@ -710,6 +755,15 @@ class ChapterGenerationEngine:
             if self.config.enable_quality_check:
                 quality = await self._check_quality(chapter_data, context)
                 self.quality_results[chapter_number] = quality
+
+                critical_issues = [i for i in quality.detailed_issues if getattr(i, 'severity', '') == 'critical']
+                if critical_issues and retry_count < self.config.max_retries:
+                    logger.info(f"[Lifecycle:{task_id}] 发现{len(critical_issues)}个严重问题，启动Agent协作修订")
+                    chapter_data = await self._agent_collaborative_revise(
+                        chapter_data, context, quality.detailed_issues
+                    )
+                    quality = await self._check_quality(chapter_data, context)
+                    self.quality_results[chapter_number] = quality
                 
                 if quality.overall_score < self._quality_threshold and retry_count < self.config.max_retries:
                     logger.warning(
@@ -1706,6 +1760,50 @@ class ChapterGenerationEngine:
         except Exception as e:
             logger.warning(f"伏笔自动提取失败: {e}")
     
+    async def _agent_collaborative_revise(self, chapter_data: Dict, context: Dict, issues: list) -> Dict:
+        from web.api.services.agents import CriticAgent, EditorAgent, VerifierAgent
+        from web.api.services.chapter_engine import apply_patches
+
+        content = chapter_data.get('content', '')
+        if not content:
+            return chapter_data
+
+        critic = CriticAgent(llm_client=self.llm_client)
+        editor = EditorAgent(llm_client=self.llm_client)
+        verifier = VerifierAgent(llm_client=self.llm_client)
+
+        critic_issues = await critic.evaluate(content, context)
+        all_issues = list(issues) + critic_issues
+
+        patches = await editor.generate_patches(content, all_issues)
+        if not patches:
+            logger.info("Agent协作修订：Editor未生成Patch，跳过修订")
+            return chapter_data
+
+        result = apply_patches(content, patches)
+        if not result.applied_patches:
+            logger.info("Agent协作修订：所有Patch匹配失败，跳过修订")
+            return chapter_data
+
+        verification = await verifier.verify(content, result.patched_content, result.applied_patches, all_issues)
+        if verification.get('verified', True):
+            chapter_data['content'] = result.patched_content
+            chapter_data['word_count'] = len(result.patched_content)
+            logger.info(f"Agent协作修订完成：应用{len(result.applied_patches)}个Patch，验证通过")
+            try:
+                from web.api.services.memory_system import NovelMemorySystem
+                novel_id = context.get('novel', {}).get('id', '')
+                if novel_id:
+                    memory = NovelMemorySystem(novel_id)
+                    chapter_num = context.get('chapter_number', 1)
+                    memory.record_revision(chapter_num, result.applied_patches, mode="agent_collaborative")
+            except Exception as e:
+                logger.warning(f"修订记忆记录失败: {e}")
+        else:
+            logger.warning(f"Agent协作修订验证未通过：{verification.get('assessment', '')}")
+
+        return chapter_data
+
     async def _ai_self_check(
         self,
         chapter_data: Dict,

@@ -25,6 +25,7 @@ TRUTH_FILE_TYPES = [
     'main_promise',
     'emotional_trajectory',
     'lorebook',
+    'revision_memory',
 ]
 
 HOOK_STATUS_PLANTED = 'planted'
@@ -252,7 +253,7 @@ class NovelMemorySystem:
 
         resource_ledger = {"items": [], "money": {}, "consumables_tracking": True}
 
-        subplot_board = {"subplots": []}
+        subplot_board = {"subplots": [], "event_relations": []}
 
         emotional_arcs = {"arcs": []}
 
@@ -279,6 +280,8 @@ class NovelMemorySystem:
 
         lorebook = {"entries": []}
 
+        revision_memory = {"revisions": []}
+
         self._save_truth_file('world_state', world_state, 0, "初始化")
         self._save_truth_file('character_matrix', character_matrix, 0, "初始化")
         self._save_truth_file('pending_hooks', pending_hooks, 0, "初始化")
@@ -288,8 +291,9 @@ class NovelMemorySystem:
         self._save_truth_file('main_promise', main_promise, 0, "初始化")
         self._save_truth_file('emotional_trajectory', emotional_trajectory, 0, "初始化")
         self._save_truth_file('lorebook', lorebook, 0, "初始化")
+        self._save_truth_file('revision_memory', revision_memory, 0, "初始化")
 
-        logger.info(f"Truth Files 初始化完成（9个文件）")
+        logger.info(f"Truth Files 初始化完成（10个文件）")
 
     async def update_world_state(self, chapter_number: int, chapter_content: str):
         if chapter_number % 10 != 0:
@@ -797,6 +801,94 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
         except Exception as e:
             logger.warning(f"角色位置时间线更新失败: {e}")
 
+    async def update_event_relations(self, chapter_number: int, chapter_content: str):
+        if chapter_number % 5 != 0:
+            return
+        current = self.get_truth_file('subplot_board')
+        existing_relations = current.get('event_relations', [])
+        preview = chapter_content[:1200]
+
+        prompt = f"""分析以下章节内容，提取事件之间的时序和因果关系。
+对每对有关系的事件，请提供：
+1. from_event: 前一个事件（简短描述，10字以内）
+2. to_event: 后一个事件（简短描述，10字以内）
+3. relation_type: 关系类型（BEFORE/AFTER/CAUSES/ENABLES）
+
+只返回JSON数组，不要其他内容。如果没有发现事件关系，返回空数组。
+
+章节内容（第{chapter_number}章）：
+{preview}
+
+事件关系列表："""
+
+        try:
+            result = self.llm.generate_json(prompt, max_tokens=400, temperature=0.2)
+            if not isinstance(result, list):
+                result = result.get('relations', result.get('events', [])) if isinstance(result, dict) else []
+
+            new_count = 0
+            for item in result:
+                if not isinstance(item, dict):
+                    continue
+                from_ev = item.get('from_event', '')
+                to_ev = item.get('to_event', '')
+                rel_type = item.get('relation_type', '')
+                if not from_ev or not to_ev or rel_type not in ('BEFORE', 'AFTER', 'CAUSES', 'ENABLES'):
+                    continue
+                duplicate = any(
+                    r.get('from_event') == from_ev and r.get('to_event') == to_ev
+                    for r in existing_relations
+                )
+                if duplicate:
+                    continue
+                existing_relations.append({
+                    "from_event": from_ev,
+                    "to_event": to_ev,
+                    "relation_type": rel_type,
+                    "chapter": chapter_number
+                })
+                new_count += 1
+
+            if new_count > 0:
+                if len(existing_relations) > 100:
+                    existing_relations = existing_relations[-100:]
+                current['event_relations'] = existing_relations
+                self._save_truth_file('subplot_board', current, chapter_number, f"第{chapter_number}章更新事件关系")
+                logger.info(f"事件关系已更新（第{chapter_number}章），新增: {new_count}")
+        except Exception as e:
+            logger.warning(f"事件关系更新失败: {e}")
+
+    def record_revision(self, chapter_number: int, patches: list, mode: str = "patch"):
+        current = self.get_truth_file('revision_memory')
+        revisions = current.get('revisions', [])
+
+        for p in patches[:5]:
+            reason = getattr(p, 'reason', '') if hasattr(p, 'reason') else p.get('reason', '')
+            search_text = getattr(p, 'search_text', '') if hasattr(p, 'search_text') else p.get('search_text', '')
+            revision_entry = {
+                "chapter": chapter_number,
+                "mode": mode,
+                "reason": reason,
+                "changed_text_preview": search_text[:50] if search_text else "",
+                "affected_entities": [],
+                "constraints": []
+            }
+            if reason:
+                import re
+                names_in_reason = re.findall(r'[\u4e00-\u9fff]{2,4}', reason)
+                if names_in_reason:
+                    revision_entry["affected_entities"] = names_in_reason[:3]
+                if "不应" in reason or "不能" in reason or "避免" in reason:
+                    revision_entry["constraints"] = [reason[:60]]
+
+            revisions.append(revision_entry)
+
+        if len(revisions) > 50:
+            revisions = revisions[-50:]
+        current['revisions'] = revisions
+        self._save_truth_file('revision_memory', current, chapter_number, f"第{chapter_number}章记录修订")
+        logger.info(f"修订记忆已记录（第{chapter_number}章），{len(patches)}条修订")
+
     async def check_main_promise(self, chapter_number: int, chapter_content: str):
         if chapter_number % 20 != 0:
             return
@@ -935,6 +1027,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
         await self.update_emotional_arcs(chapter_number, chapter_content)
         await self.update_emotional_trajectory(chapter_number, chapter_content)
         await self.update_location_timeline(chapter_number, chapter_content)
+        await self.update_event_relations(chapter_number, chapter_content)
         await self.update_world_state(chapter_number, chapter_content)
         await self.check_main_promise(chapter_number, chapter_content)
         await self.consolidate_episodic_mid(chapter_number)

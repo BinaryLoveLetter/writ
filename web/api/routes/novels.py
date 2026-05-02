@@ -323,3 +323,37 @@ async def get_novel_health(novel_id: str):
             }
         }
     }
+
+
+@router.get("/{novel_id}/context-preview")
+async def get_context_preview(novel_id: str):
+    from web.api.services.memory_system import NovelMemorySystem, TokenBudgetManager
+
+    novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+
+    try:
+        memory = NovelMemorySystem(novel_id)
+        truth_files = {}
+        for tf_type in memory.TRUTH_FILE_TYPES:
+            data = memory.get_truth_file(tf_type)
+            if data:
+                truth_files[tf_type] = data
+
+        budget_mgr = TokenBudgetManager()
+        formatted = memory.format_truth_files_for_prompt(truth_files, budget_mgr)
+
+        result = {}
+        for key in ['foreshadowing_reminder', 'characters_info', 'compact_memory',
+                    'resource_constraints', 'emotional_direction', 'main_promise_check',
+                    'world_setting_enhanced', 'lorebook_injection']:
+            val = formatted.get(key, '')
+            if val:
+                result[key] = val
+
+        result['budget_report'] = budget_mgr.get_report()
+
+        return {"success": True, "data": result}
+    except Exception as e:
+        return {"success": True, "data": {"error": str(e)}}

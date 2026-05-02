@@ -68,7 +68,13 @@
       <aside v-if="showAIPanel" class="ai-panel gothic-card" :class="{ 'mobile-show': mobileTab === 'ai' }">
         <h3>🤖 AI助手</h3>
 
-        <div class="ai-actions">
+        <div class="ai-tabs">
+          <button class="ai-tab" :class="{ active: aiTab === 'actions' }" @click="aiTab = 'actions'">操作</button>
+          <button class="ai-tab" :class="{ active: aiTab === 'context' }" @click="aiTab = 'context'; loadContextPreview()">上下文</button>
+          <button class="ai-tab" :class="{ active: aiTab === 'quality' }" @click="aiTab = 'quality'; loadQualityReport()">质量</button>
+        </div>
+
+        <div v-if="aiTab === 'actions'" class="ai-actions">
           <button class="btn-gothic btn-small" @click="generateChapter" aria-label="生成章节">✨ 生成章节</button>
           <button class="btn-gothic btn-small" @click="aiContinueStream" aria-label="流式续写">🔥 流式续写</button>
           <button class="btn-gothic btn-small" @click="suggestContinuation" aria-label="续写建议">💡 续写建议</button>
@@ -78,6 +84,74 @@
           <button class="btn-gothic btn-small" @click="expandSelection('emotion')" aria-label="情感扩写">💕 情感扩写</button>
           <button class="btn-gothic btn-small" @click="expandSelection('action')" aria-label="动作扩写">⚔️ 动作扩写</button>
           <button class="btn-gothic btn-small" @click="selfCheckChapter" aria-label="章节自检">🩺 章节自检</button>
+        </div>
+
+        <div v-if="aiTab === 'context'" class="ai-context-preview">
+          <div v-if="contextLoading" class="ref-loading">⏳ 加载上下文预览...</div>
+          <div v-else-if="contextPreview" class="context-content">
+            <div class="context-section" v-for="(section, key) in contextPreview" :key="key">
+              <div class="context-header" @click="toggleContextSection(key)">
+                <span>{{ contextLabels[key] || key }}</span>
+                <span class="toggle-icon">{{ expandedSections[key] ? '▼' : '▶' }}</span>
+              </div>
+              <div v-if="expandedSections[key]" class="context-body">
+                <pre>{{ section }}</pre>
+              </div>
+            </div>
+          </div>
+          <div v-else class="ref-empty">点击"上下文"标签加载预览</div>
+        </div>
+
+        <div v-if="aiTab === 'quality'" class="ai-quality-report">
+          <div v-if="qualityLoading" class="ref-loading">⏳ 加载质量报告...</div>
+          <div v-else-if="qualityReport" class="quality-content">
+            <div class="quality-scores">
+              <div class="score-item">
+                <span class="score-label">AI感</span>
+                <div class="score-bar"><div class="score-fill" :style="{ width: qualityReport.ai_score + '%' }"></div></div>
+                <span class="score-value">{{ qualityReport.ai_score }}</span>
+              </div>
+              <div class="score-item">
+                <span class="score-label">连贯性</span>
+                <div class="score-bar"><div class="score-fill" :style="{ width: qualityReport.coherence_score + '%' }"></div></div>
+                <span class="score-value">{{ qualityReport.coherence_score }}</span>
+              </div>
+              <div class="score-item">
+                <span class="score-label">一致性</span>
+                <div class="score-bar"><div class="score-fill" :style="{ width: qualityReport.consistency_score + '%' }"></div></div>
+                <span class="score-value">{{ qualityReport.consistency_score }}</span>
+              </div>
+              <div class="score-item">
+                <span class="score-label">综合</span>
+                <div class="score-bar"><div class="score-fill overall" :style="{ width: qualityReport.overall_score + '%' }"></div></div>
+                <span class="score-value">{{ qualityReport.overall_score }}</span>
+              </div>
+            </div>
+            <div v-if="qualityReport.readability" class="readability-section">
+              <h4>📊 追读力</h4>
+              <div class="readability-score">{{ qualityReport.readability.readability_score || 0 }}/100</div>
+              <div class="readability-details">
+                <span>钩子: {{ (qualityReport.readability.hook_density * 100).toFixed(0) }}%</span>
+                <span>爽点: {{ (qualityReport.readability.cool_point_density * 100).toFixed(0) }}%</span>
+                <span>微兑现: {{ qualityReport.readability.micro_payoff_count }}</span>
+                <span>债务: {{ qualityReport.readability.debt_count }}</span>
+              </div>
+            </div>
+            <div v-if="qualityReport.issues && qualityReport.issues.length" class="issues-section">
+              <h4>⚠️ 问题</h4>
+              <div v-for="(issue, idx) in qualityReport.issues" :key="idx" class="issue-item">{{ issue }}</div>
+            </div>
+            <div v-if="qualityReport.detailed_issues && qualityReport.detailed_issues.length" class="detailed-issues-section">
+              <h4>🔍 详细问题</h4>
+              <div v-for="(di, idx) in qualityReport.detailed_issues" :key="idx" class="detailed-issue-item" :class="'severity-' + di.severity">
+                <span class="issue-badge">{{ di.severity }}</span>
+                <span class="issue-desc">{{ di.description }}</span>
+                <div v-if="di.evidence" class="issue-evidence">证据：{{ di.evidence }}</div>
+                <div v-if="di.suggestion" class="issue-suggestion">建议：{{ di.suggestion }}</div>
+              </div>
+            </div>
+          </div>
+          <div v-else class="ref-empty">运行一致性检查后查看质量报告</div>
         </div>
 
         <div class="ai-outline-input" v-if="showOutlineInput">
@@ -174,6 +248,7 @@ const { confirm } = useConfirm()
 const content = ref('')
 const chapterTitle = ref('')
 const showAIPanel = ref(false)
+const aiTab = ref('actions')
 const aiResult = ref('')
 const aiLoading = ref(false)
 const aiLoadingText = ref('AI思考中...')
@@ -182,6 +257,22 @@ const showOutlineInput = ref(true)
 const outlineText = ref('')
 const showRefSelector = ref(false)
 const availableRefs = ref([])
+const contextPreview = ref(null)
+const contextLoading = ref(false)
+const expandedSections = ref({})
+const qualityReport = ref(null)
+const qualityLoading = ref(false)
+const contextLabels = {
+  foreshadowing_reminder: '🎯 伏笔提醒',
+  characters_info: '👤 角色信息',
+  compact_memory: '🧠 紧凑记忆',
+  resource_constraints: '📦 资源约束',
+  emotional_direction: '💫 情感方向',
+  main_promise_check: '📜 主线承诺',
+  world_setting_enhanced: '🌍 世界设定',
+  lorebook_injection: '📖 知识注入',
+  previous_summary: '📖 前文摘要'
+}
 const selectedRefIds = ref([])
 const refLoading = ref(false)
 const saveStatus = ref('saved')
@@ -446,12 +537,44 @@ async function checkConsistency() {
       chapter_content: content.value
     })
     aiResult.value = res.data.issues || ''
+    if (res.data.quality) {
+      qualityReport.value = res.data.quality
+    }
     showToast('一致性检查完成', 'success')
   } catch (error) {
     showToast('检查失败', 'error')
   } finally {
     aiLoading.value = false
   }
+}
+
+async function loadContextPreview() {
+  if (!novelId.value) return
+  contextLoading.value = true
+  try {
+    const res = await axios.get(`/novels/${novelId.value}/context-preview`)
+    if (res.data && typeof res.data === 'object') {
+      const filtered = {}
+      for (const [key, value] of Object.entries(res.data)) {
+        if (value && typeof value === 'string' && value.trim()) {
+          filtered[key] = value
+        }
+      }
+      contextPreview.value = Object.keys(filtered).length > 0 ? filtered : null
+    }
+  } catch {
+    contextPreview.value = null
+  } finally {
+    contextLoading.value = false
+  }
+}
+
+function loadQualityReport() {
+  if (qualityReport.value) return
+}
+
+function toggleContextSection(key) {
+  expandedSections.value[key] = !expandedSections.value[key]
 }
 
 async function summarizeText() {
@@ -961,6 +1084,219 @@ async function saveChapterOrder() {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.ai-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-color, #333);
+  padding-bottom: 8px;
+}
+
+.ai-tab {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: 12px;
+  background: transparent;
+  border: 1px solid var(--border-color, #333);
+  border-radius: 4px;
+  color: var(--text-secondary, #aaa);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.ai-tab.active {
+  background: var(--accent-color, #8b0000);
+  color: #fff;
+  border-color: var(--accent-color, #8b0000);
+}
+
+.ai-context-preview,
+.ai-quality-report {
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.context-section {
+  border: 1px solid var(--border-color, #333);
+  border-radius: 4px;
+  margin-bottom: 6px;
+}
+
+.context-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-secondary, #aaa);
+}
+
+.context-header:hover {
+  background: var(--bg-tertiary, #1a1a1a);
+}
+
+.context-body {
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-color, #333);
+}
+
+.context-body pre {
+  font-size: 12px;
+  color: var(--text-primary, #ddd);
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
+}
+
+.quality-scores {
+  margin-bottom: 12px;
+}
+
+.score-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.score-label {
+  width: 50px;
+  color: var(--text-secondary, #aaa);
+}
+
+.score-bar {
+  flex: 1;
+  height: 8px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.score-fill {
+  height: 100%;
+  background: var(--accent-color, #8b0000);
+  border-radius: 4px;
+  transition: width 0.3s;
+}
+
+.score-fill.overall {
+  background: linear-gradient(90deg, var(--accent-color, #8b0000), #d4a017);
+}
+
+.score-value {
+  width: 30px;
+  text-align: right;
+  color: var(--text-primary, #ddd);
+}
+
+.readability-section {
+  margin: 12px 0;
+  padding: 10px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-radius: 6px;
+}
+
+.readability-section h4 {
+  margin: 0 0 8px 0;
+  font-size: 13px;
+}
+
+.readability-score {
+  font-size: 28px;
+  font-weight: bold;
+  color: #d4a017;
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.readability-details {
+  display: flex;
+  justify-content: space-around;
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+}
+
+.issues-section,
+.detailed-issues-section {
+  margin-top: 12px;
+}
+
+.issues-section h4,
+.detailed-issues-section h4 {
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+
+.issue-item {
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text-secondary, #aaa);
+  border-left: 2px solid var(--border-color, #333);
+  margin-bottom: 4px;
+}
+
+.detailed-issue-item {
+  padding: 8px;
+  margin-bottom: 6px;
+  border-radius: 4px;
+  border-left: 3px solid var(--border-color, #333);
+  font-size: 12px;
+}
+
+.detailed-issue-item.severity-critical {
+  border-left-color: #dc3545;
+  background: rgba(220, 53, 69, 0.1);
+}
+
+.detailed-issue-item.severity-warning {
+  border-left-color: #ffc107;
+  background: rgba(255, 193, 7, 0.1);
+}
+
+.detailed-issue-item.severity-info {
+  border-left-color: #17a2b8;
+  background: rgba(23, 162, 184, 0.1);
+}
+
+.issue-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: bold;
+  margin-right: 6px;
+  text-transform: uppercase;
+}
+
+.severity-critical .issue-badge {
+  background: #dc3545;
+  color: #fff;
+}
+
+.severity-warning .issue-badge {
+  background: #ffc107;
+  color: #000;
+}
+
+.severity-info .issue-badge {
+  background: #17a2b8;
+  color: #fff;
+}
+
+.issue-desc {
+  color: var(--text-primary, #ddd);
+}
+
+.issue-evidence,
+.issue-suggestion {
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+  margin-top: 4px;
+  padding-left: 12px;
 }
 
 .btn-small {
