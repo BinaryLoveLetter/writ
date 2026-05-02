@@ -122,8 +122,9 @@ class NovelMemorySystem:
     @property
     def llm(self):
         if self._llm is None:
-            from llm_client import LLMClient
-            self._llm = LLMClient()
+            from llm_client import LLMRouter
+            router = LLMRouter()
+            self._llm = router.get_client("monitoring")
         return self._llm
 
     # ================================================================

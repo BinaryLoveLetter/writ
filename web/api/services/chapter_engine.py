@@ -73,8 +73,9 @@ class ContextHygienePipeline:
 
     @staticmethod
     def estimate_tokens(text: str) -> int:
-        from llm_client import LLMClient
-        return LLMClient().count_tokens(text)
+        cn_chars = sum(1 for c in text if '\u4e00' <= c <= '\u9fff')
+        en_chars = len(text) - cn_chars
+        return int(cn_chars * 1.7 + en_chars * 0.25)
 
     @staticmethod
     def run_snip(context: Dict) -> Dict:
