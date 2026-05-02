@@ -229,6 +229,13 @@ class NovelMemorySystem:
         prompt = f"""以下是小说的角色矩阵，以及最新章节的内容。
 请更新角色的状态变化（实力、位置、关系、情感、近期变化）。
 同时从内容中提取每个角色2-3句代表性对话作为speech_samples（保留最近3句）。
+
+重要：请同时更新encounter_matrix（角色间互动记录）。
+encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
+- relationship_trend: 关系趋势（如"敌对→合作"、"师徒→盟友"）
+- last_met_chapter: 最近一次互动的章节号
+- key_event: 两人之间最近的关键事件（10字以内）
+
 只输出需要更新的JSON，格式与原结构一致。
 
 当前角色矩阵：{json.dumps(current, ensure_ascii=False, indent=2)}
@@ -237,14 +244,14 @@ class NovelMemorySystem:
 更新后的完整角色矩阵JSON："""
 
         try:
-            result = self.llm.generate_json(prompt, max_tokens=800, temperature=0.2)
+            result = self.llm.generate_json(prompt, max_tokens=1000, temperature=0.2)
             if isinstance(result, dict):
                 self._save_truth_file('character_matrix', result, chapter_number, f"第{chapter_number}章更新")
                 logger.info(f"角色矩阵已更新（第{chapter_number}章）")
         except Exception as e:
             logger.warning(f"角色矩阵更新失败: {e}")
 
-    def update_pending_hooks(self, chapter_number: int, chapter_content: str):
+    async def update_pending_hooks(self, chapter_number: int, chapter_content: str):
         current = self.get_truth_file('pending_hooks')
         hooks = current.get('hooks', [])
         resolved = current.get('resolved', [])
@@ -257,21 +264,29 @@ class NovelMemorySystem:
         for kw in foreshadow_keywords:
             idx = chapter_content.find(kw)
             if idx >= 0:
-                start = max(0, idx - 20)
-                end = min(len(chapter_content), idx + 50)
+                start = max(0, idx - 30)
+                end = min(len(chapter_content), idx + 80)
                 snippet = chapter_content[start:end].replace('\n', ' ')
-                desc = f"[第{chapter_number}章] {snippet}"
-                already_exists = any(h.get('description', '').find(snippet[:20]) >= 0 for h in hooks)
+                desc_prefix = f"[第{chapter_number}章]"
+                already_exists = any(h.get('seed_excerpt', '').find(snippet[:25]) >= 0 for h in hooks)
                 if not already_exists:
+                    seed_excerpt = snippet
+                    if len(seed_excerpt) > 100:
+                        seed_excerpt = seed_excerpt[:100]
                     new_hooks.append({
                         "id": f"h{chapter_number}_{len(hooks) + len(new_hooks)}",
-                        "description": desc,
+                        "description": f"{desc_prefix} {kw}相关伏笔",
+                        "seed_excerpt": seed_excerpt,
                         "planted_chapter": chapter_number,
                         "status": HOOK_STATUS_PLANTED,
                         "urgency": HOOK_URGENCY_NOTE,
                         "related_characters": [],
+                        "emotional_valence": "",
+                        "narrative_significance": "",
+                        "involved_objects": [],
                         "suggested_resolution": "",
-                        "deadline_chapter": chapter_number + 30
+                        "payoff_chapter_range": [chapter_number + 5, chapter_number + 30],
+                        "semantic_tags": [kw]
                     })
 
         updated_hooks = []
@@ -279,23 +294,24 @@ class NovelMemorySystem:
             if h.get('status') in (HOOK_STATUS_PLANTED, HOOK_STATUS_ACTIVE):
                 planted = h.get('planted_chapter', 0)
                 age = chapter_number - planted
-                if age > 20:
+                payoff_range = h.get('payoff_chapter_range', [planted + 5, planted + 30])
+                
+                if age > 20 or chapter_number > payoff_range[1] + 5:
                     h['status'] = HOOK_STATUS_ABANDONED
-                    resolved.append({"id": h.get('id'), "description": h.get('description', ''), "resolved_chapter": chapter_number, "resolution": "超时放弃"})
+                    resolved.append({
+                        "id": h.get('id'),
+                        "description": h.get('description', ''),
+                        "seed_excerpt": h.get('seed_excerpt', ''),
+                        "resolved_chapter": chapter_number,
+                        "resolution": "超时放弃"
+                    })
                     continue
-                elif age > 10:
+                elif age > 10 or chapter_number >= payoff_range[1]:
                     h['urgency'] = HOOK_URGENCY_MUST
                     h['status'] = HOOK_STATUS_ACTIVE
-                elif age > 5:
+                elif age > 5 or chapter_number >= payoff_range[0]:
                     h['urgency'] = HOOK_URGENCY_URGENT
                     h['status'] = HOOK_STATUS_ACTIVE
-
-                desc_text = h.get('description', '')
-                keywords_in_desc = [kw for kw in foreshadow_keywords if kw in chapter_content and kw in desc_text]
-                if keywords_in_desc and age >= 3:
-                    h['status'] = HOOK_STATUS_RESOLVED
-                    resolved.append({"id": h.get('id'), "description": desc_text, "resolved_chapter": chapter_number, "resolution": "关键词匹配自动回收"})
-                    continue
 
             updated_hooks.append(h)
 
@@ -313,6 +329,178 @@ class NovelMemorySystem:
         current['resolved'] = resolved[-30:]
         self._save_truth_file('pending_hooks', current, chapter_number, f"第{chapter_number}章更新伏笔")
         logger.info(f"伏笔钩子已更新（第{chapter_number}章），活跃: {len(active_hooks[:15])}，新增: {len(new_hooks)}")
+
+        await self._ai_detect_hooks(chapter_number, chapter_content)
+        await self._ai_check_hook_resolution(chapter_number, chapter_content)
+
+    async def _ai_detect_hooks(self, chapter_number: int, chapter_content: str):
+        if chapter_number % 5 != 0:
+            return
+
+        current = self.get_truth_file('pending_hooks')
+        hooks = current.get('hooks', [])
+
+        preview = chapter_content[:1500] if len(chapter_content) > 1500 else chapter_content
+
+        prompt = f"""请分析以下章节内容，提取其中埋设的伏笔或悬念。
+对每个伏笔，请提供：
+1. description: 简短描述（10字以内）
+2. seed_excerpt: 原文中的关键句子（保留原文措辞，不超过80字）
+3. emotional_valence: 情感效价（如"神秘+期待"、"震惊+恐惧"）
+4. narrative_significance: 叙事意义（如"开启暗线"、"暗示身份"）
+5. semantic_tags: 语义标签（2-3个关键词）
+6. payoff_range: 预期回收的章节范围 [最早, 最晚]（相对于当前第{chapter_number}章，最早5章后，最晚30章后）
+
+只返回JSON数组，不要其他内容。如果没有发现伏笔，返回空数组。
+
+章节内容（第{chapter_number}章）：
+{preview}
+
+伏笔列表："""
+
+        try:
+            result = self.llm.generate_json(prompt, max_tokens=500, temperature=0.2)
+            if not isinstance(result, list):
+                result = result.get('hooks', result.get('foreshadowing', [])) if isinstance(result, dict) else []
+
+            existing_ids = {h.get('id') for h in hooks}
+            new_count = 0
+            for i, item in enumerate(result):
+                if not isinstance(item, dict):
+                    continue
+                seed = item.get('seed_excerpt', '')
+                if not seed:
+                    continue
+                already_exists = any(
+                    h.get('seed_excerpt', '').find(seed[:20]) >= 0
+                    for h in hooks
+                )
+                if already_exists:
+                    continue
+
+                payoff_range = item.get('payoff_range', [5, 30])
+                if not isinstance(payoff_range, list) or len(payoff_range) != 2:
+                    payoff_range = [5, 30]
+
+                new_hook = {
+                    "id": f"h{chapter_number}_ai{i}",
+                    "description": item.get('description', 'AI检测伏笔'),
+                    "seed_excerpt": seed[:100],
+                    "planted_chapter": chapter_number,
+                    "status": HOOK_STATUS_PLANTED,
+                    "urgency": HOOK_URGENCY_NOTE,
+                    "related_characters": [],
+                    "emotional_valence": item.get('emotional_valence', ''),
+                    "narrative_significance": item.get('narrative_significance', ''),
+                    "involved_objects": [],
+                    "suggested_resolution": "",
+                    "payoff_chapter_range": [
+                        chapter_number + max(5, payoff_range[0]),
+                        chapter_number + min(50, payoff_range[1])
+                    ],
+                    "semantic_tags": item.get('semantic_tags', [])
+                }
+
+                hook_id = new_hook['id']
+                counter = 1
+                while hook_id in existing_ids:
+                    hook_id = f"h{chapter_number}_ai{i}_{counter}"
+                    counter += 1
+                new_hook['id'] = hook_id
+                existing_ids.add(hook_id)
+
+                hooks.append(new_hook)
+                new_count += 1
+
+            if new_count > 0:
+                current['hooks'] = hooks
+                self._save_truth_file('pending_hooks', current, chapter_number, f"第{chapter_number}章AI检测伏笔")
+                logger.info(f"AI伏笔检测完成（第{chapter_number}章），新增: {new_count}")
+        except Exception as e:
+            logger.warning(f"AI伏笔检测失败（第{chapter_number}章）: {e}")
+
+    async def _ai_check_hook_resolution(self, chapter_number: int, chapter_content: str):
+        if chapter_number % 5 != 0:
+            return
+
+        current = self.get_truth_file('pending_hooks')
+        hooks = current.get('hooks', [])
+        resolved = current.get('resolved', [])
+
+        active_hooks = [h for h in hooks if h.get('status') in (HOOK_STATUS_PLANTED, HOOK_STATUS_ACTIVE)]
+        if not active_hooks:
+            return
+
+        payoff_candidates = []
+        for h in active_hooks:
+            payoff_range = h.get('payoff_chapter_range', [0, 999])
+            if not isinstance(payoff_range, list) or len(payoff_range) != 2:
+                payoff_range = [0, 999]
+            if payoff_range[0] <= chapter_number <= payoff_range[1] + 3:
+                payoff_candidates.append(h)
+
+        if not payoff_candidates:
+            return
+
+        hooks_text = "\n".join([
+            f"- [{h['id']}] {h.get('description', '')}\n  原文摘录：{h.get('seed_excerpt', '无')}"
+            for h in payoff_candidates[:8]
+        ])
+
+        preview = chapter_content[:1200] if len(chapter_content) > 1200 else chapter_content
+
+        prompt = f"""以下是小说中尚未回收的伏笔，以及最新章节的内容。
+请判断哪些伏笔在本章中已经被回收或呼应。
+判断标准：本章内容直接回应了伏笔的原文摘录中的情节或暗示。
+只返回已被回收的伏笔ID列表（JSON数组），如果没有则返回空数组。
+
+未回收伏笔：
+{hooks_text}
+
+最新章节（第{chapter_number}章）：
+{preview}
+
+已被回收的伏笔ID列表："""
+
+        try:
+            result = self.llm.generate_json(prompt, max_tokens=200, temperature=0.1)
+            if isinstance(result, dict):
+                result = result.get('ids', result.get('resolved', []))
+            if not isinstance(result, list):
+                return
+
+            resolved_ids = set()
+            for item in result:
+                if isinstance(item, str):
+                    resolved_ids.add(item)
+                elif isinstance(item, dict):
+                    rid = item.get('id', '')
+                    if rid:
+                        resolved_ids.add(rid)
+
+            if not resolved_ids:
+                return
+
+            resolved_count = 0
+            for h in hooks:
+                if h.get('id') in resolved_ids and h.get('status') in (HOOK_STATUS_PLANTED, HOOK_STATUS_ACTIVE):
+                    h['status'] = HOOK_STATUS_RESOLVED
+                    resolved.append({
+                        "id": h.get('id'),
+                        "description": h.get('description', ''),
+                        "seed_excerpt": h.get('seed_excerpt', ''),
+                        "resolved_chapter": chapter_number,
+                        "resolution": "AI语义判断回收"
+                    })
+                    resolved_count += 1
+
+            if resolved_count > 0:
+                current['hooks'] = hooks
+                current['resolved'] = resolved[-30:]
+                self._save_truth_file('pending_hooks', current, chapter_number, f"第{chapter_number}章AI回收伏笔")
+                logger.info(f"AI伏笔回收完成（第{chapter_number}章），回收: {resolved_count}")
+        except Exception as e:
+            logger.warning(f"AI伏笔回收检测失败（第{chapter_number}章）: {e}")
 
     def update_resource_ledger(self, chapter_number: int, chapter_content: str):
         current = self.get_truth_file('resource_ledger')
@@ -543,7 +731,7 @@ class NovelMemorySystem:
 
         await self.update_compact_memory(chapter_number, chapter_content)
         await self.update_episodic_memory(chapter_number, chapter_content)
-        self.update_pending_hooks(chapter_number, chapter_content)
+        await self.update_pending_hooks(chapter_number, chapter_content)
         self.update_resource_ledger(chapter_number, chapter_content)
         await self.update_subplot_board(chapter_number, chapter_content)
         await self.update_character_matrix(chapter_number, chapter_content)
@@ -604,6 +792,7 @@ class NovelMemorySystem:
 
         cm = truth_files.get('character_matrix', {})
         chars = cm.get('characters', [])
+        encounters = cm.get('encounter_matrix', {})
         if chars:
             lines = []
             for c in chars[:8]:
@@ -622,6 +811,31 @@ class NovelMemorySystem:
                 if speech:
                     parts.append(f"语言风格:{' / '.join(speech[:2])}")
                 lines.append(' | '.join(parts))
+
+                if encounters:
+                    for enc_key, enc_data in encounters.items():
+                        if name and name in enc_key:
+                            parts_list = enc_key.split('-')
+                            other_name = ''
+                            for p in parts_list:
+                                if p.strip() and p.strip() != name:
+                                    other_name = p.strip()
+                                    break
+                            if not other_name:
+                                continue
+                            trend = enc_data.get('relationship_trend', '')
+                            last_met = enc_data.get('last_met_chapter', '')
+                            key_event = enc_data.get('key_event', '')
+                            rel_parts = []
+                            if trend:
+                                rel_parts.append(f"关系:{trend}")
+                            if last_met:
+                                rel_parts.append(f"最近互动:第{last_met}章")
+                            if key_event:
+                                rel_parts.append(f"关键事件:{key_event}")
+                            if rel_parts:
+                                lines.append(f"  → 与{other_name}：{' | '.join(rel_parts)}")
+
             result['characters_info'] = '\n'.join(lines)
         else:
             result['characters_info'] = ""
@@ -630,11 +844,26 @@ class NovelMemorySystem:
         hooks = ph.get('hooks', [])
         active_hooks = [h for h in hooks if h.get('status') in (HOOK_STATUS_PLANTED, HOOK_STATUS_ACTIVE)]
         if active_hooks:
-            lines = []
-            for h in active_hooks[:10]:
+            active_hooks.sort(key=lambda h: (
+                0 if h.get('urgency') == HOOK_URGENCY_MUST else (1 if h.get('urgency') == HOOK_URGENCY_URGENT else 2),
+                -h.get('planted_chapter', 0)
+            ))
+            budget_hooks = active_hooks[:5]
+            lines = [f"（伏笔预算：{len(budget_hooks)}/{len(active_hooks)}，按优先级选取）"]
+            for h in budget_hooks:
                 urgency = h.get('urgency', '')
                 desc = h.get('description', '')
-                lines.append(f"[{urgency}] {desc}")
+                line = f"[{urgency}] {desc}"
+                significance = h.get('narrative_significance', '')
+                if significance:
+                    line += f"\n  叙事意义：{significance}"
+                excerpt = h.get('seed_excerpt', '')
+                if excerpt and len(excerpt) <= 80:
+                    line += f"\n  原文线索：{excerpt}"
+                suggestion = h.get('suggested_resolution', '')
+                if suggestion:
+                    line += f"\n  建议方向：{suggestion}"
+                lines.append(line)
             result['foreshadowing_reminder'] = '\n'.join(lines)
         else:
             result['foreshadowing_reminder'] = ""

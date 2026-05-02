@@ -665,6 +665,7 @@ class ChapterGenerationEngine:
                 "main_promise_check": formatted.get('main_promise_check', ''),
                 "world_setting_enhanced": formatted.get('world_setting_enhanced', ''),
                 "vector_recall": memory_context.get('vector_recall', ''),
+                "truth_files": memory_context.get('truth_files', {}),
             }
         except Exception as e:
             logger.error(f"获取生成上下文失败: {e}")
@@ -906,6 +907,53 @@ class ChapterGenerationEngine:
             issues.append("章节连贯性不足，前后文衔接可能有问题")
         if consistency_score < 70:
             issues.append("角色行为一致性不足，可能偏离角色设定")
+
+        truth_files = context.get('truth_files', {})
+
+        character_matrix = truth_files.get('character_matrix', {})
+        characters = character_matrix.get('characters', [])
+        knowledge_warnings = []
+        for ch in characters:
+            name = ch.get('name', '')
+            knowledge = ch.get('knowledge_boundary', [])
+            if name and knowledge and name in content:
+                for k in knowledge:
+                    if k and k in content:
+                        knowledge_warnings.append(f"{name}可能不应知道「{k}」")
+        if knowledge_warnings:
+            issues.append(f"知识边界矛盾：{'；'.join(knowledge_warnings[:3])}")
+
+        resource_ledger = truth_files.get('resource_ledger', {})
+        consumed = [it for it in resource_ledger.get('items', []) if it.get('status') == '已消耗']
+        resource_warnings = []
+        for it in consumed:
+            item_name = it.get('name', '')
+            if item_name and len(item_name) >= 3:
+                use_patterns = [f'拿出{item_name[:3]}', f'取出{item_name[:3]}', f'使用{item_name[:3]}']
+                if any(p in content for p in use_patterns):
+                    resource_warnings.append(item_name[:6])
+        if resource_warnings:
+            issues.append(f"资源矛盾：使用了已消耗物品（{'、'.join(resource_warnings[:3])}）")
+
+        pending_hooks = truth_files.get('pending_hooks', {})
+        must_hooks = [h for h in pending_hooks.get('hooks', [])
+                      if h.get('urgency') == '必须回收' and h.get('status') in ('planted', 'active')]
+        if must_hooks:
+            any_advanced = any(h.get('description', '')[:10] in content for h in must_hooks[:3])
+            if not any_advanced:
+                issues.append(f"有{len(must_hooks)}个必须回收的伏笔未在本章推进")
+
+        world_state = truth_files.get('world_state', {})
+        core_rules = world_state.get('core_rules', [])
+        if core_rules:
+            rule_violations = []
+            violation_patterns = ['无视', '打破', '违反', '违背', '突破限制']
+            for rule in core_rules[:3]:
+                if rule and len(rule) >= 4:
+                    if any(vp in content and rule[:4] in content for vp in violation_patterns):
+                        rule_violations.append(rule[:10])
+            if rule_violations:
+                issues.append(f"世界规则可能被违反：{'、'.join(rule_violations)}")
         
         return ChapterQuality(
             ai_score=ai_score,
@@ -982,29 +1030,35 @@ class ChapterGenerationEngine:
     def _calc_consistency(content: str, context: Dict) -> float:
         """
         真实计算一致性分数
-        
+
         检查维度：
         1. 角色名是否出现且行为匹配
         2. 角色语言标记是否一致
         3. 世界观术语一致性
+        4. 实力一致性（对比 character_matrix）
+        5. 资源一致性（对比 resource_ledger）
         """
         score = 70.0
-        
-        characters = context.get('characters', [])
+
+        truth_files = context.get('truth_files', {})
+        character_matrix = truth_files.get('character_matrix', {})
+        characters = character_matrix.get('characters', [])
+        if not characters:
+            characters = context.get('characters', [])
         if not characters:
             return 75.0
-        
+
         mentioned_chars = []
         for ch in characters:
             name = ch.get('name', '')
             if name and name in content:
                 mentioned_chars.append(ch)
-        
+
         if mentioned_chars:
             score += min(15, len(mentioned_chars) * 5)
         else:
             score -= 10
-        
+
         for ch in mentioned_chars:
             speech_habits = ch.get('speech_habits', '')
             if speech_habits:
@@ -1014,19 +1068,19 @@ class ChapterGenerationEngine:
                     score += 3
                 else:
                     score -= 2
-            
+
             personality = ch.get('personality', '')
             if personality:
                 negative_traits = ['冷酷', '沉默', '寡言', '冷漠']
                 positive_traits = ['热情', '开朗', '活泼', '乐观']
                 has_negative = any(t in personality for t in negative_traits)
                 has_positive = any(t in personality for t in positive_traits)
-                
+
                 char_dialogues = []
                 for line in content.split('\n'):
                     if ch.get('name', '') in line and ('"' in line or '"' in line):
                         char_dialogues.append(line)
-                
+
                 if char_dialogues:
                     if has_negative:
                         exclamations = sum(1 for d in char_dialogues if '！' in d or '!' in d)
@@ -1036,7 +1090,14 @@ class ChapterGenerationEngine:
                         exclamations = sum(1 for d in char_dialogues if '！' in d or '!' in d)
                         if exclamations < len(char_dialogues) * 0.2:
                             score -= 2
-        
+
+            power = ch.get('current_power', '')
+            name = ch.get('name', '')
+            if name and power and name in content:
+                downgrade_words = ['跌落', '倒退', '退化', '失去修为', '修为尽废']
+                if any(w in content for w in downgrade_words):
+                    score -= 5
+
         novel = context.get('novel', {})
         genre = novel.get('genre', '')
         if genre:
@@ -1051,7 +1112,16 @@ class ChapterGenerationEngine:
                 keyword_hits = sum(1 for k in keywords if k in content)
                 if keyword_hits > 0:
                     score += min(10, keyword_hits * 3)
-        
+
+        resource_ledger = truth_files.get('resource_ledger', {})
+        consumed = [it for it in resource_ledger.get('items', []) if it.get('status') == '已消耗']
+        for it in consumed:
+            item_name = it.get('name', '')
+            if item_name and len(item_name) >= 3:
+                use_patterns = [f'拿出{item_name[:3]}', f'取出{item_name[:3]}', f'使用{item_name[:3]}']
+                if any(p in content for p in use_patterns):
+                    score -= 10
+
         return min(100, max(0, score))
     
     async def _save_chapter(
