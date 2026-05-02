@@ -596,6 +596,8 @@ class ChapterGenerationEngine:
         self._quality_threshold = 60
         self._quality_self_check_threshold = 80
         self._load_quality_threshold()
+        from llm_client import LLMRouter
+        self.llm_router = LLMRouter()
     
     def _load_quality_threshold(self):
         """从小说配置加载质量阈值"""
@@ -673,6 +675,154 @@ class ChapterGenerationEngine:
         
         return "\n".join(parts)
 
+    @staticmethod
+    def _rule_based_audit(content: str, context: Dict) -> List[Dict]:
+        issues = []
+
+        truth_files = context.get('truth_files', {})
+        character_matrix = truth_files.get('character_matrix', {})
+        characters = character_matrix.get('characters', [])
+
+        dead_chars = []
+        for c in characters:
+            status = c.get('status', '')
+            if status in ('死亡', 'dead', '已死亡', '阵亡', '陨落'):
+                name = c.get('name', '')
+                if name and len(name) >= 2:
+                    dead_chars.append(name)
+
+        for name in dead_chars:
+            active_patterns = [f'{name}说', f'{name}道', f'{name}笑', f'{name}点头',
+                               f'{name}站起', f'{name}走', f'{name}挥', f'{name}握']
+            for p in active_patterns:
+                if p in content:
+                    issues.append({
+                        "type": "dead_character_active",
+                        "severity": "critical",
+                        "description": f"已死亡角色'{name}'出现主动行为：{p}",
+                        "evidence": p
+                    })
+                    break
+
+        genre_profile = context.get('genre_profile', {})
+        taboo_words = genre_profile.get('taboo', [])
+        for word in taboo_words:
+            if word and word in content:
+                issues.append({
+                    "type": "genre_taboo",
+                    "severity": "warning",
+                    "description": f"题材禁忌词出现：{word}",
+                    "evidence": word
+                })
+
+        protagonist = ''
+        for c in characters:
+            if c.get('is_protagonist') or c.get('role') == '主角':
+                protagonist = c.get('name', '')
+                break
+        if not protagonist:
+            novel = context.get('novel', {})
+            protagonist = novel.get('protagonist_name', '')
+
+        if protagonist and len(protagonist) >= 2:
+            surname = protagonist[0]
+            for c in characters:
+                cn = c.get('name', '')
+                if cn != protagonist and cn.startswith(surname) and len(cn) == len(protagonist):
+                    if cn in content:
+                        surrounding = content[max(0, content.index(cn) - 10):content.index(cn) + len(cn) + 10]
+                        if protagonist not in surrounding:
+                            issues.append({
+                                "type": "protagonist_name_variant",
+                                "severity": "critical",
+                                "description": f"疑似主角名变体：{cn}（主角名为{protagonist}）",
+                                "evidence": cn
+                            })
+
+        sentences = []
+        for sep in ['。', '！', '？']:
+            for s in content.split(sep):
+                s = s.strip()
+                if s and len(s) > 5:
+                    sentences.append(s)
+        if sentences:
+            lengths = [len(s) for s in sentences]
+            if len(lengths) > 10:
+                avg_len = sum(lengths) / len(lengths)
+                uniform_count = sum(1 for l in lengths if abs(l - avg_len) < 3)
+                if uniform_count / len(lengths) > 0.7:
+                    issues.append({
+                        "type": "sentence_uniformity",
+                        "severity": "warning",
+                        "description": f"句子长度过于均匀（平均{avg_len:.0f}字，{uniform_count}/{len(lengths)}句偏差<3字）",
+                        "evidence": f"均匀度{uniform_count / len(lengths):.0%}"
+                    })
+
+        if len(content) < 1500:
+            issues.append({
+                "type": "word_count_abnormal",
+                "severity": "warning",
+                "description": f"章节字数过少：{len(content)}字",
+                "evidence": f"{len(content)}字"
+            })
+
+        meta_leak_patterns = ['```', '```json', '作为AI', '作为人工智能', '以上是', '以下是生成']
+        for p in meta_leak_patterns:
+            if p in content:
+                issues.append({
+                    "type": "meta_info_leak",
+                    "severity": "critical",
+                    "description": f"元信息泄露：内容中包含'{p}'",
+                    "evidence": p
+                })
+
+        return issues
+
+    async def _check_plot_repetition(self, outline: str, chapter_number: int, context: Dict) -> List[str]:
+        truth_files = context.get('truth_files', {})
+        compact_memory = truth_files.get('compact_memory', {})
+        chapter_summaries = compact_memory.get('chapter_summaries', [])
+
+        if not chapter_summaries or not outline:
+            return []
+
+        summaries_text = "\n".join([
+            f"第{s.get('chapter', i + 1)}章：{s.get('summary', '')[:100]}"
+            for i, s in enumerate(chapter_summaries[-30:])
+        ])
+
+        if not summaries_text.strip():
+            return []
+
+        prompt = f"""以下是新章节的大纲和最近30章的摘要。
+请判断新章节大纲是否与已有章节存在桥段重复（相似度≥0.7）。
+只返回重复的桥段描述，如果没有则返回空数组。
+
+新章节大纲（第{chapter_number}章）：
+{outline[:500]}
+
+最近章节摘要：
+{summaries_text}
+
+重复桥段列表（JSON数组，每项含chapter和description）："""
+
+        try:
+            llm_client = self.llm_router.get_client("plot_repetition_check")
+            loop = asyncio.get_event_loop()
+            result = await loop.run_in_executor(
+                None,
+                lambda: llm_client.generate_json(
+                    prompt=prompt,
+                    max_tokens=300,
+                    temperature=0.1
+                )
+            )
+            if isinstance(result, list):
+                return [f"与第{r.get('chapter', '?')}章重复：{r.get('description', '')}" for r in result if isinstance(r, dict)]
+        except Exception as e:
+            logger.warning(f"桥段复读检测失败: {e}")
+        return []
+
     def get_active_tasks(self) -> Dict:
         return dict(self._active_tasks)
 
@@ -727,7 +877,7 @@ class ChapterGenerationEngine:
                 genre_profile = get_genre_profile(genre)
                 context['genre_profile'] = genre_profile
             
-            llm_client_for_hygiene = LLMClient()
+            llm_client_for_hygiene = self.llm_router.get_client("context_hygiene")
             context = await ContextHygienePipeline.apply_pipeline(
                 context=context,
                 chapter_number=chapter_number,
@@ -735,7 +885,20 @@ class ChapterGenerationEngine:
                 llm_client=llm_client_for_hygiene
             )
             logger.info(f"[Lifecycle:{task_id}] 上下文卫生管道执行完成")
-            
+
+            outline_text = context.get('outline', {}).get('outline', '') if context.get('outline') else ''
+            if outline_text and chapter_number > 5:
+                try:
+                    repetitions = await self._check_plot_repetition(outline_text, chapter_number, context)
+                    if repetitions:
+                        context['plot_repetition_warning'] = (
+                            "⚠️ 以下桥段与已有章节相似，请避免复读：\n"
+                            + "\n".join(f"- {r}" for r in repetitions)
+                        )
+                        logger.info(f"[Lifecycle:{task_id}] 桥段复读检测发现{len(repetitions)}个相似桥段")
+                except Exception as e:
+                    logger.warning(f"桥段复读检测异常: {e}")
+
             # Phase 3: AI生成
             self._update_task_phase(task_id, "generating")
             if quality_feedback:
@@ -749,6 +912,26 @@ class ChapterGenerationEngine:
             if not chapter_data:
                 raise Exception("AI生成失败")
             
+            # Phase 3.5: 章末规则审查（正则快速检查，<0.1秒）
+            content = chapter_data.get('content', '')
+            if content:
+                rule_issues = self._rule_based_audit(content, context)
+                critical_rule_issues = [i for i in rule_issues if i.get('severity') == 'critical']
+                if critical_rule_issues and retry_count < 1:
+                    feedback = "【章末规则审查发现严重问题】\n"
+                    for i in critical_rule_issues:
+                        feedback += f"- {i['description']}\n"
+                    feedback += "\n请修正以上问题后重新生成。禁止出现上述错误。"
+                    logger.warning(f"[Lifecycle:{task_id}] 规则审查发现{len(critical_rule_issues)}个严重问题，触发retry")
+                    self._cleanup_task(task_id)
+                    return await self.generate_single_chapter(
+                        chapter_number, novel_id,
+                        retry_count=retry_count + 1,
+                        quality_feedback=feedback
+                    )
+                elif rule_issues:
+                    logger.info(f"[Lifecycle:{task_id}] 规则审查发现{len(rule_issues)}个问题（无critical），继续流程")
+
             # Phase 4: 质量检查
             self._update_task_phase(task_id, "quality_check")
             self_check_result = None
@@ -795,7 +978,16 @@ class ChapterGenerationEngine:
                 await self._save_self_check_result(
                     novel_id, chapter_number, self_check_result
                 )
-            
+
+            try:
+                from web.api.services.memory_system import NovelMemorySystem
+                memory = NovelMemorySystem(novel_id)
+                content = chapter_data.get('content', '')
+                if content:
+                    await memory.update_speech_samples(chapter_number, content)
+            except Exception as e:
+                logger.warning(f"对白样本更新失败: {e}")
+
             # Phase 6: 更新统计
             tokens_used = chapter_data.get('tokens_used', 0)
             self.total_tokens_used += tokens_used
@@ -1080,7 +1272,8 @@ class ChapterGenerationEngine:
                 resource_constraints=context.get('resource_constraints', ''),
                 emotional_direction=context.get('emotional_direction', ''),
                 main_promise_check=context.get('main_promise_check', ''),
-                world_setting_enhanced=context.get('world_setting_enhanced', '')
+                world_setting_enhanced=context.get('world_setting_enhanced', ''),
+                plot_repetition_warning=context.get('plot_repetition_warning', '')
             )
             
             prompt = assembled['full_prompt']
@@ -1090,7 +1283,7 @@ class ChapterGenerationEngine:
                        f"动态区={len(assembled['dynamic_zone'])}字, "
                        f"预估Token={assembled['sections']['estimated_tokens']}")
             
-            llm_client = LLMClient()
+            llm_client = self.llm_router.get_client("chapter_generation")
             
             loop = asyncio.get_event_loop()
             content = await loop.run_in_executor(
@@ -1427,6 +1620,25 @@ class ChapterGenerationEngine:
 
         if readability_score < 40:
             issues.append(f"追读力偏低（{readability_score}/100），建议增加钩子或爽点")
+
+        from web.api.services.anti_slop import AntiSlopChecker
+        genre = context.get('novel', {}).get('genre', '') or context.get('genre_profile', {}).get('name', '')
+        slop_checker = AntiSlopChecker(genre=genre)
+        slop_issues = slop_checker.check(content)
+        slop_score = slop_checker.get_slop_score(content)
+        for si in slop_issues:
+            detailed_issues.append(QualityIssue(
+                category="characterization" if "show_dont_tell" in si.get("type", "") else "factual",
+                subcategory=si.get("type", "slop_unknown"),
+                severity=si.get("severity", "info"),
+                description=si.get("description", ""),
+                evidence=si.get("evidence", ""),
+                suggestion=si.get("suggestion", "")
+            ))
+        if slop_score > 0:
+            ai_score = max(0, ai_score - slop_score)
+            if slop_score > 10:
+                issues.append(f"AI痕迹较重（Anti-Slop扣{slop_score:.0f}分），建议润色")
 
         return ChapterQuality(
             ai_score=ai_score,
@@ -1768,9 +1980,9 @@ class ChapterGenerationEngine:
         if not content:
             return chapter_data
 
-        critic = CriticAgent(llm_client=self.llm_client)
-        editor = EditorAgent(llm_client=self.llm_client)
-        verifier = VerifierAgent(llm_client=self.llm_client)
+        critic = CriticAgent(llm_client=self.llm_router.get_client("critic_evaluation"))
+        editor = EditorAgent(llm_client=self.llm_router.get_client("editor_agent"))
+        verifier = VerifierAgent(llm_client=self.llm_router.get_client("verifier_check"))
 
         critic_issues = await critic.evaluate(content, context)
         all_issues = list(issues) + critic_issues
@@ -1821,7 +2033,7 @@ class ChapterGenerationEngine:
                 genre=genre
             )
             
-            llm_client = LLMClient()
+            llm_client = self.llm_router.get_client("self_check")
             loop = asyncio.get_event_loop()
             
             check_result = await loop.run_in_executor(
@@ -1993,7 +2205,7 @@ class ChapterGenerationEngine:
                 content_preview = ch['content'][:500] if ch['content'] else ''
                 chapter_summaries.append(f"第{ch['chapter_number']}章《{ch['title']}》：{content_preview}...")
             
-            llm_client = LLMClient()
+            llm_client = self.llm_router.get_client("context_hygiene")
             loop = asyncio.get_event_loop()
             
             summary = await loop.run_in_executor(

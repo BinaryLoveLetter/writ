@@ -15,27 +15,29 @@ logger = logging.getLogger(__name__)
 class LLMClient:
     """LLM客户端类"""
     
-    def __init__(self):
+    def __init__(self, provider: str = None, api_key: str = None, model: str = None,
+                 base_url: str = None, temperature: float = None, max_tokens: int = None):
         """初始化LLM客户端"""
         self.config = config
-        self.api_key = config.llm_api_key
-        self.model = config.get_litellm_model()
-        self.temperature = config.llm_temperature
-        self.max_tokens = config.llm_max_tokens
+        self.api_key = api_key or config.llm_api_key
+        self.model = model or config.get_litellm_model()
+        self.temperature = temperature if temperature is not None else config.llm_temperature
+        self.max_tokens = max_tokens or config.llm_max_tokens
         
-        # 设置API密钥到环境变量（LiteLLM需要）
         import os
+        self._env_keys_to_set = {}
         if self.api_key:
-            os.environ['OPENAI_API_KEY'] = self.api_key
+            self._env_keys_to_set['OPENAI_API_KEY'] = self.api_key
         
-        # 设置API端点
-        if config.llm_base_url:
-            # 自定义API端点
-            self.base_url = config.llm_base_url
-            os.environ['OPENAI_BASE_URL'] = self.base_url
-        else:
-            self.base_url = None
+        self.base_url = base_url or config.llm_base_url
+        if self.base_url:
+            self._env_keys_to_set['OPENAI_BASE_URL'] = self.base_url
     
+    def _apply_env(self):
+        import os
+        for k, v in self._env_keys_to_set.items():
+            os.environ[k] = v
+
     def generate_text(
         self,
         prompt: str,
@@ -44,66 +46,37 @@ class LLMClient:
         temperature: Optional[float] = None,
         retry_count: int = 3
     ) -> str:
-        """
-        生成文本
-        
-        Args:
-            prompt: 用户提示词
-            system_prompt: 系统提示词（可选）
-            max_tokens: 最大token数
-            temperature: 温度参数
-            retry_count: 重试次数
-        
-        Returns:
-            生成的文本
-        """
         messages = []
-        
-        # 添加系统提示词
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
-        
-        # 添加用户提示词
         messages.append({"role": "user", "content": prompt})
-        
-        # 参数
+
         params = {
             "model": self.model,
             "messages": messages,
             "temperature": temperature or self.temperature,
             "max_tokens": max_tokens or self.max_tokens,
         }
-        
-        # 如果有自定义base_url
         if self.base_url:
             params["api_base"] = self.base_url
-        
-        # 重试机制
+
+        self._apply_env()
         last_error = None
         for attempt in range(retry_count):
             try:
-                logger.info(f"调用LLM (尝试 {attempt + 1}/{retry_count})")
-                
+                logger.info(f"调用LLM [{self.model}] (尝试 {attempt + 1}/{retry_count})")
                 response = completion(**params)
-                
-                # 提取回复内容
                 content = response.choices[0].message.content
-                
                 logger.info(f"LLM调用成功，消耗token: {response.usage.total_tokens}")
-                
                 return content
-            
             except Exception as e:
                 last_error = e
                 logger.warning(f"LLM调用失败 (尝试 {attempt + 1}/{retry_count}): {e}")
-                
                 if attempt < retry_count - 1:
-                    # 指数退避等待
                     wait_time = 2 ** attempt
                     logger.info(f"等待 {wait_time} 秒后重试...")
                     time.sleep(wait_time)
-        
-        # 所有重试都失败
+
         logger.error(f"LLM调用最终失败: {last_error}")
         raise last_error
     
@@ -256,3 +229,107 @@ llm_client = LLMClient()
 def get_llm_client() -> LLMClient:
     """获取LLM客户端实例"""
     return llm_client
+
+
+class LLMRouter:
+    """
+    写作/监控双模型路由器
+    
+    借鉴xuanji-write的写作/监控双API路由方案：
+    - 写作任务（章节正文、Patch生成）使用贵模型
+    - 监控任务（伏笔追踪、质量检查、情感分析等）使用便宜模型
+    - 不配置监控模型时自动fallback到写作模型
+    """
+
+    TASK_WRITING = "writing"
+    TASK_MONITORING = "monitoring"
+
+    TASK_MODEL_MAP = {
+        "chapter_generation": "writing",
+        "patch_generation": "writing",
+        "editor_agent": "writing",
+        "foreshadow_tracking": "monitoring",
+        "hook_detection": "monitoring",
+        "hook_resolution": "monitoring",
+        "quality_check": "monitoring",
+        "emotional_analysis": "monitoring",
+        "timeline_extraction": "monitoring",
+        "event_relation_extraction": "monitoring",
+        "self_check": "monitoring",
+        "critic_evaluation": "monitoring",
+        "verifier_check": "monitoring",
+        "reader_simulation": "monitoring",
+        "speech_sample_extraction": "monitoring",
+        "plot_repetition_check": "monitoring",
+        "context_hygiene": "monitoring",
+        "consistency_check": "monitoring",
+    }
+
+    def __init__(self, writing_client: LLMClient = None, monitoring_client: LLMClient = None):
+        self.writing_client = writing_client or LLMClient()
+        self.monitoring_client = monitoring_client or self._create_monitoring_client()
+        self._cost_tracker = {"writing": 0, "monitoring": 0}
+
+    def _create_monitoring_client(self) -> LLMClient:
+        cfg = config
+        if not cfg.monitoring_llm_model:
+            return self.writing_client
+
+        try:
+            provider = cfg.monitoring_llm_provider or cfg.llm_provider
+            api_key = cfg.monitoring_llm_api_key or cfg.llm_api_key
+            base_url = cfg.monitoring_llm_base_url or cfg.llm_base_url
+
+            if base_url:
+                model = cfg.monitoring_llm_model
+            elif provider:
+                model = f"{provider}/{cfg.monitoring_llm_model}"
+            else:
+                model = cfg.monitoring_llm_model
+
+            client = LLMClient(
+                provider=provider,
+                api_key=api_key,
+                model=model,
+                base_url=base_url,
+                temperature=0.3,
+                max_tokens=2000
+            )
+            logger.info(f"监控模型已配置: {model}")
+            return client
+        except Exception as e:
+            logger.warning(f"监控模型创建失败，fallback到写作模型: {e}")
+            return self.writing_client
+
+    def get_client(self, task_type: str) -> LLMClient:
+        model_type = self.TASK_MODEL_MAP.get(task_type, "writing")
+        return self.monitoring_client if model_type == "monitoring" else self.writing_client
+
+    def generate_text(self, task_type: str, prompt: str, **kwargs) -> str:
+        client = self.get_client(task_type)
+        model_type = self.TASK_MODEL_MAP.get(task_type, "writing")
+        self._cost_tracker[model_type] += 1
+        return client.generate_text(prompt=prompt, **kwargs)
+
+    def generate_json(self, task_type: str, prompt: str, **kwargs) -> Dict[str, Any]:
+        client = self.get_client(task_type)
+        model_type = self.TASK_MODEL_MAP.get(task_type, "writing")
+        self._cost_tracker[model_type] += 1
+        return client.generate_json(prompt=prompt, **kwargs)
+
+    def get_cost_report(self) -> Dict:
+        total = self._cost_tracker["writing"] + self._cost_tracker["monitoring"]
+        return {
+            "writing_calls": self._cost_tracker["writing"],
+            "monitoring_calls": self._cost_tracker["monitoring"],
+            "total_calls": total,
+            "monitoring_ratio": self._cost_tracker["monitoring"] / max(total, 1),
+            "writing_model": self.writing_client.model,
+            "monitoring_model": self.monitoring_client.model,
+            "is_dual_model": self.monitoring_client is not self.writing_client
+        }
+
+
+def get_llm_router() -> LLMRouter:
+    """获取LLM路由器实例"""
+    return LLMRouter()

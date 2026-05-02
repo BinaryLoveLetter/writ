@@ -556,6 +556,8 @@ CHAPTER_DYNAMIC_TEMPLATE = """
 
 {world_setting_enhanced}
 
+{plot_repetition_warning}
+
 {volume_context}
 
 {story_arcs_info}
@@ -889,7 +891,8 @@ class PromptAssembler:
         resource_constraints: str = "",
         emotional_direction: str = "",
         main_promise_check: str = "",
-        world_setting_enhanced: str = ""
+        world_setting_enhanced: str = "",
+        plot_repetition_warning: str = ""
     ) -> dict:
         """
         组装章节生成Prompt

@@ -889,6 +889,55 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
         self._save_truth_file('revision_memory', current, chapter_number, f"第{chapter_number}章记录修订")
         logger.info(f"修订记忆已记录（第{chapter_number}章），{len(patches)}条修订")
 
+    @staticmethod
+    def _extract_dialogues(name: str, content: str) -> list:
+        import re
+        dialogues = []
+        patterns = [
+            rf'{name}[说道喊叫问答笑吼道]*[：:]"(.+?)"',
+            rf'{name}[说道喊叫问答笑吼道]*[：:]「(.+?)」',
+            rf'"(.+?)"[，。]({name})[说道道]',
+            rf'「(.+?)」[，。]({name})[说道道]',
+        ]
+        for pattern in patterns:
+            for match in re.finditer(pattern, content):
+                text = match.group(1).strip()
+                if text and len(text) >= 4 and len(text) <= 60:
+                    dialogues.append(f"「{text}」")
+        return dialogues[:15]
+
+    async def update_speech_samples(self, chapter_number: int, chapter_content: str):
+        cm = self.get_truth_file('character_matrix')
+        characters = cm.get('characters', [])
+        if not characters:
+            return
+
+        updated = False
+        for char in characters:
+            name = char.get('name', '')
+            if not name:
+                continue
+
+            last_updated = char.get('speech_sample_updated_chapter', 0)
+            if chapter_number - last_updated < 30 and last_updated > 0:
+                continue
+
+            dialogues = self._extract_dialogues(name, chapter_content)
+            if not dialogues:
+                continue
+
+            existing = char.get('speech_samples', [])
+            all_samples = existing + dialogues
+            unique_samples = list(dict.fromkeys(all_samples))[:8]
+
+            char['speech_samples'] = unique_samples[:4]
+            char['speech_sample_updated_chapter'] = chapter_number
+            updated = True
+
+        if updated:
+            self._save_truth_file('character_matrix', cm, chapter_number, f"第{chapter_number}章更新角色对白样本")
+            logger.info(f"角色对白样本已更新（第{chapter_number}章）")
+
     async def check_main_promise(self, chapter_number: int, chapter_content: str):
         if chapter_number % 20 != 0:
             return

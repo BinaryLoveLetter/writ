@@ -357,3 +357,97 @@ async def get_context_preview(novel_id: str):
         return {"success": True, "data": result}
     except Exception as e:
         return {"success": True, "data": {"error": str(e)}}
+
+
+@router.post("/{novel_id}/export-epub")
+async def export_epub(novel_id: str):
+    from web.api.services.publishing import PublishingService
+    try:
+        service = PublishingService()
+        path = await service.export_epub(novel_id)
+        return {"success": True, "data": {"file_path": path, "format": "epub"}}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/{novel_id}/reader-simulation/{chapter_number}")
+async def reader_simulation(novel_id: str, chapter_number: int):
+    from web.api.services.agents.reader_agent import multi_profile_review
+    from web.api.services.memory_system import NovelMemorySystem
+    from llm_client import LLMRouter
+
+    chapter = fetch_one(
+        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, chapter_number)
+    )
+    if not chapter or not chapter.get('content'):
+        raise HTTPException(status_code=404, detail="章节不存在")
+
+    novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (novel_id,))
+    genre = novel.get('genre', '') if novel else ''
+
+    try:
+        memory = NovelMemorySystem(novel_id)
+        truth_files = {}
+        for tf_type in memory.TRUTH_FILE_TYPES:
+            data = memory.get_truth_file(tf_type)
+            if data:
+                truth_files[tf_type] = data
+    except Exception:
+        truth_files = {}
+
+    from web.api.services.genre_profiles import get_genre_profile
+    genre_profile = get_genre_profile(genre) if genre else {}
+
+    context = {
+        'novel_id': novel_id,
+        'chapter_number': chapter_number,
+        'truth_files': truth_files,
+        'genre_profile': genre_profile,
+        'novel': novel or {}
+    }
+
+    try:
+        router = LLMRouter()
+        monitoring_client = router.get_client("reader_simulation")
+        result = await multi_profile_review(
+            content=chapter['content'],
+            context=context,
+            llm_client=monitoring_client
+        )
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/{novel_id}/export-pdf")
+async def export_pdf(novel_id: str, template: str = "trade_paperback"):
+    from web.api.services.publishing import PublishingService
+    try:
+        service = PublishingService()
+        path = await service.export_pdf(novel_id, template=template)
+        return {"success": True, "data": {"file_path": path, "format": "html_pdf"}}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/{novel_id}/generate-cover-prompt")
+async def generate_cover_prompt(novel_id: str):
+    from web.api.services.publishing import PublishingService
+    try:
+        service = PublishingService()
+        result = await service.generate_cover_prompt(novel_id)
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/{novel_id}/generate-audiobook-script")
+async def generate_audiobook_script(novel_id: str):
+    from web.api.services.publishing import PublishingService
+    try:
+        service = PublishingService()
+        path = await service.generate_audiobook_script(novel_id)
+        return {"success": True, "data": {"file_path": path, "format": "audiobook_json"}}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

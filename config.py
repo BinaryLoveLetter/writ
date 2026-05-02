@@ -20,6 +20,12 @@ class Config(BaseSettings):
     llm_base_url: Optional[str] = Field(default=None, description="自定义API基础URL")
     llm_temperature: float = Field(default=0.8, ge=0.0, le=1.0, description="温度参数")
     llm_max_tokens: int = Field(default=4000, gt=0, description="最大token数")
+
+    # 监控模型配置（高频低精度任务使用便宜模型，节省成本）
+    monitoring_llm_provider: str = Field(default="", description="监控LLM提供商（留空则使用写作模型）")
+    monitoring_llm_api_key: str = Field(default="", description="监控API密钥（留空则使用写作模型密钥）")
+    monitoring_llm_model: str = Field(default="", description="监控模型名称（留空则使用写作模型）")
+    monitoring_llm_base_url: Optional[str] = Field(default=None, description="监控API基础URL")
     
     # 项目路径配置（使用相对路径）
     base_dir: Path = Field(default=Path(__file__).parent, description="项目根目录")
