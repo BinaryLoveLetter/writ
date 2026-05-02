@@ -301,93 +301,85 @@ def _create_indexes():
 
 
 def _migrate_db():
-    """数据库迁移：为已有表添加新字段"""
+    """数据库迁移：为已有表添加新字段（带版本号管理）"""
     conn = get_connection()
     cursor = conn.cursor()
-    
+
     try:
-        cursor.execute("PRAGMA table_info('references')")
-        columns = [col[1] for col in cursor.fetchall()]
-        
-        if 'full_text' not in columns:
-            cursor.execute('ALTER TABLE "references" ADD COLUMN full_text TEXT')
-        if 'chapter_count' not in columns:
-            cursor.execute('ALTER TABLE "references" ADD COLUMN chapter_count INTEGER DEFAULT 0')
-        if 'word_count' not in columns:
-            cursor.execute('ALTER TABLE "references" ADD COLUMN word_count INTEGER DEFAULT 0')
-        if 'style_notes' not in columns:
-            cursor.execute('ALTER TABLE "references" ADD COLUMN style_notes TEXT')
-        if 'analysis_status' not in columns:
-            cursor.execute('ALTER TABLE "references" ADD COLUMN analysis_status TEXT DEFAULT "pending"')
-        if 'storage_path' not in columns:
-            cursor.execute('ALTER TABLE "references" ADD COLUMN storage_path TEXT')
-        if 'storage_type' not in columns:
-            cursor.execute('ALTER TABLE "references" ADD COLUMN storage_type TEXT DEFAULT "db"')
-        if 'content_hash' not in columns:
-            cursor.execute('ALTER TABLE "references" ADD COLUMN content_hash TEXT DEFAULT ""')
-        if 'original_file_path' not in columns:
-            cursor.execute('ALTER TABLE "references" ADD COLUMN original_file_path TEXT')
-        if 'preview' not in columns:
-            cursor.execute('ALTER TABLE "references" ADD COLUMN preview TEXT')
-        
-        cursor.execute("PRAGMA table_info('chapters')")
-        ch_columns = [col[1] for col in cursor.fetchall()]
-        if 'updated_at' not in ch_columns:
-            cursor.execute('ALTER TABLE chapters ADD COLUMN updated_at TIMESTAMP')
-        
-        cursor.execute("PRAGMA table_info('novels')")
-        novel_columns = [col[1] for col in cursor.fetchall()]
-        if 'target_chapters' not in novel_columns:
-            cursor.execute('ALTER TABLE novels ADD COLUMN target_chapters INTEGER DEFAULT 50')
-        if 'chapter_length' not in novel_columns:
-            cursor.execute('ALTER TABLE novels ADD COLUMN chapter_length INTEGER DEFAULT 3000')
-        
-        cursor.execute("PRAGMA table_info('characters')")
-        char_columns = [col[1] for col in cursor.fetchall()]
-        char_new_cols = {
-            'surface_goal': 'TEXT DEFAULT ""',
-            'stage_goal': 'TEXT DEFAULT ""',
-            'deep_obsession': 'TEXT DEFAULT ""',
-            'arc_type': 'TEXT DEFAULT ""',
-            'speech_habits': 'TEXT DEFAULT ""',
-            'speech_examples': 'TEXT DEFAULT ""',
-            'power_level': 'TEXT DEFAULT ""',
-            'power_ceiling': 'TEXT DEFAULT ""',
-            'power_cost': 'TEXT DEFAULT ""'
-        }
-        for col_name, col_type in char_new_cols.items():
-            if col_name not in char_columns:
-                cursor.execute(f'ALTER TABLE characters ADD COLUMN {col_name} {col_type}')
-        
-        novel_new_cols = {
-            'target_chapters': 'INTEGER DEFAULT 50',
-            'chapter_length': 'INTEGER DEFAULT 3000',
-            'writing_style': 'TEXT DEFAULT ""',
-            'world_setting': 'TEXT DEFAULT ""',
-            'plot_structure': 'TEXT DEFAULT ""',
-            'thrill_density': 'TEXT DEFAULT ""',
-            'quality_threshold': 'TEXT DEFAULT ""',
-            'custom_rules': 'TEXT DEFAULT ""',
-            'reference_ids': 'TEXT DEFAULT ""'
-        }
-        cursor.execute("PRAGMA table_info('novels')")
-        novel_columns = [col[1] for col in cursor.fetchall()]
-        for col_name, col_type in novel_new_cols.items():
-            if col_name not in novel_columns:
-                cursor.execute(f'ALTER TABLE novels ADD COLUMN {col_name} {col_type}')
-        
-        cursor.execute("PRAGMA table_info('novel_memory')")
-        mem_columns = [col[1] for col in cursor.fetchall()]
-        mem_new_cols = {
-            'chapter_start': 'INTEGER DEFAULT 0',
-            'chapter_end': 'INTEGER DEFAULT 0',
-            'priority': 'INTEGER DEFAULT 0',
-            'heat': 'INTEGER DEFAULT 0'
-        }
-        for col_name, col_type in mem_new_cols.items():
-            if col_name not in mem_columns:
-                cursor.execute(f'ALTER TABLE novel_memory ADD COLUMN {col_name} {col_type}')
-        
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS _migrations (
+                version INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        conn.commit()
+
+        cursor.execute("SELECT version FROM _migrations")
+        applied = {row[0] for row in cursor.fetchall()}
+
+        migrations = [
+            (1, "references_full_text", [
+                "ALTER TABLE 'references' ADD COLUMN full_text TEXT",
+                "ALTER TABLE 'references' ADD COLUMN chapter_count INTEGER DEFAULT 0",
+                "ALTER TABLE 'references' ADD COLUMN word_count INTEGER DEFAULT 0",
+                "ALTER TABLE 'references' ADD COLUMN style_notes TEXT",
+                "ALTER TABLE 'references' ADD COLUMN analysis_status TEXT DEFAULT 'pending'",
+            ]),
+            (2, "references_storage", [
+                "ALTER TABLE 'references' ADD COLUMN storage_path TEXT",
+                "ALTER TABLE 'references' ADD COLUMN storage_type TEXT DEFAULT 'db'",
+                "ALTER TABLE 'references' ADD COLUMN content_hash TEXT DEFAULT ''",
+                "ALTER TABLE 'references' ADD COLUMN original_file_path TEXT",
+                "ALTER TABLE 'references' ADD COLUMN preview TEXT",
+            ]),
+            (3, "chapters_updated_at", [
+                "ALTER TABLE chapters ADD COLUMN updated_at TIMESTAMP",
+            ]),
+            (4, "novels_extended", [
+                "ALTER TABLE novels ADD COLUMN target_chapters INTEGER DEFAULT 50",
+                "ALTER TABLE novels ADD COLUMN chapter_length INTEGER DEFAULT 3000",
+                "ALTER TABLE novels ADD COLUMN writing_style TEXT DEFAULT ''",
+                "ALTER TABLE novels ADD COLUMN world_setting TEXT DEFAULT ''",
+                "ALTER TABLE novels ADD COLUMN plot_structure TEXT DEFAULT ''",
+                "ALTER TABLE novels ADD COLUMN thrill_density TEXT DEFAULT ''",
+                "ALTER TABLE novels ADD COLUMN quality_threshold TEXT DEFAULT ''",
+                "ALTER TABLE novels ADD COLUMN custom_rules TEXT DEFAULT ''",
+                "ALTER TABLE novels ADD COLUMN reference_ids TEXT DEFAULT ''",
+            ]),
+            (5, "characters_extended", [
+                "ALTER TABLE characters ADD COLUMN surface_goal TEXT DEFAULT ''",
+                "ALTER TABLE characters ADD COLUMN stage_goal TEXT DEFAULT ''",
+                "ALTER TABLE characters ADD COLUMN deep_obsession TEXT DEFAULT ''",
+                "ALTER TABLE characters ADD COLUMN arc_type TEXT DEFAULT ''",
+                "ALTER TABLE characters ADD COLUMN speech_habits TEXT DEFAULT ''",
+                "ALTER TABLE characters ADD COLUMN speech_examples TEXT DEFAULT ''",
+                "ALTER TABLE characters ADD COLUMN power_level TEXT DEFAULT ''",
+                "ALTER TABLE characters ADD COLUMN power_ceiling TEXT DEFAULT ''",
+                "ALTER TABLE characters ADD COLUMN power_cost TEXT DEFAULT ''",
+            ]),
+            (6, "novel_memory_extended", [
+                "ALTER TABLE novel_memory ADD COLUMN chapter_start INTEGER DEFAULT 0",
+                "ALTER TABLE novel_memory ADD COLUMN chapter_end INTEGER DEFAULT 0",
+                "ALTER TABLE novel_memory ADD COLUMN priority INTEGER DEFAULT 0",
+                "ALTER TABLE novel_memory ADD COLUMN heat INTEGER DEFAULT 0",
+            ]),
+        ]
+
+        for version, name, sqls in migrations:
+            if version in applied:
+                continue
+            for sql in sqls:
+                try:
+                    cursor.execute(sql)
+                except Exception:
+                    pass
+            cursor.execute(
+                "INSERT INTO _migrations (version, name) VALUES (?, ?)",
+                (version, name)
+            )
+            logger.info(f"数据库迁移 v{version} ({name}) 已应用")
+
         conn.commit()
     except Exception as e:
         logger.warning(f"数据库迁移跳过: {e}")

@@ -79,6 +79,56 @@ RATE_LIMIT_MAX_REQUESTS = 120
 RATE_LIMIT_AI_MAX = 20
 RATE_LIMIT_CLEANUP_INTERVAL = 300
 
+AUTH_TOKEN = os.environ.get("AUTH_TOKEN", "")
+PUBLIC_PATHS = {
+    "/", "/health", "/api", "/docs", "/openapi.json",
+}
+PUBLIC_PREFIXES = (
+    "/assets/", "/api/config", "/api/presets",
+)
+
+
+def _is_public_path(path: str) -> bool:
+    if path in PUBLIC_PATHS:
+        return True
+    for prefix in PUBLIC_PREFIXES:
+        if path.startswith(prefix):
+            return True
+    if path.endswith((".js", ".css", ".ico", ".png", ".jpg", ".svg", ".woff", ".woff2")):
+        return True
+    return False
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    if request.method == "OPTIONS":
+        return await call_next(request)
+
+    if not AUTH_TOKEN:
+        return await call_next(request)
+
+    if _is_public_path(request.url.path):
+        return await call_next(request)
+
+    auth_header = request.headers.get("Authorization", "")
+    token = ""
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+    elif auth_header.startswith("Token "):
+        token = auth_header[6:]
+
+    query_token = request.query_params.get("token", "")
+    if not token and query_token:
+        token = query_token
+
+    if token != AUTH_TOKEN:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "未授权访问，请提供有效的认证令牌"}
+        )
+
+    return await call_next(request)
+
 
 def _cleanup_rate_limit_store():
     global _rate_limit_last_cleanup

@@ -72,6 +72,7 @@
           <button class="ai-tab" :class="{ active: aiTab === 'actions' }" @click="aiTab = 'actions'">操作</button>
           <button class="ai-tab" :class="{ active: aiTab === 'context' }" @click="aiTab = 'context'; loadContextPreview()">上下文</button>
           <button class="ai-tab" :class="{ active: aiTab === 'quality' }" @click="aiTab = 'quality'; loadQualityReport()">质量</button>
+          <button class="ai-tab" :class="{ active: aiTab === 'foreshadow' }" @click="aiTab = 'foreshadow'; loadForeshadows()">伏笔</button>
           <button class="ai-tab" :class="{ active: aiTab === 'reader' }" @click="aiTab = 'reader'; loadReaderSim()">读者</button>
           <button class="ai-tab" :class="{ active: aiTab === 'publish' }" @click="aiTab = 'publish'">出版</button>
         </div>
@@ -86,6 +87,8 @@
           <button class="btn-gothic btn-small" @click="expandSelection('emotion')" aria-label="情感扩写">💕 情感扩写</button>
           <button class="btn-gothic btn-small" @click="expandSelection('action')" aria-label="动作扩写">⚔️ 动作扩写</button>
           <button class="btn-gothic btn-small" @click="selfCheckChapter" aria-label="章节自检">🩺 章节自检</button>
+          <button class="btn-gothic btn-small" @click="antiSlopCheck" aria-label="AI痕迹检测">🧹 AI痕迹检测</button>
+          <button class="btn-gothic btn-small" @click="ruleAuditCheck" aria-label="规则审查">📏 规则审查</button>
         </div>
 
         <div v-if="aiTab === 'context'" class="ai-context-preview">
@@ -102,6 +105,30 @@
             </div>
           </div>
           <div v-else class="ref-empty">点击"上下文"标签加载预览</div>
+        </div>
+
+        <div v-if="aiTab === 'foreshadow'" class="ai-foreshadow">
+          <div v-if="foreshadowLoading" class="ref-loading">⏳ 加载伏笔数据...</div>
+          <div v-else-if="foreshadows.length > 0" class="foreshadow-content">
+            <div class="foreshadow-stats">
+              <span class="fs-stat">🌱 已种: {{ foreshadows.filter(f => f.status === 'planted' || f.status === 'active').length }}</span>
+              <span class="fs-stat">✅ 已收: {{ foreshadows.filter(f => f.status === 'resolved').length }}</span>
+              <span class="fs-stat">⚠️ 紧急: {{ foreshadows.filter(f => f.urgency === 'high').length }}</span>
+            </div>
+            <div v-for="fs in foreshadows" :key="fs.key || fs.id" class="foreshadow-card" :class="'status-' + fs.status">
+              <div class="fs-header">
+                <span class="fs-name">{{ fs.description?.slice(0, 30) || fs.key || '未命名' }}</span>
+                <span class="fs-status-badge" :class="'badge-' + fs.status">{{ fs.status }}</span>
+              </div>
+              <div class="fs-meta">
+                <span v-if="fs.planted_chapter">🌱 第{{ fs.planted_chapter }}章</span>
+                <span v-if="fs.target_chapter">🎯 第{{ fs.target_chapter }}章</span>
+                <span v-if="fs.urgency" class="fs-urgency" :class="'urgency-' + fs.urgency">{{ fs.urgency }}</span>
+              </div>
+              <div v-if="fs.description" class="fs-desc">{{ fs.description }}</div>
+            </div>
+          </div>
+          <div v-else class="ref-empty">暂无伏笔数据</div>
         </div>
 
         <div v-if="aiTab === 'quality'" class="ai-quality-report">
@@ -150,6 +177,42 @@
                 <span class="issue-desc">{{ di.description }}</span>
                 <div v-if="di.evidence" class="issue-evidence">证据：{{ di.evidence }}</div>
                 <div v-if="di.suggestion" class="issue-suggestion">建议：{{ di.suggestion }}</div>
+              </div>
+            </div>
+            <div v-if="antiSlopResult" class="anti-slop-section">
+              <h4>🧹 AI痕迹检测</h4>
+              <div class="slop-score-bar">
+                <span>扣分: {{ antiSlopResult.slop_score }}</span>
+                <span :class="antiSlopResult.slop_score > 10 ? 'score-bad' : antiSlopResult.slop_score > 0 ? 'score-ok' : 'score-good'">
+                  {{ antiSlopResult.slop_score > 10 ? '较重' : antiSlopResult.slop_score > 0 ? '轻微' : '无' }}
+                </span>
+              </div>
+              <div v-for="(issue, idx) in antiSlopResult.issues" :key="idx" class="detailed-issue-item" :class="'severity-' + issue.severity">
+                <span class="issue-badge">{{ issue.severity }}</span>
+                <span class="issue-desc">{{ issue.description }}</span>
+                <div v-if="issue.evidence" class="issue-evidence">{{ issue.evidence }}</div>
+                <div v-if="issue.suggestion" class="issue-suggestion">建议：{{ issue.suggestion }}</div>
+              </div>
+            </div>
+            <div v-if="ruleAuditResult" class="rule-audit-section">
+              <h4>📏 规则审查</h4>
+              <div v-for="(issue, idx) in ruleAuditResult.issues" :key="idx" class="detailed-issue-item" :class="'severity-' + issue.severity">
+                <span class="issue-badge">{{ issue.severity }}</span>
+                <span class="issue-desc">{{ issue.description }}</span>
+                <div v-if="issue.evidence" class="issue-evidence">{{ issue.evidence }}</div>
+              </div>
+            </div>
+            <div class="cost-info">
+              <div class="cost-header" @click="loadCostReport">
+                <span>💰 成本报告</span>
+                <span class="toggle-icon">{{ costReport ? '▼' : '▶' }}</span>
+              </div>
+              <div v-if="costReport" class="cost-body">
+                <div class="cost-item">写作模型: {{ costReport.writing_calls }}次</div>
+                <div class="cost-item">监控模型: {{ costReport.monitoring_calls }}次</div>
+                <div class="cost-item">总调用: {{ costReport.total_calls }}次</div>
+                <div class="cost-item" v-if="costReport.is_dual_model">双模型: ✅</div>
+                <div class="cost-item" v-else>双模型: ❌ (未配置监控模型)</div>
               </div>
             </div>
           </div>
@@ -316,6 +379,11 @@ const readerResult = ref(null)
 const readerLoading = ref(false)
 const publishResult = ref(null)
 const publishLoading = ref(false)
+const antiSlopResult = ref(null)
+const ruleAuditResult = ref(null)
+const costReport = ref(null)
+const foreshadows = ref([])
+const foreshadowLoading = ref(false)
 const contextLabels = {
   foreshadowing_reminder: '🎯 伏笔提醒',
   characters_info: '👤 角色信息',
@@ -698,6 +766,72 @@ async function generateAudiobookScript() {
     showToast('有声书脚本生成失败', 'error')
   } finally {
     publishLoading.value = false
+  }
+}
+
+async function antiSlopCheck() {
+  if (!novelId.value || !currentChapter.value) {
+    showToast('请先选择章节', 'warning')
+    return
+  }
+  aiLoading.value = true
+  try {
+    const chNum = currentChapter.value.chapter_number
+    const res = await axios.post(`/novels/${novelId.value}/anti-slop/${chNum}`)
+    antiSlopResult.value = res.data.data || null
+    aiTab.value = 'quality'
+    showToast(`AI痕迹检测完成，扣分${antiSlopResult.value?.slop_score || 0}`, 'success')
+  } catch (error) {
+    showToast('AI痕迹检测失败', 'error')
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+async function ruleAuditCheck() {
+  if (!novelId.value || !currentChapter.value) {
+    showToast('请先选择章节', 'warning')
+    return
+  }
+  aiLoading.value = true
+  try {
+    const chNum = currentChapter.value.chapter_number
+    const res = await axios.post(`/novels/${novelId.value}/rule-audit/${chNum}`)
+    ruleAuditResult.value = res.data.data || null
+    aiTab.value = 'quality'
+    const critical = (ruleAuditResult.value?.issues || []).filter(i => i.severity === 'critical').length
+    showToast(`规则审查完成，${critical}个严重问题`, critical > 0 ? 'warning' : 'success')
+  } catch (error) {
+    showToast('规则审查失败', 'error')
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+async function loadCostReport() {
+  if (costReport.value) {
+    costReport.value = null
+    return
+  }
+  try {
+    const res = await axios.get('/novels/cost-report')
+    costReport.value = res.data.data || null
+  } catch {
+    costReport.value = null
+  }
+}
+
+async function loadForeshadows() {
+  if (!novelId.value) return
+  foreshadowLoading.value = true
+  try {
+    const res = await axios.get(`/chapters/foreshadows/${novelId.value}`)
+    const data = res.data.data || res.data
+    foreshadows.value = Array.isArray(data) ? data : (data.hooks || data.foreshadows || [])
+  } catch {
+    foreshadows.value = []
+  } finally {
+    foreshadowLoading.value = false
   }
 }
 
@@ -1374,6 +1508,152 @@ async function saveChapterOrder() {
   color: var(--text-primary, #ddd);
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+.anti-slop-section,
+.rule-audit-section {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color, #333);
+}
+
+.anti-slop-section h4,
+.rule-audit-section h4 {
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+
+.slop-score-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-radius: 4px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.score-good { color: #28a745; }
+.score-ok { color: #ffc107; }
+.score-bad { color: #dc3545; }
+
+.cost-info {
+  margin-top: 12px;
+  border: 1px solid var(--border-color, #333);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.cost-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-secondary, #aaa);
+}
+
+.cost-header:hover {
+  background: var(--bg-tertiary, #1a1a1a);
+}
+
+.cost-body {
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-color, #333);
+}
+
+.cost-item {
+  font-size: 12px;
+  color: var(--text-secondary, #aaa);
+  padding: 2px 0;
+}
+
+.ai-foreshadow {
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.foreshadow-stats {
+  display: flex;
+  gap: 12px;
+  padding: 8px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-radius: 6px;
+  margin-bottom: 10px;
+  justify-content: space-around;
+}
+
+.fs-stat {
+  font-size: 12px;
+  color: var(--text-secondary, #aaa);
+}
+
+.foreshadow-card {
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border: 1px solid var(--border-color, #333);
+  border-radius: 4px;
+  border-left: 3px solid var(--border-color, #333);
+}
+
+.foreshadow-card.status-planted,
+.foreshadow-card.status-active {
+  border-left-color: #28a745;
+}
+
+.foreshadow-card.status-resolved {
+  border-left-color: #6c757d;
+  opacity: 0.7;
+}
+
+.foreshadow-card.status-overdue {
+  border-left-color: #dc3545;
+}
+
+.fs-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.fs-name {
+  font-size: 13px;
+  color: var(--text-primary, #ddd);
+  font-weight: 500;
+}
+
+.fs-status-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-weight: bold;
+  text-transform: uppercase;
+}
+
+.badge-planted, .badge-active { background: rgba(40, 167, 69, 0.2); color: #28a745; }
+.badge-resolved { background: rgba(108, 117, 125, 0.2); color: #6c757d; }
+.badge-overdue { background: rgba(220, 53, 69, 0.2); color: #dc3545; }
+
+.fs-meta {
+  display: flex;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+  margin-bottom: 4px;
+}
+
+.fs-urgency { font-weight: bold; }
+.urgency-high { color: #dc3545; }
+.urgency-medium { color: #ffc107; }
+.urgency-low { color: #28a745; }
+
+.fs-desc {
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+  line-height: 1.4;
 }
 
 .context-section {
