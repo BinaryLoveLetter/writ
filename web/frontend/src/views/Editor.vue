@@ -72,6 +72,8 @@
           <button class="ai-tab" :class="{ active: aiTab === 'actions' }" @click="aiTab = 'actions'">操作</button>
           <button class="ai-tab" :class="{ active: aiTab === 'context' }" @click="aiTab = 'context'; loadContextPreview()">上下文</button>
           <button class="ai-tab" :class="{ active: aiTab === 'quality' }" @click="aiTab = 'quality'; loadQualityReport()">质量</button>
+          <button class="ai-tab" :class="{ active: aiTab === 'reader' }" @click="aiTab = 'reader'; loadReaderSim()">读者</button>
+          <button class="ai-tab" :class="{ active: aiTab === 'publish' }" @click="aiTab = 'publish'">出版</button>
         </div>
 
         <div v-if="aiTab === 'actions'" class="ai-actions">
@@ -152,6 +154,54 @@
             </div>
           </div>
           <div v-else class="ref-empty">运行一致性检查后查看质量报告</div>
+        </div>
+
+        <div v-if="aiTab === 'reader'" class="ai-reader-sim">
+          <div v-if="readerLoading" class="ref-loading">⏳ 模拟读者阅读中...</div>
+          <div v-else-if="readerResult" class="reader-content">
+            <div class="reader-overview">
+              <div class="reader-avg-score">平均分: {{ readerResult.average_score }}/10</div>
+              <div class="reader-continue-rate">续读率: {{ (readerResult.continue_rate * 100).toFixed(0) }}%</div>
+            </div>
+            <div v-if="readerResult.top_concerns && readerResult.top_concerns.length" class="reader-concerns">
+              <h4>⚠️ 共性问题</h4>
+              <div v-for="(c, idx) in readerResult.top_concerns" :key="idx" class="concern-item">{{ c }}</div>
+            </div>
+            <div v-for="(profile, key) in readerResult.profiles" :key="key" class="reader-profile-card">
+              <div class="profile-header">
+                <span class="profile-name">{{ profile.profile_name }}</span>
+                <span class="profile-score" :class="profile.score >= 7 ? 'score-good' : profile.score >= 5 ? 'score-ok' : 'score-bad'">{{ profile.score }}/10</span>
+              </div>
+              <div class="profile-continue">续读: {{ profile.will_continue }}</div>
+              <div v-if="profile.favorite_part" class="profile-fav">👍 {{ profile.favorite_part.slice(0, 60) }}</div>
+              <div v-if="profile.least_favorite" class="profile-least">👎 {{ profile.least_favorite.slice(0, 60) }}</div>
+              <div v-if="profile.concerns && profile.concerns.length" class="profile-concerns">
+                <span v-for="(c, i) in profile.concerns.slice(0, 3)" :key="i" class="concern-tag">{{ c }}</span>
+              </div>
+              <div v-if="profile.one_liner" class="profile-one-liner">💬 "{{ profile.one_liner }}"</div>
+            </div>
+          </div>
+          <div v-else class="ref-empty">
+            <button class="btn-gothic btn-small" @click="loadReaderSim" aria-label="模拟读者">🎭 开始模拟</button>
+          </div>
+        </div>
+
+        <div v-if="aiTab === 'publish'" class="ai-publish">
+          <h4>📦 出版导出</h4>
+          <div class="publish-actions">
+            <button class="btn-gothic btn-small" @click="exportEpub" aria-label="导出ePub">📖 导出ePub</button>
+            <button class="btn-gothic btn-small" @click="exportPdf" aria-label="导出PDF">📄 导出PDF</button>
+            <button class="btn-gothic btn-small" @click="generateCoverPrompt" aria-label="封面Prompt">🎨 封面Prompt</button>
+            <button class="btn-gothic btn-small" @click="generateAudiobookScript" aria-label="有声书脚本">🎙️ 有声书脚本</button>
+          </div>
+          <div v-if="publishResult" class="publish-result">
+            <div v-if="publishResult.file_path" class="publish-path">📁 {{ publishResult.file_path }}</div>
+            <div v-if="publishResult.cover_prompt" class="cover-prompt">
+              <h5>封面Prompt</h5>
+              <pre>{{ typeof publishResult.cover_prompt === 'string' ? publishResult.cover_prompt : JSON.stringify(publishResult.cover_prompt, null, 2) }}</pre>
+            </div>
+          </div>
+          <div v-if="publishLoading" class="ref-loading">⏳ 处理中...</div>
         </div>
 
         <div class="ai-outline-input" v-if="showOutlineInput">
@@ -262,6 +312,10 @@ const contextLoading = ref(false)
 const expandedSections = ref({})
 const qualityReport = ref(null)
 const qualityLoading = ref(false)
+const readerResult = ref(null)
+const readerLoading = ref(false)
+const publishResult = ref(null)
+const publishLoading = ref(false)
 const contextLabels = {
   foreshadowing_reminder: '🎯 伏笔提醒',
   characters_info: '👤 角色信息',
@@ -571,6 +625,80 @@ async function loadContextPreview() {
 
 function loadQualityReport() {
   if (qualityReport.value) return
+}
+
+async function loadReaderSim() {
+  if (!novelId.value || !currentChapter.value) {
+    showToast('请先选择章节', 'warning')
+    return
+  }
+  readerLoading.value = true
+  try {
+    const chNum = currentChapter.value.chapter_number
+    const res = await axios.post(`/novels/${novelId.value}/reader-simulation/${chNum}`)
+    readerResult.value = res.data.data || null
+    showToast('读者模拟完成', 'success')
+  } catch (error) {
+    showToast('读者模拟失败', 'error')
+  } finally {
+    readerLoading.value = false
+  }
+}
+
+async function exportEpub() {
+  if (!novelId.value) return
+  publishLoading.value = true
+  try {
+    const res = await axios.post(`/novels/${novelId.value}/export-epub`)
+    publishResult.value = res.data.data || {}
+    showToast('ePub导出成功', 'success')
+  } catch (error) {
+    showToast('ePub导出失败', 'error')
+  } finally {
+    publishLoading.value = false
+  }
+}
+
+async function exportPdf() {
+  if (!novelId.value) return
+  publishLoading.value = true
+  try {
+    const res = await axios.post(`/novels/${novelId.value}/export-pdf`)
+    publishResult.value = res.data.data || {}
+    showToast('PDF导出成功', 'success')
+  } catch (error) {
+    showToast('PDF导出失败', 'error')
+  } finally {
+    publishLoading.value = false
+  }
+}
+
+async function generateCoverPrompt() {
+  if (!novelId.value) return
+  publishLoading.value = true
+  try {
+    const res = await axios.post(`/novels/${novelId.value}/generate-cover-prompt`)
+    publishResult.value = res.data.data || {}
+    showToast('封面Prompt生成成功', 'success')
+  } catch (error) {
+    showToast('封面Prompt生成失败', 'error')
+  } finally {
+    publishLoading.value = false
+  }
+}
+
+async function generateAudiobookScript() {
+  if (!novelId.value) return
+  publishLoading.value = true
+  try {
+    const res = await axios.post(`/novels/${novelId.value}/generate-audiobook-script`)
+    publishResult.value = res.data.data || {}
+    showToast('有声书脚本生成成功', 'success')
+  } catch (error) {
+    showToast('有声书脚本生成失败', 'error')
+  } finally {
+    publishLoading.value = false
+  }
 }
 
 function toggleContextSection(key) {
@@ -1113,9 +1241,139 @@ async function saveChapterOrder() {
 }
 
 .ai-context-preview,
-.ai-quality-report {
+.ai-quality-report,
+.ai-reader-sim,
+.ai-publish {
   max-height: 400px;
   overflow-y: auto;
+}
+
+.reader-overview {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 12px;
+  padding: 10px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-radius: 6px;
+  text-align: center;
+}
+
+.reader-avg-score {
+  font-size: 18px;
+  font-weight: bold;
+  color: #d4a017;
+}
+
+.reader-continue-rate {
+  font-size: 14px;
+  color: var(--text-secondary, #aaa);
+}
+
+.reader-concerns h4 {
+  font-size: 13px;
+  margin: 8px 0 4px;
+}
+
+.concern-item {
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text-secondary, #aaa);
+  border-left: 2px solid #ffc107;
+  margin-bottom: 3px;
+}
+
+.reader-profile-card {
+  padding: 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border-color, #333);
+  border-radius: 6px;
+}
+
+.profile-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.profile-name {
+  font-weight: bold;
+  font-size: 14px;
+}
+
+.profile-score {
+  font-weight: bold;
+  font-size: 16px;
+}
+
+.profile-score.score-good { color: #28a745; }
+.profile-score.score-ok { color: #ffc107; }
+.profile-score.score-bad { color: #dc3545; }
+
+.profile-continue {
+  font-size: 12px;
+  color: var(--text-secondary, #aaa);
+  margin-bottom: 4px;
+}
+
+.profile-fav, .profile-least {
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+  margin-bottom: 3px;
+}
+
+.profile-concerns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.concern-tag {
+  font-size: 10px;
+  padding: 2px 6px;
+  background: rgba(255, 193, 7, 0.15);
+  border-radius: 3px;
+  color: #ffc107;
+}
+
+.profile-one-liner {
+  font-size: 11px;
+  font-style: italic;
+  color: var(--text-secondary, #aaa);
+  margin-top: 4px;
+}
+
+.publish-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.publish-result {
+  padding: 10px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-radius: 6px;
+  margin-top: 8px;
+}
+
+.publish-path {
+  font-size: 12px;
+  color: #28a745;
+  word-break: break-all;
+}
+
+.cover-prompt h5 {
+  font-size: 13px;
+  margin: 8px 0 4px;
+}
+
+.cover-prompt pre {
+  font-size: 11px;
+  color: var(--text-primary, #ddd);
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .context-section {
