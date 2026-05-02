@@ -947,6 +947,7 @@ class PromptAssembler:
             genre=genre,
             world_setting=world_setting,
             world_setting_enhanced=world_setting_enhanced,
+            plot_repetition_warning=plot_repetition_warning,
             volume_context=volume_context,
             story_arcs_info=story_arcs_info,
             main_promise_check=main_promise_check,

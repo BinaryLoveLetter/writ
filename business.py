@@ -202,7 +202,14 @@ class NovelBusiness:
             system_prompt=system_prompt
         )
         
-        # 解析大纲列表
+        if isinstance(response, dict):
+            if "outlines" in response:
+                response = response["outlines"]
+            elif "chapters" in response:
+                response = response["chapters"]
+            else:
+                response = [response]
+        
         outlines = []
         for outline_data in response:
             outline = ChapterOutline(**outline_data)
@@ -350,6 +357,8 @@ class NovelBusiness:
                 prompt=prompt,
                 system_prompt=system_prompt
             )
+            if isinstance(response, list):
+                response = response[0] if response else {}
             return ConsistencyCheckResult(**response)
         except Exception as e:
             logger.error(f"一致性检查失败: {e}")

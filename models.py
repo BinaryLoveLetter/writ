@@ -9,9 +9,9 @@ from pydantic import BaseModel, Field
 
 class WorldSetting(BaseModel):
     """世界观设定"""
-    genre: str = Field(..., description="题材类型")
-    theme: str = Field(..., description="主题")
-    background: str = Field(..., description="世界背景描述")
+    genre: str = Field(default="", description="题材类型")
+    theme: str = Field(default="", description="主题")
+    background: str = Field(default="", description="世界背景描述")
     power_system: Optional[str] = Field(None, description="力量体系")
     rules: List[str] = Field(default_factory=list, description="世界规则")
     factions: List[str] = Field(default_factory=list, description="势力组织")
@@ -27,16 +27,16 @@ class WorldSetting(BaseModel):
 
 class CharacterRelationship(BaseModel):
     """人物关系"""
-    character_name: str = Field(..., description="相关人物姓名")
-    relationship_type: str = Field(..., description="关系类型（朋友/敌人/师徒等）")
-    description: str = Field(..., description="关系描述")
+    character_name: str = Field(default="", description="相关人物姓名")
+    relationship_type: str = Field(default="", description="关系类型（朋友/敌人/师徒等）")
+    description: str = Field(default="", description="关系描述")
     closeness: int = Field(default=5, ge=-10, le=10, description="亲密度 -10到10，负数为敌对")
 
 
 class Character(BaseModel):
     """人物卡"""
-    name: str = Field(..., description="姓名")
-    role: str = Field(..., description="角色定位（主角/配角/反派/路人）")
+    name: str = Field(default="", description="姓名")
+    role: str = Field(default="", description="角色定位（主角/配角/反派/路人）")
     gender: Optional[str] = Field(None, description="性别")
     age: Optional[int] = Field(None, description="年龄")
     appearance: str = Field(default="", description="外貌特征")
@@ -64,8 +64,8 @@ class Character(BaseModel):
 
 class ChapterOutline(BaseModel):
     """章节大纲"""
-    chapter_number: int = Field(..., ge=1, description="章节号")
-    title: str = Field(..., description="章节标题")
+    chapter_number: int = Field(default=1, ge=1, description="章节号")
+    title: str = Field(default="", description="章节标题")
     key_points: List[str] = Field(default_factory=list, description="关键情节点")
     characters_involved: List[str] = Field(default_factory=list, description="出场人物")
     word_count_target: int = Field(default=4000, ge=3000, le=5000, description="目标字数")
@@ -81,10 +81,10 @@ class ChapterOutline(BaseModel):
 
 class Chapter(BaseModel):
     """章节内容"""
-    chapter_number: int = Field(..., ge=1, description="章节号")
-    title: str = Field(..., description="章节标题")
-    content: str = Field(..., description="章节正文")
-    word_count: int = Field(..., ge=0, description="实际字数")
+    chapter_number: int = Field(default=1, ge=1, description="章节号")
+    title: str = Field(default="", description="章节标题")
+    content: str = Field(default="", description="章节正文")
+    word_count: int = Field(default=0, ge=0, description="实际字数")
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     revised: bool = Field(default=False, description="是否经过修订")
     revision_history: List[Dict[str, Any]] = Field(default_factory=list, description="修订历史")
@@ -99,7 +99,7 @@ class Chapter(BaseModel):
 
 class ConsistencyCheckResult(BaseModel):
     """一致性检查结果"""
-    is_consistent: bool = Field(..., description="是否一致")
+    is_consistent: bool = Field(default=True, description="是否一致")
     issues: List[str] = Field(default_factory=list, description="发现的问题")
     suggestions: List[str] = Field(default_factory=list, description="修正建议")
     checked_items: List[str] = Field(default_factory=list, description="检查项目")
@@ -108,9 +108,9 @@ class ConsistencyCheckResult(BaseModel):
 
 class MemoryEntry(BaseModel):
     """记忆条目"""
-    type: str = Field(..., description="记忆类型（event/character/setting/item）")
-    content: str = Field(..., description="记忆内容")
-    chapter_number: int = Field(..., description="来源章节")
+    type: str = Field(default="event", description="记忆类型（event/character/setting/item）")
+    content: str = Field(default="", description="记忆内容")
+    chapter_number: int = Field(default=0, description="来源章节")
     importance: int = Field(default=5, ge=1, le=10, description="重要程度 1-10")
     timestamp: datetime = Field(default_factory=datetime.now, description="记录时间")
 
@@ -119,8 +119,8 @@ class NovelState(BaseModel):
     """小说完整状态"""
     # 基本信息
     title: Optional[str] = Field(None, description="小说标题")
-    genre: str = Field(..., description="题材")
-    theme: str = Field(..., description="主题")
+    genre: str = Field(default="", description="题材")
+    theme: str = Field(default="", description="主题")
     user_settings: Optional[str] = Field(None, description="用户自定义设定")
     
     # 核心数据

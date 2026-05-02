@@ -126,6 +126,8 @@ class DynamicOutlineManager:
         try:
             if self.llm:
                 result = self.llm.generate_json(prompt=prompt, max_tokens=2000, temperature=0.7)
+                if isinstance(result, list):
+                    result = result[0] if result else {}
             else:
                 result = self._fallback_rough_outline(seed_concept, genre, total_chapters, structure)
             return result
@@ -218,7 +220,10 @@ class DynamicOutlineManager:
 
         try:
             if self.llm:
-                return self.llm.generate_json(prompt=prompt, max_tokens=3000, temperature=0.6)
+                result = self.llm.generate_json(prompt=prompt, max_tokens=3000, temperature=0.6)
+                if isinstance(result, list):
+                    result = result[0] if result else {}
+                return result
         except Exception as e:
             logger.warning(f"L2大纲生成失败: {e}")
 
@@ -283,7 +288,10 @@ class DynamicOutlineManager:
 
         try:
             if self.llm:
-                return self.llm.generate_json(prompt=prompt, max_tokens=1500, temperature=0.6)
+                result = self.llm.generate_json(prompt=prompt, max_tokens=1500, temperature=0.6)
+                if isinstance(result, list):
+                    result = result[0] if result else {}
+                return result
         except Exception as e:
             logger.warning(f"L3节拍生成失败: {e}")
 
@@ -337,7 +345,10 @@ class DynamicOutlineManager:
 
         try:
             if self.llm:
-                return self.llm.generate_json(prompt=prompt, max_tokens=500, temperature=0.3)
+                result = self.llm.generate_json(prompt=prompt, max_tokens=500, temperature=0.3)
+                if isinstance(result, list):
+                    result = result[0] if result else {}
+                return result
         except Exception as e:
             logger.warning(f"大纲适配度检查失败: {e}")
 
