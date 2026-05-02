@@ -30,7 +30,7 @@ class CharacterRelationship(BaseModel):
     character_name: str = Field(..., description="相关人物姓名")
     relationship_type: str = Field(..., description="关系类型（朋友/敌人/师徒等）")
     description: str = Field(..., description="关系描述")
-    closeness: int = Field(default=5, ge=0, le=10, description="亲密度 0-10")
+    closeness: int = Field(default=5, ge=-10, le=10, description="亲密度 -10到10，负数为敌对")
 
 
 class Character(BaseModel):
@@ -39,10 +39,10 @@ class Character(BaseModel):
     role: str = Field(..., description="角色定位（主角/配角/反派/路人）")
     gender: Optional[str] = Field(None, description="性别")
     age: Optional[int] = Field(None, description="年龄")
-    appearance: str = Field(..., description="外貌特征")
+    appearance: str = Field(default="", description="外貌特征")
     personality: List[str] = Field(default_factory=list, description="性格特点")
     abilities: List[str] = Field(default_factory=list, description="能力/技能")
-    background: str = Field(..., description="背景故事")
+    background: str = Field(default="", description="背景故事")
     goals: List[str] = Field(default_factory=list, description="目标/动机")
     relationships: List[CharacterRelationship] = Field(default_factory=list, description="人物关系")
     status: str = Field(default="活跃", description="当前状态")

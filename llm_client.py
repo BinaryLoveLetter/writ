@@ -84,7 +84,8 @@ class LLMClient:
         self,
         prompt: str,
         system_prompt: Optional[str] = None,
-        retry_count: int = 3
+        retry_count: int = 3,
+        max_tokens: int = None
     ) -> Dict[str, Any]:
         """
         生成JSON格式数据
@@ -93,6 +94,7 @@ class LLMClient:
             prompt: 用户提示词
             system_prompt: 系统提示词
             retry_count: 重试次数
+            max_tokens: 最大token数（默认使用配置值，但JSON生成至少8000）
         
         Returns:
             解析后的JSON字典
@@ -100,31 +102,63 @@ class LLMClient:
         # 在prompt中强调输出JSON格式
         json_prompt = prompt + "\n\n请确保输出合法的JSON格式。"
         
+        effective_max_tokens = max_tokens or max(self.max_tokens, 8000)
+        
         response_text = self.generate_text(
             prompt=json_prompt,
             system_prompt=system_prompt,
-            retry_count=retry_count
+            retry_count=retry_count,
+            max_tokens=effective_max_tokens
         )
         
         # 尝试解析JSON
         try:
-            # 直接解析
             return json.loads(response_text)
         except json.JSONDecodeError:
-            # 尝试提取JSON代码块
             try:
                 import re
-                json_match = re.search(r'```json\s*(.*?)\s*```', response_text, re.DOTALL)
+                json_match = re.search(r'```(?:json)?\s*(.*?)\s*```', response_text, re.DOTALL)
                 if json_match:
                     json_str = json_match.group(1)
-                    return json.loads(json_str)
-                else:
-                    # 尝试找到第一个{到最后一个}
-                    start = response_text.find('{')
-                    end = response_text.rfind('}')
-                    if start != -1 and end != -1:
-                        json_str = response_text[start:end+1]
+                    try:
                         return json.loads(json_str)
+                    except json.JSONDecodeError:
+                        pass
+
+                for opener, closer in [('[', ']'), ('{', '}')]:
+                    start = response_text.find(opener)
+                    if start != -1:
+                        end = response_text.rfind(closer)
+                        if end != -1 and end > start:
+                            json_str = response_text[start:end + 1]
+                            try:
+                                return json.loads(json_str)
+                            except json.JSONDecodeError:
+                                pass
+
+                        end = len(response_text)
+                        while end > start:
+                            json_str = response_text[start:end]
+                            try:
+                                return json.loads(json_str)
+                            except json.JSONDecodeError:
+                                last_comma = json_str.rfind(',')
+                                if last_comma == -1:
+                                    break
+                                if opener == '[':
+                                    json_str = json_str[:last_comma] + ']'
+                                else:
+                                    json_str = json_str[:last_comma] + '}'
+                                try:
+                                    return json.loads(json_str)
+                                except json.JSONDecodeError:
+                                    end = last_comma
+                                    continue
+                            break
+
+                raise ValueError("无法提取有效JSON")
+            except ValueError:
+                raise
             except Exception as e:
                 logger.error(f"JSON解析失败: {e}")
                 logger.error(f"原始响应: {response_text[:500]}")

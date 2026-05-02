@@ -114,6 +114,12 @@ class NovelBusiness:
             system_prompt=system_prompt
         )
         
+        if isinstance(response, list):
+            if len(response) > 0 and isinstance(response[0], dict):
+                response = response[0]
+            else:
+                response = {}
+        
         return WorldSetting(**response)
     
     def _generate_characters(self, world_setting: WorldSetting) -> List[Character]:
@@ -160,6 +166,12 @@ class NovelBusiness:
             prompt=prompt,
             system_prompt=system_prompt
         )
+        
+        if isinstance(response, list):
+            if len(response) > 0 and isinstance(response[0], dict):
+                response = response[0]
+            else:
+                response = {}
         
         return Character(**response)
     
