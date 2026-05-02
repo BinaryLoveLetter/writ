@@ -1022,6 +1022,44 @@ async def semantic_search_api(query: str = Query(..., description="搜索查询"
         raise HTTPException(status_code=500, detail="语义搜索失败")
 
 
+@router.get("/genre-taxonomy")
+async def get_genre_taxonomy():
+    from web.api.services.reference_search import GENRE_TAXONOMY
+    return {"success": True, "data": GENRE_TAXONOMY}
+
+
+@router.post("/batch-classify")
+async def batch_classify_genres():
+    import time as _time
+    start = _time.time()
+    rows = fetch_all(
+        'SELECT id, title, preview FROM "references" '
+        'WHERE plot_types IS NULL OR plot_types = "" OR plot_types = "其他"'
+    )
+    updated = 0
+    for row in rows:
+        title = row.get('title') or ''
+        preview = row.get('preview') or ''
+        if not preview and not title:
+            continue
+        primary, plot_types = infer_genre(preview, title)
+        if plot_types and plot_types != "其他":
+            execute_query(
+                'UPDATE "references" SET plot_types = ? WHERE id = ?',
+                (plot_types, row['id'])
+            )
+            updated += 1
+    elapsed = _time.time() - start
+    return {
+        "success": True,
+        "data": {
+            "total_unclassified": len(rows),
+            "classified": updated,
+            "elapsed_seconds": round(elapsed, 1),
+        }
+    }
+
+
 @router.get("/{ref_id}")
 async def get_reference(ref_id: str):
     """获取单条参考详情（不含全文，全文通过 /{ref_id}/full-text 获取）"""
@@ -1198,44 +1236,6 @@ async def update_tags(ref_id: str, request: UpdateTagsRequest):
     params.append(ref_id)
     execute_query(f'UPDATE "references" SET {", ".join(updates)} WHERE id = ?', params)
     return {"success": True, "data": {"message": "标签更新成功"}}
-
-
-@router.get("/genre-taxonomy")
-async def get_genre_taxonomy():
-    from web.api.services.reference_search import GENRE_TAXONOMY
-    return {"success": True, "data": GENRE_TAXONOMY}
-
-
-@router.post("/batch-classify")
-async def batch_classify_genres():
-    import time as _time
-    start = _time.time()
-    rows = fetch_all(
-        'SELECT id, title, preview FROM "references" '
-        'WHERE plot_types IS NULL OR plot_types = "" OR plot_types = "其他"'
-    )
-    updated = 0
-    for row in rows:
-        title = row.get('title') or ''
-        preview = row.get('preview') or ''
-        if not preview and not title:
-            continue
-        primary, plot_types = infer_genre(preview, title)
-        if plot_types and plot_types != "其他":
-            execute_query(
-                'UPDATE "references" SET plot_types = ? WHERE id = ?',
-                (plot_types, row['id'])
-            )
-            updated += 1
-    elapsed = _time.time() - start
-    return {
-        "success": True,
-        "data": {
-            "total_unclassified": len(rows),
-            "classified": updated,
-            "elapsed_seconds": round(elapsed, 1),
-        }
-    }
 
 
 @router.post("/batch-import")
