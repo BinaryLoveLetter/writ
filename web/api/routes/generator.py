@@ -804,3 +804,355 @@ async def get_pipeline_status(pipeline_id: str):
             result["generation_progress"] = task_status
 
     return {"success": True, "data": result}
+
+
+class TKGExtractRequest(BaseModel):
+    novel_id: str
+    chapter_number: int
+
+
+@router.get("/tkg/statistics/{novel_id}")
+async def get_tkg_statistics(novel_id: str):
+    from web.api.services.memory_system import NovelMemorySystem
+    memory = NovelMemorySystem(novel_id)
+    stats = memory.get_tkg_statistics()
+    return {"success": True, "data": stats}
+
+
+@router.get("/tkg/conflicts/{novel_id}")
+async def get_tkg_conflicts(novel_id: str):
+    from web.api.services.memory_system import NovelMemorySystem
+    memory = NovelMemorySystem(novel_id)
+    conflicts = memory.get_tkg_conflicts()
+    return {"success": True, "data": {"conflicts": conflicts, "count": len(conflicts)}}
+
+
+@router.get("/tkg/visualization/{novel_id}")
+async def get_tkg_visualization(novel_id: str):
+    from web.api.services.memory_system import NovelMemorySystem
+    memory = NovelMemorySystem(novel_id)
+    viz = memory.get_tkg_visualization()
+    return {"success": True, "data": viz}
+
+
+@router.post("/tkg/extract")
+async def tkg_extract_from_chapter(request: TKGExtractRequest):
+    from web.api.services.temporal_knowledge_graph import (
+        TemporalKnowledgeGraph, extract_tkg_from_chapter, ensure_tkg_table
+    )
+    from llm_client import LLMRouter
+
+    ensure_tkg_table()
+
+    chapter = fetch_one(
+        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (request.novel_id, request.chapter_number)
+    )
+    if not chapter or not chapter.get('content'):
+        raise HTTPException(status_code=404, detail="章节不存在")
+
+    llm_router = LLMRouter()
+    new_edges = await extract_tkg_from_chapter(
+        chapter['content'], request.chapter_number, request.novel_id,
+        llm_client=llm_router.get_client("monitoring")
+    )
+
+    tkg = TemporalKnowledgeGraph(request.novel_id)
+    added = tkg.add_edges_batch(new_edges, request.chapter_number)
+
+    return {"success": True, "data": {"extracted": len(new_edges), "added": added}}
+
+
+@router.get("/tkg/causal-chain/{novel_id}")
+async def get_causal_chain(novel_id: str, event: str, max_depth: int = 5):
+    from web.api.services.temporal_knowledge_graph import (
+        TemporalKnowledgeGraph, ensure_tkg_table
+    )
+    ensure_tkg_table()
+
+    tkg = TemporalKnowledgeGraph(novel_id)
+    chain = tkg.get_causal_chain(event, max_depth=max_depth)
+    return {"success": True, "data": {"event": event, "chain": chain}}
+
+
+@router.get("/tkg/foreshadow-chain/{novel_id}")
+async def get_foreshadow_chain(novel_id: str, event: str):
+    from web.api.services.temporal_knowledge_graph import (
+        TemporalKnowledgeGraph, ensure_tkg_table
+    )
+    ensure_tkg_table()
+
+    tkg = TemporalKnowledgeGraph(novel_id)
+    result = tkg.get_foreshadow_chain(event)
+    return {"success": True, "data": result}
+
+
+class DirectorExpandRequest(BaseModel):
+    user_input: str
+    input_type: Optional[str] = None
+    novel_id: Optional[str] = None
+    chapter_number: Optional[int] = 0
+    genre: Optional[str] = ""
+    context: Optional[str] = ""
+
+
+@router.post("/director/expand")
+async def director_expand(request: DirectorExpandRequest):
+    from web.api.services.director_mode import DirectorModeEngine
+    from llm_client import LLMRouter
+
+    llm_router = LLMRouter()
+    engine = DirectorModeEngine(llm_client=llm_router.get_client("chapter_generation"))
+
+    if request.novel_id:
+        result = await engine.expand_with_context(
+            user_input=request.user_input,
+            novel_id=request.novel_id,
+            chapter_number=request.chapter_number or 0,
+            input_type=request.input_type,
+        )
+    else:
+        result = await engine.expand(
+            user_input=request.user_input,
+            input_type=request.input_type,
+            genre=request.genre or "",
+            context=request.context or "",
+        )
+
+    if result.get("success"):
+        return {"success": True, "data": result}
+    else:
+        raise HTTPException(status_code=500, detail=result.get("error", "扩展失败"))
+
+
+@router.post("/director/classify")
+async def director_classify(request: DirectorExpandRequest):
+    from web.api.services.director_mode import DirectorModeEngine
+
+    engine = DirectorModeEngine()
+    result = engine.classify_input(request.user_input)
+    return {"success": True, "data": result}
+
+
+@router.get("/director/input-types")
+async def director_input_types():
+    from web.api.services.director_mode import DirectorModeEngine
+
+    engine = DirectorModeEngine()
+    types = engine.get_input_types()
+    return {"success": True, "data": types}
+
+
+@router.get("/director/suggestions")
+async def director_suggestions(genre: str = ""):
+    from web.api.services.director_mode import DirectorModeEngine
+
+    engine = DirectorModeEngine()
+    suggestions = engine.get_suggestions(genre=genre)
+    return {"success": True, "data": suggestions}
+
+
+class ChecklistRequest(BaseModel):
+    novel_id: str
+    chapter_number: int
+    use_ai: bool = False
+
+
+class ChecklistCheckRequest(BaseModel):
+    novel_id: str
+    chapter_number: int
+    checklist: Optional[List[Dict]] = None
+
+
+@router.post("/checklist/generate")
+async def generate_checklist(request: ChecklistRequest):
+    from web.api.services.writing_checklist import WritingChecklist
+    from web.api.services.memory_system import NovelMemorySystem
+    from web.database import fetch_one
+
+    novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
+    genre = novel.get("genre", "") if novel else ""
+
+    outline = fetch_one(
+        "SELECT outline FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
+        (request.novel_id, request.chapter_number)
+    )
+
+    memory = NovelMemorySystem(request.novel_id)
+    truth_files = memory.get_all_truth_files()
+
+    if request.use_ai:
+        from llm_client import LLMRouter
+        llm_router = LLMRouter()
+        engine = WritingChecklist(llm_client=llm_router.get_client("monitoring"))
+        outline_text = outline.get("outline", "") if outline else ""
+        checklist = await engine.ai_generate_checklist(
+            request.chapter_number, genre=genre,
+            outline_text=outline_text, truth_files=truth_files
+        )
+    else:
+        engine = WritingChecklist()
+        checklist = engine.generate_chapter_checklist(
+            request.chapter_number, genre=genre, truth_files=truth_files
+        )
+
+    return {"success": True, "data": {"checklist": checklist}}
+
+
+@router.post("/checklist/check")
+async def check_checklist(request: ChecklistCheckRequest):
+    from web.api.services.writing_checklist import WritingChecklist
+    from web.database import fetch_one
+
+    chapter = fetch_one(
+        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (request.novel_id, request.chapter_number)
+    )
+    if not chapter or not chapter.get("content"):
+        raise HTTPException(status_code=404, detail="章节不存在")
+
+    engine = WritingChecklist()
+
+    if request.checklist:
+        checked = engine.check_completed(chapter["content"], request.checklist)
+    else:
+        novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
+        genre = novel.get("genre", "") if novel else ""
+        from web.api.services.memory_system import NovelMemorySystem
+        memory = NovelMemorySystem(request.novel_id)
+        truth_files = memory.get_all_truth_files()
+        checklist = engine.generate_chapter_checklist(
+            request.chapter_number, genre=genre, truth_files=truth_files
+        )
+        checked = engine.check_completed(chapter["content"], checklist)
+
+    report = engine.get_completion_report(checked)
+
+    return {"success": True, "data": {"checklist": checked, "report": report}}
+
+
+class RoughOutlineRequest(BaseModel):
+    seed_concept: str
+    genre: str = "玄幻"
+    total_chapters: int = 50
+    protagonist: str = ""
+    world_setting: str = ""
+
+
+class StageOutlineRequest(BaseModel):
+    novel_id: str
+    volume_number: int
+    genre: str = ""
+
+
+class ChapterBeatsRequest(BaseModel):
+    novel_id: str
+    chapter_number: int
+    genre: str = ""
+
+
+class OutlineAdaptationRequest(BaseModel):
+    novel_id: str
+    chapter_number: int
+
+
+@router.post("/outline/generate-rough")
+async def generate_rough_outline(request: RoughOutlineRequest):
+    from web.api.services.dynamic_outline import DynamicOutlineManager
+    from llm_client import LLMRouter
+    router = LLMRouter()
+    mgr = DynamicOutlineManager(llm_client=router.get_client("chapter_generation"))
+    result = await mgr.generate_rough_outline(
+        seed_concept=request.seed_concept,
+        genre=request.genre,
+        total_chapters=request.total_chapters,
+        protagonist=request.protagonist,
+        world_setting=request.world_setting
+    )
+    return {"success": True, "data": result}
+
+
+@router.post("/outline/expand-stage")
+async def expand_stage_outline(request: StageOutlineRequest):
+    from web.api.services.dynamic_outline import DynamicOutlineManager
+    from web.database import fetch_one, fetch_all
+    from llm_client import LLMRouter
+
+    novel = fetch_one("SELECT genre, outline FROM novels WHERE id = ?", (request.novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+
+    genre = request.genre or novel.get('genre', '玄幻')
+    rough_outline = {}
+    if novel.get('outline'):
+        try:
+            rough_outline = json.loads(novel['outline'])
+        except (json.JSONDecodeError, TypeError):
+            rough_outline = {}
+
+    chapters = fetch_all(
+        "SELECT chapter_number, title, content FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
+        (request.novel_id,)
+    )
+    written = [{"chapter_number": c['chapter_number'], "title": c['title'],
+                "summary": c.get('content', '')[:100]} for c in chapters] if chapters else []
+
+    llm_router = LLMRouter()
+    mgr = DynamicOutlineManager(llm_client=llm_router.get_client("chapter_generation"))
+    result = await mgr.expand_stage_outline(
+        volume_number=request.volume_number,
+        rough_outline=rough_outline,
+        written_chapters=written,
+        genre=genre
+    )
+    return {"success": True, "data": result}
+
+
+@router.post("/outline/chapter-beats")
+async def generate_chapter_beats(request: ChapterBeatsRequest):
+    from web.api.services.dynamic_outline import DynamicOutlineManager
+    from web.database import fetch_one
+    from llm_client import LLMRouter
+
+    novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
+    genre = request.genre or (novel.get('genre', '') if novel else '')
+
+    prev_ch = fetch_one(
+        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (request.novel_id, request.chapter_number - 1)
+    )
+    prev_summary = prev_ch.get('content', '')[:200] if prev_ch and prev_ch.get('content') else ""
+
+    llm_router = LLMRouter()
+    mgr = DynamicOutlineManager(llm_client=llm_router.get_client("chapter_generation"))
+    result = await mgr.generate_chapter_beats(
+        chapter_number=request.chapter_number,
+        stage_outline={"chapters": [{"chapter_number": request.chapter_number}]},
+        prev_chapter_summary=prev_summary,
+        genre=genre
+    )
+    return {"success": True, "data": result}
+
+
+@router.post("/outline/check-adaptation")
+async def check_outline_adaptation(request: OutlineAdaptationRequest):
+    from web.api.services.dynamic_outline import DynamicOutlineManager
+    from web.database import fetch_one
+    from llm_client import LLMRouter
+
+    chapter = fetch_one(
+        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (request.novel_id, request.chapter_number)
+    )
+    if not chapter or not chapter.get('content'):
+        raise HTTPException(status_code=404, detail="章节不存在")
+
+    llm_router = LLMRouter()
+    mgr = DynamicOutlineManager(llm_client=llm_router.get_client("monitoring"))
+    result = await mgr.check_outline_adaptation(
+        chapter_number=request.chapter_number,
+        written_content=chapter['content'],
+        stage_outline={"chapters": []},
+        rough_outline={}
+    )
+    return {"success": True, "data": result}

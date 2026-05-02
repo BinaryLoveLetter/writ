@@ -875,6 +875,66 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
         except Exception as e:
             logger.warning(f"事件关系更新失败: {e}")
 
+    async def update_tkg(self, chapter_number: int, chapter_content: str):
+        if chapter_number % 3 != 0:
+            return
+        try:
+            from web.api.services.temporal_knowledge_graph import (
+                TemporalKnowledgeGraph, extract_tkg_from_chapter, ensure_tkg_table
+            )
+            ensure_tkg_table()
+
+            tkg = TemporalKnowledgeGraph(self.novel_id)
+            new_edges = await extract_tkg_from_chapter(
+                chapter_content, chapter_number, self.novel_id, llm_client=self.llm
+            )
+            if new_edges:
+                added = tkg.add_edges_batch(new_edges, chapter_number)
+                logger.info(f"TKG已更新（第{chapter_number}章），新增边: {added}")
+        except Exception as e:
+            logger.warning(f"TKG更新失败: {e}")
+
+    def get_tkg_conflicts(self) -> list:
+        try:
+            from web.api.services.temporal_knowledge_graph import (
+                TemporalKnowledgeGraph, TemporalConflictAnalyzer, ensure_tkg_table
+            )
+            ensure_tkg_table()
+
+            tkg = TemporalKnowledgeGraph(self.novel_id)
+            truth_files = self.get_all_truth_files()
+            analyzer = TemporalConflictAnalyzer(tkg, truth_files)
+            return analyzer.analyze()
+        except Exception as e:
+            logger.warning(f"TKG冲突分析失败: {e}")
+            return []
+
+    def get_tkg_statistics(self) -> dict:
+        try:
+            from web.api.services.temporal_knowledge_graph import (
+                TemporalKnowledgeGraph, ensure_tkg_table
+            )
+            ensure_tkg_table()
+
+            tkg = TemporalKnowledgeGraph(self.novel_id)
+            return tkg.get_statistics()
+        except Exception as e:
+            logger.warning(f"TKG统计获取失败: {e}")
+            return {}
+
+    def get_tkg_visualization(self) -> dict:
+        try:
+            from web.api.services.temporal_knowledge_graph import (
+                TemporalKnowledgeGraph, ensure_tkg_table
+            )
+            ensure_tkg_table()
+
+            tkg = TemporalKnowledgeGraph(self.novel_id)
+            return tkg.to_visualization_data()
+        except Exception as e:
+            logger.warning(f"TKG可视化数据获取失败: {e}")
+            return {"nodes": [], "edges": []}
+
     def record_revision(self, chapter_number: int, patches: list, mode: str = "patch"):
         current = self.get_truth_file('revision_memory')
         revisions = current.get('revisions', [])
@@ -1094,6 +1154,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
         await self.update_emotional_trajectory(chapter_number, chapter_content)
         await self.update_location_timeline(chapter_number, chapter_content)
         await self.update_event_relations(chapter_number, chapter_content)
+        await self.update_tkg(chapter_number, chapter_content)
         await self.update_world_state(chapter_number, chapter_content)
         await self.check_main_promise(chapter_number, chapter_content)
         await self.consolidate_episodic_mid(chapter_number)

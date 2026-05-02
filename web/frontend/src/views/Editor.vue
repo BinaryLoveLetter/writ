@@ -58,6 +58,11 @@
             placeholder="在这里开始您的创作...&#10;&#10;让文字流淌，让故事诞生... 🩸"
           ></textarea>
 
+          <div v-if="moodImageUrl" class="mood-image-overlay" @click="moodImageUrl = ''">
+            <img :src="moodImageUrl" alt="氛围配图" class="mood-image" />
+            <div class="mood-image-close">✕ 关闭</div>
+          </div>
+
           <div class="editor-stats">
             <span>字数: {{ content.length }}</span>
             <span>段落: {{ paragraphs }}</span>
@@ -73,6 +78,8 @@
           <button class="ai-tab" :class="{ active: aiTab === 'context' }" @click="aiTab = 'context'; loadContextPreview()">上下文</button>
           <button class="ai-tab" :class="{ active: aiTab === 'quality' }" @click="aiTab = 'quality'; loadQualityReport()">质量</button>
           <button class="ai-tab" :class="{ active: aiTab === 'foreshadow' }" @click="aiTab = 'foreshadow'; loadForeshadows()">伏笔</button>
+          <button class="ai-tab" :class="{ active: aiTab === 'branch' }" @click="aiTab = 'branch'; loadBranchStatus()">分支</button>
+          <button class="ai-tab" :class="{ active: aiTab === 'tkg' }" @click="aiTab = 'tkg'; loadTKGData()">图谱</button>
           <button class="ai-tab" :class="{ active: aiTab === 'reader' }" @click="aiTab = 'reader'; loadReaderSim()">读者</button>
           <button class="ai-tab" :class="{ active: aiTab === 'publish' }" @click="aiTab = 'publish'">出版</button>
         </div>
@@ -89,6 +96,41 @@
           <button class="btn-gothic btn-small" @click="selfCheckChapter" aria-label="章节自检">🩺 章节自检</button>
           <button class="btn-gothic btn-small" @click="antiSlopCheck" aria-label="AI痕迹检测">🧹 AI痕迹检测</button>
           <button class="btn-gothic btn-small" @click="ruleAuditCheck" aria-label="规则审查">📏 规则审查</button>
+          <button class="btn-gothic btn-small" @click="toggleSpeech" aria-label="语音旁白">{{ isSpeaking ? '⏹️ 停止朗读' : '🔊 语音旁白' }}</button>
+          <button class="btn-gothic btn-small" @click="generateMoodImage" aria-label="氛围配图">🖼️ 氛围配图</button>
+          <div class="quick-pipeline">
+            <h4>🚀 一键创作流程</h4>
+            <div class="pipeline-steps">
+              <button class="btn-gothic btn-small pipeline-step" @click="generateChecklist" aria-label="Step1">1️⃣ 生成Checklist</button>
+              <span class="pipeline-arrow">→</span>
+              <button class="btn-gothic btn-small pipeline-step" @click="generateChapter" aria-label="Step2">2️⃣ 生成章节</button>
+              <span class="pipeline-arrow">→</span>
+              <button class="btn-gothic btn-small pipeline-step" @click="checkConsistency" aria-label="Step3">3️⃣ 质量检查</button>
+              <span class="pipeline-arrow">→</span>
+              <button class="btn-gothic btn-small pipeline-step" @click="checkChecklist" aria-label="Step4">4️⃣ 验收Checklist</button>
+            </div>
+          </div>
+          <div class="director-mode-section">
+            <h4>🎬 导演模式</h4>
+            <div class="director-input-row">
+              <input v-model="directorInput" class="director-input" placeholder="输入方向，AI写细节..." @keyup.enter="directorExpand" />
+              <select v-model="directorType" class="director-type-select">
+                <option value="">自动识别</option>
+                <option value="action">⚔️ 动作→场景</option>
+                <option value="dialogue">💬 对话→交互</option>
+                <option value="narration">🌅 叙述→氛围</option>
+                <option value="description">🖼️ 描写→画面</option>
+              </select>
+              <button class="btn-gothic btn-small" @click="directorExpand" :disabled="!directorInput.trim()" aria-label="导演模式扩展">🎬 扩展</button>
+            </div>
+            <div v-if="directorResult" class="director-result">
+              <div class="director-result-header">
+                <span class="director-type-badge">{{ directorResult.input_type_label }}</span>
+                <button class="btn-gothic btn-tiny" @click="insertDirectorResult" aria-label="插入">📥 插入编辑器</button>
+              </div>
+              <div class="director-result-text">{{ directorResult.expanded_text }}</div>
+            </div>
+          </div>
         </div>
 
         <div v-if="aiTab === 'context'" class="ai-context-preview">
@@ -129,6 +171,85 @@
             </div>
           </div>
           <div v-else class="ref-empty">暂无伏笔数据</div>
+        </div>
+
+        <div v-if="aiTab === 'branch'" class="ai-branch">
+          <div v-if="branchLoading" class="ref-loading">⏳ 加载分支数据...</div>
+          <div v-else class="branch-content">
+            <div v-if="branchChoices.length > 0" class="branch-choices">
+              <h4>🔀 本章分支选择</h4>
+              <div v-for="choice in branchChoices" :key="choice.choice_id" class="branch-choice-card" @click="applyChoice(choice.choice_id)">
+                <div class="choice-text">{{ choice.choice_text }}</div>
+                <div class="choice-meta">
+                  <span class="choice-tone">{{ choice.tone }}</span>
+                  <span class="choice-effect">{{ choice.immediate_effect }}</span>
+                </div>
+                <div v-if="choice.hidden_variable_changes" class="choice-vars">
+                  <span v-for="(val, key) in choice.hidden_variable_changes" :key="key" class="var-tag" :class="val > 0 ? 'var-up' : 'var-down'">
+                    {{ key }} {{ val > 0 ? '+' : '' }}{{ val }}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div v-else-if="currentChapter" class="branch-generate">
+              <button class="btn-gothic btn-small" @click="generateChoices" aria-label="生成分支">🔀 生成分支选择</button>
+            </div>
+            <div v-if="branchStatus" class="branch-variables">
+              <h4>📊 隐藏变量</h4>
+              <div v-for="(val, key) in branchStatus.hidden_variables" :key="key" class="var-bar-item">
+                <span class="var-label">{{ branchStatus.variable_schemas?.[key]?.label || key }}</span>
+                <div class="var-bar"><div class="var-fill" :style="{ width: Math.max(0, Math.min(100, val)) + '%' }"></div></div>
+                <span class="var-value">{{ val }}</span>
+              </div>
+              <div v-if="branchStatus.recent_choices && branchStatus.recent_choices.length" class="recent-choices">
+                <h5>最近选择</h5>
+                <div v-for="(rc, idx) in branchStatus.recent_choices" :key="idx" class="recent-choice-item">
+                  第{{ rc.chapter }}章: {{ rc.choice_text }}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="aiTab === 'tkg'" class="ai-tkg">
+          <div v-if="tkgLoading" class="ref-loading">⏳ 加载时序知识图谱...</div>
+          <div v-else class="tkg-content">
+            <div v-if="tkgStats" class="tkg-stats">
+              <h4>🕸️ 时序知识图谱</h4>
+              <div class="tkg-stat-grid">
+                <div class="tkg-stat-item">
+                  <span class="tkg-stat-value">{{ tkgStats.total_nodes || 0 }}</span>
+                  <span class="tkg-stat-label">事件节点</span>
+                </div>
+                <div class="tkg-stat-item">
+                  <span class="tkg-stat-value">{{ tkgStats.total_edges || 0 }}</span>
+                  <span class="tkg-stat-label">关系边</span>
+                </div>
+              </div>
+              <div v-if="tkgStats.type_distribution" class="tkg-type-dist">
+                <div v-for="(count, type) in tkgStats.type_distribution" :key="type" class="tkg-type-bar">
+                  <span class="tkg-type-label">{{ type }}</span>
+                  <div class="tkg-type-fill" :style="{ width: Math.min(100, count * 10) + '%' }"></div>
+                  <span class="tkg-type-count">{{ count }}</span>
+                </div>
+              </div>
+            </div>
+            <div v-if="tkgConflicts.length > 0" class="tkg-conflicts">
+              <h4>⚠️ 时序冲突 ({{ tkgConflicts.length }})</h4>
+              <div v-for="(conflict, idx) in tkgConflicts" :key="idx" class="tkg-conflict-card" :class="'severity-' + conflict.severity">
+                <div class="conflict-type">{{ conflict.type }}</div>
+                <div class="conflict-desc">{{ conflict.description }}</div>
+                <div v-if="conflict.suggestion" class="conflict-suggestion">💡 {{ conflict.suggestion }}</div>
+              </div>
+            </div>
+            <div v-else-if="!tkgLoading" class="tkg-no-conflicts">
+              <p>✅ 未检测到时序冲突</p>
+            </div>
+            <div class="tkg-actions">
+              <button class="btn-gothic btn-small" @click="extractTKG" aria-label="提取图谱">🔗 提取本章图谱</button>
+              <button class="btn-gothic btn-small" @click="loadTKGData" aria-label="刷新图谱">🔄 刷新</button>
+            </div>
+          </div>
         </div>
 
         <div v-if="aiTab === 'quality'" class="ai-quality-report">
@@ -217,6 +338,25 @@
             </div>
           </div>
           <div v-else class="ref-empty">运行一致性检查后查看质量报告</div>
+          <div class="checklist-section">
+            <h4>📋 写作Checklist</h4>
+            <div class="checklist-actions">
+              <button class="btn-gothic btn-small" @click="generateChecklist" aria-label="生成Checklist">生成</button>
+              <button class="btn-gothic btn-small" @click="checkChecklist" aria-label="检查完成度">检查</button>
+            </div>
+            <div v-if="writingChecklist.length > 0" class="checklist-items">
+              <div v-for="(item, idx) in writingChecklist" :key="idx" class="checklist-item" :class="{ 'item-done': item.status === 'completed' }">
+                <span class="checklist-checkbox">{{ item.status === 'completed' ? '✅' : '⬜' }}</span>
+                <span class="checklist-priority" :class="'priority-' + item.priority">{{ item.priority === 'must' ? '★' : item.priority === 'should' ? '●' : '○' }}</span>
+                <span class="checklist-text">{{ item.item }}</span>
+                <span class="checklist-cat">{{ item.category_label }}</span>
+              </div>
+            </div>
+            <div v-if="checklistReport" class="checklist-report">
+              完成率: {{ checklistReport.rate }}% ({{ checklistReport.completed }}/{{ checklistReport.total }})
+              <span v-if="!checklistReport.must_completed" class="checklist-warning">⚠️ 必选项未全部完成</span>
+            </div>
+          </div>
         </div>
 
         <div v-if="aiTab === 'reader'" class="ai-reader-sim">
@@ -384,6 +524,20 @@ const ruleAuditResult = ref(null)
 const costReport = ref(null)
 const foreshadows = ref([])
 const foreshadowLoading = ref(false)
+const branchChoices = ref([])
+const branchStatus = ref(null)
+const branchLoading = ref(false)
+const tkgStats = ref(null)
+const tkgConflicts = ref([])
+const tkgLoading = ref(false)
+const directorInput = ref('')
+const directorType = ref('')
+const directorResult = ref(null)
+const isSpeaking = ref(false)
+const speechRate = ref(1.0)
+const moodImageUrl = ref('')
+const writingChecklist = ref([])
+const checklistReport = ref(null)
 const contextLabels = {
   foreshadowing_reminder: '🎯 伏笔提醒',
   characters_info: '👤 角色信息',
@@ -835,8 +989,260 @@ async function loadForeshadows() {
   }
 }
 
+async function loadBranchStatus() {
+  if (!novelId.value) return
+  branchLoading.value = true
+  try {
+    const res = await axios.get(`/novels/${novelId.value}/branch-status`)
+    branchStatus.value = res.data.data || null
+  } catch {
+    branchStatus.value = null
+  } finally {
+    branchLoading.value = false
+  }
+}
+
+async function generateChoices() {
+  if (!novelId.value || !currentChapter.value) {
+    showToast('请先选择章节', 'warning')
+    return
+  }
+  branchLoading.value = true
+  try {
+    const chNum = currentChapter.value.chapter_number
+    const res = await axios.post(`/novels/${novelId.value}/generate-choices/${chNum}`)
+    branchChoices.value = res.data.data?.choices || []
+    showToast(`生成了${branchChoices.value.length}个分支选择`, 'success')
+  } catch {
+    showToast('分支生成失败', 'error')
+  } finally {
+    branchLoading.value = false
+  }
+}
+
+async function applyChoice(choiceId) {
+  if (!novelId.value || !currentChapter.value) return
+  try {
+    const chNum = currentChapter.value.chapter_number
+    const res = await axios.post(`/novels/${novelId.value}/apply-choice/${chNum}`, { choice_id: choiceId })
+    if (res.data.success) {
+      showToast('选择已应用', 'success')
+      branchChoices.value = []
+      await loadBranchStatus()
+    }
+  } catch {
+    showToast('选择应用失败', 'error')
+  }
+}
+
+async function loadTKGData() {
+  if (!novelId.value) return
+  tkgLoading.value = true
+  try {
+    const [statsRes, conflictsRes] = await Promise.all([
+      axios.get(`/generator/tkg/statistics/${novelId.value}`),
+      axios.get(`/generator/tkg/conflicts/${novelId.value}`)
+    ])
+    tkgStats.value = statsRes.data.data || null
+    tkgConflicts.value = conflictsRes.data.data?.conflicts || []
+  } catch {
+    tkgStats.value = null
+    tkgConflicts.value = []
+  } finally {
+    tkgLoading.value = false
+  }
+}
+
+async function extractTKG() {
+  if (!novelId.value || !currentChapter.value) {
+    showToast('请先选择章节', 'warning')
+    return
+  }
+  tkgLoading.value = true
+  try {
+    const chNum = currentChapter.value.chapter_number
+    const res = await axios.post('/generator/tkg/extract', {
+      novel_id: novelId.value,
+      chapter_number: chNum
+    })
+    if (res.data.success) {
+      const added = res.data.data?.added || 0
+      showToast(`提取完成，新增${added}条关系`, 'success')
+      await loadTKGData()
+    }
+  } catch {
+    showToast('图谱提取失败', 'error')
+  } finally {
+    tkgLoading.value = false
+  }
+}
+
 function toggleContextSection(key) {
   expandedSections.value[key] = !expandedSections.value[key]
+}
+
+async function directorExpand() {
+  if (!directorInput.value.trim()) return
+  aiLoading.value = true
+  directorResult.value = null
+  try {
+    const payload = {
+      user_input: directorInput.value.trim(),
+      input_type: directorType.value || null,
+    }
+    if (novelId.value) {
+      payload.novel_id = novelId.value
+      payload.chapter_number = currentChapter.value?.chapter_number || 0
+    }
+    const res = await axios.post('/generator/director/expand', payload)
+    if (res.data.success) {
+      directorResult.value = res.data.data
+      showToast('导演模式扩展完成', 'success')
+    }
+  } catch {
+    showToast('导演模式扩展失败', 'error')
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+function insertDirectorResult() {
+  if (!directorResult.value?.expanded_text) return
+  const text = directorResult.value.expanded_text
+  if (content.value) {
+    content.value += '\n\n' + text
+  } else {
+    content.value = text
+  }
+  showToast('已插入编辑器', 'success')
+}
+
+function toggleSpeech() {
+  if (!window.speechSynthesis) {
+    showToast('浏览器不支持语音合成', 'warning')
+    return
+  }
+  if (isSpeaking.value) {
+    window.speechSynthesis.cancel()
+    isSpeaking.value = false
+    return
+  }
+  if (!content.value || !content.value.trim()) {
+    showToast('没有可朗读的内容', 'warning')
+    return
+  }
+  const text = content.value.trim()
+  const paragraphs = text.split(/\n+/).filter(p => p.trim())
+  let currentIndex = 0
+
+  function speakNext() {
+    if (currentIndex >= paragraphs.length) {
+      isSpeaking.value = false
+      return
+    }
+    const utterance = new SpeechSynthesisUtterance(paragraphs[currentIndex])
+    utterance.lang = 'zh-CN'
+    utterance.rate = speechRate.value
+    utterance.pitch = 1.0
+
+    const voices = window.speechSynthesis.getVoices()
+    const zhVoice = voices.find(v => v.lang.startsWith('zh'))
+    if (zhVoice) {
+      utterance.voice = zhVoice
+    }
+
+    utterance.onend = () => {
+      currentIndex++
+      speakNext()
+    }
+    utterance.onerror = () => {
+      isSpeaking.value = false
+    }
+
+    window.speechSynthesis.speak(utterance)
+  }
+
+  isSpeaking.value = true
+  speakNext()
+}
+
+function generateMoodImage() {
+  if (!content.value || content.value.trim().length < 50) {
+    showToast('内容太少，无法生成氛围配图', 'warning')
+    return
+  }
+
+  const text = content.value.trim()
+  let seed = 0
+  for (let i = 0; i < text.length; i++) {
+    seed = ((seed << 5) - seed + text.charCodeAt(i)) | 0
+  }
+  seed = Math.abs(seed)
+
+  const moodKeywords = {
+    dark: ['黑暗', '阴影', '夜晚', '深渊', '恐惧', '死亡', '血', '魔'],
+    nature: ['森林', '山', '河', '湖', '海', '花', '草', '树', '风', '雨'],
+    fire: ['火', '战', '剑', '血', '怒', '烈', '焰', '爆'],
+    calm: ['宁静', '平静', '月光', '星辰', '清晨', '安详', '温柔'],
+    city: ['城', '街', '楼', '市', '铺', '门', '墙'],
+  }
+
+  let moodSeed = seed
+  for (const [mood, keywords] of Object.entries(moodKeywords)) {
+    if (keywords.some(kw => text.includes(kw))) {
+      moodSeed = seed + Object.keys(moodKeywords).indexOf(mood) * 1000
+      break
+    }
+  }
+
+  const chNum = currentChapter.value?.chapter_number || 1
+  const finalSeed = moodSeed + chNum * 7
+
+  moodImageUrl.value = `https://picsum.photos/seed/${finalSeed}/800/400`
+  showToast('氛围配图已生成', 'success')
+}
+
+async function generateChecklist() {
+  if (!novelId.value) {
+    showToast('请先选择小说', 'warning')
+    return
+  }
+  try {
+    const chNum = currentChapter.value?.chapter_number || 1
+    const res = await axios.post('/generator/checklist/generate', {
+      novel_id: novelId.value,
+      chapter_number: chNum,
+    })
+    if (res.data.success) {
+      writingChecklist.value = res.data.data.checklist || []
+      checklistReport.value = null
+      showToast(`生成了${writingChecklist.value.length}条检查项`, 'success')
+    }
+  } catch {
+    showToast('Checklist生成失败', 'error')
+  }
+}
+
+async function checkChecklist() {
+  if (!novelId.value) {
+    showToast('请先选择小说', 'warning')
+    return
+  }
+  try {
+    const chNum = currentChapter.value?.chapter_number || 1
+    const res = await axios.post('/generator/checklist/check', {
+      novel_id: novelId.value,
+      chapter_number: chNum,
+      checklist: writingChecklist.value.length > 0 ? writingChecklist.value : null,
+    })
+    if (res.data.success) {
+      writingChecklist.value = res.data.data.checklist || []
+      checklistReport.value = res.data.data.report || null
+      showToast('Checklist检查完成', 'success')
+    }
+  } catch {
+    showToast('Checklist检查失败', 'error')
+  }
 }
 
 async function summarizeText() {
@@ -1654,6 +2060,452 @@ async function saveChapterOrder() {
   font-size: 11px;
   color: var(--text-secondary, #aaa);
   line-height: 1.4;
+}
+
+.ai-branch {
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.branch-choice-card {
+  padding: 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border-color, #333);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.branch-choice-card:hover {
+  border-color: #d4a017;
+}
+
+.choice-text {
+  font-size: 13px;
+  color: var(--text-primary, #ddd);
+  margin-bottom: 4px;
+}
+
+.choice-meta {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+  margin-bottom: 4px;
+}
+
+.choice-tone {
+  background: rgba(212, 160, 23, 0.15);
+  color: #d4a017;
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+
+.choice-vars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.var-tag {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.var-up { background: rgba(40, 167, 69, 0.15); color: #28a745; }
+.var-down { background: rgba(220, 53, 69, 0.15); color: #dc3545; }
+
+.branch-variables {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color, #333);
+}
+
+.branch-variables h4 {
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+.var-bar-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.var-label {
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+  width: 50px;
+  text-align: right;
+}
+
+.var-bar {
+  flex: 1;
+  height: 6px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.var-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #d4a017, #28a745);
+  border-radius: 3px;
+  transition: width 0.3s;
+}
+
+.var-value {
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+  width: 30px;
+}
+
+.recent-choices h5 {
+  font-size: 12px;
+  margin: 8px 0 4px;
+  color: var(--text-secondary, #aaa);
+}
+
+.recent-choice-item {
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+  padding: 2px 0;
+}
+
+.tkg-stat-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.tkg-stat-item {
+  text-align: center;
+  padding: 8px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-radius: 6px;
+}
+
+.tkg-stat-value {
+  display: block;
+  font-size: 20px;
+  font-weight: bold;
+  color: #d4a017;
+}
+
+.tkg-stat-label {
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+}
+
+.tkg-type-dist {
+  margin-top: 8px;
+}
+
+.tkg-type-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.tkg-type-label {
+  font-size: 10px;
+  color: var(--text-secondary, #aaa);
+  width: 80px;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tkg-type-fill {
+  flex: 1;
+  height: 8px;
+  background: linear-gradient(90deg, #d4a017, #28a745);
+  border-radius: 4px;
+  max-width: 100px;
+}
+
+.tkg-type-count {
+  font-size: 10px;
+  color: var(--text-secondary, #aaa);
+}
+
+.tkg-conflicts {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color, #333);
+}
+
+.tkg-conflict-card {
+  padding: 8px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  border-left: 3px solid #dc3545;
+  background: rgba(220, 53, 69, 0.05);
+}
+
+.tkg-conflict-card.severity-warning {
+  border-left-color: #ffc107;
+  background: rgba(255, 193, 7, 0.05);
+}
+
+.tkg-conflict-card.severity-info {
+  border-left-color: #17a2b8;
+  background: rgba(23, 162, 184, 0.05);
+}
+
+.conflict-type {
+  font-size: 10px;
+  color: var(--text-secondary, #aaa);
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+.conflict-desc {
+  font-size: 12px;
+  color: var(--text-primary, #ddd);
+  margin-bottom: 4px;
+}
+
+.conflict-suggestion {
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+}
+
+.tkg-no-conflicts {
+  text-align: center;
+  padding: 12px;
+  color: var(--text-secondary, #aaa);
+}
+
+.tkg-actions {
+  margin-top: 12px;
+  display: flex;
+  gap: 8px;
+}
+
+.director-mode-section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color, #333);
+}
+
+.director-mode-section h4 {
+  font-size: 13px;
+  margin-bottom: 8px;
+  color: #d4a017;
+}
+
+.director-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.director-input {
+  flex: 1;
+  padding: 6px 10px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border: 1px solid var(--border-color, #333);
+  border-radius: 4px;
+  color: var(--text-primary, #ddd);
+  font-size: 13px;
+}
+
+.director-input:focus {
+  border-color: #d4a017;
+  outline: none;
+}
+
+.director-type-select {
+  padding: 6px 8px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border: 1px solid var(--border-color, #333);
+  border-radius: 4px;
+  color: var(--text-primary, #ddd);
+  font-size: 12px;
+}
+
+.director-result {
+  margin-top: 8px;
+  padding: 8px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border: 1px solid var(--border-color, #333);
+  border-radius: 6px;
+}
+
+.director-result-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.director-type-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  background: rgba(212, 160, 23, 0.15);
+  color: #d4a017;
+  border-radius: 3px;
+}
+
+.btn-tiny {
+  font-size: 10px;
+  padding: 2px 8px;
+}
+
+.director-result-text {
+  font-size: 13px;
+  color: var(--text-primary, #ddd);
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+.mood-image-overlay {
+  position: relative;
+  margin: 8px 0;
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.mood-image {
+  width: 100%;
+  max-height: 300px;
+  object-fit: cover;
+  border-radius: 8px;
+  opacity: 0.85;
+  transition: opacity 0.3s;
+}
+
+.mood-image:hover {
+  opacity: 1;
+}
+
+.mood-image-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.mood-image-overlay:hover .mood-image-close {
+  opacity: 1;
+}
+
+.checklist-section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color, #333);
+}
+
+.checklist-section h4 {
+  font-size: 13px;
+  margin-bottom: 6px;
+  color: #d4a017;
+}
+
+.checklist-actions {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.checklist-items {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.checklist-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--text-primary, #ddd);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.checklist-item.item-done {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+
+.checklist-checkbox {
+  font-size: 12px;
+}
+
+.checklist-priority {
+  font-size: 10px;
+}
+
+.priority-must { color: #dc3545; }
+.priority-should { color: #ffc107; }
+.priority-nice { color: #28a745; }
+
+.checklist-text {
+  flex: 1;
+}
+
+.checklist-cat {
+  font-size: 10px;
+  color: var(--text-secondary, #aaa);
+  background: rgba(255, 255, 255, 0.05);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+.checklist-report {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-secondary, #aaa);
+  padding: 6px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-radius: 4px;
+}
+
+.checklist-warning {
+  color: #ffc107;
+  margin-left: 8px;
+}
+
+.quick-pipeline {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color, #333);
+}
+
+.quick-pipeline h4 {
+  font-size: 13px;
+  margin-bottom: 6px;
+  color: #d4a017;
+}
+
+.pipeline-steps {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.pipeline-arrow {
+  color: var(--text-secondary, #aaa);
+  font-size: 14px;
+}
+
+.pipeline-step {
+  font-size: 11px;
+  padding: 4px 8px;
 }
 
 .context-section {

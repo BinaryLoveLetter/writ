@@ -370,6 +370,74 @@ async def export_epub(novel_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.post("/{novel_id}/generate-choices/{chapter_number}")
+async def generate_branch_choices(novel_id: str, chapter_number: int):
+    from web.api.services.branching import BranchingNarrativeSystem
+    from llm_client import LLMRouter
+
+    chapter = fetch_one(
+        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, chapter_number)
+    )
+    if not chapter or not chapter.get('content'):
+        raise HTTPException(status_code=404, detail="章节不存在")
+
+    novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (novel_id,))
+    genre = novel.get('genre', '') if novel else ''
+
+    try:
+        from web.api.services.memory_system import NovelMemorySystem
+        memory = NovelMemorySystem(novel_id)
+        truth_files = memory.get_all_truth_files()
+    except Exception:
+        truth_files = {}
+
+    from web.api.services.genre_profiles import get_genre_profile
+    genre_profile = get_genre_profile(genre) if genre else {}
+
+    context = {
+        'novel_id': novel_id,
+        'chapter_number': chapter_number,
+        'truth_files': truth_files,
+        'genre_profile': genre_profile,
+        'novel': novel or {}
+    }
+
+    try:
+        router = LLMRouter()
+        mgr = BranchingNarrativeSystem(llm_client=router.get_client("reader_simulation"), novel_id=novel_id)
+        choices = await mgr.generate_choices(chapter['content'], context)
+        return {"success": True, "data": {"choices": choices}}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ApplyChoiceRequest(BaseModel):
+    choice_id: str
+
+
+@router.post("/{novel_id}/apply-choice/{chapter_number}")
+async def apply_branch_choice(novel_id: str, chapter_number: int, request: ApplyChoiceRequest):
+    from web.api.services.branching import BranchingNarrativeSystem
+    try:
+        mgr = BranchingNarrativeSystem(novel_id=novel_id)
+        result = await mgr.apply_choice(chapter_number, request.choice_id)
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/{novel_id}/branch-status")
+async def get_branch_status(novel_id: str):
+    from web.api.services.branching import BranchingNarrativeSystem
+    try:
+        mgr = BranchingNarrativeSystem(novel_id=novel_id)
+        status = mgr.get_branch_status()
+        return {"success": True, "data": status}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/{novel_id}/anti-slop/{chapter_number}")
 async def anti_slop_check(novel_id: str, chapter_number: int):
     from web.api.services.anti_slop import AntiSlopChecker

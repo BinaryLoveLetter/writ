@@ -1588,6 +1588,30 @@ class ChapterGenerationEngine:
             if ti.severity == 'critical':
                 issues.append(ti.description)
 
+        try:
+            from web.api.services.temporal_knowledge_graph import (
+                TemporalKnowledgeGraph, TemporalConflictAnalyzer, ensure_tkg_table
+            )
+            ensure_tkg_table()
+            novel_id = context.get('novel', {}).get('id', '')
+            if novel_id:
+                tkg = TemporalKnowledgeGraph(novel_id)
+                tca = TemporalConflictAnalyzer(tkg, truth_files)
+                tca_conflicts = tca.analyze()
+                for conflict in tca_conflicts[:5]:
+                    detailed_issues.append(QualityIssue(
+                        category="timeline",
+                        subcategory=conflict.get("type", "tkg_conflict"),
+                        severity=conflict.get("severity", "warning"),
+                        description=conflict.get("description", ""),
+                        evidence="",
+                        suggestion=conflict.get("suggestion", ""),
+                    ))
+                    if conflict.get("severity") == "critical":
+                        issues.append(conflict.get("description", ""))
+        except Exception as e:
+            logger.warning(f"TCA冲突检测失败（不影响生成）: {e}")
+
         hook_keywords = ['？', '！', '……', '——', '却不知道', '并不知道', '殊不知', '谁能想到', '然而', '但是', '就在', '暗藏', '隐秘']
         hook_count = sum(1 for kw in hook_keywords if kw in content[-500:])
         hook_density = min(1.0, hook_count / 6.0)
