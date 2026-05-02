@@ -346,8 +346,8 @@ async function importDatabase() {
       if (toast) toast('导入成功', 'success')
       showImportDialog.value = false
       importPath.value = ''
-      await loadDatabaseInfo()
-      await loadBackups()
+      await databaseStore.fetchInfo()
+      await databaseStore.fetchBackups()
     }
   } catch (error) {
     console.error('导入失败:', error)

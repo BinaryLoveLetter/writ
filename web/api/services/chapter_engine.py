@@ -267,7 +267,6 @@ class ContextHygienePipeline:
                     ORDER BY chapter_number DESC LIMIT 5
                 """, (novel_id, chapter_number))
                 recent_chapters = [dict(row) for row in cursor.fetchall()]
-                conn.close()
 
                 if recent_chapters:
                     collapsed = ContextHygienePipeline.run_collapse(recent_chapters)
@@ -319,12 +318,6 @@ class ContextHygienePipeline:
                                 conn.commit()
             except Exception as e:
                 logger.warning(f"Autocompact层执行失败（不影响生成）: {e}")
-            finally:
-                if conn:
-                    try:
-                        conn.close()
-                    except Exception:
-                        pass
 
         return context
 
@@ -625,15 +618,16 @@ class ChapterGenerationEngine:
             reference_styles = ""
             try:
                 genre = dict(novel).get('genre', '') if novel else ''
-                ref_ids = context.get('reference_ids')
+                ref_ids_str = dict(novel).get('reference_ids', '') if novel else ''
+                ref_ids = [rid.strip() for rid in ref_ids_str.split(',') if rid.strip()] if ref_ids_str else None
                 refs = search_references_for_generation(
                     genre=genre,
                     reference_ids=ref_ids,
                     limit=3,
                 )
                 reference_styles = format_reference_styles(refs)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"参考风格检索失败: {e}")
             
             foreshadowing_reminder = ""
             try:
@@ -749,10 +743,10 @@ class ChapterGenerationEngine:
                 "foreshadowing_reminder": foreshadowing_reminder,
                 "character_states_text": character_states_text
             }
-        
-        finally:
-            conn.close()
-    
+        except Exception as e:
+            logger.error(f"获取生成上下文失败: {e}")
+            return None
+
     async def _get_previous_summary(
         self,
         novel_id: str,
@@ -786,10 +780,10 @@ class ChapterGenerationEngine:
                 )
             
             return "\n\n".join(summaries)
-        
-        finally:
-            conn.close()
-    
+        except Exception as e:
+            logger.error(f"获取前文摘要失败: {e}")
+            return "这是第一章，无需前文上下文。"
+
     async def _call_ai_api(
         self,
         novel_id: str,
@@ -1184,9 +1178,8 @@ class ChapterGenerationEngine:
             
             self._extract_character_states(novel_id, chapter_number, chapter_data['content'])
             self._extract_foreshadowing(novel_id, chapter_number, chapter_data['content'])
-        
-        finally:
-            conn.close()
+        except Exception as e:
+            logger.error(f"保存章节失败: {e}")
 
     @staticmethod
     def _extract_character_states(novel_id: str, chapter_number: int, content: str):
@@ -1424,9 +1417,7 @@ class ChapterGenerationEngine:
         
         except Exception as e:
             logger.warning(f"保存自检结果失败: {e}")
-        finally:
-            conn.close()
-    
+
     def get_statistics(self) -> Dict:
         """获取生成统计"""
         estimated_cost = estimate_cost(self.total_tokens_used)
@@ -1468,7 +1459,6 @@ class ChapterGenerationEngine:
             """, (novel_id, volume['start_chapter'], volume['end_chapter']))
             
             chapters = cursor.fetchall()
-            conn.close()
             
             if not chapters:
                 return None
@@ -1497,13 +1487,12 @@ class ChapterGenerationEngine:
             )
             
             if summary:
-                conn = get_connection()
-                cursor = conn.cursor()
-                cursor.execute("""
+                conn2 = get_connection()
+                cursor2 = conn2.cursor()
+                cursor2.execute("""
                     UPDATE volumes SET summary = ? WHERE novel_id = ? AND volume_number = ?
                 """, (summary, novel_id, volume_number))
-                conn.commit()
-                conn.close()
+                conn2.commit()
             
             return summary
             

@@ -307,7 +307,8 @@ def _migrate_db():
             'plot_structure': 'TEXT DEFAULT ""',
             'thrill_density': 'TEXT DEFAULT ""',
             'quality_threshold': 'TEXT DEFAULT ""',
-            'custom_rules': 'TEXT DEFAULT ""'
+            'custom_rules': 'TEXT DEFAULT ""',
+            'reference_ids': 'TEXT DEFAULT ""'
         }
         cursor.execute("PRAGMA table_info('novels')")
         novel_columns = [col[1] for col in cursor.fetchall()]

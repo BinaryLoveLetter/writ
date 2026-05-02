@@ -82,7 +82,6 @@ async def import_example_novels():
                 continue
         
         conn.commit()
-        conn.close()
         
         logger.info(f"✅ 成功导入 {imported_count} 部示例小说")
         

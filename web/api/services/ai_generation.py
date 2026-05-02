@@ -38,6 +38,7 @@ class ChapterGenerateRequest(BaseModel):
     world_setting: Optional[str] = ""
     characters_info: Optional[str] = ""
     reference_ids: Optional[List[str]] = None
+    auto_save: Optional[bool] = True
 
 
 class ChapterGenerateResponse(BaseModel):
@@ -122,11 +123,39 @@ async def generate_chapter(request: ChapterGenerateRequest):
 
         word_count = len(content)
 
+        saved = False
+        if request.auto_save and request.novel_id:
+            try:
+                from web.database import execute_query, fetch_one
+                from uuid import uuid4
+                existing = fetch_one(
+                    "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+                    (request.novel_id, request.chapter_number)
+                )
+                if existing:
+                    execute_query(
+                        """UPDATE chapters SET title = ?, content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP
+                           WHERE novel_id = ? AND chapter_number = ?""",
+                        (request.chapter_title, content, word_count, request.novel_id, request.chapter_number)
+                    )
+                else:
+                    chapter_id = f"{request.novel_id}_ch{request.chapter_number}_{uuid4().hex[:8]}"
+                    execute_query(
+                        """INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count)
+                           VALUES (?, ?, ?, ?, ?, ?)""",
+                        (chapter_id, request.novel_id, request.chapter_number,
+                         request.chapter_title, content, word_count)
+                    )
+                saved = True
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).warning(f"自动保存章节失败: {e}")
+
         return ChapterGenerateResponse(
             success=True,
             content=content,
             word_count=word_count,
-            message="章节生成成功"
+            message=f"章节生成成功{'并已保存' if saved else ''}"
         )
 
     except Exception as e:

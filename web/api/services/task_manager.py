@@ -339,9 +339,9 @@ class BackgroundTaskManager:
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                 """, (vol_id, novel_id, vol.volume_number, vol.title, vol.outline, vol.start_chapter, vol.end_chapter))
             conn.commit()
-        finally:
-            conn.close()
-    
+        except Exception as e:
+            logger.error(f"保存卷信息失败: {e}")
+
     def _save_checkpoint_sync(self, task_id: str, engine: ChapterGenerationEngine):
         """同步保存检查点"""
         try:
