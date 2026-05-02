@@ -327,7 +327,7 @@ async def get_novel_health(novel_id: str):
 
 @router.get("/{novel_id}/context-preview")
 async def get_context_preview(novel_id: str):
-    from web.api.services.memory_system import NovelMemorySystem, TokenBudgetManager
+    from web.api.services.memory_system import NovelMemorySystem, TokenBudgetManager, TRUTH_FILE_TYPES
 
     novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
     if not novel:
@@ -336,7 +336,7 @@ async def get_context_preview(novel_id: str):
     try:
         memory = NovelMemorySystem(novel_id)
         truth_files = {}
-        for tf_type in memory.TRUTH_FILE_TYPES:
+        for tf_type in TRUTH_FILE_TYPES:
             data = memory.get_truth_file(tf_type)
             if data:
                 truth_files[tf_type] = data
@@ -506,7 +506,7 @@ async def cost_report():
 @router.post("/{novel_id}/reader-simulation/{chapter_number}")
 async def reader_simulation(novel_id: str, chapter_number: int):
     from web.api.services.agents.reader_agent import multi_profile_review
-    from web.api.services.memory_system import NovelMemorySystem
+    from web.api.services.memory_system import NovelMemorySystem, TRUTH_FILE_TYPES
     from llm_client import LLMRouter
 
     chapter = fetch_one(
@@ -522,7 +522,7 @@ async def reader_simulation(novel_id: str, chapter_number: int):
     try:
         memory = NovelMemorySystem(novel_id)
         truth_files = {}
-        for tf_type in memory.TRUTH_FILE_TYPES:
+        for tf_type in TRUTH_FILE_TYPES:
             data = memory.get_truth_file(tf_type)
             if data:
                 truth_files[tf_type] = data

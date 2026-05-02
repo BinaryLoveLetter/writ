@@ -3,6 +3,7 @@
 负责小说数据的保存和加载
 """
 import json
+import logging
 from pathlib import Path
 from typing import Optional
 from datetime import datetime
@@ -97,6 +98,34 @@ def save_chapter(chapter: Chapter, novel_state: Optional[NovelState] = None) -> 
     if novel_state:
         novel_state.add_chapter(chapter)
         save_novel_state(novel_state)
+    
+    try:
+        from web.database import execute_query, fetch_one
+        novel_id = None
+        if novel_state and hasattr(novel_state, 'id'):
+            novel_id = novel_state.id
+        if not novel_id:
+            novels_row = fetch_one("SELECT id FROM novels ORDER BY rowid DESC LIMIT 1")
+            novel_id = novels_row['id'] if novels_row else None
+        
+        if novel_id:
+            existing = fetch_one(
+                "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+                (novel_id, chapter.chapter_number)
+            )
+            if existing:
+                execute_query(
+                    "UPDATE chapters SET title = ?, content = ?, word_count = ? WHERE novel_id = ? AND chapter_number = ?",
+                    (chapter.title, chapter.content, len(chapter.content), novel_id, chapter.chapter_number)
+                )
+            else:
+                import uuid
+                execute_query(
+                    "INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count) VALUES (?, ?, ?, ?, ?, ?)",
+                    (str(uuid.uuid4()), novel_id, chapter.chapter_number, chapter.title, chapter.content, len(chapter.content))
+                )
+    except Exception as e:
+        logging.warning(f"同步章节到数据库失败: {e}")
     
     return file_path
 
