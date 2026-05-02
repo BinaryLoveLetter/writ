@@ -22,6 +22,12 @@ import uuid
 logger = logging.getLogger(__name__)
 
 
+def _model_to_dict(model: BaseModel) -> dict:
+    if hasattr(model, 'model_dump'):
+        return model.model_dump()
+    return model.dict()
+
+
 # ==================== 数据模型 ====================
 
 class TaskStatus(str, Enum):
@@ -279,7 +285,7 @@ class CheckpointManager:
         
         checkpoint_data = {
             "task_id": task_id,
-            "progress": progress.dict(),
+            "progress": _model_to_dict(progress),
             "context": context,
             "saved_at": datetime.now().isoformat()
         }

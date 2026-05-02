@@ -212,7 +212,7 @@ async def get_auto_backup_settings():
 async def update_auto_backup_settings(request: AutoBackupSettings):
     """更新自动备份设置"""
     try:
-        settings_dict = request.dict()
+        settings_dict = request.model_dump() if hasattr(request, 'model_dump') else request.dict()
         scheduler.update_settings(settings_dict)
         
         return {

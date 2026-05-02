@@ -28,6 +28,9 @@
       <button class="btn-gothic btn-small" @click="scanDuplicates" style="border-color: #ff9800;" :disabled="scanningDupes">
         {{ scanningDupes ? '⏳ 扫描中...' : '🔍 查重扫描' }}
       </button>
+      <button class="btn-gothic btn-small" @click="scanWatchFolder" style="border-color: #9c27b0;" :disabled="scanningWatch">
+        {{ scanningWatch ? '⏳ 扫描中...' : '📁 扫描监听文件夹' }}
+      </button>
       <input 
         ref="fileInput"
         type="file" 
@@ -37,6 +40,38 @@
         @change="handleFileUpload"
       />
       <span v-if="importing" class="import-status">⏳ 导入中...</span>
+    </div>
+
+    <div v-if="watchResult" class="watch-result gothic-card" style="margin-bottom: 16px;">
+      <div style="display: flex; justify-content: space-between; align-items: center;">
+        <h4 style="color: var(--gold-accent); margin: 0;">📁 监听文件夹扫描结果</h4>
+        <button class="btn-gothic btn-small" @click="watchResult = null" style="padding: 2px 8px; font-size: 11px;">关闭</button>
+      </div>
+      <p style="color: var(--ink-light); font-size: 12px; margin: 6px 0;">{{ watchResult.message }}</p>
+      <div style="display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px;">
+        <span style="color: var(--jade-light);">✅ 导入: {{ watchResult.imported }}</span>
+        <span style="color: var(--gold-accent);">⏭️ 跳过: {{ watchResult.skipped }}</span>
+        <span style="color: var(--cinnabar-light);">❌ 失败: {{ watchResult.failed }}</span>
+        <span v-if="watchResult.remaining > 0" style="color: var(--ink-light);">📦 剩余: {{ watchResult.remaining }}</span>
+      </div>
+      <div v-if="watchResult.type_stats && Object.keys(watchResult.type_stats).length" style="margin-top: 8px;">
+        <span style="color: var(--ink-light); font-size: 12px;">按类型：</span>
+        <span v-for="(count, ext) in watchResult.type_stats" :key="ext" style="color: var(--paper-white); font-size: 12px; margin-left: 8px;">{{ ext }}: {{ count }}</span>
+      </div>
+      <div v-if="watchResult.skip_reasons && Object.keys(watchResult.skip_reasons).length" style="margin-top: 4px;">
+        <span style="color: var(--ink-light); font-size: 12px;">跳过原因：</span>
+        <span v-for="(count, reason) in watchResult.skip_reasons" :key="reason" style="color: var(--gold-accent); font-size: 12px; margin-left: 8px;">{{ reason }}: {{ count }}</span>
+      </div>
+      <div v-if="watchResult.ignored && Object.keys(watchResult.ignored).length" style="margin-top: 4px;">
+        <span style="color: var(--ink-light); font-size: 12px;">忽略的无效文件：</span>
+        <span v-for="(count, ext) in watchResult.ignored" :key="ext" style="color: var(--ink-medium); font-size: 12px; margin-left: 8px;">{{ ext }}: {{ count }}</span>
+      </div>
+      <div v-if="watchResult.remaining > 0" style="margin-top: 8px;">
+        <button class="btn-gothic btn-small" @click="scanWatchFolder" :disabled="scanningWatch">
+          {{ scanningWatch ? '⏳ 继续导入...' : '▶️ 继续导入剩余' }}
+        </button>
+      </div>
+      <p style="color: var(--ink-medium); font-size: 11px; margin-top: 6px;">📂 监听路径: {{ watchResult.watch_folder }}</p>
     </div>
 
     <div v-if="loading && references.length === 0" class="loading-container">
@@ -314,13 +349,15 @@
 </template>
 
 <script setup>
-import { ref, onMounted, inject, computed } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import axios from '../utils/axios'
 import { useReferenceStore } from '../stores/reference'
 import EmptyState from '../components/EmptyState.vue'
 
-const toast = inject('toast')
+import { showToast } from '../utils/toast'
+import { useConfirm } from '../composables/useConfirm'
 const referenceStore = useReferenceStore()
+const { confirm } = useConfirm()
 
 const references = computed(() => referenceStore.references)
 const loading = computed(() => referenceStore.loading)
@@ -351,6 +388,8 @@ const hasNextChapter = ref(false)
 const scrollContainer = ref(null)
 const analyzingRefId = ref(null)
 const scanningDupes = ref(false)
+const scanningWatch = ref(false)
+const watchResult = ref(null)
 const showDupeDialog = ref(false)
 const dupeGroups = ref([])
 const dupeStats = ref(null)
@@ -389,10 +428,10 @@ async function handleSearch() {
         limit: 20
       })
       referenceStore.references = response.data.data
-      if (toast) toast(`找到 ${response.data.total} 个相关参考`, 'success')
+      showToast(`找到 ${response.data.total} 个相关参考`, 'success')
     } catch (error) {
       console.error('搜索失败:', error)
-      if (toast) toast('搜索失败', 'error')
+      showToast('搜索失败', 'error')
     }
   }, 500)
 }
@@ -401,15 +440,15 @@ async function loadPopular() {
   try {
     const response = await axios.get('/references/popular?limit=20')
     referenceStore.references = response.data.data
-    if (toast) toast('已加载热门参考', 'success')
+    showToast('已加载热门参考', 'success')
   } catch (error) {
-    if (toast) toast('加载失败', 'error')
+    showToast('加载失败', 'error')
   }
 }
 
 async function addReference() {
   if (!newRef.value.title) {
-    if (toast) toast('请输入标题', 'warning')
+    showToast('请输入标题', 'warning')
     return
   }
   
@@ -417,21 +456,22 @@ async function addReference() {
     await referenceStore.addReference(newRef.value)
     showAddDialog.value = false
     resetForm()
-    if (toast) toast('参考添加成功！', 'success')
+    showToast('参考添加成功！', 'success')
   } catch (error) {
     console.error('添加失败:', error)
-    if (toast) toast('添加失败', 'error')
+    showToast('添加失败', 'error')
   }
 }
 
 async function deleteReference(refId) {
-  if (!confirm('确定要删除此参考作品吗？')) return
+  const ok = await confirm('确定要删除此参考作品吗？', { title: '删除参考', type: 'danger' })
+  if (!ok) return
   
   try {
     await referenceStore.deleteReference(refId)
-    if (toast) toast('已删除', 'success')
+    showToast('已删除', 'success')
   } catch (error) {
-    if (toast) toast('删除失败', 'error')
+    showToast('删除失败', 'error')
   }
 }
 
@@ -548,7 +588,7 @@ async function batchImportJson() {
   try {
     const items = JSON.parse(jsonImportData.value)
     if (!Array.isArray(items)) {
-      if (toast) toast('数据格式错误：需要JSON数组', 'error')
+      showToast('数据格式错误：需要JSON数组', 'error')
       return
     }
     
@@ -556,7 +596,7 @@ async function batchImportJson() {
     const response = await axios.post('/references/batch-import', items)
     const d = response.data.data
     
-    if (toast) toast(d.message, d.fail_count > 0 ? 'warning' : 'success')
+    showToast(d.message, d.fail_count > 0 ? 'warning' : 'success')
     
     if (d.errors && d.errors.length > 0) {
       console.warn('导入错误:', d.errors)
@@ -568,9 +608,9 @@ async function batchImportJson() {
   } catch (error) {
     console.error('批量导入失败:', error)
     if (error instanceof SyntaxError) {
-      if (toast) toast('JSON格式错误，请检查语法', 'error')
+      showToast('JSON格式错误，请检查语法', 'error')
     } else {
-      if (toast) toast('导入失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+      showToast('导入失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
     }
   } finally {
     importing.value = false
@@ -596,11 +636,11 @@ async function handleFileUpload(event) {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
     
-    if (toast) toast(response.data.data.message, response.data.data.fail_count > 0 ? 'warning' : 'success')
+    showToast(response.data.data.message, response.data.data.fail_count > 0 ? 'warning' : 'success')
     loadReferences()
   } catch (error) {
     console.error('上传失败:', error)
-    if (toast) toast('上传失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+    showToast('上传失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   } finally {
     importing.value = false
     event.target.value = ''
@@ -629,11 +669,11 @@ async function handleBatchUpload(event) {
     })
     
     uploadResults.value = response.data.data.results || []
-    if (toast) toast(response.data.data.message, response.data.data.fail_count > 0 ? 'warning' : 'success')
+    showToast(response.data.data.message, response.data.data.fail_count > 0 ? 'warning' : 'success')
     loadReferences()
   } catch (error) {
     console.error('上传失败:', error)
-    if (toast) toast('上传失败', 'error')
+    showToast('上传失败', 'error')
   } finally {
     importing.value = false
     event.target.value = ''
@@ -652,7 +692,7 @@ function handleDrop(event) {
   }
   
   if (!formData.has('files')) {
-    if (toast) toast('请上传 .txt 文件', 'warning')
+    showToast('请上传 .txt 文件', 'warning')
     return
   }
   
@@ -663,10 +703,10 @@ function handleDrop(event) {
     headers: { 'Content-Type': 'multipart/form-data' }
   }).then(response => {
     uploadResults.value = response.data.data.results || []
-    if (toast) toast(response.data.data.message, response.data.data.fail_count > 0 ? 'warning' : 'success')
+    showToast(response.data.data.message, response.data.data.fail_count > 0 ? 'warning' : 'success')
     loadReferences()
   }).catch(error => {
-    if (toast) toast('上传失败', 'error')
+    showToast('上传失败', 'error')
   }).finally(() => {
     importing.value = false
   })
@@ -689,6 +729,23 @@ function isDeepAnalyzed(ref) {
     return !!(parsed.language_style || parsed.rhythm || parsed.plot_patterns)
   } catch {
     return false
+  }
+}
+
+async function scanWatchFolder() {
+  scanningWatch.value = true
+  try {
+    const res = await axios.post('/references/scan-watch-folder', null, { timeout: 300000 })
+    const data = res.data.data || res.data
+    watchResult.value = data
+    if (data.imported > 0) {
+      referenceStore.fetchReferences()
+    }
+    showToast(data.message || `导入${data.imported}部，跳过${data.skipped}部`, data.imported > 0 ? 'success' : 'info')
+  } catch (error) {
+    showToast('扫描失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    scanningWatch.value = false
   }
 }
 
@@ -751,7 +808,7 @@ async function removeSelectedDupes() {
     return
   }
 
-  const confirmed = confirm(`确定删除 ${dupeSelectedIds.value.length} 条重复参考小说？此操作不可撤销。`)
+  const confirmed = await confirm(`确定删除 ${dupeSelectedIds.value.length} 条重复参考小说？此操作不可撤销。`, { title: '批量删除', type: 'danger', confirmText: '确认删除' })
   if (!confirmed) return
 
   try {

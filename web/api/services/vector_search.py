@@ -40,8 +40,12 @@ _faiss_id_map = None
 _metadata = None
 _next_faiss_id = 0
 _lock = threading.RLock()
+_index_type = "flat"
 
 BGE_MODEL_NAME = "BAAI/bge-m3"
+IVF_NLIST = 256
+IVF_NPROBE = 32
+IVF_THRESHOLD = 10000
 
 
 def _get_bge_model():
@@ -131,8 +135,70 @@ def _migrate_old_index(faiss_index, old_id_map):
     return new_index, faiss_id_map
 
 
+def _maybe_upgrade_to_ivf():
+    global _faiss_index, _index_type
+    import faiss
+
+    ntotal = _faiss_index.ntotal
+    if ntotal < IVF_THRESHOLD:
+        _index_type = "flat"
+        return
+
+    base_index = _faiss_index
+    if isinstance(base_index, faiss.IndexIDMap):
+        base_index = base_index.index
+
+    if isinstance(base_index, faiss.IndexIVFFlat):
+        _index_type = "ivf"
+        return
+
+    nlist = min(IVF_NLIST, int(np.sqrt(ntotal)))
+    quantizer = faiss.IndexFlatIP(1024)
+    ivf = faiss.IndexIVFFlat(quantizer, 1024, nlist, faiss.METRIC_INNER_PRODUCT)
+
+    vectors = _faiss_index.reconstruct_n(0, ntotal)
+    ids = np.array([_faiss_id_map[uid] for uid in _id_map if uid in _faiss_id_map], dtype=np.int64)
+
+    if len(ids) != ntotal:
+        logger.warning(f"ID映射不完整 ({len(ids)}/{ntotal})，跳过IVF升级")
+        _index_type = "flat"
+        return
+
+    ivf.train(vectors)
+    ivf.add_with_ids(vectors, ids)
+    ivf.nprobe = IVF_NPROBE
+
+    _faiss_index = ivf
+    _index_type = "ivf"
+    logger.info(f"索引升级: IndexFlatIP -> IndexIVFFlat (nlist={nlist}, nprobe={IVF_NPROBE}, total={ntotal})")
+
+
+def _maybe_downgrade_to_flat():
+    global _faiss_index, _index_type
+    import faiss
+
+    if _index_type != "ivf":
+        return
+
+    ntotal = _faiss_index.ntotal
+    if ntotal >= IVF_THRESHOLD:
+        return
+
+    vectors = _faiss_index.reconstruct_n(0, ntotal)
+    ids = np.array([_faiss_id_map[uid] for uid in _id_map if uid in _faiss_id_map], dtype=np.int64)
+
+    base = faiss.IndexFlatIP(1024)
+    new_index = faiss.IndexIDMap(base)
+    if ntotal > 0 and len(ids) == ntotal:
+        new_index.add_with_ids(vectors, ids)
+
+    _faiss_index = new_index
+    _index_type = "flat"
+    logger.info(f"索引降级: IndexIVFFlat -> IndexIDMap (total={ntotal})")
+
+
 def _load_index():
-    global _faiss_index, _id_map, _faiss_id_map, _metadata, _next_faiss_id
+    global _faiss_index, _id_map, _faiss_id_map, _metadata, _next_faiss_id, _index_type
 
     if _faiss_index is not None:
         return
@@ -163,7 +229,8 @@ def _load_index():
                 _faiss_index, _faiss_id_map = _migrate_old_index(_faiss_index, _id_map)
                 _next_faiss_id = len(_id_map)
 
-            logger.info(f"加载 FAISS 索引: {_faiss_index.ntotal} 条 (IndexIDMap)")
+            _index_type = "ivf" if isinstance(_faiss_index, faiss.IndexIVFFlat) else "flat"
+            logger.info(f"加载 FAISS 索引: {_faiss_index.ntotal} 条 (type={_index_type})")
         else:
             import faiss
             base = faiss.IndexFlatIP(1024)
@@ -172,6 +239,7 @@ def _load_index():
             _faiss_id_map = {}
             _metadata = {}
             _next_faiss_id = 0
+            _index_type = "flat"
             logger.info("创建新的 FAISS 索引 (IndexIDMap)")
 
 
@@ -302,9 +370,13 @@ def build_index():
 
         _save_index()
 
+        _maybe_upgrade_to_ivf()
+        if _index_type == "ivf":
+            _save_index()
+
         total = _faiss_index.ntotal
-        logger.info(f"向量索引构建完成，共 {total} 条")
-        return {"total": total, "new": len(new_ids)}
+        logger.info(f"向量索引构建完成，共 {total} 条 (type={_index_type})")
+        return {"total": total, "new": len(new_ids), "index_type": _index_type}
 
 
 def semantic_search(query: str, n_results: int = 50, filter_analyzed: bool = False,
@@ -314,6 +386,10 @@ def semantic_search(query: str, n_results: int = 50, filter_analyzed: bool = Fal
     with _lock:
         if _faiss_index.ntotal == 0:
             return []
+
+        import faiss
+        if isinstance(_faiss_index, faiss.IndexIVFFlat):
+            _faiss_index.nprobe = IVF_NPROBE
 
         query_embedding = get_embedding(query)
         query_vector = np.array([query_embedding], dtype=np.float32)
@@ -434,6 +510,7 @@ def get_index_stats() -> Dict:
             pass
     return {
         "total_vectors": _faiss_index.ntotal if _faiss_index else 0,
+        "index_type": _index_type,
         "index_dir": str(VECTOR_DIR),
         "embedding_model": BGE_MODEL_NAME,
         "model_backend": model_type,

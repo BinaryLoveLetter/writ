@@ -112,6 +112,7 @@
     </main>
 
     <OnboardingTour />
+    <ConfirmDialog />
   </div>
 </template>
 
@@ -119,6 +120,7 @@
 import ParticleBackground from './components/ParticleBackground.vue'
 import Toast from './components/Toast.vue'
 import OnboardingTour from './components/OnboardingTour.vue'
+import ConfirmDialog from './components/ConfirmDialog.vue'
 import { ref, computed, provide, watch, onMounted, onUnmounted, onErrorCaptured } from 'vue'
 import { useRoute } from 'vue-router'
 import { useToastStore } from './stores/toast'

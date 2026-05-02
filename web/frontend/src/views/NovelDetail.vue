@@ -314,11 +314,13 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from '../utils/axios'
+import { formatDate } from '../utils/constants'
 import { useNovelStore } from '../stores/novel'
 import { useChapterStore } from '../stores/chapter'
 import { useCharacterStore } from '../stores/character'
 import { usePresetStore } from '../stores/preset'
 import { showToast } from '../utils/toast'
+import { useConfirm } from '../composables/useConfirm'
 import FullNovelGenerator from '../components/FullNovelGenerator.vue'
 
 const route = useRoute()
@@ -327,6 +329,7 @@ const novelStore = useNovelStore()
 const chapterStore = useChapterStore()
 const characterStore = useCharacterStore()
 const presetStore = usePresetStore()
+const { confirm } = useConfirm()
 
 const chapterDisplayCount = ref(20)
 const displayedChapters = computed(() => chapters.value.slice(0, chapterDisplayCount.value))
@@ -393,7 +396,8 @@ function enterEditor() {
 
 // 生成下一章
 async function generateNextChapter() {
-  if (!confirm('确定要使用AI生成下一章吗？这将消耗API额度。')) {
+  const ok = await confirm('确定要使用AI生成下一章吗？这将消耗API额度。', { title: 'AI生成', type: 'info' })
+  if (!ok) {
     return
   }
   
@@ -446,7 +450,7 @@ async function generateNextChapter() {
     await loadNovelDetail()
     
     // 询问是否进入编辑器查看
-    if (confirm('章节已生成，是否立即查看？')) {
+    if (await confirm('章节已生成，是否立即查看？', { title: '查看章节', confirmText: '立即查看', cancelText: '稍后' })) {
       enterEditor()
     }
     
@@ -466,7 +470,8 @@ function editNovel() {
 
 // 删除小说
 async function deleteNovel() {
-  if (!confirm(`确定要删除"${novel.value.title}"吗？此操作不可恢复！`)) {
+  const ok = await confirm(`确定要删除"${novel.value.title}"吗？此操作不可恢复！`, { title: '删除小说', type: 'danger' })
+  if (!ok) {
     return
   }
   
@@ -492,11 +497,7 @@ async function exportNovel(format = 'txt') {
     let filename = ''
     let mimeType = ''
     
-    if (format === 'json') {
-      content = JSON.stringify(data, null, 2)
-      filename = `${novel.value.title}.json`
-      mimeType = 'application/json'
-    } else if (format === 'markdown') {
+    if (format === 'markdown') {
       content = data.content || data
       filename = `${novel.value.title}.md`
       mimeType = 'text/markdown'
@@ -606,7 +607,8 @@ function editChapter(chapter) {
 
 // 删除章节
 async function deleteChapter(chapter) {
-  if (!confirm(`确定要删除"${chapter.title}"吗？`)) {
+  const ok = await confirm(`确定要删除"${chapter.title}"吗？`, { title: '删除章节', type: 'danger' })
+  if (!ok) {
     return
   }
   
@@ -661,7 +663,8 @@ async function saveOutline(ol) {
 }
 
 async function deleteOutline(ol) {
-  if (!confirm('确定要删除此大纲吗？')) return
+  const ok = await confirm('确定要删除此大纲吗？', { title: '删除大纲', type: 'danger' })
+  if (!ok) return
   try {
     await axios.delete(`/api/chapters/outlines/${novelId.value}/${ol.chapter_number}`)
     showToast('大纲已删除', 'success')
@@ -677,16 +680,6 @@ function scrollToSection(section) {
   if (el) {
     el.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
-}
-
-function formatDate(dateString) {
-  if (!dateString) return ''
-  const date = new Date(dateString)
-  return date.toLocaleDateString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  })
 }
 
 onMounted(() => {

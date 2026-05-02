@@ -159,13 +159,17 @@ import { useChapterStore } from '../stores/chapter'
 import { useNovelStore } from '../stores/novel'
 import { usePresetStore } from '../stores/preset'
 import { showToast } from '../utils/toast'
+import { useConfirm } from '../composables/useConfirm'
 import SaveIndicator from '../components/SaveIndicator.vue'
+
+const API_BASE = axios.defaults.baseURL || '/api'
 
 const route = useRoute()
 const router = useRouter()
 const chapterStore = useChapterStore()
 const novelStore = useNovelStore()
 const presetStore = usePresetStore()
+const { confirm } = useConfirm()
 
 const content = ref('')
 const chapterTitle = ref('')
@@ -281,9 +285,10 @@ async function loadChapterContent(chapterId) {
   }
 }
 
-function switchChapter(ch) {
+async function switchChapter(ch) {
   if (saveStatus.value === 'unsaved') {
-    if (!confirm('当前章节有未保存的更改，确定要切换吗？')) {
+    const ok = await confirm('当前章节有未保存的更改，确定要切换吗？', { title: '切换章节', type: 'warning' })
+    if (!ok) {
       return
     }
   }
@@ -558,7 +563,7 @@ async function aiContinueStream() {
   streamProgress.value = 0
 
   try {
-    const response = await fetch('/api/chapters/ai-continue', {
+    const response = await fetch(`${API_BASE}/chapters/ai-continue`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

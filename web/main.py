@@ -73,9 +73,28 @@ app.add_middleware(
 )
 
 _rate_limit_store = defaultdict(list)
+_rate_limit_last_cleanup = time.time()
 RATE_LIMIT_WINDOW = 60
 RATE_LIMIT_MAX_REQUESTS = 120
 RATE_LIMIT_AI_MAX = 20
+RATE_LIMIT_CLEANUP_INTERVAL = 300
+
+
+def _cleanup_rate_limit_store():
+    global _rate_limit_last_cleanup
+    now = time.time()
+    if now - _rate_limit_last_cleanup < RATE_LIMIT_CLEANUP_INTERVAL:
+        return
+    _rate_limit_last_cleanup = now
+    expired_keys = []
+    for key, timestamps in _rate_limit_store.items():
+        _rate_limit_store[key] = [t for t in timestamps if now - t < RATE_LIMIT_WINDOW]
+        if not _rate_limit_store[key]:
+            expired_keys.append(key)
+    for key in expired_keys:
+        del _rate_limit_store[key]
+    if expired_keys:
+        logger.debug(f"清理限流存储: 移除 {len(expired_keys)} 个过期键")
 
 
 @app.middleware("http")
@@ -98,6 +117,8 @@ async def rate_limit_middleware(request: Request, call_next):
             status_code=429,
             content={"detail": "请求过于频繁，请稍后再试"}
         )
+
+    _cleanup_rate_limit_store()
 
     response = await call_next(request)
     return response

@@ -122,10 +122,10 @@
 </template>
 
 <script setup>
-import { ref, onMounted, inject, computed } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { useApiConfigStore } from '../stores/apiConfig'
 
-const toast = inject('toast')
+import { showToast } from '../utils/toast'
 const apiConfigStore = useApiConfigStore()
 
 const providers = computed(() => apiConfigStore.providers)
@@ -183,7 +183,7 @@ function autoDetectProvider() {
 
 async function testConnection() {
   if (!config.value.base_url || !config.value.api_key) {
-    if (toast) toast('请填写API URL和API Key', 'warning')
+    showToast('请填写API URL和API Key', 'warning')
     return
   }
   
@@ -200,9 +200,9 @@ async function testConnection() {
     testResult.value = result
     
     if (result.success) {
-      if (toast) toast('连接测试成功！', 'success')
+      showToast('连接测试成功！', 'success')
     } else {
-      if (toast) toast(result.message, 'error')
+      showToast(result.message, 'error')
     }
   } catch (error) {
     console.error('测试失败:', error)
@@ -212,7 +212,7 @@ async function testConnection() {
       provider: null,
       available_models: []
     }
-    if (toast) toast('测试失败', 'error')
+    showToast('测试失败', 'error')
   } finally {
     testing.value = false
   }
@@ -220,7 +220,7 @@ async function testConnection() {
 
 async function saveConfig() {
   if (!testResult.value.success) {
-    if (toast) toast('请先通过连接测试', 'warning')
+    showToast('请先通过连接测试', 'warning')
     return
   }
   
@@ -232,10 +232,10 @@ async function saveConfig() {
       provider: testResult.value.provider
     })
     
-    if (toast) toast('配置已保存！重启后生效', 'success')
+    showToast('配置已保存！重启后生效', 'success')
   } catch (error) {
     console.error('保存失败:', error)
-    if (toast) toast('保存失败', 'error')
+    showToast('保存失败', 'error')
   }
 }
 
@@ -247,7 +247,7 @@ function quickFill(provider) {
   config.value.base_url = provider.url
   config.value.model = ''
   autoDetectProvider()
-  if (toast) toast(`已填充 ${provider.name} 的配置`, 'info')
+  showToast(`已填充 ${provider.name} 的配置`, 'info')
 }
 
 function getProviderName(id) {

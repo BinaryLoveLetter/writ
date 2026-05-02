@@ -222,20 +222,22 @@
 </template>
 
 <script setup>
-import { ref, onMounted, inject, computed } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useNovelStore } from '../stores/novel'
 import { useReferenceStore } from '../stores/reference'
 import { usePresetStore } from '../stores/preset'
 import FullNovelGenerator from '../components/FullNovelGenerator.vue'
-import { GENRE_LIST, getGenreLabel } from '../utils/constants'
+import { GENRE_LIST } from '../utils/constants'
 import axios from '../utils/axios'
 
-const toast = inject('toast')
+import { showToast } from '../utils/toast'
+import { useConfirm } from '../composables/useConfirm'
 const router = useRouter()
 const novelStore = useNovelStore()
 const referenceStore = useReferenceStore()
 const presetStore = usePresetStore()
+const { confirm } = useConfirm()
 
 const stats = ref({ totalWords: 0 })
 const recentNovels = ref([])
@@ -321,16 +323,17 @@ function toggleQuickGenre(genre) {
 }
 
 async function importExampleData() {
-  if (!confirm('确定要导入示例小说数据吗？这将创建一部示例小说用于体验功能。')) return
+  const ok = await confirm('确定要导入示例小说数据吗？这将创建一部示例小说用于体验功能。', { title: '导入示例数据' })
+  if (!ok) return
   try {
     const res = await axios.post('/examples/import')
     const data = res.data.data || res.data
     if (res.data.success) {
-      if (toast) toast(`示例数据导入成功！创建了 ${data.count || 1} 部小说`, 'success')
+      showToast(`示例数据导入成功！创建了 ${data.count || 1} 部小说`, 'success')
       await loadDashboard()
     }
   } catch (error) {
-    if (toast) toast('导入失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+    showToast('导入失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   }
 }
 

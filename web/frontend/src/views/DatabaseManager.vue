@@ -221,13 +221,15 @@
 </template>
 
 <script setup>
-import { ref, onMounted, inject, computed } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import axios from '../utils/axios'
 import { useDatabaseStore } from '../stores/database'
 import { formatDate } from '../utils/constants'
 
-const toast = inject('toast')
+import { showToast } from '../utils/toast'
+import { useConfirm } from '../composables/useConfirm'
 const databaseStore = useDatabaseStore()
+const { confirm } = useConfirm()
 
 const loading = computed(() => databaseStore.loading)
 const creating = ref(false)
@@ -259,11 +261,11 @@ async function createBackup() {
   creating.value = true
   try {
     await databaseStore.createBackup('')
-    if (toast) toast('备份创建成功', 'success')
+    showToast('备份创建成功', 'success')
     await databaseStore.fetchInfo()
   } catch (error) {
     console.error('创建备份失败:', error)
-    if (toast) toast('创建备份失败', 'error')
+    showToast('创建备份失败', 'error')
   } finally {
     creating.value = false
   }
@@ -274,7 +276,8 @@ function selectBackup(filename) {
 }
 
 async function restoreBackup(filename) {
-  if (!confirm(`确定要从备份 "${filename}" 恢复吗？当前数据库将被备份。`)) {
+  const ok = await confirm(`确定要从备份 "${filename}" 恢复吗？当前数据库将被备份。`, { title: '恢复备份', type: 'warning' })
+  if (!ok) {
     return
   }
   
@@ -282,12 +285,12 @@ async function restoreBackup(filename) {
     const response = await databaseStore.restoreBackup(filename)
     
     if (response.data?.success) {
-      if (toast) toast('数据库恢复成功', 'success')
+      showToast('数据库恢复成功', 'success')
       await databaseStore.fetchInfo()
     }
   } catch (error) {
     console.error('恢复失败:', error)
-    if (toast) toast('恢复失败: ' + error.response?.data?.detail, 'error')
+    showToast('恢复失败: ' + error.response?.data?.detail, 'error')
   }
 }
 
@@ -299,14 +302,14 @@ function confirmDelete(filename) {
 async function deleteBackup() {
   try {
     await databaseStore.deleteBackup(deleteTarget.value)
-    if (toast) toast('备份已删除', 'success')
+    showToast('备份已删除', 'success')
     showDeleteDialog.value = false
     deleteTarget.value = ''
     await databaseStore.fetchBackups()
     await databaseStore.fetchInfo()
   } catch (error) {
     console.error('删除失败:', error)
-    if (toast) toast('删除失败: ' + (error.response?.data?.detail || error.message), 'error')
+    showToast('删除失败: ' + (error.response?.data?.detail || error.message), 'error')
   }
 }
 
@@ -317,23 +320,24 @@ async function exportDatabase() {
     })
     
     if (response.data.success) {
-      if (toast) toast(`导出成功: ${response.data.export_path}`, 'success')
+      showToast(`导出成功: ${response.data.export_path}`, 'success')
       showExportDialog.value = false
       exportPath.value = ''
     }
   } catch (error) {
     console.error('导出失败:', error)
-    if (toast) toast('导出失败', 'error')
+    showToast('导出失败', 'error')
   }
 }
 
 async function importDatabase() {
   if (!importPath.value) {
-    if (toast) toast('请输入源文件路径', 'warning')
+    showToast('请输入源文件路径', 'warning')
     return
   }
   
-  if (!confirm('导入前会自动备份当前数据库，确定要继续吗？')) {
+  const ok = await confirm('导入前会自动备份当前数据库，确定要继续吗？', { title: '导入数据库', type: 'warning' })
+  if (!ok) {
     return
   }
   
@@ -343,7 +347,7 @@ async function importDatabase() {
     })
     
     if (response.data.success) {
-      if (toast) toast('导入成功', 'success')
+      showToast('导入成功', 'success')
       showImportDialog.value = false
       importPath.value = ''
       await databaseStore.fetchInfo()
@@ -351,7 +355,7 @@ async function importDatabase() {
     }
   } catch (error) {
     console.error('导入失败:', error)
-    if (toast) toast('导入失败: ' + error.response?.data?.detail, 'error')
+    showToast('导入失败: ' + error.response?.data?.detail, 'error')
   }
 }
 
@@ -371,11 +375,11 @@ async function saveAutoBackupSettings() {
     const response = await axios.post('/database/auto-backup/settings', autoBackupSettings.value)
     
     if (response.data.success) {
-      if (toast) toast('自动备份设置已保存', 'success')
+      showToast('自动备份设置已保存', 'success')
     }
   } catch (error) {
     console.error('保存设置失败:', error)
-    if (toast) toast('保存设置失败', 'error')
+    showToast('保存设置失败', 'error')
   }
 }
 

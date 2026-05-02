@@ -33,6 +33,18 @@ SUPPORTED_EXTENSIONS = {
     ".zip",
 }
 
+IGNORED_EXTENSIONS = {
+    ".xltd", ".part", ".tmp", ".temp", ".bak",
+    ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv",
+    ".iso", ".dmg", ".exe", ".msi",
+    ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg",
+    ".mp3", ".wav", ".flac", ".aac", ".ogg",
+    ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz",
+    ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx",
+    ".json", ".csv", ".xml", ".yaml", ".yml",
+    ".py", ".js", ".css", ".html.bak",
+}
+
 EXTENSION_NAMES = {
     ".txt": "纯文本",
     ".epub": "EPUB电子书",

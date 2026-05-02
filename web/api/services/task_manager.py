@@ -23,7 +23,8 @@ from web.api.services.novel_generator import (
     generate_task_id,
     SCALE_PRESETS,
     NovelScale,
-    VolumeConfig
+    VolumeConfig,
+    _model_to_dict
 )
 from web.api.services.chapter_engine import ChapterGenerationEngine
 from web.api.services.websocket_service import websocket_manager
@@ -361,7 +362,7 @@ class BackgroundTaskManager:
             context = {
                 "engine_stats": engine.get_statistics(),
                 "quality_results": {
-                    k: v.dict() for k, v in engine.quality_results.items()
+                    k: _model_to_dict(v) for k, v in engine.quality_results.items()
                 }
             }
             

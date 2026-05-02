@@ -515,32 +515,37 @@ WATCH_FOLDER = Path(__file__).resolve().parent.parent.parent.parent / "data" / "
 
 @router.post("/scan-watch-folder")
 async def scan_watch_folder(batch_size: int = Query(200, description="每批处理文件数，0=全部")):
-    """扫描监听文件夹，自动导入其中的小说文件
+    from web.api.services.text_extractor import SUPPORTED_EXTENSIONS, IGNORED_EXTENSIONS
+    import shutil
 
-    监听文件夹路径: data/watch_folder/
-    用户只需将小说文件放入该文件夹，调用此API即可自动导入。
-    导入成功的文件会被移入 data/watch_folder/imported/ 子目录。
-    支持分批导入：设置batch_size参数控制每批处理数量，0表示全部一次处理。
-    """
     WATCH_FOLDER.mkdir(parents=True, exist_ok=True)
     imported_dir = WATCH_FOLDER / "imported"
     imported_dir.mkdir(parents=True, exist_ok=True)
+    skipped_dir = WATCH_FOLDER / "skipped"
+    skipped_dir.mkdir(parents=True, exist_ok=True)
 
     all_files = []
     seen_paths = set()
+    ignored_stats = defaultdict(int)
     for f in WATCH_FOLDER.rglob("*"):
         if not f.is_file():
             continue
-        if f.parent.name == "imported":
+        if f.parent.name in ("imported", "skipped"):
             continue
         ext = f.suffix.lower()
         resolved = str(f.resolve())
+        if ext in IGNORED_EXTENSIONS:
+            ignored_stats[ext] += 1
+            continue
         if ext in SUPPORTED_EXTENSIONS and resolved not in seen_paths:
             all_files.append(f.resolve())
             seen_paths.add(resolved)
 
+    if ignored_stats:
+        logger.info(f"跳过无效文件: {dict(ignored_stats)}")
+
     if not all_files:
-        return {"success": True, "data": {"message": "监听文件夹为空，请将小说文件放入: " + str(WATCH_FOLDER.resolve()), "imported": 0, "skipped": 0, "failed": 0, "remaining": 0}}
+        return {"success": True, "data": {"message": "监听文件夹为空，请将小说文件放入: " + str(WATCH_FOLDER.resolve()), "imported": 0, "skipped": 0, "failed": 0, "remaining": 0, "ignored": dict(ignored_stats)}}
 
     batch = all_files[:batch_size] if batch_size > 0 else all_files
     remaining = len(all_files) - len(batch) if batch_size > 0 else 0
@@ -549,6 +554,8 @@ async def scan_watch_folder(batch_size: int = Query(200, description="每批处�
     skipped = 0
     failed = 0
     errors = []
+    skip_reasons = defaultdict(int)
+    type_stats = defaultdict(int)
 
     from web.api.services.reference_search import GENRE_TAXONOMY
     genre_folder_map = {}
@@ -565,13 +572,19 @@ async def scan_watch_folder(batch_size: int = Query(200, description="每批处�
         title_index[t].append({'id': row['id'], 'word_count': row.get('word_count', 0) or 0, 'content_hash': row.get('content_hash', '') or ''})
 
     for file_path in batch:
+        ext = file_path.suffix.lower()
         try:
             file_size = file_path.stat().st_size
             if file_size > 100 * 1024 * 1024:
                 errors.append(f"{file_path.name}: 文件过大({file_size // 1024 // 1024}MB)，跳过")
                 skipped += 1
+                skip_reasons["文件过大"] += 1
+                type_stats[ext] = type_stats.get(ext, 0)
                 try:
-                    file_path.unlink()
+                    dest = skipped_dir / file_path.name
+                    if dest.exists():
+                        dest = skipped_dir / f"{file_path.stem}_{int(time.time())}{file_path.suffix}"
+                    shutil.move(str(file_path), str(dest))
                 except Exception:
                     pass
                 continue
@@ -580,8 +593,12 @@ async def scan_watch_folder(batch_size: int = Query(200, description="每批处�
 
             if not text or len(text.strip()) < 100:
                 skipped += 1
+                skip_reasons["内容过少"] += 1
                 try:
-                    file_path.unlink()
+                    dest = skipped_dir / file_path.name
+                    if dest.exists():
+                        dest = skipped_dir / f"{file_path.stem}_{int(time.time())}{file_path.suffix}"
+                    shutil.move(str(file_path), str(dest))
                 except Exception:
                     pass
                 continue
@@ -591,8 +608,12 @@ async def scan_watch_folder(batch_size: int = Query(200, description="每批处�
             dup_check = _check_content_duplicate(parsed["title"], text, title_index=title_index)
             if dup_check["is_duplicate"]:
                 skipped += 1
+                skip_reasons["内容重复"] += 1
                 try:
-                    file_path.unlink()
+                    dest = skipped_dir / file_path.name
+                    if dest.exists():
+                        dest = skipped_dir / f"{file_path.stem}_{int(time.time())}{file_path.suffix}"
+                    shutil.move(str(file_path), str(dest))
                 except Exception:
                     pass
                 continue
@@ -612,11 +633,15 @@ async def scan_watch_folder(batch_size: int = Query(200, description="每批处�
             title_index[parsed["title"]].append({'id': ref_id, 'word_count': parsed.get("word_count", 0) or 0, 'content_hash': content_hash})
 
             try:
-                file_path.unlink()
+                dest = imported_dir / file_path.name
+                if dest.exists():
+                    dest = imported_dir / f"{file_path.stem}_{int(time.time())}{file_path.suffix}"
+                shutil.move(str(file_path), str(dest))
             except Exception:
                 pass
 
             imported += 1
+            type_stats[ext] = type_stats.get(ext, 0) + 1
 
         except Exception as e:
             failed += 1
@@ -638,7 +663,10 @@ async def scan_watch_folder(batch_size: int = Query(200, description="每批处�
             "total_found": len(all_files),
             "batch_processed": len(batch),
             "remaining": remaining,
-            "errors": errors[:10]
+            "errors": errors[:10],
+            "ignored": dict(ignored_stats),
+            "skip_reasons": dict(skip_reasons),
+            "type_stats": dict(type_stats),
         }
     }
 
@@ -1174,9 +1202,40 @@ async def update_tags(ref_id: str, request: UpdateTagsRequest):
 
 @router.get("/genre-taxonomy")
 async def get_genre_taxonomy():
-    """获取标准题材标签体系"""
     from web.api.services.reference_search import GENRE_TAXONOMY
     return {"success": True, "data": GENRE_TAXONOMY}
+
+
+@router.post("/batch-classify")
+async def batch_classify_genres():
+    import time as _time
+    start = _time.time()
+    rows = fetch_all(
+        'SELECT id, title, preview FROM "references" '
+        'WHERE plot_types IS NULL OR plot_types = "" OR plot_types = "其他"'
+    )
+    updated = 0
+    for row in rows:
+        title = row.get('title') or ''
+        preview = row.get('preview') or ''
+        if not preview and not title:
+            continue
+        primary, plot_types = infer_genre(preview, title)
+        if plot_types and plot_types != "其他":
+            execute_query(
+                'UPDATE "references" SET plot_types = ? WHERE id = ?',
+                (plot_types, row['id'])
+            )
+            updated += 1
+    elapsed = _time.time() - start
+    return {
+        "success": True,
+        "data": {
+            "total_unclassified": len(rows),
+            "classified": updated,
+            "elapsed_seconds": round(elapsed, 1),
+        }
+    }
 
 
 @router.post("/batch-import")

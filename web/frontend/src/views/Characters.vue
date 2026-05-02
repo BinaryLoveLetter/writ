@@ -195,7 +195,8 @@ import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from '../utils/axios'
 import { useCharacterStore } from '../stores/character'
-import { useToastStore } from '../stores/toast'
+import { showToast } from '../utils/toast'
+import { useConfirm } from '../composables/useConfirm'
 import { usePresetStore } from '../stores/preset'
 import { useNovelStore } from '../stores/novel'
 import EmptyState from '../components/EmptyState.vue'
@@ -203,9 +204,9 @@ import GothicModal from '../components/GothicModal.vue'
 
 const route = useRoute()
 const characterStore = useCharacterStore()
-const toastStore = useToastStore()
 const presetStore = usePresetStore()
 const novelStore = useNovelStore()
+const { confirm } = useConfirm()
 
 const showDialog = ref(false)
 const showTemplateDialog = ref(false)
@@ -272,7 +273,7 @@ async function openTemplateDialog() {
     const res = await axios.get('/characters/templates/list')
     characterTemplates.value = res.data.data || []
   } catch (error) {
-    toastStore.show('加载模板失败', 'error')
+    showToast('加载模板失败', 'error')
   }
 }
 
@@ -284,11 +285,11 @@ async function createFromTemplate() {
       template_key: templateChar.value.template_key,
       name: templateChar.value.name
     })
-    toastStore.show('角色创建成功', 'success')
+    showToast('角色创建成功', 'success')
     showTemplateDialog.value = false
     characterStore.fetchCharacters(novelId.value)
   } catch (error) {
-    toastStore.show('创建失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+    showToast('创建失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   }
 }
 
@@ -330,39 +331,40 @@ function openEditDialog(char) {
 
 async function createCharacter() {
   if (!formData.value.name) {
-    toastStore.warning('请输入角色姓名')
+    showToast('请输入角色姓名')
     return
   }
   try {
     await characterStore.createCharacter(novelId.value, formData.value)
     showDialog.value = false
-    toastStore.success('角色创建成功！')
+    showToast('角色创建成功！')
   } catch (error) {
-    toastStore.error('创建失败，请重试')
+    showToast('创建失败，请重试')
   }
 }
 
 async function updateCharacter() {
   if (!formData.value.name) {
-    toastStore.warning('请输入角色姓名')
+    showToast('请输入角色姓名')
     return
   }
   try {
     await characterStore.updateCharacter(editingId.value, formData.value)
     showDialog.value = false
-    toastStore.success('角色已更新')
+    showToast('角色已更新')
   } catch (error) {
-    toastStore.error('更新失败，请重试')
+    showToast('更新失败，请重试')
   }
 }
 
 async function deleteCharacter(char) {
-  if (!confirm(`确定要删除角色「${char.name}」吗？`)) return
+  const ok = await confirm(`确定要删除角色「${char.name}」吗？`, { title: '删除角色', type: 'danger' })
+  if (!ok) return
   try {
     await characterStore.deleteCharacter(char.id, novelId.value)
-    toastStore.success('角色已删除')
+    showToast('角色已删除')
   } catch (error) {
-    toastStore.error('删除失败')
+    showToast('删除失败')
   }
 }
 

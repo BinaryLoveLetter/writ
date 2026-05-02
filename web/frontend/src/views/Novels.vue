@@ -54,10 +54,7 @@
     </div>
 
     <!-- 创建对话框 -->
-    <div v-if="showCreateDialog" class="modal-overlay" @click.self="closeDialog" @keydown.escape="closeDialog">
-      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="创建新小说">
-        <h3 class="cinnabar-text" style="margin-bottom: 20px;">✨ 创建新小说</h3>
-        
+    <GothicModal v-model="showCreateDialog" title="✨ 创建新小说">
         <div class="form-group">
           <label>标题 *</label>
           <input 
@@ -80,7 +77,6 @@
         <div class="form-group">
           <label>类型（可多选，也可自定义输入）</label>
           <div class="genre-selector">
-            <!-- 预设类型标签 -->
             <div class="genre-tags">
               <span 
                 v-for="genre in presetGenres" 
@@ -93,7 +89,6 @@
               </span>
             </div>
             
-            <!-- 自定义输入 -->
             <div class="custom-genre-input">
               <input 
                 v-model="customGenre" 
@@ -106,7 +101,6 @@
               </button>
             </div>
             
-            <!-- 已选类型显示 -->
             <div v-if="createForm.genres.length > 0" class="selected-genres">
               <span>已选：</span>
               <span 
@@ -135,22 +129,18 @@
           </div>
         </div>
 
-        <div class="modal-actions">
+        <template #footer>
           <button class="btn-gothic" @click="createNovel" :disabled="!createForm.title.trim()" aria-label="创建">
             ✨ 创建
           </button>
           <button class="btn-gothic" @click="closeDialog" style="border-color: var(--ink-medium);" aria-label="取消">
             取消
           </button>
-        </div>
-      </div>
-    </div>
+        </template>
+    </GothicModal>
 
     <!-- 编辑对话框 -->
-    <div v-if="showEditDialog" class="modal-overlay" @click.self="closeDialog" @keydown.escape="closeDialog">
-      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="编辑小说">
-        <h3 class="cinnabar-text" style="margin-bottom: 20px;">✏️ 编辑小说</h3>
-        
+    <GothicModal v-model="showEditDialog" title="✏️ 编辑小说">
         <div class="form-group">
           <label>标题 *</label>
           <input 
@@ -172,7 +162,6 @@
         <div class="form-group">
           <label>类型（可多选）</label>
           <div class="genre-selector">
-            <!-- 预设类型标签 -->
             <div class="genre-tags">
               <span 
                 v-for="genre in presetGenres" 
@@ -185,7 +174,6 @@
               </span>
             </div>
             
-            <!-- 自定义输入 -->
             <div class="custom-genre-input">
               <input 
                 v-model="customEditGenre" 
@@ -196,7 +184,6 @@
               <button class="btn-small" @click="addCustomEditGenre" aria-label="添加自定义类型">➕ 添加</button>
             </div>
             
-            <!-- 已选类型显示 -->
             <div v-if="currentNovel.genres && currentNovel.genres.length > 0" class="selected-genres">
               <span>已选：</span>
               <span v-for="(genre, index) in currentNovel.genres" :key="index" class="selected-tag">
@@ -207,50 +194,47 @@
           </div>
         </div>
 
-        <div class="modal-actions">
+        <template #footer>
           <button class="btn-gothic" @click="updateNovel" :disabled="!currentNovel.title.trim()" aria-label="保存">
              保存
           </button>
           <button class="btn-gothic" @click="closeDialog" style="border-color: var(--ink-medium);" aria-label="取消">
             取消
           </button>
-        </div>
-      </div>
-    </div>
+        </template>
+    </GothicModal>
 
     <!-- 删除确认对话框 -->
-    <div v-if="showDeleteDialog" class="modal-overlay" @click.self="showDeleteDialog = false" @keydown.escape="showDeleteDialog = false">
-      <div class="modal-content gothic-card" style="max-width: 400px;" role="dialog" aria-modal="true" aria-label="确认删除">
-        <h3 class="cinnabar-text" style="margin-bottom: 15px;">⚠️ 确认删除</h3>
-        <p style="color: var(--ink-light); margin-bottom: 25px; line-height: 1.6;">
+    <GothicModal v-model="showDeleteDialog" title="⚠️ 确认删除" max-width="400px" :closable="false">
+        <p style="color: var(--ink-light); line-height: 1.6;">
           确定要删除《{{ deleteTarget?.title }}》吗？<br>
           此操作不可恢复！
         </p>
-        <div class="modal-actions">
+        <template #footer>
           <button class="btn-gothic" @click="deleteNovel" style="background: var(--cinnabar-dark);" aria-label="确认删除">
             🗑️ 确认删除
           </button>
           <button class="btn-gothic" @click="showDeleteDialog = false" style="border-color: var(--ink-medium);" aria-label="取消">
             取消
           </button>
-        </div>
-      </div>
-    </div>
+        </template>
+    </GothicModal>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, inject, computed, watch } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useNovelStore } from '../stores/novel'
 import { usePresetStore } from '../stores/preset'
 import EmptyState from '../components/EmptyState.vue'
-import { GENRE_LIST, getGenreLabel, formatDate } from '../utils/constants'
+import GothicModal from '../components/GothicModal.vue'
+import { GENRE_LIST, formatDate } from '../utils/constants'
 
 const router = useRouter()
 const novelStore = useNovelStore()
 const presetStore = usePresetStore()
-const toast = inject('toast')
+import { showToast } from '../utils/toast'
 
 const novels = computed(() => novelStore.novels)
 const loading = computed(() => novelStore.loading)
@@ -290,20 +274,20 @@ async function applyQuickSetup() {
   if (!primaryGenre) return
   try {
     quickSetupData.value = await presetStore.quickSetup(primaryGenre)
-    if (toast) toast('已获取推荐配置', 'success')
+    showToast('已获取推荐配置', 'success')
   } catch (error) {
-    if (toast) toast('获取推荐配置失败', 'error')
+    showToast('获取推荐配置失败', 'error')
   }
 }
 
 async function createNovel() {
   if (!createForm.value.title.trim()) {
-    if (toast) toast('请输入标题', 'warning')
+    showToast('请输入标题', 'warning')
     return
   }
   
   if (createForm.value.genres.length === 0) {
-    if (toast) toast('请至少选择一个类型', 'warning')
+    showToast('请至少选择一个类型', 'warning')
     return
   }
   
@@ -324,10 +308,10 @@ async function createNovel() {
     await novelStore.createNovel(novelData)
     showCreateDialog.value = false
     resetCreateForm()
-    if (toast) toast('小说创建成功！', 'success')
+    showToast('小说创建成功！', 'success')
   } catch (error) {
     console.error('创建失败:', error)
-    if (toast) toast('创建失败，请重试', 'error')
+    showToast('创建失败，请重试', 'error')
   }
 }
 
@@ -419,12 +403,12 @@ function editNovel(novel) {
 
 async function updateNovel() {
   if (!currentNovel.value.title.trim()) {
-    if (toast) toast('请输入标题', 'warning')
+    showToast('请输入标题', 'warning')
     return
   }
   
   if (!currentNovel.value.genres || currentNovel.value.genres.length === 0) {
-    if (toast) toast('请至少选择一个类型', 'warning')
+    showToast('请至少选择一个类型', 'warning')
     return
   }
   
@@ -437,10 +421,10 @@ async function updateNovel() {
     
     await novelStore.updateNovel(currentNovel.value.id, updateData)
     showEditDialog.value = false
-    if (toast) toast('小说更新成功！', 'success')
+    showToast('小说更新成功！', 'success')
   } catch (error) {
     console.error('更新失败:', error)
-    if (toast) toast('更新失败，请重试', 'error')
+    showToast('更新失败，请重试', 'error')
   }
 }
 
@@ -460,10 +444,10 @@ async function deleteNovel() {
     await novelStore.deleteNovel(deleteTarget.value.id)
     showDeleteDialog.value = false
     deleteTarget.value = null
-    if (toast) toast('小说已删除', 'success')
+    showToast('小说已删除', 'success')
   } catch (error) {
     console.error('删除失败:', error)
-    if (toast) toast('删除失败，请重试', 'error')
+    showToast('删除失败，请重试', 'error')
   }
 }
 
@@ -718,34 +702,6 @@ function getGenreList(genreStr) {
   color: var(--ink-light);
 }
 
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.85);
-  backdrop-filter: blur(5px);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  z-index: 1000;
-  animation: fadeIn 0.3s;
-}
-
-.modal-content {
-  max-width: 500px;
-  width: 90%;
-  max-height: 90vh;
-  overflow-y: auto;
-  animation: slideUp 0.3s;
-}
-
-@keyframes slideUp {
-  from { transform: translateY(50px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-
 .form-group {
   margin-bottom: 20px;
 }
@@ -782,13 +738,6 @@ function getGenreList(genreStr) {
 
 select.input-gothic {
   cursor: pointer;
-}
-
-.modal-actions {
-  display: flex;
-  gap: 12px;
-  justify-content: flex-end;
-  margin-top: 25px;
 }
 
 .btn-gothic {

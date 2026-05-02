@@ -3,8 +3,7 @@
     <div
       v-if="modelValue"
       class="modal-overlay"
-      @click.self="close"
-      @keydown.escape="close"
+      @click.self="closable && close()"
     >
       <div
         ref="modalRef"
@@ -13,10 +12,11 @@
         role="dialog"
         aria-modal="true"
         :aria-label="title"
+        @keydown.escape.stop="closable && close()"
       >
         <div class="modal-header">
           <h3>{{ title }}</h3>
-          <button class="modal-close" @click="close" aria-label="关闭对话框">×</button>
+          <button v-if="closable" class="modal-close" @click="close" aria-label="关闭对话框">×</button>
         </div>
         <div class="modal-body">
           <slot />
@@ -30,12 +30,13 @@
 </template>
 
 <script setup>
-import { ref, watch, nextTick } from 'vue'
+import { ref, watch, nextTick, onUnmounted } from 'vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   title: { type: String, default: '' },
-  maxWidth: { type: String, default: '600px' }
+  maxWidth: { type: String, default: '600px' },
+  closable: { type: Boolean, default: true }
 })
 
 const emit = defineEmits(['update:modelValue'])
@@ -88,6 +89,10 @@ watch(() => props.modelValue, async (val) => {
     }
   }
 })
+
+onUnmounted(() => {
+  document.removeEventListener('keydown', trapFocus)
+})
 </script>
 
 <style scoped>
@@ -99,14 +104,14 @@ watch(() => props.modelValue, async (val) => {
   align-items: center;
   justify-content: center;
   z-index: 1000;
-  animation: fadeIn 0.2s ease;
+  animation: gm-fadeIn 0.2s ease;
 }
 
 .modal-content {
   width: 90%;
   max-height: 85vh;
   overflow-y: auto;
-  animation: slideUp 0.3s ease;
+  animation: gm-slideUp 0.3s ease;
 }
 
 .modal-header {
@@ -154,9 +159,12 @@ watch(() => props.modelValue, async (val) => {
   gap: 12px;
 }
 
+@keyframes gm-fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 
-
-@keyframes slideUp {
+@keyframes gm-slideUp {
   from { opacity: 0; transform: translateY(20px); }
   to { opacity: 1; transform: translateY(0); }
 }
