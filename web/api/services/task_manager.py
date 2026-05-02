@@ -83,7 +83,7 @@ class BackgroundTaskManager:
         
         # 创建后台任务
         task = asyncio.create_task(
-            self._execute_generation(task_id, config)
+            self._execute_generation(task_id, config, start_chapter)
         )
         
         self._tasks[task_id] = task
@@ -99,7 +99,8 @@ class BackgroundTaskManager:
     async def _execute_generation(
         self,
         task_id: str,
-        config: GenerationConfig
+        config: GenerationConfig,
+        start_chapter: int = 1
     ):
         """执行生成任务"""
         try:

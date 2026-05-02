@@ -768,17 +768,17 @@ async function scanDuplicates() {
       }
 
       if (dupeGroups.value.length === 0) {
-        toast('🎉 未发现重复小说！', 'success')
+        showToast('🎉 未发现重复小说！', 'success')
       } else {
         const ce = dupeStats.value.content_exact_groups
         const te = dupeStats.value.title_exact_groups
         const cs = dupeStats.value.content_similar_groups
         const tf = dupeStats.value.title_fuzzy_groups
-        toast(`发现 ${ce}组内容相同、${te}组标题相同、${cs}组内容相似、${tf}组标题相似`, 'info')
+        showToast(`发现 ${ce}组内容相同、${te}组标题相同、${cs}组内容相似、${tf}组标题相似`, 'info')
       }
     }
   } catch (error) {
-    toast('查重扫描失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+    showToast('查重扫描失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   } finally {
     scanningDupes.value = false
   }
@@ -804,7 +804,7 @@ function onScroll() {
 
 async function removeSelectedDupes() {
   if (dupeSelectedIds.value.length === 0) {
-    toast('请先选择要删除的重复项', 'warning')
+    showToast('请先选择要删除的重复项', 'warning')
     return
   }
 
@@ -814,12 +814,12 @@ async function removeSelectedDupes() {
   try {
     const response = await axios.post('/references/remove-duplicates', dupeSelectedIds.value)
     if (response.data.success) {
-      toast(response.data.data.message, 'success')
+      showToast(response.data.data.message, 'success')
       showDupeDialog.value = false
       referenceStore.fetchReferences()
     }
   } catch (error) {
-    toast('删除失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+    showToast('删除失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   }
 }
 
@@ -829,13 +829,13 @@ async function deepAnalyze(ref) {
     const response = await axios.post(`/references/deep-analyze/${ref.id}`)
     if (response.data.success) {
       const d = response.data.data
-      toast(d.message, 'success')
+      showToast(d.message, 'success')
       ref.style_notes = JSON.stringify(d.analysis)
       ref.analysis_status = 'completed'
     }
   } catch (error) {
     console.error('深度分析失败:', error)
-    toast('深度分析失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+    showToast('深度分析失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
     ref.analysis_status = 'failed'
   } finally {
     analyzingRefId.value = null
@@ -850,9 +850,9 @@ async function editTags(ref, field) {
   try {
     await axios.put(`/references/${ref.id}/tags`, { [field]: newValue })
     ref[field] = newValue
-    toast(`${label}已更新`, 'success')
+    showToast(`${label}已更新`, 'success')
   } catch (error) {
-    toast('更新失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+    showToast('更新失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   }
 }
 </script>

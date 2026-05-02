@@ -5,12 +5,11 @@
 from typing import Dict, List, Optional
 from datetime import datetime
 import json
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+import logging
 
 from web.database import execute_query, fetch_all, fetch_one
+
+logger = logging.getLogger(__name__)
 
 
 class NovelMemory:
@@ -296,7 +295,7 @@ class NovelMemory:
                 datetime.now().isoformat()
             ))
         except Exception as e:
-            print(f"保存记忆失败: {e}")
+            logger.error(f"保存记忆失败: {e}")
     
     def _update_db(self, table: str, key: str, data: Dict):
         """更新数据库记录"""
@@ -321,7 +320,7 @@ class NovelMemory:
                     elif isinstance(self.memory_db[memory_type], list):
                         self.memory_db[memory_type].append(data)
         except Exception as e:
-            print(f"加载记忆失败: {e}")
+            logger.error(f"加载记忆失败: {e}")
     
     # ========== 导出和导入 ==========
     

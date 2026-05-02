@@ -10,7 +10,7 @@ from web.api.services.task_manager import task_manager
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/ws", tags=["WebSocket"])
+router = APIRouter(tags=["WebSocket"])
 
 
 @router.websocket("/generator/{task_id}")

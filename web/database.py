@@ -43,6 +43,7 @@ def get_connection():
     conn.execute("PRAGMA cache_size=-64000")
     conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA temp_store=MEMORY")
+    conn.execute("PRAGMA foreign_keys=ON")
     _local.db_connection = conn
     return conn
 
@@ -65,6 +66,15 @@ def init_db():
             genre TEXT,
             description TEXT,
             status TEXT DEFAULT 'draft',
+            target_chapters INTEGER DEFAULT 50,
+            chapter_length INTEGER DEFAULT 3000,
+            writing_style TEXT DEFAULT '',
+            world_setting TEXT DEFAULT '',
+            plot_structure TEXT DEFAULT '',
+            thrill_density TEXT DEFAULT '',
+            quality_threshold TEXT DEFAULT '',
+            custom_rules TEXT DEFAULT '',
+            reference_ids TEXT DEFAULT '',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
@@ -80,7 +90,8 @@ def init_db():
             content TEXT,
             word_count INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (novel_id) REFERENCES novels(id)
+            updated_at TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
         )
     """)
     
@@ -94,7 +105,7 @@ def init_db():
             outline TEXT,
             word_count_target INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (novel_id) REFERENCES novels(id)
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
         )
     """)
     
@@ -114,6 +125,12 @@ def init_db():
             style_notes TEXT,
             rating REAL DEFAULT 0,
             view_count INTEGER DEFAULT 0,
+            analysis_status TEXT DEFAULT 'pending',
+            storage_path TEXT,
+            storage_type TEXT DEFAULT 'db',
+            content_hash TEXT DEFAULT '',
+            original_file_path TEXT,
+            preview TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
@@ -146,8 +163,17 @@ def init_db():
             background TEXT,
             relationships TEXT,
             abilities TEXT,
+            surface_goal TEXT DEFAULT '',
+            stage_goal TEXT DEFAULT '',
+            deep_obsession TEXT DEFAULT '',
+            arc_type TEXT DEFAULT '',
+            speech_habits TEXT DEFAULT '',
+            speech_examples TEXT DEFAULT '',
+            power_level TEXT DEFAULT '',
+            power_ceiling TEXT DEFAULT '',
+            power_cost TEXT DEFAULT '',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (novel_id) REFERENCES novels(id)
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
         )
     """)
     
@@ -161,7 +187,7 @@ def init_db():
             memory_data TEXT NOT NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (novel_id) REFERENCES novels(id),
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
             UNIQUE(novel_id, memory_type, memory_key)
         )
     """)
@@ -178,7 +204,7 @@ def init_db():
             start_chapter INTEGER DEFAULT 0,
             end_chapter INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (novel_id) REFERENCES novels(id)
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
         )
     """)
     
@@ -195,7 +221,7 @@ def init_db():
             status TEXT DEFAULT 'active',
             key_events TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (novel_id) REFERENCES novels(id)
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
         )
     """)
     
@@ -208,7 +234,7 @@ def init_db():
             check_result TEXT,
             overall_rating TEXT,
             checked_at TEXT,
-            FOREIGN KEY (novel_id) REFERENCES novels(id)
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
         )
     """)
     
@@ -235,6 +261,12 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapters_number ON chapters(novel_id, chapter_number)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_characters_novel_id ON characters(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_memory_novel_type ON novel_memory(novel_id, memory_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_volumes_novel_id ON volumes(novel_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_story_arcs_novel_id ON story_arcs(novel_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_self_checks_novel_id ON chapter_self_checks(novel_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_self_checks_novel_chapter ON chapter_self_checks(novel_id, chapter_number)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_outlines_novel_id ON chapter_outlines(novel_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_outlines_novel_chapter ON chapter_outlines(novel_id, chapter_number)')
         conn.commit()
     except Exception as e:
         logger.warning(f"创建索引失败（可忽略）: {e}")
@@ -349,15 +381,6 @@ def fetch_all(query: str, params: tuple = ()):
 # ========== 数据库备份和恢复功能 ==========
 
 def backup_database(backup_name: str = None) -> Path:
-    """
-    备份数据库
-    
-    Args:
-        backup_name: 备份文件名，默认为时间戳
-    
-    Returns:
-        备份文件路径
-    """
     if backup_name is None:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_name = f"novel_writer_backup_{timestamp}.db"
@@ -365,55 +388,57 @@ def backup_database(backup_name: str = None) -> Path:
     backup_path = BACKUP_DIR / backup_name
     
     try:
-        # 确保备份目录存在
         BACKUP_DIR.mkdir(parents=True, exist_ok=True)
         
-        # 复制数据库文件
         if DB_PATH.exists():
-            shutil.copy2(DB_PATH, backup_path)
-            logger.info(f"✅ 数据库备份成功: {backup_path}")
+            source_conn = get_connection()
+            dest_conn = sqlite3.connect(str(backup_path))
+            source_conn.backup(dest_conn)
+            dest_conn.close()
+            logger.info(f"数据库备份成功: {backup_path}")
             return backup_path
         else:
-            logger.warning("⚠️ 数据库文件不存在，无法备份")
+            logger.warning("数据库文件不存在，无法备份")
             return None
             
     except Exception as e:
-        logger.error(f"❌ 数据库备份失败: {e}")
+        logger.error(f"数据库备份失败: {e}")
         raise
 
 
 def restore_database(backup_path: str | Path) -> bool:
-    """
-    从备份恢复数据库
-    
-    Args:
-        backup_path: 备份文件路径
-    
-    Returns:
-        是否成功
-    """
     backup_path = Path(backup_path)
     
     if not backup_path.exists():
-        logger.error(f"❌ 备份文件不存在: {backup_path}")
+        logger.error(f"备份文件不存在: {backup_path}")
         return False
     
     try:
-        # 在恢复前自动备份当前数据库
         if DB_PATH.exists():
             auto_backup = backup_database("auto_backup_before_restore.db")
-            logger.info(f"📦 恢复前自动备份: {auto_backup}")
+            logger.info(f"恢复前自动备份: {auto_backup}")
         
-        # 确保目标目录存在
         DB_DIR.mkdir(parents=True, exist_ok=True)
         
-        # 复制备份文件到数据库位置
-        shutil.copy2(backup_path, DB_PATH)
-        logger.info(f"✅ 数据库恢复成功: {backup_path} -> {DB_PATH}")
+        old_conn = getattr(_local, 'db_connection', None)
+        if old_conn is not None:
+            try:
+                old_conn.close()
+            except Exception:
+                pass
+            _local.db_connection = None
+        
+        source_conn = sqlite3.connect(str(backup_path))
+        dest_conn = sqlite3.connect(str(DB_PATH))
+        source_conn.backup(dest_conn)
+        dest_conn.close()
+        source_conn.close()
+        
+        logger.info(f"数据库恢复成功: {backup_path} -> {DB_PATH}")
         return True
         
     except Exception as e:
-        logger.error(f"❌ 数据库恢复失败: {e}")
+        logger.error(f"数据库恢复失败: {e}")
         return False
 
 

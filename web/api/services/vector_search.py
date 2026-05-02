@@ -37,6 +37,7 @@ _bge_model = None
 _faiss_index = None
 _id_map = None
 _faiss_id_map = None
+_faiss_id_reverse = None
 _metadata = None
 _next_faiss_id = 0
 _lock = threading.RLock()
@@ -230,6 +231,7 @@ def _load_index():
                 _next_faiss_id = len(_id_map)
 
             _index_type = "ivf" if isinstance(_faiss_index, faiss.IndexIVFFlat) else "flat"
+            _faiss_id_reverse = {fid: uid for uid, fid in _faiss_id_map.items()}
             logger.info(f"加载 FAISS 索引: {_faiss_index.ntotal} 条 (type={_index_type})")
         else:
             import faiss
@@ -237,6 +239,7 @@ def _load_index():
             _faiss_index = faiss.IndexIDMap(base)
             _id_map = []
             _faiss_id_map = {}
+            _faiss_id_reverse = {}
             _metadata = {}
             _next_faiss_id = 0
             _index_type = "flat"
@@ -404,10 +407,13 @@ def semantic_search(query: str, n_results: int = 50, filter_analyzed: bool = Fal
                 continue
 
             ref_id = None
-            for uid, fid in _faiss_id_map.items():
-                if fid == faiss_id:
-                    ref_id = uid
-                    break
+            if _faiss_id_reverse is not None:
+                ref_id = _faiss_id_reverse.get(int(faiss_id))
+            if ref_id is None:
+                for uid, fid in _faiss_id_map.items():
+                    if fid == faiss_id:
+                        ref_id = uid
+                        break
 
             if ref_id is None or ref_id not in uuid_set:
                 continue

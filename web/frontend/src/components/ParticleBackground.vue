@@ -93,7 +93,8 @@ onMounted(() => {
     particles.push(p)
   }
 
-  window.addEventListener('resize', () => handleResize(canvas))
+  const onResize = () => handleResize(canvas)
+  window.addEventListener('resize', onResize)
   
   const onVisibilityChange = () => {
     if (document.hidden) {
@@ -112,6 +113,7 @@ onMounted(() => {
 onUnmounted(() => {
   if (animationId) cancelAnimationFrame(animationId)
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  window.removeEventListener('resize', onResize)
 })
 </script>
 

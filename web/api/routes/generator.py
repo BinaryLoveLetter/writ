@@ -24,7 +24,7 @@ from web.database import fetch_one, fetch_all, execute_query
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/generator", tags=["小说生成"])
+router = APIRouter(tags=["小说生成"])
 
 
 class VolumeRequest(BaseModel):
@@ -485,7 +485,7 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
     所有自定义选项均可选，不填则根据题材自动推荐。
     """
     try:
-        pipeline_id = str(__import__('uuid').uuid4())
+        pipeline_id = str(uuid.uuid4())
         _pipeline_store[pipeline_id] = {
             "status": "initializing",
             "steps": [],
@@ -512,7 +512,7 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
         thrill_density = request.thrill_density or "标准节奏"
         quality_threshold = request.quality_threshold or "标准模式"
 
-        novel_id = str(__import__('uuid').uuid4())
+        novel_id = str(uuid.uuid4())
         execute_query(
             """INSERT INTO novels 
                (id, title, author, genre, description, target_chapters, chapter_length,
@@ -559,7 +559,7 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
                     if k in char_data:
                         char_data[k] = v
 
-            char_id = str(__import__('uuid').uuid4())
+            char_id = str(uuid.uuid4())
             execute_query(
                 """INSERT INTO characters 
                    (id, novel_id, name, role, personality, background,
@@ -726,7 +726,7 @@ async def _pipeline_generate_outline_and_start(
                     (ch_title, outline_text, novel_id, ch_num)
                 )
             else:
-                outline_id = str(__import__('uuid').uuid4())
+                outline_id = str(uuid.uuid4())
                 execute_query(
                     "INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline) VALUES (?, ?, ?, ?, ?)",
                     (outline_id, novel_id, ch_num, ch_title, "")

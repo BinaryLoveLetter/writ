@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from typing import Optional
 
 from web.api.services.quality_prompts import (
@@ -9,7 +9,7 @@ from web.api.services.quality_prompts import (
     EXPORT_FORMATS, detect_genre, get_genre_rules_block
 )
 
-router = APIRouter(prefix="/api/presets", tags=["预设/模板"])
+router = APIRouter(tags=["预设/模板"])
 
 
 @router.get("/all")

@@ -3,6 +3,9 @@
 功能：预置3部示例小说，包含角色、章节大纲等完整数据
 """
 import uuid
+import logging
+
+logger = logging.getLogger(__name__)
 from datetime import datetime
 
 
@@ -177,5 +180,5 @@ if __name__ == "__main__":
     with open("data/example_novels.json", "w", encoding="utf-8") as f:
         json.dump(examples, f, ensure_ascii=False, indent=2)
     
-    print(f"✅ 已生成 {len(examples)} 部示例小说")
-    print(f"📁 保存到: data/example_novels.json")
+    logger.info(f"已生成 {len(examples)} 部示例小说")
+    logger.info(f"保存到: data/example_novels.json")

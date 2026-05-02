@@ -350,7 +350,7 @@ async function createAndGenerate() {
 
     const novelId = res.data?.data?.novel_id || res.data?.data?.id || res.data?.id
     if (!novelId) {
-      toast('小说创建成功但未获取到ID，请手动选择', 'warning')
+      showToast('小说创建成功但未获取到ID，请手动选择', 'warning')
       showQuickGenerate.value = false
       quickGenStep.value = 'select'
       loadDashboard()
@@ -365,7 +365,7 @@ async function createAndGenerate() {
   } catch (error) {
     console.error('创建小说失败:', error)
     const msg = error.response?.data?.detail || error.message || '未知错误'
-    toast('创建失败: ' + msg, 'error')
+    showToast('创建失败: ' + msg, 'error')
   }
 }
 

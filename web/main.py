@@ -99,8 +99,14 @@ def _cleanup_rate_limit_store():
 
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
-    client_ip = request.client.host if request.client else "unknown"
+    if request.method == "OPTIONS":
+        return await call_next(request)
+
     path = request.url.path
+    if path.startswith("/assets/") or path.endswith((".js", ".css", ".ico", ".png", ".jpg", ".svg", ".woff", ".woff2")):
+        return await call_next(request)
+
+    client_ip = request.client.host if request.client else "unknown"
     now = time.time()
 
     is_ai_endpoint = "/ai/" in path or "/generator/" in path
@@ -156,13 +162,13 @@ app.include_router(db_management.router, prefix="/api/database", tags=["数据�
 app.include_router(examples.router, prefix="/api", tags=["示例数据"])
 
 # 小说生成路由
-app.include_router(generator.router, tags=["一键生成"])
+app.include_router(generator.router, prefix="/api/generator", tags=["一键生成"])
 
 # 预设/模板路由
-app.include_router(presets.router, tags=["预设/模板"])
+app.include_router(presets.router, prefix="/api/presets", tags=["预设/模板"])
 
 # WebSocket路由
-app.include_router(websocket.router)
+app.include_router(websocket.router, prefix="/api/ws", tags=["WebSocket"])
 
 
 @app.get("/api")
