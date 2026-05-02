@@ -23,6 +23,12 @@ logger = logging.getLogger(__name__)
 OUTPUT_DIR = Path(__file__).parent.parent.parent.parent / "output" / "publishing"
 
 
+def _safe_filename(title: str, novel_id: str, ext: str) -> str:
+    import re
+    safe_title = re.sub(r'[^\w\u4e00-\u9fff\-]', '_', title)[:30]
+    return f"{safe_title}_{novel_id[:8]}.{ext}"
+
+
 class PublishingService:
 
     def __init__(self):
@@ -92,7 +98,7 @@ h1 {{ text-align: center; margin: 2em 0 1em; }}
         book.add_item(epub.EpubNcx())
         book.add_item(epub.EpubNav())
 
-        output_path = OUTPUT_DIR / f"{novel.get('title', 'novel')}_{novel_id[:8]}.epub"
+        output_path = OUTPUT_DIR / _safe_filename(novel.get('title', 'novel'), novel_id, "epub")
         epub.write_epub(str(output_path), book, {})
         logger.info(f"ePub导出成功: {output_path}")
         return str(output_path)
@@ -142,7 +148,7 @@ p {{ text-indent: 2em; margin: 0.3em 0; }}
         html_parts.append('</body></html>')
         html_content = '\n'.join(html_parts)
 
-        output_path = OUTPUT_DIR / f"{novel.get('title', 'novel')}_{novel_id[:8]}.html"
+        output_path = OUTPUT_DIR / _safe_filename(novel.get('title', 'novel'), novel_id, "html")
         with open(output_path, 'w', encoding='utf-8') as f:
             f.write(html_content)
 
@@ -213,7 +219,7 @@ p {{ text-indent: 2em; margin: 0.3em 0; }}
                 "segments": segments
             })
 
-        output_path = OUTPUT_DIR / f"{novel.get('title', 'novel')}_{novel_id[:8]}_audiobook.json"
+        output_path = OUTPUT_DIR / _safe_filename(novel.get('title', 'novel'), novel_id, "audiobook.json")
         with open(output_path, 'w', encoding='utf-8') as f:
             json.dump(script, f, ensure_ascii=False, indent=2)
 

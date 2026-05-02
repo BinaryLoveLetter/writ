@@ -118,6 +118,12 @@ class NovelMemorySystem:
     def __init__(self, novel_id: str):
         self.novel_id = novel_id
         self._llm = None
+        self._truth_cache: Dict[str, dict] = {}
+        self._cache_valid = False
+
+    def invalidate_cache(self):
+        self._truth_cache.clear()
+        self._cache_valid = False
 
     @property
     def llm(self):
@@ -167,18 +173,25 @@ class NovelMemorySystem:
     # ================================================================
 
     def get_truth_file(self, file_type: str) -> dict:
+        if self._cache_valid and file_type in self._truth_cache:
+            return self._truth_cache[file_type]
         row = fetch_one(
             "SELECT content FROM truth_files WHERE novel_id = ? AND file_type = ?",
             (self.novel_id, file_type)
         )
         if row:
             try:
-                return json.loads(row['content'])
+                result = json.loads(row['content'])
             except (json.JSONDecodeError, TypeError):
-                return {}
-        return {}
+                result = {}
+        else:
+            result = {}
+        self._truth_cache[file_type] = result
+        return result
 
     def get_all_truth_files(self) -> Dict[str, dict]:
+        if self._cache_valid and self._truth_cache:
+            return dict(self._truth_cache)
         rows = fetch_all(
             "SELECT file_type, content FROM truth_files WHERE novel_id = ?",
             (self.novel_id,)
@@ -189,9 +202,12 @@ class NovelMemorySystem:
                 result[row['file_type']] = json.loads(row['content'])
             except (json.JSONDecodeError, TypeError):
                 result[row['file_type']] = {}
+        self._truth_cache = result
+        self._cache_valid = True
         return result
 
     def _save_truth_file(self, file_type: str, content: dict, chapter_number: int, delta_desc: str = ""):
+        self._truth_cache[file_type] = content
         content_json = json.dumps(content, ensure_ascii=False)
         existing = fetch_one(
             "SELECT id, delta_log FROM truth_files WHERE novel_id = ? AND file_type = ?",

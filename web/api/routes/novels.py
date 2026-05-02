@@ -370,6 +370,71 @@ async def export_epub(novel_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.post("/{novel_id}/anti-slop/{chapter_number}")
+async def anti_slop_check(novel_id: str, chapter_number: int):
+    from web.api.services.anti_slop import AntiSlopChecker
+    chapter = fetch_one(
+        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, chapter_number)
+    )
+    if not chapter or not chapter.get('content'):
+        raise HTTPException(status_code=404, detail="章节不存在")
+
+    novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (novel_id,))
+    genre = novel.get('genre', '') if novel else ''
+
+    checker = AntiSlopChecker(genre=genre)
+    issues = checker.check(chapter['content'])
+    slop_score = checker.get_slop_score(chapter['content'])
+    return {"success": True, "data": {"issues": issues, "slop_score": slop_score}}
+
+
+@router.post("/{novel_id}/rule-audit/{chapter_number}")
+async def rule_audit(novel_id: str, chapter_number: int):
+    from web.api.services.chapter_engine import ChapterGenerationEngine
+    from web.api.services.novel_generator import GenerationConfig
+
+    chapter = fetch_one(
+        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, chapter_number)
+    )
+    if not chapter or not chapter.get('content'):
+        raise HTTPException(status_code=404, detail="章节不存在")
+
+    novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (novel_id,))
+    genre = novel.get('genre', '') if novel else ''
+
+    from web.api.services.genre_profiles import get_genre_profile
+    genre_profile = get_genre_profile(genre) if genre else {}
+
+    context = {
+        'novel_id': novel_id,
+        'chapter_number': chapter_number,
+        'genre_profile': genre_profile,
+        'novel': novel or {},
+        'truth_files': {}
+    }
+
+    try:
+        from web.api.services.memory_system import NovelMemorySystem
+        memory = NovelMemorySystem(novel_id)
+        context['truth_files'] = memory.get_all_truth_files()
+    except Exception:
+        pass
+
+    engine = ChapterGenerationEngine(GenerationConfig())
+    issues = engine._rule_based_audit(chapter['content'], context)
+    return {"success": True, "data": {"issues": issues, "total": len(issues)}}
+
+
+@router.get("/cost-report")
+async def cost_report():
+    from llm_client import LLMRouter
+    router = LLMRouter()
+    report = router.get_cost_report()
+    return {"success": True, "data": report}
+
+
 @router.post("/{novel_id}/reader-simulation/{chapter_number}")
 async def reader_simulation(novel_id: str, chapter_number: int):
     from web.api.services.agents.reader_agent import multi_profile_review

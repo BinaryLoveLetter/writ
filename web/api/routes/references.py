@@ -2,7 +2,7 @@
 参考数据库API路由
 """
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
 from uuid import uuid4
 from pathlib import Path
@@ -283,7 +283,7 @@ class DirectoryImportRequest(BaseModel):
     directory: str
     recursive: bool = True
     auto_analyze: bool = True
-    max_files: int = 1000
+    max_files: int = Field(default=1000, ge=1, le=10000)
 
 
 class LinkImportRequest(BaseModel):
@@ -416,11 +416,15 @@ async def import_from_directory(request: DirectoryImportRequest):
     from pathlib import Path as PPath
     import os
 
-    dir_path = PPath(request.directory)
+    dir_path = PPath(request.directory).resolve()
     if not dir_path.exists():
         raise HTTPException(status_code=400, detail=f"目录不存在: {request.directory}")
     if not dir_path.is_dir():
         raise HTTPException(status_code=400, detail=f"路径不是目录: {request.directory}")
+    try:
+        dir_path.relative_to(PPath.cwd())
+    except ValueError:
+        raise HTTPException(status_code=403, detail="仅允许访问当前工作目录下的子目录")
 
     all_files = []
     if request.recursive:

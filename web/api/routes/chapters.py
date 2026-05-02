@@ -3,7 +3,7 @@
 """
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 from uuid import uuid4
 import json
@@ -324,7 +324,7 @@ async def get_urgent_foreshadows(novel_id: str, current_chapter: int = 1):
 class AIContinueRequest(BaseModel):
     novel_id: str
     current_content: str
-    continue_length: int = 500
+    continue_length: int = Field(default=500, ge=100, le=5000)
     style_hint: str = ""
     stream: bool = False
     outline: Optional[str] = ""

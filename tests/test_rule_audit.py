@@ -1,0 +1,75 @@
+from web.api.services.chapter_engine import ChapterGenerationEngine
+
+
+class TestRuleBasedAudit:
+
+    def _make_context(self, characters=None, genre_profile=None, novel=None):
+        characters = characters or []
+        genre_profile = genre_profile or {}
+        novel = novel or {}
+        return {
+            'truth_files': {'character_matrix': {'characters': characters}},
+            'genre_profile': genre_profile,
+            'novel': novel
+        }
+
+    def test_dead_character_active(self):
+        characters = [
+            {"name": "张三", "status": "死亡"},
+        ]
+        context = self._make_context(characters=characters)
+        content = "张三说道：'我们走吧。'然后张三站起身来。"
+        issues = ChapterGenerationEngine._rule_based_audit(content, context)
+        dead_issues = [i for i in issues if i["type"] == "dead_character_active"]
+        assert len(dead_issues) > 0, "应检测到死亡角色的主动行为"
+
+    def test_alive_character_no_false_positive(self):
+        characters = [
+            {"name": "李四", "status": "活跃"},
+        ]
+        context = self._make_context(characters=characters)
+        content = "李四说道：'我们走吧。'然后李四站起身来。"
+        issues = ChapterGenerationEngine._rule_based_audit(content, context)
+        dead_issues = [i for i in issues if i["type"] == "dead_character_active"]
+        assert len(dead_issues) == 0, "活跃角色不应触发死亡角色检测"
+
+    def test_genre_taboo_words(self):
+        genre_profile = {"taboo": ["丹田", "灵气", "修为"]}
+        context = self._make_context(genre_profile=genre_profile)
+        content = "他的丹田中灵气涌动，修为突破到了新的境界。"
+        issues = ChapterGenerationEngine._rule_based_audit(content, context)
+        taboo_issues = [i for i in issues if i["type"] == "genre_taboo"]
+        assert len(taboo_issues) >= 2, "应检测到题材禁忌词"
+
+    def test_protagonist_name_variant(self):
+        characters = [
+            {"name": "林轩", "is_protagonist": True},
+            {"name": "林轮", "role": "配角"},
+        ]
+        context = self._make_context(characters=characters)
+        content = "林轮说道：'这件事交给我。'"
+        issues = ChapterGenerationEngine._rule_based_audit(content, context)
+        variant_issues = [i for i in issues if i["type"] == "protagonist_name_variant"]
+        assert len(variant_issues) > 0, "应检测到主角名变体"
+
+    def test_meta_info_leak(self):
+        context = self._make_context()
+        content = "以下是生成的内容：他走进了房间。```json\n{\"key\": \"value\"}\n```"
+        issues = ChapterGenerationEngine._rule_based_audit(content, context)
+        meta_issues = [i for i in issues if i["type"] == "meta_info_leak"]
+        assert len(meta_issues) > 0, "应检测到元信息泄露"
+
+    def test_word_count_abnormal(self):
+        context = self._make_context()
+        content = "太短了。"
+        issues = ChapterGenerationEngine._rule_based_audit(content, context)
+        wc_issues = [i for i in issues if i["type"] == "word_count_abnormal"]
+        assert len(wc_issues) > 0, "应检测到字数过少"
+
+    def test_clean_content_no_issues(self):
+        characters = [{"name": "林轩", "status": "活跃", "is_protagonist": True}]
+        context = self._make_context(characters=characters)
+        content = "林轩站在山巅，远处的云海翻涌如潮。他握紧手中的长剑，目光坚定地望向远方。身后传来脚步声，是苏婉儿来了。两人对视一眼，默契地向山下走去。这一路上，他们遇到了不少困难，但都一一克服了。最终，他们来到了目的地——一座古老的石殿前。殿门紧闭，上面刻满了岁月的痕迹。林轩深吸一口气，伸手推开了大门。" * 3
+        issues = ChapterGenerationEngine._rule_based_audit(content, context)
+        critical_issues = [i for i in issues if i["severity"] == "critical"]
+        assert len(critical_issues) == 0, "干净内容不应有critical问题"
