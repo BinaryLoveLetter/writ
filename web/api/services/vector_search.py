@@ -1,88 +1,162 @@
 import logging
 import os
+import json
+import numpy as np
 from pathlib import Path
 from typing import List, Dict, Optional, Any
-
-import chromadb
-from chromadb.config import Settings as ChromaSettings
 
 logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-CHROMA_DIR = PROJECT_ROOT / "data" / "chroma_db"
+VECTOR_DIR = Path(os.environ.get("VECTOR_INDEX_DIR", str(PROJECT_ROOT / "data" / "vector_index")))
+try:
+    VECTOR_DIR.as_posix().encode('ascii')
+except UnicodeEncodeError:
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(512)
+        ctypes.windll.kernel32.GetShortPathNameW(str(VECTOR_DIR), buf, 512)
+        short_path = buf.value
+        if short_path and short_path != str(VECTOR_DIR):
+            VECTOR_DIR = Path(short_path)
+        else:
+            VECTOR_DIR = Path("C:/writ_vector_index")
+    except Exception:
+        VECTOR_DIR = Path("C:/writ_vector_index")
+META_PATH = VECTOR_DIR / "metadata.json"
+INDEX_PATH = VECTOR_DIR / "index.faiss"
+ID_MAP_PATH = VECTOR_DIR / "id_map.json"
 
 HF_CACHE_DIR = PROJECT_ROOT / ".cache" / "huggingface"
 HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("HF_HOME", str(HF_CACHE_DIR))
 
-_chroma_client = None
-_collection = None
 _bge_model = None
+_faiss_index = None
+_id_map = None
+_metadata = None
 
 BGE_MODEL_NAME = "BAAI/bge-m3"
-
-
-def _get_chroma_client():
-    global _chroma_client
-    if _chroma_client is None:
-        CHROMA_DIR.mkdir(parents=True, exist_ok=True)
-        _chroma_client = chromadb.PersistentClient(
-            path=str(CHROMA_DIR),
-            settings=ChromaSettings(anonymized_telemetry=False)
-        )
-    return _chroma_client
-
-
-def _get_collection():
-    global _collection
-    if _collection is None:
-        client = _get_chroma_client()
-        _collection = client.get_or_create_collection(
-            name="references",
-            metadata={"hnsw:space": "cosine"}
-        )
-    return _collection
 
 
 def _get_bge_model():
     global _bge_model
     if _bge_model is None:
-        from FlagEmbedding import BGEM3FlagModel
         import torch
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
         logger.info(f"加载 BGE-M3 模型到 {device}...")
 
-        _bge_model = BGEM3FlagModel(
-            BGE_MODEL_NAME,
-            use_fp16=(device == "cuda"),
-            device=device,
-        )
-        logger.info(f"BGE-M3 模型加载完成 ({device})")
+        try:
+            from FlagEmbedding import BGEM3FlagModel
+            _bge_model = {
+                "type": "flag",
+                "model": BGEM3FlagModel(
+                    BGE_MODEL_NAME,
+                    use_fp16=(device == "cuda"),
+                    device=device,
+                ),
+                "device": device,
+            }
+            logger.info(f"BGE-M3 模型加载完成 (FlagEmbedding, {device})")
+        except ImportError:
+            from sentence_transformers import SentenceTransformer
+            _bge_model = {
+                "type": "st",
+                "model": SentenceTransformer(
+                    BGE_MODEL_NAME,
+                    device=device,
+                ),
+                "device": device,
+            }
+            logger.info(f"BGE-M3 模型加载完成 (sentence-transformers, {device})")
     return _bge_model
 
 
 def get_embeddings(texts: List[str]) -> List[List[float]]:
-    model = _get_bge_model()
+    model_info = _get_bge_model()
 
-    if len(texts) == 1:
-        result = model.encode(texts[0], max_length=8192)
-        return [result["dense_vecs"].tolist()]
-
-    result = model.encode(texts, max_length=8192)
-    return [vec.tolist() for vec in result["dense_vecs"]]
+    if model_info["type"] == "flag":
+        model = model_info["model"]
+        result = model.encode(texts, max_length=8192)
+        if len(texts) == 1:
+            return [result["dense_vecs"].tolist()]
+        return [vec.tolist() for vec in result["dense_vecs"]]
+    else:
+        model = model_info["model"]
+        embeddings = model.encode(
+            texts,
+            normalize_embeddings=True,
+            batch_size=len(texts) if len(texts) <= 16 else 16,
+            show_progress_bar=False,
+        )
+        if len(texts) == 1:
+            return [embeddings[0].tolist()]
+        return [emb.tolist() for emb in embeddings]
 
 
 def get_embedding(text: str) -> List[float]:
     return get_embeddings([text])[0]
 
 
+def _load_index():
+    global _faiss_index, _id_map, _metadata
+
+    if _faiss_index is not None:
+        return
+
+    VECTOR_DIR.mkdir(parents=True, exist_ok=True)
+
+    if INDEX_PATH.exists() and ID_MAP_PATH.exists():
+        import faiss
+        _faiss_index = faiss.read_index(str(INDEX_PATH))
+        with open(ID_MAP_PATH, "r", encoding="utf-8") as f:
+            _id_map = json.load(f)
+        with open(META_PATH, "r", encoding="utf-8") as f:
+            _metadata = json.load(f)
+        logger.info(f"加载 FAISS 索引: {_faiss_index.ntotal} 条")
+    else:
+        import faiss
+        _faiss_index = faiss.IndexFlatIP(1024)
+        _id_map = []
+        _metadata = {}
+        logger.info("创建新的 FAISS 索引")
+
+
+def _save_index():
+    global _faiss_index, _id_map, _metadata
+
+    if _faiss_index is None:
+        return
+
+    VECTOR_DIR.mkdir(parents=True, exist_ok=True)
+
+    import faiss
+    faiss.write_index(_faiss_index, str(INDEX_PATH))
+
+    tmp_id = ID_MAP_PATH.with_suffix(".tmp")
+    with open(tmp_id, "w", encoding="utf-8") as f:
+        json.dump(_id_map, f, ensure_ascii=False)
+    if ID_MAP_PATH.exists():
+        ID_MAP_PATH.unlink()
+    tmp_id.rename(ID_MAP_PATH)
+
+    tmp_meta = META_PATH.with_suffix(".tmp")
+    with open(tmp_meta, "w", encoding="utf-8") as f:
+        json.dump(_metadata, f, ensure_ascii=False)
+    if META_PATH.exists():
+        META_PATH.unlink()
+    tmp_meta.rename(META_PATH)
+
+    logger.info(f"保存 FAISS 索引: {_faiss_index.ntotal} 条")
+
+
 def build_index():
     from web.database import fetch_all
 
-    collection = _get_collection()
-    existing_ids = set(collection.get()["ids"]) if collection.count() > 0 else set()
+    _load_index()
 
+    existing_ids = set(_id_map)
     refs = fetch_all(
         'SELECT id, title, author, plot_types, summary, preview, word_count, analysis_status '
         'FROM "references"'
@@ -90,7 +164,6 @@ def build_index():
 
     new_ids = []
     new_docs = []
-    new_metadatas = []
 
     for ref in refs:
         if ref['id'] in existing_ids:
@@ -104,10 +177,7 @@ def build_index():
         if ref.get('plot_types'):
             doc_parts.append(f"题材：{ref['plot_types']}")
         if ref.get('summary'):
-            doc_parts.append(f"简介：{ref['summary']}")
-        if ref.get('preview'):
-            preview = ref['preview'][:500]
-            doc_parts.append(f"内容预览：{preview}")
+            doc_parts.append(f"简介：{ref['summary'][:200]}")
 
         doc = "\n".join(doc_parts)
         if not doc.strip():
@@ -115,13 +185,13 @@ def build_index():
 
         new_ids.append(ref['id'])
         new_docs.append(doc)
-        new_metadatas.append({
-            "title": ref.get('title', '')[:200],
-            "author": ref.get('author', '')[:100],
-            "plot_types": ref.get('plot_types', '')[:200],
+        _metadata[ref['id']] = {
+            "title": (ref.get('title') or '')[:200],
+            "author": (ref.get('author') or '')[:100],
+            "plot_types": (ref.get('plot_types') or '')[:200],
             "word_count": ref.get('word_count', 0) or 0,
-            "analysis_status": ref.get('analysis_status', 'pending'),
-        })
+            "analysis_status": ref.get('analysis_status') or 'pending',
+        }
 
     if not new_ids:
         logger.info(f"向量索引已是最新，共{len(existing_ids)}条")
@@ -129,87 +199,72 @@ def build_index():
 
     logger.info(f"开始为 {len(new_ids)} 部小说生成Embedding (BGE-M3)...")
 
-    batch_size = 32
+    import faiss
+
+    batch_size = 16
+    save_interval = 1000
     for i in range(0, len(new_ids), batch_size):
         batch_ids = new_ids[i:i + batch_size]
         batch_docs = new_docs[i:i + batch_size]
-        batch_metas = new_metadatas[i:i + batch_size]
 
         try:
             embeddings = get_embeddings(batch_docs)
-            collection.add(
-                ids=batch_ids,
-                documents=batch_docs,
-                embeddings=embeddings,
-                metadatas=batch_metas
-            )
+            vectors = np.array(embeddings, dtype=np.float32)
+            _faiss_index.add(vectors)
+            _id_map.extend(batch_ids)
             logger.info(f"  已索引 {min(i + batch_size, len(new_ids))}/{len(new_ids)}")
         except Exception as e:
             logger.error(f"  批次 {i}-{i+batch_size} 索引失败: {e}")
             for j, single_id in enumerate(batch_ids):
                 try:
                     single_emb = get_embeddings([batch_docs[j]])
-                    collection.add(
-                        ids=[single_id],
-                        documents=[batch_docs[j]],
-                        embeddings=single_emb,
-                        metadatas=[batch_metas[j]]
-                    )
+                    vector = np.array(single_emb, dtype=np.float32)
+                    _faiss_index.add(vector)
+                    _id_map.append(single_id)
                 except Exception as e2:
                     logger.error(f"  单条 {single_id} 也失败: {e2}")
             continue
 
-    total = collection.count()
+        if (i + batch_size) % save_interval == 0:
+            _save_index()
+            logger.info(f"  增量保存完成 ({_faiss_index.ntotal} 条)")
+
+    _save_index()
+
+    total = _faiss_index.ntotal
     logger.info(f"向量索引构建完成，共 {total} 条")
     return {"total": total, "new": len(new_ids)}
 
 
 def semantic_search(query: str, n_results: int = 50, filter_analyzed: bool = False,
                     genre: Optional[str] = None, min_words: int = 0) -> List[Dict[str, Any]]:
-    collection = _get_collection()
-    if collection.count() == 0:
+    _load_index()
+
+    if _faiss_index.ntotal == 0:
         return []
 
     query_embedding = get_embedding(query)
+    query_vector = np.array([query_embedding], dtype=np.float32)
 
-    where_filter = None
-    conditions = []
-    if filter_analyzed:
-        conditions.append({"analysis_status": "completed"})
-    if genre:
-        conditions.append({"plot_types": {"$contains": genre}})
-    if min_words > 0:
-        conditions.append({"word_count": {"$gte": min_words}})
-
-    if len(conditions) == 1:
-        where_filter = conditions[0]
-    elif len(conditions) > 1:
-        where_filter = {"$and": conditions}
-
-    try:
-        results = collection.query(
-            query_embeddings=[query_embedding],
-            n_results=min(n_results, collection.count()),
-            where=where_filter,
-            include=["documents", "metadatas", "distances"]
-        )
-    except Exception as e:
-        logger.error(f"语义搜索失败: {e}")
-        results = collection.query(
-            query_embeddings=[query_embedding],
-            n_results=min(n_results, collection.count()),
-            include=["documents", "metadatas", "distances"]
-        )
-
-    if not results or not results["ids"] or not results["ids"][0]:
-        return []
+    k = min(n_results * 3, _faiss_index.ntotal)
+    distances, indices = _faiss_index.search(query_vector, k)
 
     output = []
-    for i, ref_id in enumerate(results["ids"][0]):
-        meta = results["metadatas"][0][i] if results["metadatas"] else {}
-        distance = results["distances"][0][i] if results["distances"] else 0
-        similarity = 1 - distance
+    for i, idx in enumerate(indices[0]):
+        if idx < 0 or idx >= len(_id_map):
+            continue
 
+        ref_id = _id_map[idx]
+        meta = _metadata.get(ref_id, {})
+
+        if filter_analyzed and meta.get("analysis_status") != "completed":
+            continue
+        if genre and genre not in (meta.get("plot_types") or ""):
+            continue
+        if min_words > 0 and (meta.get("word_count") or 0) < min_words:
+            continue
+
+        similarity = float(distances[0][i])
         output.append({
             "id": ref_id,
             "title": meta.get("title", ""),
@@ -220,13 +275,18 @@ def semantic_search(query: str, n_results: int = 50, filter_analyzed: bool = Fal
             "similarity": round(similarity, 4),
         })
 
+        if len(output) >= n_results:
+            break
+
     return output
 
 
 def add_to_index(ref_id: str, title: str, author: str = "", plot_types: str = "",
                  summary: str = "", preview: str = "", word_count: int = 0,
                  analysis_status: str = "pending"):
-    collection = _get_collection()
+    _load_index()
+
+    import faiss
 
     doc_parts = []
     if title:
@@ -236,53 +296,52 @@ def add_to_index(ref_id: str, title: str, author: str = "", plot_types: str = ""
     if plot_types:
         doc_parts.append(f"题材：{plot_types}")
     if summary:
-        doc_parts.append(f"简介：{summary}")
-    if preview:
-        doc_parts.append(f"内容预览：{preview[:500]}")
+        doc_parts.append(f"简介：{summary[:200]}")
 
     doc = "\n".join(doc_parts)
     if not doc.strip():
         return
 
-    embedding = get_embedding(doc)
+    if ref_id in _id_map:
+        idx = _id_map.index(ref_id)
+        ids_to_remove = [idx]
+        _faiss_index.remove_ids(np.array(ids_to_remove, dtype=np.int64))
+        _id_map.pop(idx)
 
-    collection.upsert(
-        ids=[ref_id],
-        documents=[doc],
-        embeddings=[embedding],
-        metadatas=[{
-            "title": title[:200],
-            "author": author[:100],
-            "plot_types": plot_types[:200],
-            "word_count": word_count or 0,
-            "analysis_status": analysis_status,
-        }]
-    )
+    embedding = get_embedding(doc)
+    vector = np.array([embedding], dtype=np.float32)
+    _faiss_index.add(vector)
+    _id_map.append(ref_id)
+    _metadata[ref_id] = {
+        "title": (title or '')[:200],
+        "author": (author or '')[:100],
+        "plot_types": (plot_types or '')[:200],
+        "word_count": word_count or 0,
+        "analysis_status": analysis_status or 'pending',
+    }
+
+    _save_index()
 
 
 def update_analysis_status(ref_id: str, status: str):
-    collection = _get_collection()
-    try:
-        existing = collection.get(ids=[ref_id], include=["metadatas", "documents", "embeddings"])
-        if existing and existing["ids"]:
-            meta = existing["metadatas"][0]
-            meta["analysis_status"] = status
-            collection.update(
-                ids=[ref_id],
-                metadatas=[meta]
-            )
-    except Exception as e:
-        logger.debug(f"更新分析状态失败: {e}")
+    _load_index()
+    if ref_id in _metadata:
+        _metadata[ref_id]["analysis_status"] = status
+        _save_index()
 
 
 def get_index_stats() -> Dict:
-    collection = _get_collection()
+    _load_index()
     import torch
+    cuda_available = torch.cuda.is_available()
+    model_type = "unknown"
+    if _bge_model is not None:
+        model_type = _bge_model.get("type", "unknown")
     return {
-        "total_vectors": collection.count(),
-        "collection_name": collection.name,
-        "chroma_dir": str(CHROMA_DIR),
+        "total_vectors": _faiss_index.ntotal if _faiss_index else 0,
+        "index_dir": str(VECTOR_DIR),
         "embedding_model": BGE_MODEL_NAME,
-        "device": "cuda" if torch.cuda.is_available() else "cpu",
-        "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
+        "model_backend": model_type,
+        "device": "cuda" if cuda_available else "cpu",
+        "gpu_name": torch.cuda.get_device_name(0) if cuda_available else None,
     }

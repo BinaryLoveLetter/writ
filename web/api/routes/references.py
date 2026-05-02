@@ -950,6 +950,49 @@ async def remove_duplicates(ref_ids: List[str] = None):
     }
 
 
+@router.post("/build-vector-index")
+async def build_vector_index():
+    """构建向量索引（语义检索用）
+
+    为所有参考小说生成Embedding并存入FAISS索引。
+    使用BGE-M3模型本地GPU加速，3.6万部约需15分钟。
+    """
+    try:
+        from web.api.services.vector_search import build_index
+        result = build_index()
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"构建向量索引失败: {str(e)}")
+
+
+@router.get("/vector-index-stats")
+async def vector_index_stats():
+    """获取向量索引统计信息"""
+    try:
+        from web.api.services.vector_search import get_index_stats
+        return {"success": True, "data": get_index_stats()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"获取索引统计失败: {str(e)}")
+
+
+@router.post("/semantic-search")
+async def semantic_search_api(query: str = Query(..., description="搜索查询"),
+                               n_results: int = Query(20, description="返回数量"),
+                               genre: str = Query(None, description="题材过滤"),
+                               min_words: int = Query(0, description="最低字数")):
+    """语义搜索参考小说
+
+    使用向量相似度搜索，支持语义匹配（如"废柴逆袭"能找到"弱者翻盘"）。
+    """
+    try:
+        from web.api.services.vector_search import semantic_search
+        results = semantic_search(query=query, n_results=n_results,
+                                  genre=genre, min_words=min_words)
+        return {"success": True, "data": results}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"语义搜索失败: {str(e)}")
+
+
 @router.get("/{ref_id}")
 async def get_reference(ref_id: str):
     """获取单条参考详情（不含全文，全文通过 /{ref_id}/full-text 获取）"""
@@ -1459,49 +1502,6 @@ async def deep_analyze_reference(ref_id: str):
             "analysis": analysis_data
         }
     }
-
-
-@router.post("/build-vector-index")
-async def build_vector_index():
-    """构建向量索引（语义检索用）
-
-    为所有参考小说生成Embedding并存入ChromaDB。
-    首次构建需要调用MiniMax Embedding API，3.6万部约需几分钟。
-    """
-    try:
-        from web.api.services.vector_search import build_index
-        result = build_index()
-        return {"success": True, "data": result}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"构建向量索引失败: {str(e)}")
-
-
-@router.get("/vector-index-stats")
-async def vector_index_stats():
-    """获取向量索引统计信息"""
-    try:
-        from web.api.services.vector_search import get_index_stats
-        return {"success": True, "data": get_index_stats()}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"获取索引统计失败: {str(e)}")
-
-
-@router.post("/semantic-search")
-async def semantic_search_api(query: str = Query(..., description="搜索查询"),
-                               n_results: int = Query(20, description="返回数量"),
-                               genre: str = Query(None, description="题材过滤"),
-                               min_words: int = Query(0, description="最低字数")):
-    """语义搜索参考小说
-
-    使用向量相似度搜索，支持语义匹配（如"废柴逆袭"能找到"弱者翻盘"）。
-    """
-    try:
-        from web.api.services.vector_search import semantic_search
-        results = semantic_search(query=query, n_results=n_results,
-                                  genre=genre, min_words=min_words)
-        return {"success": True, "data": results}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"语义搜索失败: {str(e)}")
 
 
 
