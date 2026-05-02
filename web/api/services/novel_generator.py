@@ -49,6 +49,20 @@ class QualityIssue(BaseModel):
     suggestion: str = Field(default="", description="修复建议")
 
 
+class TextPatch(BaseModel):
+    search_text: str = Field(description="需要查找的原文片段")
+    replace_text: str = Field(description="替换后的新文本")
+    reason: str = Field(default="", description="修改原因")
+
+
+class PatchResult(BaseModel):
+    original_content: str = Field(description="原始内容")
+    patched_content: str = Field(description="修改后内容")
+    applied_patches: List[TextPatch] = Field(default_factory=list, description="成功应用的Patch")
+    failed_patches: List[TextPatch] = Field(default_factory=list, description="匹配失败的Patch")
+    diff_summary: str = Field(default="", description="修改摘要")
+
+
 class ChapterQuality(BaseModel):
     """章节质量评估"""
     ai_score: float = Field(ge=0, le=100, description="AI感评分（越低越好）")

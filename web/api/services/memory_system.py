@@ -243,7 +243,9 @@ class NovelMemorySystem:
                 "knowledge_boundary": [],
                 "speech_samples": [],
                 "emotional_state": "",
-                "recent_changes": ""
+                "recent_changes": "",
+                "location_timeline": [],
+                "knowledge_timeline": []
             })
 
         pending_hooks = {"hooks": [], "resolved": []}
@@ -730,6 +732,71 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
         except Exception as e:
             logger.warning(f"情感轨迹更新失败: {e}")
 
+    async def update_location_timeline(self, chapter_number: int, chapter_content: str):
+        if chapter_number % 3 != 0:
+            return
+        current = self.get_truth_file('character_matrix')
+        characters = current.get('characters', [])
+        if not characters:
+            return
+
+        char_names = [c.get('name', '') for c in characters[:8] if c.get('name')]
+        preview = chapter_content[:1200]
+
+        prompt = f"""分析以下章节内容，提取每个角色的位置变化和获得的新知识。
+角色列表：{', '.join(char_names)}
+
+对每个出现的角色，请提供：
+1. name: 角色名
+2. location: 当前位置（如未提及则留空）
+3. new_knowledge: 本章新获得的知识/信息（如有）
+
+只返回JSON数组，不要其他内容。如果没有角色出现，返回空数组。
+
+章节内容（第{chapter_number}章）：
+{preview}
+
+角色位置和知识更新："""
+
+        try:
+            result = self.llm.generate_json(prompt, max_tokens=500, temperature=0.2)
+            if not isinstance(result, list):
+                result = result.get('updates', result.get('characters', [])) if isinstance(result, dict) else []
+
+            updated = False
+            for item in result:
+                if not isinstance(item, dict):
+                    continue
+                name = item.get('name', '')
+                if not name:
+                    continue
+                for ch in characters:
+                    if ch.get('name') == name:
+                        location = item.get('location', '')
+                        if location:
+                            ch['location'] = location
+                            timeline = ch.get('location_timeline', [])
+                            timeline.append({"chapter": chapter_number, "location": location})
+                            if len(timeline) > 30:
+                                timeline = timeline[-30:]
+                            ch['location_timeline'] = timeline
+                        new_knowledge = item.get('new_knowledge', '')
+                        if new_knowledge:
+                            k_timeline = ch.get('knowledge_timeline', [])
+                            k_timeline.append({"chapter": chapter_number, "learned": new_knowledge})
+                            if len(k_timeline) > 30:
+                                k_timeline = k_timeline[-30:]
+                            ch['knowledge_timeline'] = k_timeline
+                        updated = True
+                        break
+
+            if updated:
+                current['characters'] = characters
+                self._save_truth_file('character_matrix', current, chapter_number, f"第{chapter_number}章更新位置/知识")
+                logger.info(f"角色位置时间线已更新（第{chapter_number}章）")
+        except Exception as e:
+            logger.warning(f"角色位置时间线更新失败: {e}")
+
     async def check_main_promise(self, chapter_number: int, chapter_content: str):
         if chapter_number % 20 != 0:
             return
@@ -867,6 +934,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
         await self.update_character_matrix(chapter_number, chapter_content)
         await self.update_emotional_arcs(chapter_number, chapter_content)
         await self.update_emotional_trajectory(chapter_number, chapter_content)
+        await self.update_location_timeline(chapter_number, chapter_content)
         await self.update_world_state(chapter_number, chapter_content)
         await self.check_main_promise(chapter_number, chapter_content)
         await self.consolidate_episodic_mid(chapter_number)

@@ -415,7 +415,7 @@ class NovelBusiness:
         save_novel_state(novel_state)
     
     def revise_chapter(self, novel_state: NovelState, chapter_number: int,
-                      instruction: str) -> Chapter:
+                      instruction: str, use_patch: bool = True) -> Chapter:
         """
         修订章节
         
@@ -423,14 +423,13 @@ class NovelBusiness:
             novel_state: 小说状态
             chapter_number: 章节号
             instruction: 修订指令
+            use_patch: 是否使用SEARCH/REPLACE局部修订（默认True）
         
         Returns:
             修订后的章节
         """
-        # 加载原章节
         chapter = load_chapter(chapter_number)
         if not chapter:
-            # 从novel_state中查找
             for ch in novel_state.chapters:
                 if ch.chapter_number == chapter_number:
                     chapter = ch
@@ -440,17 +439,100 @@ class NovelBusiness:
             raise ValueError(f"第{chapter_number}章不存在")
         
         console.print(f"\n[bold blue]🔧 开始修订第{chapter_number}章...[/bold blue]")
-        console.print(f"修订指令: {instruction}\n")
+        console.print(f"修订指令: {instruction}")
+        console.print(f"修订模式: {'局部修订(SEARCH/REPLACE)' if use_patch else '整章重写'}\n")
         
-        # 准备相关人物
-        related_chars = novel_state.characters[:5]  # 取前5个人物
-        
-        # 渲染修订Prompt
+        related_chars = novel_state.characters[:5]
         world_desc = json.dumps(
             novel_state.world_setting.dict() if novel_state.world_setting else {},
             ensure_ascii=False
         )
+
+        if use_patch:
+            prompt = f"""基于用户的修订指令，生成SEARCH/REPLACE格式的修改。
+
+## 原章节内容
+
+第{chapter_number}章：{chapter.title}
+
+{chapter.content}
+
+## 修订指令
+
+{instruction}
+
+## 输出格式
+
+请输出JSON数组，每个元素包含：
+- search_text: 原文中需要查找的片段（尽量精确，20-60字，确保能在原文中唯一匹配）
+- replace_text: 替换后的新文本
+- reason: 修改原因
+
+注意：
+1. search_text必须是原文中的精确片段，不要修改或省略任何字
+2. 只修改与修订指令相关的部分，不要改动无关内容
+3. 如果需要插入新内容，search_text选择插入位置前后的原文
+4. 只输出JSON数组，不要其他内容"""
+
+            system_prompt = "你是一个专业的小说编辑，擅长精确的局部修改。只修改需要改的部分，保持其余内容不变。"
+
+            patch_response = self.llm_client.generate_json(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                max_tokens=2000,
+                temperature=0.3
+            )
+
+            if isinstance(patch_response, dict):
+                patch_list = patch_response.get('patches', patch_response.get('edits', patch_response.get('modifications', [])))
+            else:
+                patch_list = patch_response if isinstance(patch_response, list) else []
+
+            from web.api.services.chapter_engine import apply_patches
+            from web.api.services.novel_generator import TextPatch
+
+            patches = []
+            for item in patch_list if isinstance(patch_list, list) else []:
+                if isinstance(item, dict) and item.get('search_text'):
+                    patches.append(TextPatch(
+                        search_text=item['search_text'],
+                        replace_text=item.get('replace_text', item['search_text']),
+                        reason=item.get('reason', '')
+                    ))
+
+            if patches:
+                result = apply_patches(chapter.content, patches)
+                revised_content = result.patched_content
+                console.print(f"[dim]应用了 {len(result.applied_patches)}/{len(patches)} 个修改[/dim]")
+                if result.failed_patches:
+                    console.print(f"[dim yellow]{len(result.failed_patches)} 个修改匹配失败[/dim]")
+            else:
+                console.print("[dim yellow]Patch生成失败，回退到整章重写模式[/dim]")
+                revised_content = self._full_rewrite(chapter, chapter_number, instruction, world_desc, related_chars)
+        else:
+            revised_content = self._full_rewrite(chapter, chapter_number, instruction, world_desc, related_chars)
+
+        revised_chapter = Chapter(
+            chapter_number=chapter_number,
+            title=chapter.title,
+            content=revised_content.strip(),
+            word_count=len(revised_content),
+            revised=True,
+            revision_history=chapter.revision_history + [{
+                "timestamp": datetime.now().isoformat(),
+                "instruction": instruction,
+                "mode": "patch" if use_patch else "full_rewrite"
+            }]
+        )
         
+        save_chapter(revised_chapter, novel_state)
+        
+        console.print(f"[bold green]✅ 第{chapter_number}章修订完成！[/bold green]\n")
+        
+        return revised_chapter
+
+    def _full_rewrite(self, chapter, chapter_number: int, instruction: str,
+                      world_desc: str, related_chars: list) -> str:
         prompt = self.prompt_engine.render_revise_prompt(
             chapter_number=chapter_number,
             chapter_title=chapter.title,
@@ -462,32 +544,12 @@ class NovelBusiness:
         
         system_prompt = self.prompt_engine.render_system_prompt()
         
-        # 生成修订内容
         revised_content = self.llm_client.generate_text(
             prompt=prompt,
             system_prompt=system_prompt,
             max_tokens=6000
         )
-        
-        # 创建新章节对象
-        revised_chapter = Chapter(
-            chapter_number=chapter_number,
-            title=chapter.title,  # 保持原标题
-            content=revised_content.strip(),
-            word_count=len(revised_content),
-            revised=True,
-            revision_history=chapter.revision_history + [{
-                "timestamp": datetime.now().isoformat(),
-                "instruction": instruction
-            }]
-        )
-        
-        # 保存
-        save_chapter(revised_chapter, novel_state)
-        
-        console.print(f"[bold green]✅ 第{chapter_number}章修订完成！[/bold green]\n")
-        
-        return revised_chapter
+        return revised_content
 
 
 # 全局业务实例
