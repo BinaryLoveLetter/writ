@@ -40,6 +40,15 @@ class TaskStatus(str, Enum):
     CANCELLED = "cancelled"       # 已取消
 
 
+class QualityIssue(BaseModel):
+    category: str = Field(description="5大类之一：characterization/factual/plot/timeline/world_rule")
+    subcategory: str = Field(description="19子类之一")
+    severity: str = Field(description="critical/warning/info")
+    description: str = Field(description="问题描述")
+    evidence: str = Field(default="", description="原文证据片段")
+    suggestion: str = Field(default="", description="修复建议")
+
+
 class ChapterQuality(BaseModel):
     """章节质量评估"""
     ai_score: float = Field(ge=0, le=100, description="AI感评分（越低越好）")
@@ -47,6 +56,8 @@ class ChapterQuality(BaseModel):
     consistency_score: float = Field(ge=0, le=100, description="一致性评分")
     overall_score: float = Field(ge=0, le=100, description="综合评分")
     issues: List[str] = Field(default_factory=list, description="发现的问题")
+    detailed_issues: List[QualityIssue] = Field(default_factory=list, description="证据驱动的问题详情")
+    readability: Dict = Field(default_factory=dict, description="追读力评分")
 
 
 class NovelScale(str, Enum):

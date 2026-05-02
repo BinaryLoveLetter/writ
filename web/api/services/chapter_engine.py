@@ -16,6 +16,7 @@ from datetime import datetime
 from web.api.services.novel_generator import (
     GenerationConfig,
     ChapterQuality,
+    QualityIssue,
     RateLimiter,
     estimate_cost,
     VolumeConfig
@@ -322,6 +323,22 @@ class ContextHygienePipeline:
         return context
 
 
+def _extract_evidence(content: str, keyword: str, context_radius: int = 50) -> str:
+    if not keyword or not content:
+        return ""
+    idx = content.find(keyword)
+    if idx < 0:
+        return ""
+    start = max(0, idx - context_radius)
+    end = min(len(content), idx + len(keyword) + context_radius)
+    evidence = content[start:end].replace('\n', ' ').strip()
+    if start > 0:
+        evidence = '...' + evidence
+    if end < len(content):
+        evidence = evidence + '...'
+    return evidence
+
+
 class ChapterGenerationEngine:
     """章节生成引擎"""
     
@@ -619,9 +636,23 @@ class ChapterGenerationEngine:
             )
             story_arcs = [dict(r) for r in arc_rows]
 
+            from web.api.services.memory_system import TokenBudgetManager
+            budget_mgr = TokenBudgetManager(total_budget=128000)
+
+            truth_data = memory_context.get('truth_files', {})
+            if outline:
+                outline_text = outline.get('outline', '') or outline.get('content', '') or ''
+                truth_data['_outline_text'] = outline_text
+
             formatted = NovelMemorySystem.format_truth_files_for_prompt(
-                memory_context.get('truth_files', {})
+                truth_data,
+                budget_manager=budget_mgr
             )
+
+            outline_text = ""
+            if outline:
+                outline_text = outline.get('outline', '') or outline.get('content', '') or ''
+            formatted['lorebook_injection'] = formatted.get('lorebook_injection', '')
 
             episodic = memory_context.get('episodic', {})
             previous_summary = ""
@@ -631,6 +662,7 @@ class ChapterGenerationEngine:
                 previous_summary += f"【中期记忆】\n{episodic['mid']}\n\n"
             if episodic.get('recent'):
                 previous_summary += f"【近期章节摘要】\n{episodic['recent']}"
+            previous_summary = budget_mgr.allocate('previous_summary', previous_summary)
 
             if chapter_number > 5:
                 try:
@@ -659,13 +691,14 @@ class ChapterGenerationEngine:
                 "reference_styles": reference_styles,
                 "foreshadowing_reminder": formatted.get('foreshadowing_reminder', ''),
                 "character_states_text": formatted.get('characters_info', ''),
-                "compact_memory": memory_context.get('compact', ''),
+                "compact_memory": budget_mgr.allocate('compact_memory', memory_context.get('compact', '')),
                 "resource_constraints": formatted.get('resource_constraints', ''),
                 "emotional_direction": formatted.get('emotional_direction', ''),
                 "main_promise_check": formatted.get('main_promise_check', ''),
                 "world_setting_enhanced": formatted.get('world_setting_enhanced', ''),
                 "vector_recall": memory_context.get('vector_recall', ''),
                 "truth_files": memory_context.get('truth_files', {}),
+                "budget_report": budget_mgr.get_report(),
             }
         except Exception as e:
             logger.error(f"获取生成上下文失败: {e}")
@@ -909,6 +942,7 @@ class ChapterGenerationEngine:
             issues.append("角色行为一致性不足，可能偏离角色设定")
 
         truth_files = context.get('truth_files', {})
+        detailed_issues = []
 
         character_matrix = truth_files.get('character_matrix', {})
         characters = character_matrix.get('characters', [])
@@ -919,9 +953,40 @@ class ChapterGenerationEngine:
             if name and knowledge and name in content:
                 for k in knowledge:
                     if k and k in content:
+                        evidence = _extract_evidence(content, k, 40)
                         knowledge_warnings.append(f"{name}可能不应知道「{k}」")
+                        detailed_issues.append(QualityIssue(
+                            category="characterization",
+                            subcategory="knowledge_conflict",
+                            severity="warning",
+                            description=f"{name}可能不应知道「{k}」",
+                            evidence=evidence,
+                            suggestion=f"检查{name}是否通过合理途径获知此信息"
+                        ))
         if knowledge_warnings:
             issues.append(f"知识边界矛盾：{'；'.join(knowledge_warnings[:3])}")
+
+        for ch in characters:
+            name = ch.get('name', '')
+            personality = ch.get('personality', '')
+            if name and personality and name in content:
+                char_lines = [l for l in content.split('\n') if name in l]
+                if char_lines:
+                    quiet_traits = ['冷酷', '沉默', '寡言', '冷漠', '沉稳']
+                    loud_traits = ['热情', '开朗', '活泼', '乐观', '豪爽']
+                    has_quiet = any(t in personality for t in quiet_traits)
+                    has_loud = any(t in personality for t in loud_traits)
+                    exclamations = sum(1 for l in char_lines if '！' in l or '!' in l)
+                    if has_quiet and exclamations > len(char_lines) * 0.6:
+                        evidence = _extract_evidence(content, name, 60)
+                        detailed_issues.append(QualityIssue(
+                            category="characterization",
+                            subcategory="personality_drift",
+                            severity="warning",
+                            description=f"{name}性格偏移：设定为{personality[:10]}，但对话过于激动",
+                            evidence=evidence,
+                            suggestion=f"调整{name}的对话语气，使其符合{personality[:10]}的性格"
+                        ))
 
         resource_ledger = truth_files.get('resource_ledger', {})
         consumed = [it for it in resource_ledger.get('items', []) if it.get('status') == '已消耗']
@@ -932,6 +997,15 @@ class ChapterGenerationEngine:
                 use_patterns = [f'拿出{item_name[:3]}', f'取出{item_name[:3]}', f'使用{item_name[:3]}']
                 if any(p in content for p in use_patterns):
                     resource_warnings.append(item_name[:6])
+                    evidence = _extract_evidence(content, item_name[:3], 50)
+                    detailed_issues.append(QualityIssue(
+                        category="factual",
+                        subcategory="resource_contradiction",
+                        severity="critical",
+                        description=f"使用了已消耗物品「{item_name}」",
+                        evidence=evidence,
+                        suggestion=f"移除对{item_name}的使用，或修改其状态为持有"
+                    ))
         if resource_warnings:
             issues.append(f"资源矛盾：使用了已消耗物品（{'、'.join(resource_warnings[:3])}）")
 
@@ -942,6 +1016,27 @@ class ChapterGenerationEngine:
             any_advanced = any(h.get('description', '')[:10] in content for h in must_hooks[:3])
             if not any_advanced:
                 issues.append(f"有{len(must_hooks)}个必须回收的伏笔未在本章推进")
+                for h in must_hooks[:3]:
+                    detailed_issues.append(QualityIssue(
+                        category="plot",
+                        subcategory="foreshadowing_neglect",
+                        severity="warning",
+                        description=f"必须回收的伏笔未推进：{h.get('description', '')[:20]}",
+                        evidence=h.get('seed_excerpt', '')[:60],
+                        suggestion=f"在本章中回应或推进此伏笔"
+                    ))
+
+        abandoned_hooks = [h for h in pending_hooks.get('hooks', [])
+                          if h.get('status') == 'abandoned']
+        if len(abandoned_hooks) > 3:
+            detailed_issues.append(QualityIssue(
+                category="plot",
+                subcategory="subplot_fracture",
+                severity="info",
+                description=f"有{len(abandoned_hooks)}个伏笔被放弃，可能造成副线断裂",
+                evidence="",
+                suggestion="检查是否有需要回收的副线"
+            ))
 
         world_state = truth_files.get('world_state', {})
         core_rules = world_state.get('core_rules', [])
@@ -952,15 +1047,126 @@ class ChapterGenerationEngine:
                 if rule and len(rule) >= 4:
                     if any(vp in content and rule[:4] in content for vp in violation_patterns):
                         rule_violations.append(rule[:10])
+                        evidence = _extract_evidence(content, rule[:4], 50)
+                        detailed_issues.append(QualityIssue(
+                            category="world_rule",
+                            subcategory="rule_violation",
+                            severity="critical",
+                            description=f"世界规则可能被违反：{rule[:20]}",
+                            evidence=evidence,
+                            suggestion=f"确保角色行为符合世界规则「{rule[:20]}」"
+                        ))
             if rule_violations:
                 issues.append(f"世界规则可能被违反：{'、'.join(rule_violations)}")
+
+        power_system = world_state.get('power_system', '')
+        if power_system and len(power_system) > 10:
+            for ch in characters:
+                name = ch.get('name', '')
+                power = ch.get('current_power', '')
+                if name and power and name in content:
+                    downgrade_words = ['跌落', '倒退', '退化', '失去修为', '修为尽废']
+                    for dw in downgrade_words:
+                        if dw in content:
+                            idx = content.find(dw)
+                            context_fragment = content[max(0, idx - 30):idx + 40]
+                            if name in context_fragment:
+                                detailed_issues.append(QualityIssue(
+                                    category="characterization",
+                                    subcategory="power_fluctuation",
+                                    severity="warning",
+                                    description=f"{name}实力可能无解释地变化",
+                                    evidence=context_fragment,
+                                    suggestion=f"确保{name}的实力变化有合理的剧情解释"
+                                ))
+                                break
+
+        trajectory = truth_files.get('emotional_trajectory', {})
+        tone_history = trajectory.get('tone_history', [])
+        if len(tone_history) >= 2:
+            prev_tone = tone_history[-1].get('tone', '')
+            prev_tension = tone_history[-1].get('tension', 5)
+            if prev_tone:
+                calm_keywords = ['轻松', '温馨', '平静', '日常', '欢乐']
+                intense_keywords = ['紧张', '绝望', '恐惧', '悲壮', '压抑', '愤怒']
+                prev_calm = any(k in prev_tone for k in calm_keywords)
+                prev_intense = any(k in prev_tone for k in intense_keywords)
+                if prev_calm and prev_tension <= 3:
+                    sudden_intense_words = ['突然', '猛然', '骤然', '一瞬间']
+                    extreme_emotion_words = ['绝望', '崩溃', '恐惧', '死亡', '毁灭']
+                    has_sudden = any(w in content[:len(content)//2] for w in sudden_intense_words)
+                    has_extreme = any(w in content[:len(content)//2] for w in extreme_emotion_words)
+                    if has_extreme and not has_sudden:
+                        evidence = _extract_evidence(content, extreme_emotion_words[0] if any(w in content for w in extreme_emotion_words) else '', 50)
+                        detailed_issues.append(QualityIssue(
+                            category="characterization",
+                            subcategory="tone_discontinuity",
+                            severity="warning",
+                            description=f"基调突变：前章基调「{prev_tone}」，本章突然出现极端情感",
+                            evidence=evidence,
+                            suggestion="增加过渡段落，使情感变化更自然"
+                        ))
+
+        pacing_score = trajectory.get('pacing_score', 5.0)
+        if pacing_score < 3.0:
+            detailed_issues.append(QualityIssue(
+                category="plot",
+                subcategory="pacing_monotony",
+                severity="info",
+                description=f"节奏评分偏低（{pacing_score}/10），可能节奏过慢",
+                evidence="",
+                suggestion="增加冲突、转折或新信息来提升节奏"
+            ))
+        elif pacing_score > 9.0:
+            detailed_issues.append(QualityIssue(
+                category="plot",
+                subcategory="pacing_monotony",
+                severity="info",
+                description=f"节奏评分偏高（{pacing_score}/10），可能节奏过紧",
+                evidence="",
+                suggestion="增加喘息空间，让读者消化前文"
+            ))
         
+        hook_keywords = ['？', '！', '……', '——', '却不知道', '并不知道', '殊不知', '谁能想到', '然而', '但是', '就在', '暗藏', '隐秘']
+        hook_count = sum(1 for kw in hook_keywords if kw in content[-500:])
+        hook_density = min(1.0, hook_count / 6.0)
+
+        cool_point_keywords = ['突破', '升级', '觉醒', '逆袭', '打脸', '获宝', '夺宝', '击败', '碾压', '震惊全场', '实力暴涨', '一剑斩杀']
+        cool_count = sum(1 for kw in cool_point_keywords if kw in content)
+        cool_point_density = min(1.0, cool_count / 3.0)
+
+        micro_payoff_count = 0
+        resolved_hooks = [h for h in pending_hooks.get('hooks', []) if h.get('status') == 'resolved' and h.get('planted_chapter', 0) >= chapter_number - 5]
+        micro_payoff_count = len(resolved_hooks)
+
+        debt_count = len([h for h in pending_hooks.get('hooks', []) if h.get('status') in ('planted', 'active')])
+
+        readability_score = int(
+            hook_density * 30 +
+            cool_point_density * 25 +
+            min(micro_payoff_count, 3) / 3 * 20 +
+            max(0, 1 - debt_count / 10) * 25
+        )
+
+        readability = {
+            "hook_density": round(hook_density, 2),
+            "cool_point_density": round(cool_point_density, 2),
+            "micro_payoff_count": micro_payoff_count,
+            "debt_count": debt_count,
+            "readability_score": readability_score
+        }
+
+        if readability_score < 40:
+            issues.append(f"追读力偏低（{readability_score}/100），建议增加钩子或爽点")
+
         return ChapterQuality(
             ai_score=ai_score,
             coherence_score=coherence_score,
             consistency_score=consistency_score,
             overall_score=overall_score,
-            issues=issues
+            issues=issues,
+            detailed_issues=detailed_issues,
+            readability=readability
         )
 
     @staticmethod

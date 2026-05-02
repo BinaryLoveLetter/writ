@@ -23,6 +23,8 @@ TRUTH_FILE_TYPES = [
     'subplot_board',
     'emotional_arcs',
     'main_promise',
+    'emotional_trajectory',
+    'lorebook',
 ]
 
 HOOK_STATUS_PLANTED = 'planted'
@@ -33,6 +35,80 @@ HOOK_STATUS_ABANDONED = 'abandoned'
 HOOK_URGENCY_NOTE = '注意'
 HOOK_URGENCY_URGENT = '紧急'
 HOOK_URGENCY_MUST = '必须回收'
+
+BUDGET_ALLOCATION = {
+    'system_prompt': 0.08,
+    'characters_info': 0.12,
+    'foreshadowing_reminder': 0.05,
+    'resource_constraints': 0.03,
+    'emotional_direction': 0.02,
+    'main_promise_check': 0.02,
+    'world_setting_enhanced': 0.05,
+    'compact_memory': 0.08,
+    'previous_summary': 0.15,
+    'outline_and_draft': 0.10,
+    'output_reserve': 0.30,
+}
+
+BUDGET_PRIORITY = [
+    'system_prompt',
+    'outline_and_draft',
+    'foreshadowing_reminder',
+    'main_promise_check',
+    'characters_info',
+    'world_setting_enhanced',
+    'compact_memory',
+    'previous_summary',
+    'emotional_direction',
+    'resource_constraints',
+]
+
+
+class TokenBudgetManager:
+
+    def __init__(self, total_budget: int = 128000):
+        self.total_budget = total_budget
+        self.input_budget = int(total_budget * 0.70)
+        self.output_budget = int(total_budget * 0.30)
+        self._spent = {}
+
+    def _estimate_tokens(self, text: str) -> int:
+        if not text:
+            return 0
+        chinese_chars = sum(1 for c in text if '\u4e00' <= c <= '\u9fff')
+        other_chars = len(text) - chinese_chars
+        return int(chinese_chars * 1.7 + other_chars * 0.25)
+
+    def get_budget(self, category: str) -> int:
+        ratio = BUDGET_ALLOCATION.get(category, 0.02)
+        return int(self.input_budget * ratio)
+
+    def allocate(self, category: str, text: str) -> str:
+        budget = self.get_budget(category)
+        spent = self._estimate_tokens(text)
+        self._spent[category] = spent
+
+        if spent <= budget:
+            return text
+
+        ratio = budget / spent
+        target_chars = int(len(text) * ratio)
+        truncated = text[:target_chars]
+        last_nl = truncated.rfind('\n')
+        if last_nl > target_chars * 0.7:
+            truncated = truncated[:last_nl]
+        return truncated + '\n...（已截断）'
+
+    def get_report(self) -> dict:
+        total_spent = sum(self._spent.values())
+        return {
+            'total_budget': self.total_budget,
+            'input_budget': self.input_budget,
+            'output_budget': self.output_budget,
+            'total_spent': total_spent,
+            'remaining': self.input_budget - total_spent,
+            'categories': dict(self._spent),
+        }
 
 
 class NovelMemorySystem:
@@ -187,6 +263,20 @@ class NovelMemorySystem:
             "last_check_chapter": 0
         }
 
+        emotional_trajectory = {
+            "current_tone": "",
+            "tone_history": [],
+            "emotional_arc": {
+                "current_phase": "",
+                "trend": "",
+                "climax_chapter": 0
+            },
+            "pacing_score": 5.0,
+            "tension_level": 5
+        }
+
+        lorebook = {"entries": []}
+
         self._save_truth_file('world_state', world_state, 0, "初始化")
         self._save_truth_file('character_matrix', character_matrix, 0, "初始化")
         self._save_truth_file('pending_hooks', pending_hooks, 0, "初始化")
@@ -194,8 +284,10 @@ class NovelMemorySystem:
         self._save_truth_file('subplot_board', subplot_board, 0, "初始化")
         self._save_truth_file('emotional_arcs', emotional_arcs, 0, "初始化")
         self._save_truth_file('main_promise', main_promise, 0, "初始化")
+        self._save_truth_file('emotional_trajectory', emotional_trajectory, 0, "初始化")
+        self._save_truth_file('lorebook', lorebook, 0, "初始化")
 
-        logger.info(f"Truth Files 初始化完成（7个文件）")
+        logger.info(f"Truth Files 初始化完成（9个文件）")
 
     async def update_world_state(self, chapter_number: int, chapter_content: str):
         if chapter_number % 10 != 0:
@@ -600,6 +692,44 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
         except Exception as e:
             logger.warning(f"情感弧更新失败: {e}")
 
+    async def update_emotional_trajectory(self, chapter_number: int, chapter_content: str):
+        if chapter_number % 3 != 0:
+            return
+        current = self.get_truth_file('emotional_trajectory')
+        preview = chapter_content[:1000]
+
+        prompt = f"""分析以下章节的叙事基调和情感状态。
+请返回JSON，包含以下字段：
+1. current_tone: 当前叙事基调（如"紧张+压抑"、"轻松+期待"、"悲壮+热血"）
+2. emotional_arc: 情感弧状态
+   - current_phase: 当前阶段（rising_tension/rising_action/climax/falling_action/resolution/breathing）
+   - trend: 趋势（intensifying/stable/deescalating/fluctuating）
+   - climax_chapter: 预期高潮章节号（0表示未知）
+3. pacing_score: 节奏评分（1-10，5为适中）
+4. tension_level: 紧张度（1-10）
+
+当前轨迹：{json.dumps(current, ensure_ascii=False, indent=2)}
+最新章节（第{chapter_number}章）：{preview}
+
+更新后的JSON："""
+
+        try:
+            result = self.llm.generate_json(prompt, max_tokens=300, temperature=0.2)
+            if isinstance(result, dict):
+                tone_history = current.get('tone_history', [])
+                tone_history.append({
+                    "chapter": chapter_number,
+                    "tone": result.get('current_tone', ''),
+                    "tension": result.get('tension_level', 5)
+                })
+                if len(tone_history) > 30:
+                    tone_history = tone_history[-30:]
+                result['tone_history'] = tone_history
+                self._save_truth_file('emotional_trajectory', result, chapter_number, f"第{chapter_number}章更新")
+                logger.info(f"情感轨迹已更新（第{chapter_number}章），基调：{result.get('current_tone', '?')}")
+        except Exception as e:
+            logger.warning(f"情感轨迹更新失败: {e}")
+
     async def check_main_promise(self, chapter_number: int, chapter_content: str):
         if chapter_number % 20 != 0:
             return
@@ -736,6 +866,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
         await self.update_subplot_board(chapter_number, chapter_content)
         await self.update_character_matrix(chapter_number, chapter_content)
         await self.update_emotional_arcs(chapter_number, chapter_content)
+        await self.update_emotional_trajectory(chapter_number, chapter_content)
         await self.update_world_state(chapter_number, chapter_content)
         await self.check_main_promise(chapter_number, chapter_content)
         await self.consolidate_episodic_mid(chapter_number)
@@ -787,7 +918,10 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
         return f"**叙事主线**：{compact}"
 
     @staticmethod
-    def format_truth_files_for_prompt(truth_files: dict) -> dict:
+    def format_truth_files_for_prompt(truth_files: dict, budget_manager: TokenBudgetManager = None) -> dict:
+        if budget_manager is None:
+            budget_manager = TokenBudgetManager()
+
         result = {}
 
         cm = truth_files.get('character_matrix', {})
@@ -836,7 +970,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
                             if rel_parts:
                                 lines.append(f"  → 与{other_name}：{' | '.join(rel_parts)}")
 
-            result['characters_info'] = '\n'.join(lines)
+            result['characters_info'] = budget_manager.allocate('characters_info', '\n'.join(lines))
         else:
             result['characters_info'] = ""
 
@@ -864,7 +998,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
                 if suggestion:
                     line += f"\n  建议方向：{suggestion}"
                 lines.append(line)
-            result['foreshadowing_reminder'] = '\n'.join(lines)
+            result['foreshadowing_reminder'] = budget_manager.allocate('foreshadowing_reminder', '\n'.join(lines))
         else:
             result['foreshadowing_reminder'] = ""
 
@@ -873,7 +1007,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
         held_items = [it for it in items if it.get('status') == '持有']
         if held_items:
             lines = [f"- {it.get('name', '未知物品')}（第{it.get('acquired_chapter', '?')}章获得）" for it in held_items[:15]]
-            result['resource_constraints'] = "**当前持有物品**：\n" + '\n'.join(lines)
+            result['resource_constraints'] = budget_manager.allocate('resource_constraints', "**当前持有物品**：\n" + '\n'.join(lines))
         else:
             result['resource_constraints'] = ""
 
@@ -886,7 +1020,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
                 emotion = a.get('current_emotion', '')
                 if name and emotion:
                     lines.append(f"- {name}：{emotion}")
-            result['emotional_direction'] = "**角色情感方向**：\n" + '\n'.join(lines) if lines else ""
+            result['emotional_direction'] = budget_manager.allocate('emotional_direction', "**角色情感方向**：\n" + '\n'.join(lines)) if lines else ""
         else:
             result['emotional_direction'] = ""
 
@@ -898,7 +1032,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
             promise_lines.append(f"当前进展：{mp['current_stage']}")
         if mp.get('deviation_warning'):
             promise_lines.append(f"⚠️偏离警告：{mp['deviation_warning']}")
-        result['main_promise_check'] = '\n'.join(promise_lines) if promise_lines else ""
+        result['main_promise_check'] = budget_manager.allocate('main_promise_check', '\n'.join(promise_lines)) if promise_lines else ""
 
         ws = truth_files.get('world_state', {})
         if ws:
@@ -909,8 +1043,40 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
                 lines.append(f"主要势力：{', '.join(ws['major_factions'][:5])}")
             if ws.get('core_rules'):
                 lines.append(f"核心规则：{'; '.join(ws['core_rules'][:3])}")
-            result['world_setting_enhanced'] = '\n'.join(lines) if lines else ""
+            result['world_setting_enhanced'] = budget_manager.allocate('world_setting_enhanced', '\n'.join(lines)) if lines else ""
         else:
             result['world_setting_enhanced'] = ""
+
+        lb = truth_files.get('lorebook', {})
+        entries = lb.get('entries', [])
+        if entries:
+            outline_text = truth_files.get('_outline_text', '')
+            prev_text = truth_files.get('_prev_summary_text', '')
+            scan_text = (outline_text + ' ' + prev_text)[:2000]
+            triggered = []
+            for entry in entries:
+                if not entry.get('enabled', True):
+                    continue
+                keyword = entry.get('keyword', '')
+                if not keyword:
+                    continue
+                if keyword in scan_text:
+                    triggered.append(entry)
+            if triggered:
+                triggered.sort(key=lambda e: e.get('priority', 1), reverse=True)
+                lb_lines = []
+                for entry in triggered[:5]:
+                    keyword = entry.get('keyword', '')
+                    content_text = entry.get('inject_content', '')
+                    if content_text:
+                        lb_lines.append(f"【{keyword}】{content_text[:200]}")
+                if lb_lines:
+                    result['lorebook_injection'] = budget_manager.allocate('world_setting_enhanced', '\n'.join(lb_lines))
+                else:
+                    result['lorebook_injection'] = ""
+            else:
+                result['lorebook_injection'] = ""
+        else:
+            result['lorebook_injection'] = ""
 
         return result
