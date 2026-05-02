@@ -127,13 +127,13 @@ async def generate_chapter(request: ChapterGenerateRequest):
         characters_info = request.characters_info or ""
         if not characters_info and request.novel_id:
             chars = fetch_all(
-                "SELECT name, type, personality, appearance FROM characters WHERE novel_id = ?",
+                "SELECT name, role, personality, appearance FROM characters WHERE novel_id = ?",
                 (request.novel_id,)
             )
             if chars:
                 char_lines = []
                 for c in chars:
-                    line = f"- {c['name']}（{c.get('type', '角色')}）"
+                    line = f"- {c['name']}（{c.get('role', '角色')}）"
                     if c.get('personality'):
                         line += f"：{c['personality']}"
                     char_lines.append(line)
@@ -197,7 +197,9 @@ async def generate_chapter(request: ChapterGenerateRequest):
         )
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail="生成失败")
+        import logging
+        logging.getLogger(__name__).error(f"章节生成失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"生成失败: {str(e)[:200]}")
 
 
 @router.post("/generate-outline")
