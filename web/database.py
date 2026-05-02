@@ -238,6 +238,31 @@ def init_db():
         )
     """)
     
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS compact_memory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            novel_id TEXT NOT NULL,
+            content TEXT NOT NULL,
+            chapter_number INTEGER NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+        )
+    """)
+    
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS truth_files (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            novel_id TEXT NOT NULL,
+            file_type TEXT NOT NULL,
+            content TEXT NOT NULL,
+            delta_log TEXT DEFAULT '[]',
+            chapter_number INTEGER DEFAULT 0,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            UNIQUE(novel_id, file_type)
+        )
+    """)
+    
     conn.commit()
     
     _migrate_db()
@@ -267,6 +292,9 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_self_checks_novel_chapter ON chapter_self_checks(novel_id, chapter_number)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_outlines_novel_id ON chapter_outlines(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_outlines_novel_chapter ON chapter_outlines(novel_id, chapter_number)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_compact_memory_novel ON compact_memory(novel_id, chapter_number)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_truth_files_novel_type ON truth_files(novel_id, file_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_memory_chapter_range ON novel_memory(novel_id, memory_type, chapter_start, chapter_end)')
         conn.commit()
     except Exception as e:
         logger.warning(f"创建索引失败（可忽略）: {e}")
@@ -347,6 +375,18 @@ def _migrate_db():
         for col_name, col_type in novel_new_cols.items():
             if col_name not in novel_columns:
                 cursor.execute(f'ALTER TABLE novels ADD COLUMN {col_name} {col_type}')
+        
+        cursor.execute("PRAGMA table_info('novel_memory')")
+        mem_columns = [col[1] for col in cursor.fetchall()]
+        mem_new_cols = {
+            'chapter_start': 'INTEGER DEFAULT 0',
+            'chapter_end': 'INTEGER DEFAULT 0',
+            'priority': 'INTEGER DEFAULT 0',
+            'heat': 'INTEGER DEFAULT 0'
+        }
+        for col_name, col_type in mem_new_cols.items():
+            if col_name not in mem_columns:
+                cursor.execute(f'ALTER TABLE novel_memory ADD COLUMN {col_name} {col_type}')
         
         conn.commit()
     except Exception as e:
