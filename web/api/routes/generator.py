@@ -180,7 +180,7 @@ async def list_tasks():
         }
     except Exception as e:
         logger.error(f"获取任务列表失败: {e}")
-        return {"success": True, "data": [], "message": str(e)}
+        raise HTTPException(status_code=500, detail="获取任务列表失败")
 
 
 class AIOutlineRequest(BaseModel):
@@ -813,78 +813,104 @@ class TKGExtractRequest(BaseModel):
 
 @router.get("/tkg/statistics/{novel_id}")
 async def get_tkg_statistics(novel_id: str):
-    from web.api.services.memory_system import NovelMemorySystem
-    memory = NovelMemorySystem(novel_id)
-    stats = memory.get_tkg_statistics()
-    return {"success": True, "data": stats}
+    try:
+        from web.api.services.memory_system import NovelMemorySystem
+        memory = NovelMemorySystem(novel_id)
+        stats = memory.get_tkg_statistics()
+        return {"success": True, "data": stats}
+    except Exception as e:
+        logger.error(f"获取知识图谱统计失败: {e}")
+        raise HTTPException(status_code=500, detail="获取知识图谱统计失败")
 
 
 @router.get("/tkg/conflicts/{novel_id}")
 async def get_tkg_conflicts(novel_id: str):
-    from web.api.services.memory_system import NovelMemorySystem
-    memory = NovelMemorySystem(novel_id)
-    conflicts = memory.get_tkg_conflicts()
-    return {"success": True, "data": {"conflicts": conflicts, "count": len(conflicts)}}
+    try:
+        from web.api.services.memory_system import NovelMemorySystem
+        memory = NovelMemorySystem(novel_id)
+        conflicts = memory.get_tkg_conflicts()
+        return {"success": True, "data": {"conflicts": conflicts, "count": len(conflicts)}}
+    except Exception as e:
+        logger.error(f"获取知识图谱冲突失败: {e}")
+        raise HTTPException(status_code=500, detail="获取知识图谱冲突失败")
 
 
 @router.get("/tkg/visualization/{novel_id}")
 async def get_tkg_visualization(novel_id: str):
-    from web.api.services.memory_system import NovelMemorySystem
-    memory = NovelMemorySystem(novel_id)
-    viz = memory.get_tkg_visualization()
-    return {"success": True, "data": viz}
+    try:
+        from web.api.services.memory_system import NovelMemorySystem
+        memory = NovelMemorySystem(novel_id)
+        viz = memory.get_tkg_visualization()
+        return {"success": True, "data": viz}
+    except Exception as e:
+        logger.error(f"获取知识图谱可视化失败: {e}")
+        raise HTTPException(status_code=500, detail="获取知识图谱可视化失败")
 
 
 @router.post("/tkg/extract")
 async def tkg_extract_from_chapter(request: TKGExtractRequest):
-    from web.api.services.temporal_knowledge_graph import (
-        TemporalKnowledgeGraph, extract_tkg_from_chapter, ensure_tkg_table
-    )
-    from llm_client import get_router
+    try:
+        from web.api.services.temporal_knowledge_graph import (
+            TemporalKnowledgeGraph, extract_tkg_from_chapter, ensure_tkg_table
+        )
+        from llm_client import get_router
 
-    ensure_tkg_table()
+        ensure_tkg_table()
 
-    chapter = fetch_one(
-        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
-        (request.novel_id, request.chapter_number)
-    )
-    if not chapter or not chapter.get('content'):
-        raise HTTPException(status_code=404, detail="章节不存在")
+        chapter = fetch_one(
+            "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+            (request.novel_id, request.chapter_number)
+        )
+        if not chapter or not chapter.get('content'):
+            raise HTTPException(status_code=404, detail="章节不存在")
 
-    llm_router = get_router()
-    new_edges = await extract_tkg_from_chapter(
-        chapter['content'], request.chapter_number, request.novel_id,
-        llm_client=llm_router.get_client("monitoring")
-    )
+        llm_router = get_router()
+        new_edges = await extract_tkg_from_chapter(
+            chapter['content'], request.chapter_number, request.novel_id,
+            llm_client=llm_router.get_client("monitoring")
+        )
 
-    tkg = TemporalKnowledgeGraph(request.novel_id)
-    added = tkg.add_edges_batch(new_edges, request.chapter_number)
+        tkg = TemporalKnowledgeGraph(request.novel_id)
+        added = tkg.add_edges_batch(new_edges, request.chapter_number)
 
-    return {"success": True, "data": {"extracted": len(new_edges), "added": added}}
+        return {"success": True, "data": {"extracted": len(new_edges), "added": added}}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"提取知识图谱失败: {e}")
+        raise HTTPException(status_code=500, detail="提取知识图谱失败")
 
 
 @router.get("/tkg/causal-chain/{novel_id}")
 async def get_causal_chain(novel_id: str, event: str, max_depth: int = 5):
-    from web.api.services.temporal_knowledge_graph import (
-        TemporalKnowledgeGraph, ensure_tkg_table
-    )
-    ensure_tkg_table()
+    try:
+        from web.api.services.temporal_knowledge_graph import (
+            TemporalKnowledgeGraph, ensure_tkg_table
+        )
+        ensure_tkg_table()
 
-    tkg = TemporalKnowledgeGraph(novel_id)
-    chain = tkg.get_causal_chain(event, max_depth=max_depth)
-    return {"success": True, "data": {"event": event, "chain": chain}}
+        tkg = TemporalKnowledgeGraph(novel_id)
+        chain = tkg.get_causal_chain(event, max_depth=max_depth)
+        return {"success": True, "data": {"event": event, "chain": chain}}
+    except Exception as e:
+        logger.error(f"获取因果链失败: {e}")
+        raise HTTPException(status_code=500, detail="获取因果链失败")
 
 
 @router.get("/tkg/foreshadow-chain/{novel_id}")
 async def get_foreshadow_chain(novel_id: str, event: str):
-    from web.api.services.temporal_knowledge_graph import (
-        TemporalKnowledgeGraph, ensure_tkg_table
-    )
-    ensure_tkg_table()
+    try:
+        from web.api.services.temporal_knowledge_graph import (
+            TemporalKnowledgeGraph, ensure_tkg_table
+        )
+        ensure_tkg_table()
 
-    tkg = TemporalKnowledgeGraph(novel_id)
-    result = tkg.get_foreshadow_chain(event)
-    return {"success": True, "data": result}
+        tkg = TemporalKnowledgeGraph(novel_id)
+        result = tkg.get_foreshadow_chain(event)
+        return {"success": True, "data": result}
+    except Exception as e:
+        logger.error(f"获取伏笔链失败: {e}")
+        raise HTTPException(status_code=500, detail="获取伏笔链失败")
 
 
 class DirectorExpandRequest(BaseModel):
@@ -927,29 +953,41 @@ async def director_expand(request: DirectorExpandRequest):
 
 @router.post("/director/classify")
 async def director_classify(request: DirectorExpandRequest):
-    from web.api.services.director_mode import DirectorModeEngine
+    try:
+        from web.api.services.director_mode import DirectorModeEngine
 
-    engine = DirectorModeEngine()
-    result = engine.classify_input(request.user_input)
-    return {"success": True, "data": result}
+        engine = DirectorModeEngine()
+        result = engine.classify_input(request.user_input)
+        return {"success": True, "data": result}
+    except Exception as e:
+        logger.error(f"导演模式分类失败: {e}")
+        raise HTTPException(status_code=500, detail="导演模式分类失败")
 
 
 @router.get("/director/input-types")
 async def director_input_types():
-    from web.api.services.director_mode import DirectorModeEngine
+    try:
+        from web.api.services.director_mode import DirectorModeEngine
 
-    engine = DirectorModeEngine()
-    types = engine.get_input_types()
-    return {"success": True, "data": types}
+        engine = DirectorModeEngine()
+        types = engine.get_input_types()
+        return {"success": True, "data": types}
+    except Exception as e:
+        logger.error(f"获取输入类型失败: {e}")
+        raise HTTPException(status_code=500, detail="获取输入类型失败")
 
 
 @router.get("/director/suggestions")
 async def director_suggestions(genre: str = ""):
-    from web.api.services.director_mode import DirectorModeEngine
+    try:
+        from web.api.services.director_mode import DirectorModeEngine
 
-    engine = DirectorModeEngine()
-    suggestions = engine.get_suggestions(genre=genre)
-    return {"success": True, "data": suggestions}
+        engine = DirectorModeEngine()
+        suggestions = engine.get_suggestions(genre=genre)
+        return {"success": True, "data": suggestions}
+    except Exception as e:
+        logger.error(f"获取导演建议失败: {e}")
+        raise HTTPException(status_code=500, detail="获取导演建议失败")
 
 
 class ChecklistRequest(BaseModel):
@@ -966,69 +1004,79 @@ class ChecklistCheckRequest(BaseModel):
 
 @router.post("/checklist/generate")
 async def generate_checklist(request: ChecklistRequest):
-    from web.api.services.writing_checklist import WritingChecklist
-    from web.api.services.memory_system import NovelMemorySystem
-    from web.database import fetch_one
+    try:
+        from web.api.services.writing_checklist import WritingChecklist
+        from web.api.services.memory_system import NovelMemorySystem
+        from web.database import fetch_one
 
-    novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
-    genre = novel.get("genre", "") if novel else ""
+        novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
+        genre = novel.get("genre", "") if novel else ""
 
-    outline = fetch_one(
-        "SELECT outline FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
-        (request.novel_id, request.chapter_number)
-    )
-
-    memory = NovelMemorySystem(request.novel_id)
-    truth_files = memory.get_all_truth_files()
-
-    if request.use_ai:
-        from llm_client import get_router
-        llm_router = get_router()
-        engine = WritingChecklist(llm_client=llm_router.get_client("monitoring"))
-        outline_text = outline.get("outline", "") if outline else ""
-        checklist = await engine.ai_generate_checklist(
-            request.chapter_number, genre=genre,
-            outline_text=outline_text, truth_files=truth_files
-        )
-    else:
-        engine = WritingChecklist()
-        checklist = engine.generate_chapter_checklist(
-            request.chapter_number, genre=genre, truth_files=truth_files
+        outline = fetch_one(
+            "SELECT outline FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
+            (request.novel_id, request.chapter_number)
         )
 
-    return {"success": True, "data": {"checklist": checklist}}
+        memory = NovelMemorySystem(request.novel_id)
+        truth_files = memory.get_all_truth_files()
+
+        if request.use_ai:
+            from llm_client import get_router
+            llm_router = get_router()
+            engine = WritingChecklist(llm_client=llm_router.get_client("monitoring"))
+            outline_text = outline.get("outline", "") if outline else ""
+            checklist = await engine.ai_generate_checklist(
+                request.chapter_number, genre=genre,
+                outline_text=outline_text, truth_files=truth_files
+            )
+        else:
+            engine = WritingChecklist()
+            checklist = engine.generate_chapter_checklist(
+                request.chapter_number, genre=genre, truth_files=truth_files
+            )
+
+        return {"success": True, "data": {"checklist": checklist}}
+    except Exception as e:
+        logger.error(f"生成写作清单失败: {e}")
+        raise HTTPException(status_code=500, detail="生成写作清单失败")
 
 
 @router.post("/checklist/check")
 async def check_checklist(request: ChecklistCheckRequest):
-    from web.api.services.writing_checklist import WritingChecklist
-    from web.database import fetch_one
+    try:
+        from web.api.services.writing_checklist import WritingChecklist
+        from web.database import fetch_one
 
-    chapter = fetch_one(
-        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
-        (request.novel_id, request.chapter_number)
-    )
-    if not chapter or not chapter.get("content"):
-        raise HTTPException(status_code=404, detail="章节不存在")
-
-    engine = WritingChecklist()
-
-    if request.checklist:
-        checked = engine.check_completed(chapter["content"], request.checklist)
-    else:
-        novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
-        genre = novel.get("genre", "") if novel else ""
-        from web.api.services.memory_system import NovelMemorySystem
-        memory = NovelMemorySystem(request.novel_id)
-        truth_files = memory.get_all_truth_files()
-        checklist = engine.generate_chapter_checklist(
-            request.chapter_number, genre=genre, truth_files=truth_files
+        chapter = fetch_one(
+            "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+            (request.novel_id, request.chapter_number)
         )
-        checked = engine.check_completed(chapter["content"], checklist)
+        if not chapter or not chapter.get("content"):
+            raise HTTPException(status_code=404, detail="章节不存在")
 
-    report = engine.get_completion_report(checked)
+        engine = WritingChecklist()
 
-    return {"success": True, "data": {"checklist": checked, "report": report}}
+        if request.checklist:
+            checked = engine.check_completed(chapter["content"], request.checklist)
+        else:
+            novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
+            genre = novel.get("genre", "") if novel else ""
+            from web.api.services.memory_system import NovelMemorySystem
+            memory = NovelMemorySystem(request.novel_id)
+            truth_files = memory.get_all_truth_files()
+            checklist = engine.generate_chapter_checklist(
+                request.chapter_number, genre=genre, truth_files=truth_files
+            )
+            checked = engine.check_completed(chapter["content"], checklist)
+
+        report = engine.get_completion_report(checked)
+
+        return {"success": True, "data": {"checklist": checked, "report": report}}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"检查写作清单失败: {e}")
+        raise HTTPException(status_code=500, detail="检查写作清单失败")
 
 
 class RoughOutlineRequest(BaseModel):
@@ -1058,101 +1106,121 @@ class OutlineAdaptationRequest(BaseModel):
 
 @router.post("/outline/generate-rough")
 async def generate_rough_outline(request: RoughOutlineRequest):
-    from web.api.services.dynamic_outline import DynamicOutlineManager
-    from llm_client import get_router
-    router = get_router()
-    mgr = DynamicOutlineManager(llm_client=router.get_client("chapter_generation"))
-    result = await mgr.generate_rough_outline(
-        seed_concept=request.seed_concept,
-        genre=request.genre,
-        total_chapters=request.total_chapters,
-        protagonist=request.protagonist,
-        world_setting=request.world_setting
-    )
-    return {"success": True, "data": result}
+    try:
+        from web.api.services.dynamic_outline import DynamicOutlineManager
+        from llm_client import get_router
+        router = get_router()
+        mgr = DynamicOutlineManager(llm_client=router.get_client("chapter_generation"))
+        result = await mgr.generate_rough_outline(
+            seed_concept=request.seed_concept,
+            genre=request.genre,
+            total_chapters=request.total_chapters,
+            protagonist=request.protagonist,
+            world_setting=request.world_setting
+        )
+        return {"success": True, "data": result}
+    except Exception as e:
+        logger.error(f"生成粗略大纲失败: {e}")
+        raise HTTPException(status_code=500, detail="生成粗略大纲失败")
 
 
 @router.post("/outline/expand-stage")
 async def expand_stage_outline(request: StageOutlineRequest):
-    from web.api.services.dynamic_outline import DynamicOutlineManager
-    from web.database import fetch_one, fetch_all
-    from llm_client import get_router
+    try:
+        from web.api.services.dynamic_outline import DynamicOutlineManager
+        from web.database import fetch_one, fetch_all
+        from llm_client import get_router
 
-    novel = fetch_one("SELECT genre, outline FROM novels WHERE id = ?", (request.novel_id,))
-    if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
+        novel = fetch_one("SELECT genre, outline FROM novels WHERE id = ?", (request.novel_id,))
+        if not novel:
+            raise HTTPException(status_code=404, detail="小说不存在")
 
-    genre = request.genre or novel.get('genre', '玄幻')
-    rough_outline = {}
-    if novel.get('outline'):
-        try:
-            rough_outline = json.loads(novel['outline'])
-        except (json.JSONDecodeError, TypeError):
-            rough_outline = {}
+        genre = request.genre or novel.get('genre', '玄幻')
+        rough_outline = {}
+        if novel.get('outline'):
+            try:
+                rough_outline = json.loads(novel['outline'])
+            except (json.JSONDecodeError, TypeError):
+                rough_outline = {}
 
-    chapters = fetch_all(
-        "SELECT chapter_number, title, content FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
-        (request.novel_id,)
-    )
-    written = [{"chapter_number": c['chapter_number'], "title": c['title'],
-                "summary": c.get('content', '')[:100]} for c in chapters] if chapters else []
+        chapters = fetch_all(
+            "SELECT chapter_number, title, content FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
+            (request.novel_id,)
+        )
+        written = [{"chapter_number": c['chapter_number'], "title": c['title'],
+                    "summary": c.get('content', '')[:100]} for c in chapters] if chapters else []
 
-    llm_router = get_router()
-    mgr = DynamicOutlineManager(llm_client=llm_router.get_client("chapter_generation"))
-    result = await mgr.expand_stage_outline(
-        volume_number=request.volume_number,
-        rough_outline=rough_outline,
-        written_chapters=written,
-        genre=genre
-    )
-    return {"success": True, "data": result}
+        llm_router = get_router()
+        mgr = DynamicOutlineManager(llm_client=llm_router.get_client("chapter_generation"))
+        result = await mgr.expand_stage_outline(
+            volume_number=request.volume_number,
+            rough_outline=rough_outline,
+            written_chapters=written,
+            genre=genre
+        )
+        return {"success": True, "data": result}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"扩展阶段大纲失败: {e}")
+        raise HTTPException(status_code=500, detail="扩展阶段大纲失败")
 
 
 @router.post("/outline/chapter-beats")
 async def generate_chapter_beats(request: ChapterBeatsRequest):
-    from web.api.services.dynamic_outline import DynamicOutlineManager
-    from web.database import fetch_one
-    from llm_client import get_router
+    try:
+        from web.api.services.dynamic_outline import DynamicOutlineManager
+        from web.database import fetch_one
+        from llm_client import get_router
 
-    novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
-    genre = request.genre or (novel.get('genre', '') if novel else '')
+        novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
+        genre = request.genre or (novel.get('genre', '') if novel else '')
 
-    prev_ch = fetch_one(
-        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
-        (request.novel_id, request.chapter_number - 1)
-    )
-    prev_summary = prev_ch.get('content', '')[:200] if prev_ch and prev_ch.get('content') else ""
+        prev_ch = fetch_one(
+            "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+            (request.novel_id, request.chapter_number - 1)
+        )
+        prev_summary = prev_ch.get('content', '')[:200] if prev_ch and prev_ch.get('content') else ""
 
-    llm_router = get_router()
-    mgr = DynamicOutlineManager(llm_client=llm_router.get_client("chapter_generation"))
-    result = await mgr.generate_chapter_beats(
-        chapter_number=request.chapter_number,
-        stage_outline={"chapters": [{"chapter_number": request.chapter_number}]},
-        prev_chapter_summary=prev_summary,
-        genre=genre
-    )
-    return {"success": True, "data": result}
+        llm_router = get_router()
+        mgr = DynamicOutlineManager(llm_client=llm_router.get_client("chapter_generation"))
+        result = await mgr.generate_chapter_beats(
+            chapter_number=request.chapter_number,
+            stage_outline={"chapters": [{"chapter_number": request.chapter_number}]},
+            prev_chapter_summary=prev_summary,
+            genre=genre
+        )
+        return {"success": True, "data": result}
+    except Exception as e:
+        logger.error(f"生成章节节拍失败: {e}")
+        raise HTTPException(status_code=500, detail="生成章节节拍失败")
 
 
 @router.post("/outline/check-adaptation")
 async def check_outline_adaptation(request: OutlineAdaptationRequest):
-    from web.api.services.dynamic_outline import DynamicOutlineManager
-    from web.database import fetch_one
-    from llm_client import get_router
+    try:
+        from web.api.services.dynamic_outline import DynamicOutlineManager
+        from web.database import fetch_one
+        from llm_client import get_router
 
-    chapter = fetch_one(
-        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
-        (request.novel_id, request.chapter_number)
-    )
-    if not chapter or not chapter.get('content'):
-        raise HTTPException(status_code=404, detail="章节不存在")
+        chapter = fetch_one(
+            "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+            (request.novel_id, request.chapter_number)
+        )
+        if not chapter or not chapter.get('content'):
+            raise HTTPException(status_code=404, detail="章节不存在")
 
-    llm_router = get_router()
-    mgr = DynamicOutlineManager(llm_client=llm_router.get_client("monitoring"))
-    result = await mgr.check_outline_adaptation(
-        chapter_number=request.chapter_number,
-        written_content=chapter['content'],
-        stage_outline={"chapters": []},
-        rough_outline={}
-    )
-    return {"success": True, "data": result}
+        llm_router = get_router()
+        mgr = DynamicOutlineManager(llm_client=llm_router.get_client("monitoring"))
+        result = await mgr.check_outline_adaptation(
+            chapter_number=request.chapter_number,
+            written_content=chapter['content'],
+            stage_outline={"chapters": []},
+            rough_outline={}
+        )
+        return {"success": True, "data": result}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"检查大纲适配失败: {e}")
+        raise HTTPException(status_code=500, detail="检查大纲适配失败")

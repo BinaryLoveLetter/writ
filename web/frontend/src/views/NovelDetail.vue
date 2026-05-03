@@ -31,8 +31,8 @@
           <button class="btn-gothic btn-primary" @click="enterEditor" aria-label="进入编辑器">
             ✍️ 进入编辑器
           </button>
-          <button class="btn-gothic" @click="generateNextChapter" aria-label="生成下一章">
-            🤖 生成下一章
+          <button class="btn-gothic" @click="generateNextChapter" :disabled="generatingChapter" aria-label="生成下一章">
+            {{ generatingChapter ? '⏳ 生成中...' : '🤖 生成下一章' }}
           </button>
           <button class="btn-gothic btn-accent" @click="showFullGenerator = true" aria-label="一键生成全书">
             🚀 一键生成全书
@@ -43,10 +43,10 @@
           <button class="btn-gothic btn-small btn-danger" @click="deleteNovel" aria-label="删除小说">
             🗑️ 删除
           </button>
-          <button class="btn-gothic btn-small" @click="exportNovel('txt')" aria-label="导出TXT">
+          <button class="btn-gothic btn-small" @click="exportNovel('txt')" :disabled="exportingNovel" aria-label="导出TXT">
             📄 导出TXT
           </button>
-          <button class="btn-gothic btn-small" @click="exportNovel('markdown')" aria-label="导出Markdown">
+          <button class="btn-gothic btn-small" @click="exportNovel('markdown')" :disabled="exportingNovel" aria-label="导出Markdown">
             📑 导出MD
           </button>
         </div>
@@ -341,6 +341,8 @@ const novel = computed(() => novelStore.currentNovel)
 const chapters = computed(() => chapterStore.chapters)
 const characters = computed(() => characterStore.characters)
 const showFullGenerator = ref(false)
+const generatingChapter = ref(false)
+const exportingNovel = ref(false)
 const foreshadows = ref([])
 const urgentForeshadows = ref([])
 const showForeshadowDialog = ref(false)
@@ -401,8 +403,8 @@ async function generateNextChapter() {
     return
   }
   
+  generatingChapter.value = true
   try {
-    showToast('正在生成...', 'info')
     
     const nextNum = (chapters.value.length || 0) + 1
     const genre = novel.value?.genre || ''
@@ -414,7 +416,7 @@ async function generateNextChapter() {
       worldSetting = wsData.template || ''
       genreRules = wsData.power_system || ''
     } catch (e) {
-      // 预设加载失败不影响生成
+      showToast('世界观预设加载失败，将使用默认设置', 'info')
     }
 
     const charsInfo = characters.value.map(c =>
@@ -457,14 +459,16 @@ async function generateNextChapter() {
   } catch (error) {
     console.error('生成章节失败:', error)
     showToast('生成失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    generatingChapter.value = false
   }
 }
 
 // 编辑小说
 function editNovel() {
   router.push({
-    path: '/novels',
-    query: { edit: novelId.value }
+    path: '/editor',
+    query: { novel_id: novelId.value }
   })
 }
 
@@ -486,6 +490,7 @@ async function deleteNovel() {
 }
 
 async function exportNovel(format = 'txt') {
+  exportingNovel.value = true
   try {
     showToast('正在导出...', 'info')
     const res = await axios.get(`/chapters/export/${novelId.value}`, {
@@ -519,6 +524,8 @@ async function exportNovel(format = 'txt') {
   } catch (error) {
     console.error('导出失败:', error)
     showToast('导出失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    exportingNovel.value = false
   }
 }
 
@@ -539,6 +546,7 @@ async function loadForeshadows() {
     urgentForeshadows.value = urgentRes.data.data || []
   } catch (error) {
     console.error('加载伏笔失败:', error)
+    showToast('加载伏笔数据失败', 'warning')
   }
 }
 
@@ -586,6 +594,7 @@ async function loadHealthData() {
     healthData.value = res.data.data || res.data
   } catch (error) {
     console.error('加载健康度失败:', error)
+    showToast('加载健康度数据失败', 'warning')
   }
 }
 
@@ -631,6 +640,7 @@ async function loadOutlines() {
     }
   } catch (error) {
     console.error('加载大纲失败:', error)
+    showToast('加载大纲失败', 'warning')
   }
 }
 

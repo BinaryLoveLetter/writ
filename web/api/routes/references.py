@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from typing import Optional, List
 from uuid import uuid4
 from pathlib import Path
+from collections import defaultdict
 import re
 import json
 import logging
@@ -312,7 +313,17 @@ def import_from_links(request: LinkImportRequest):
             continue
 
         try:
-            import asyncio as _aio; result = _aio.run(download_and_import(url))
+            import concurrent.futures
+            loop = None
+            try:
+                loop = __import__('asyncio').get_running_loop()
+            except RuntimeError:
+                pass
+            if loop and loop.is_running():
+                with concurrent.futures.ThreadPoolExecutor() as pool:
+                    result = pool.submit(lambda: __import__('asyncio').run(download_and_import(url))).result()
+            else:
+                result = __import__('asyncio').run(download_and_import(url))
 
             if not result["success"]:
                 results.append({

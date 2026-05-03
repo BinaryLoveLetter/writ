@@ -311,7 +311,7 @@ async function createNovel() {
     showToast('小说创建成功！', 'success')
   } catch (error) {
     console.error('创建失败:', error)
-    showToast('创建失败，请重试', 'error')
+    showToast('创建失败: ' + (error.response?.data?.detail || '请重试'), 'error')
   }
 }
 
@@ -424,7 +424,7 @@ async function updateNovel() {
     showToast('小说更新成功！', 'success')
   } catch (error) {
     console.error('更新失败:', error)
-    showToast('更新失败，请重试', 'error')
+    showToast('更新失败: ' + (error.response?.data?.detail || '请重试'), 'error')
   }
 }
 

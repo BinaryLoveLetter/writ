@@ -85,26 +85,26 @@
         </div>
 
         <div v-if="aiTab === 'actions'" class="ai-actions">
-          <button class="btn-gothic btn-small" @click="generateChapter" aria-label="生成章节">✨ 生成章节</button>
-          <button class="btn-gothic btn-small" @click="aiContinueStream" aria-label="流式续写">🔥 流式续写</button>
-          <button class="btn-gothic btn-small" @click="suggestContinuation" aria-label="续写建议">💡 续写建议</button>
+          <button class="btn-gothic btn-small" @click="generateChapter" :disabled="aiLoading" aria-label="生成章节">✨ 生成章节</button>
+          <button class="btn-gothic btn-small" @click="aiContinueStream" :disabled="aiLoading" aria-label="流式续写">🔥 流式续写</button>
+          <button class="btn-gothic btn-small" @click="suggestContinuation" :disabled="aiLoading" aria-label="续写建议">💡 续写建议</button>
           <button class="btn-gothic btn-small" @click="checkConsistency" aria-label="一致性检查">🔍 一致性检查</button>
-          <button class="btn-gothic btn-small" @click="summarizeText" aria-label="生成总结">📝 生成总结</button>
-          <button class="btn-gothic btn-small" @click="expandSelection('detail')" aria-label="细节扩写">🎨 细节扩写</button>
-          <button class="btn-gothic btn-small" @click="expandSelection('emotion')" aria-label="情感扩写">💕 情感扩写</button>
-          <button class="btn-gothic btn-small" @click="expandSelection('action')" aria-label="动作扩写">⚔️ 动作扩写</button>
-          <button class="btn-gothic btn-small" @click="selfCheckChapter" aria-label="章节自检">🩺 章节自检</button>
-          <button class="btn-gothic btn-small" @click="antiSlopCheck" aria-label="AI痕迹检测">🧹 AI痕迹检测</button>
-          <button class="btn-gothic btn-small" @click="aiDetectChapter" aria-label="AI检测评分">🎯 AI检测评分</button>
-          <button class="btn-gothic btn-small" @click="ruleAuditCheck" aria-label="规则审查">📏 规则审查</button>
+          <button class="btn-gothic btn-small" @click="summarizeText" :disabled="aiLoading" aria-label="生成总结">📝 生成总结</button>
+          <button class="btn-gothic btn-small" @click="expandSelection('detail')" :disabled="aiLoading" aria-label="细节扩写">🎨 细节扩写</button>
+          <button class="btn-gothic btn-small" @click="expandSelection('emotion')" :disabled="aiLoading" aria-label="情感扩写">💕 情感扩写</button>
+          <button class="btn-gothic btn-small" @click="expandSelection('action')" :disabled="aiLoading" aria-label="动作扩写">⚔️ 动作扩写</button>
+          <button class="btn-gothic btn-small" @click="selfCheckChapter" :disabled="aiLoading" aria-label="章节自检">🩺 章节自检</button>
+          <button class="btn-gothic btn-small" @click="antiSlopCheck" :disabled="aiLoading" aria-label="AI痕迹检测">🧹 AI痕迹检测</button>
+          <button class="btn-gothic btn-small" @click="aiDetectChapter" :disabled="aiLoading" aria-label="AI检测评分">🎯 AI检测评分</button>
+          <button class="btn-gothic btn-small" @click="ruleAuditCheck" :disabled="aiLoading" aria-label="规则审查">📏 规则审查</button>
           <button class="btn-gothic btn-small" @click="toggleSpeech" aria-label="语音旁白">{{ isSpeaking ? '⏹️ 停止朗读' : '🔊 语音旁白' }}</button>
-          <button class="btn-gothic btn-small" @click="generateMoodImage" aria-label="氛围配图">🖼️ 氛围配图</button>
+          <button class="btn-gothic btn-small" @click="generateMoodImage" :disabled="aiLoading" aria-label="氛围配图">🖼️ 氛围配图</button>
           <div class="quick-pipeline">
             <h4>🚀 一键创作流程</h4>
             <div class="pipeline-steps">
               <button class="btn-gothic btn-small pipeline-step" @click="generateChecklist" aria-label="Step1">1️⃣ 生成Checklist</button>
               <span class="pipeline-arrow">→</span>
-              <button class="btn-gothic btn-small pipeline-step" @click="generateChapter" aria-label="Step2">2️⃣ 生成章节</button>
+              <button class="btn-gothic btn-small pipeline-step" @click="generateChapter" :disabled="aiLoading" aria-label="Step2">2️⃣ 生成章节</button>
               <span class="pipeline-arrow">→</span>
               <button class="btn-gothic btn-small pipeline-step" @click="checkConsistency" aria-label="Step3">3️⃣ 质量检查</button>
               <span class="pipeline-arrow">→</span>
@@ -122,7 +122,7 @@
                 <option value="narration">🌅 叙述→氛围</option>
                 <option value="description">🖼️ 描写→画面</option>
               </select>
-              <button class="btn-gothic btn-small" @click="directorExpand" :disabled="!directorInput.trim()" aria-label="导演模式扩展">🎬 扩展</button>
+              <button class="btn-gothic btn-small" @click="directorExpand" :disabled="!directorInput.trim() || aiLoading" aria-label="导演模式扩展">🎬 扩展</button>
             </div>
             <div v-if="directorResult" class="director-result">
               <div class="director-result-header">
@@ -587,6 +587,7 @@ const dragIndex = ref(-1)
 const dragOverIndex = ref(-1)
 
 let autoSaveTimer = null
+let skipAutoSave = false
 
 const saveStatusText = computed(() => {
   const map = { saved: '✅ 已保存', saving: '💾 保存中...', unsaved: '● 未保存' }
@@ -669,6 +670,7 @@ function toggleRef(refId) {
 }
 
 async function loadChapterContent(chapterId) {
+  skipAutoSave = true
   try {
     const ch = await chapterStore.fetchChapterDetail(chapterId)
     currentChapter.value = ch
@@ -679,6 +681,8 @@ async function loadChapterContent(chapterId) {
   } catch (error) {
     console.error('加载章节内容失败:', error)
     showToast('加载章节内容失败', 'error')
+  } finally {
+    setTimeout(() => { skipAutoSave = false }, 500)
   }
 }
 
@@ -709,7 +713,7 @@ async function loadOutlineForChapter(chapterNumber) {
       outlineText.value = found?.outline || ''
     }
   } catch (error) {
-    // 静默失败，不影响编辑
+    outlineText.value = ''
   }
 }
 
@@ -787,7 +791,9 @@ async function generateChapter() {
     try {
       const wsData = await presetStore.fetchWorldSettings(genre)
       worldSetting = wsData.template || ''
-    } catch (e) {}
+    } catch (e) {
+      showToast('世界观预设加载失败，将使用默认设置', 'info')
+    }
 
     const res = await axios.post('/ai/generate-chapter', {
       novel_id: novelId.value,
@@ -1016,6 +1022,8 @@ async function aiDetectChapter() {
 
 async function aiRewriteChapter() {
   if (!novelId.value || !currentChapter.value) return
+  const ok = await confirm('反检测改写将修改当前章节内容，确定继续吗？', { title: '反检测改写', type: 'warning' })
+  if (!ok) return
   aiRewriting.value = true
   aiRewriteResult.value = null
   try {
@@ -1050,6 +1058,7 @@ async function loadCostReport() {
     costReport.value = res.data.data || null
   } catch {
     costReport.value = null
+    showToast('加载成本报告失败', 'warning')
   }
 }
 
@@ -1062,6 +1071,7 @@ async function loadForeshadows() {
     foreshadows.value = Array.isArray(data) ? data : (data.hooks || data.foreshadows || [])
   } catch {
     foreshadows.value = []
+    showToast('加载伏笔数据失败', 'warning')
   } finally {
     foreshadowLoading.value = false
   }
@@ -1075,6 +1085,7 @@ async function loadBranchStatus() {
     branchStatus.value = res.data.data || null
   } catch {
     branchStatus.value = null
+    showToast('加载分支状态失败', 'warning')
   } finally {
     branchLoading.value = false
   }
@@ -1126,6 +1137,7 @@ async function loadTKGData() {
   } catch {
     tkgStats.value = null
     tkgConflicts.value = []
+    showToast('加载知识图谱失败', 'warning')
   } finally {
     tkgLoading.value = false
   }
@@ -1224,6 +1236,15 @@ function toggleSpeech() {
     utterance.pitch = 1.0
 
     const voices = window.speechSynthesis.getVoices()
+    if (voices.length === 0) {
+      window.speechSynthesis.onvoiceschanged = () => {
+        const v = window.speechSynthesis.getVoices()
+        const zhV = v.find(voice => voice.lang.startsWith('zh'))
+        if (zhV) utterance.voice = zhV
+        window.speechSynthesis.speak(utterance)
+      }
+      return
+    }
     const zhVoice = voices.find(v => v.lang.startsWith('zh'))
     if (zhVoice) {
       utterance.voice = zhVoice
@@ -1235,6 +1256,7 @@ function toggleSpeech() {
     }
     utterance.onerror = () => {
       isSpeaking.value = false
+      showToast('语音朗读出错', 'warning')
     }
 
     window.speechSynthesis.speak(utterance)
@@ -1410,7 +1432,9 @@ function applyAIResult() {
   showToast('已追加到编辑器', 'success')
 }
 
-function replaceWithAIResult() {
+async function replaceWithAIResult() {
+  const ok = await confirm('确定要用AI结果替换编辑器全部内容吗？此操作不可撤销！', { title: '替换内容', type: 'danger' })
+  if (!ok) return
   content.value = aiResult.value
   aiResult.value = ''
   showToast('已替换编辑器内容', 'success')
@@ -1463,7 +1487,12 @@ async function aiContinueStream() {
 
       for (const line of lines) {
         if (!line.startsWith('data: ')) continue
-        const data = JSON.parse(line.slice(6))
+        let data
+        try {
+          data = JSON.parse(line.slice(6))
+        } catch {
+          continue
+        }
 
         if (data.error) {
           throw new Error(data.error)
@@ -1499,6 +1528,7 @@ watch(() => route.query, (newVal, oldVal) => {
 
 watch([content, chapterTitle], () => {
   if (!currentChapterId.value) return
+  if (skipAutoSave) return
   saveStatus.value = 'unsaved'
   if (autoSaveTimer) clearTimeout(autoSaveTimer)
   autoSaveTimer = setTimeout(() => {

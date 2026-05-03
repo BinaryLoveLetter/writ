@@ -1119,21 +1119,27 @@ async function loadRefStats() {
   try {
     const { data } = await axios.get('/references/stats')
     if (data.success) refStats.value = data.data
-  } catch {}
+  } catch {
+    showToast('加载统计信息失败', 'warning')
+  }
 }
 
 async function loadStorageStats() {
   try {
     const { data } = await axios.get('/references/storage-stats')
     if (data.success) storageStats.value = data.data
-  } catch {}
+  } catch {
+    showToast('加载存储统计失败', 'warning')
+  }
 }
 
 async function loadWatchFolderPath() {
   try {
     const { data } = await axios.get('/references/watch-folder-path')
     if (data.success) watchFolderPath.value = data.data?.path || ''
-  } catch {}
+  } catch {
+    showToast('加载监听路径失败', 'warning')
+  }
 }
 
 async function loadGenreTaxonomy() {
@@ -1396,7 +1402,9 @@ async function loadVectorIndexStats() {
     if (data.success) {
       vectorIndexStats.value = data.data
     }
-  } catch {}
+  } catch {
+    showToast('加载向量索引统计失败', 'warning')
+  }
 }
 </script>
 

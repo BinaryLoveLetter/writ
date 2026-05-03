@@ -358,29 +358,29 @@ function openEditDialog(char) {
 
 async function createCharacter() {
   if (!formData.value.name) {
-    showToast('请输入角色姓名')
+    showToast('请输入角色姓名', 'warning')
     return
   }
   try {
     await characterStore.createCharacter(novelId.value, formData.value)
     showDialog.value = false
-    showToast('角色创建成功！')
+    showToast('角色创建成功！', 'success')
   } catch (error) {
-    showToast('创建失败，请重试')
+    showToast('创建失败，请重试', 'error')
   }
 }
 
 async function updateCharacter() {
   if (!formData.value.name) {
-    showToast('请输入角色姓名')
+    showToast('请输入角色姓名', 'warning')
     return
   }
   try {
     await characterStore.updateCharacter(editingId.value, formData.value)
     showDialog.value = false
-    showToast('角色已更新')
+    showToast('角色已更新', 'success')
   } catch (error) {
-    showToast('更新失败，请重试')
+    showToast('更新失败，请重试', 'error')
   }
 }
 
@@ -389,9 +389,9 @@ async function deleteCharacter(char) {
   if (!ok) return
   try {
     await characterStore.deleteCharacter(char.id, novelId.value)
-    showToast('角色已删除')
+    showToast('角色已删除', 'success')
   } catch (error) {
-    showToast('删除失败')
+    showToast('删除失败', 'error')
   }
 }
 

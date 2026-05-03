@@ -198,32 +198,50 @@ async def list_providers():
 
 
 @router.post("/save-config")
-async def save_config(request: APITestRequest):
-    """保存API配置到.env.local"""
+def save_config(request: APITestRequest):
     try:
-        # 识别提供商
         provider = detect_provider(request.base_url) if request.base_url else "unknown"
-        
-        # 构建.env.local内容
-        env_content = f"""# AI API Configuration
-LLM_PROVIDER={provider}
-LLM_API_KEY={request.api_key}
-LLM_BASE_URL={request.base_url}
-LLM_MODEL={request.model}
 
-# Other settings
-LLM_TEMPERATURE=0.8
-LLM_MAX_TOKENS=4000
-"""
-        
-        # 写入.env.local文件
-        env_file = Path(".env.local")
-        env_file.write_text(env_content, encoding="utf-8")
-        
+        env_file = Path(__file__).parent.parent.parent / ".env.local"
+
+        existing = {}
+        if env_file.exists():
+            for line in env_file.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, _, val = line.partition("=")
+                    existing[key.strip()] = val.strip()
+
+        if provider:
+            existing["LLM_PROVIDER"] = provider
+            existing["DEFAULT_PROVIDER"] = provider
+        if request.api_key:
+            existing["LLM_API_KEY"] = request.api_key
+            existing["OPENAI_API_KEY"] = request.api_key
+        if request.base_url:
+            existing["LLM_BASE_URL"] = request.base_url
+            existing["OPENAI_BASE_URL"] = request.base_url
+        if request.model:
+            existing["LLM_MODEL"] = request.model
+            existing["OPENAI_MODEL"] = request.model
+
+        with open(env_file, "w", encoding="utf-8") as f:
+            for key, val in existing.items():
+                f.write(f"{key}={val}\n")
+
+        os.environ["LLM_API_KEY"] = request.api_key or ""
+        os.environ["OPENAI_API_KEY"] = request.api_key or ""
+        if request.base_url:
+            os.environ["LLM_BASE_URL"] = request.base_url
+            os.environ["OPENAI_BASE_URL"] = request.base_url
+        if request.model:
+            os.environ["LLM_MODEL"] = request.model
+            os.environ["OPENAI_MODEL"] = request.model
+
         logger.info(f"API配置已保存: provider={provider}, model={request.model}")
-        
-        return {"success": True, "message": "配置已保存，重启后生效", "provider": provider}
-        
+
+        return {"success": True, "message": "配置已保存并即时生效", "provider": provider}
+
     except Exception as e:
         logger.error(f"保存配置失败: {e}")
         return {"success": False, "message": f"保存失败: {str(e)}"}

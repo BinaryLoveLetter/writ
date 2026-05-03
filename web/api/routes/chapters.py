@@ -139,12 +139,18 @@ class ChapterReorder(BaseModel):
 
 @router.put("/reorder")
 def reorder_chapters(data: ChapterReorder):
-    for item in data.orders:
-        execute_query(
-            "UPDATE chapters SET chapter_number = ? WHERE id = ?",
-            (item["chapter_number"], item["id"])
-        )
-    return {"success": True, "data": {"message": "章节顺序已更新"}}
+    if not data.orders:
+        raise HTTPException(status_code=400, detail="排序数据不能为空")
+    try:
+        for item in data.orders:
+            execute_query(
+                "UPDATE chapters SET chapter_number = ? WHERE id = ?",
+                (item["chapter_number"], item["id"])
+            )
+        return {"success": True, "data": {"message": "章节顺序已更新"}}
+    except Exception as e:
+        logger.error(f"章节排序失败: {e}")
+        raise HTTPException(status_code=500, detail="章节排序失败")
 
 
 class ChapterUpdate(BaseModel):

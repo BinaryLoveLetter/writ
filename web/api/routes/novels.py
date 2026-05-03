@@ -1,4 +1,4 @@
-"""
+﻿"""
 小说管理API路由
 """
 from fastapi import APIRouter, HTTPException
@@ -354,7 +354,8 @@ def get_context_preview(novel_id: str):
 
         return {"success": True, "data": result}
     except Exception as e:
-        return {"success": True, "data": {"error": str(e)}}
+        logger.error(f"获取上下文预览失败: {e}")
+        raise HTTPException(status_code=500, detail="获取上下文预览失败")
 
 
 @router.post("/{novel_id}/export-epub")
@@ -365,7 +366,7 @@ async def export_epub(novel_id: str):
         path = await service.export_epub(novel_id)
         return {"success": True, "data": {"file_path": path, "format": "epub"}}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=" 操作失败，请稍后重试\)
 
 
 @router.post("/{novel_id}/generate-choices/{chapter_number}")
@@ -407,7 +408,7 @@ async def generate_branch_choices(novel_id: str, chapter_number: int):
         choices = await mgr.generate_choices(chapter['content'], context)
         return {"success": True, "data": {"choices": choices}}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=" 操作失败，请稍后重试\)
 
 
 class ApplyChoiceRequest(BaseModel):
@@ -422,7 +423,7 @@ async def apply_branch_choice(novel_id: str, chapter_number: int, request: Apply
         result = await mgr.apply_choice(chapter_number, request.choice_id)
         return {"success": True, "data": result}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=" 操作失败，请稍后重试\)
 
 
 @router.get("/{novel_id}/branch-status")
@@ -433,7 +434,7 @@ async def get_branch_status(novel_id: str):
         status = mgr.get_branch_status()
         return {"success": True, "data": status}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=" 操作失败，请稍后重试\)
 
 
 @router.post("/{novel_id}/anti-slop/{chapter_number}")
@@ -538,7 +539,7 @@ async def reader_simulation(novel_id: str, chapter_number: int):
         )
         return {"success": True, "data": result}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=" 操作失败，请稍后重试\)
 
 
 @router.post("/{novel_id}/export-pdf")
@@ -549,7 +550,7 @@ async def export_pdf(novel_id: str, template: str = "trade_paperback"):
         path = await service.export_pdf(novel_id, template=template)
         return {"success": True, "data": {"file_path": path, "format": "html_pdf"}}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=" 操作失败，请稍后重试\)
 
 
 @router.post("/{novel_id}/generate-cover-prompt")
@@ -560,7 +561,7 @@ async def generate_cover_prompt(novel_id: str):
         result = await service.generate_cover_prompt(novel_id)
         return {"success": True, "data": result}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=" 操作失败，请稍后重试\)
 
 
 @router.post("/{novel_id}/generate-audiobook-script")
@@ -571,4 +572,4 @@ async def generate_audiobook_script(novel_id: str):
         path = await service.generate_audiobook_script(novel_id)
         return {"success": True, "data": {"file_path": path, "format": "audiobook_json"}}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=" 操作失败，请稍后重试\)
