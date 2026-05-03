@@ -19,7 +19,6 @@ from web.api.services.novel_generator import (
     QualityIssue,
     RateLimiter,
     estimate_cost,
-    VolumeConfig
 )
 from web.database import get_connection, fetch_one, fetch_all, execute_query
 from web.api.services.reference_search import search_references_for_generation, format_reference_styles
@@ -28,21 +27,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
 from llm_client import LLMClient
 from web.api.services.quality_prompts import (
-    STATIC_SYSTEM_PROMPT,
-    SYSTEM_PROMPT_LOW_AI,
-    CHAPTER_GENERATION_PROMPT,
-    CONSISTENCY_CHECK_PROMPT,
-    CHAPTER_SELF_CHECK_PROMPT,
-    get_genre_rules_block,
-    detect_genre,
-    GOLDEN_THREE_RULES,
-    CHAPTER_SELF_CHECK_RULES,
-    LONG_SERIAL_RULES,
     PromptAssembler,
-    CACHE_BOUNDARY,
     detect_chapter_rhythm,
-    get_rhythm_template_block,
-    CHAPTER_RHYTHM_TEMPLATES
 )
 
 logger = logging.getLogger(__name__)
@@ -261,63 +247,61 @@ class ContextHygienePipeline:
 
         if chapter_number > 10 and novel_id:
             try:
-                conn = get_connection()
-                cursor = conn.cursor()
-                cursor.execute("""
-                    SELECT chapter_number, title, content FROM chapters
-                    WHERE novel_id = ? AND chapter_number < ?
-                    ORDER BY chapter_number DESC LIMIT 5
-                """, (novel_id, chapter_number))
-                recent_chapters = [dict(row) for row in cursor.fetchall()]
+                with get_connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute("""
+                        SELECT chapter_number, title, content FROM chapters
+                        WHERE novel_id = ? AND chapter_number < ?
+                        ORDER BY chapter_number DESC LIMIT 5
+                    """, (novel_id, chapter_number))
+                    recent_chapters = [dict(row) for row in cursor.fetchall()]
 
-                if recent_chapters:
-                    collapsed = ContextHygienePipeline.run_collapse(recent_chapters)
-                    if collapsed:
-                        existing = context.get('previous_summary', '')
-                        context['previous_summary'] = (
-                            f"【近期关键节点】\n{collapsed}\n\n"
-                            f"【紧邻前文】\n{existing}"
-                        )
+                    if recent_chapters:
+                        collapsed = ContextHygienePipeline.run_collapse(recent_chapters)
+                        if collapsed:
+                            existing = context.get('previous_summary', '')
+                            context['previous_summary'] = (
+                                f"【近期关键节点】\n{collapsed}\n\n"
+                                f"【紧邻前文】\n{existing}"
+                            )
             except Exception as e:
                 logger.warning(f"Collapse层执行失败（不影响生成）: {e}")
 
         if chapter_number > 50 and novel_id and llm_client:
-            conn = None
             try:
-                conn = get_connection()
-                cursor = conn.cursor()
-                cursor.execute("""
-                    SELECT volume_number FROM volumes WHERE novel_id = ?
-                    ORDER BY volume_number DESC LIMIT 1
-                """, (novel_id,))
-                vol_row = cursor.fetchone()
-                if vol_row and vol_row['volume_number'] > 1:
-                    prev_vol = vol_row['volume_number'] - 1
+                with get_connection() as conn:
+                    cursor = conn.cursor()
                     cursor.execute("""
-                        SELECT summary FROM volumes
-                        WHERE novel_id = ? AND volume_number = ? AND summary IS NOT NULL
-                    """, (novel_id, prev_vol))
-                    summary_row = cursor.fetchone()
-                    if not summary_row or not summary_row['summary']:
+                        SELECT volume_number FROM volumes WHERE novel_id = ?
+                        ORDER BY volume_number DESC LIMIT 1
+                    """, (novel_id,))
+                    vol_row = cursor.fetchone()
+                    if vol_row and vol_row['volume_number'] > 1:
+                        prev_vol = vol_row['volume_number'] - 1
                         cursor.execute("""
-                            SELECT chapter_number, title, content FROM chapters
-                            WHERE novel_id = ? AND chapter_number >= (
-                                SELECT start_chapter FROM volumes WHERE novel_id = ? AND volume_number = ?
-                            ) AND chapter_number <= (
-                                SELECT end_chapter FROM volumes WHERE novel_id = ? AND volume_number = ?
-                            )
-                        """, (novel_id, novel_id, prev_vol, novel_id, prev_vol))
-                        vol_chapters = [dict(row) for row in cursor.fetchall()]
-                        if vol_chapters:
-                            auto_summary = await ContextHygienePipeline.run_autocompact(
-                                vol_chapters, llm_client
-                            )
-                            if auto_summary:
-                                cursor.execute("""
-                                    UPDATE volumes SET summary = ?
-                                    WHERE novel_id = ? AND volume_number = ?
-                                """, (auto_summary, novel_id, prev_vol))
-                                conn.commit()
+                            SELECT summary FROM volumes
+                            WHERE novel_id = ? AND volume_number = ? AND summary IS NOT NULL
+                        """, (novel_id, prev_vol))
+                        summary_row = cursor.fetchone()
+                        if not summary_row or not summary_row['summary']:
+                            cursor.execute("""
+                                SELECT chapter_number, title, content FROM chapters
+                                WHERE novel_id = ? AND chapter_number >= (
+                                    SELECT start_chapter FROM volumes WHERE novel_id = ? AND volume_number = ?
+                                ) AND chapter_number <= (
+                                    SELECT end_chapter FROM volumes WHERE novel_id = ? AND volume_number = ?
+                                )
+                            """, (novel_id, novel_id, prev_vol, novel_id, prev_vol))
+                            vol_chapters = [dict(row) for row in cursor.fetchall()]
+                            if vol_chapters:
+                                auto_summary = await ContextHygienePipeline.run_autocompact(
+                                    vol_chapters, llm_client
+                                )
+                                if auto_summary:
+                                    cursor.execute("""
+                                        UPDATE volumes SET summary = ?
+                                        WHERE novel_id = ? AND volume_number = ?
+                                    """, (auto_summary, novel_id, prev_vol))
             except Exception as e:
                 logger.warning(f"Autocompact层执行失败（不影响生成）: {e}")
 
@@ -597,8 +581,8 @@ class ChapterGenerationEngine:
         self._quality_threshold = 60
         self._quality_self_check_threshold = 80
         self._load_quality_threshold()
-        from llm_client import LLMRouter
-        self.llm_router = LLMRouter()
+        from llm_client import get_router
+        self.llm_router = get_router()
     
     def _load_quality_threshold(self):
         """从小说配置加载质量阈值"""
@@ -878,6 +862,15 @@ class ChapterGenerationEngine:
                 genre_profile = get_genre_profile(genre)
                 context['genre_profile'] = genre_profile
             
+            total_chapters = novel.get('target_chapters', 50) if novel else 50
+            is_volume_end = False
+            if context.get('current_volume'):
+                vol = context['current_volume']
+                if vol.get('end_chapter') and chapter_number >= vol.get('end_chapter', 0):
+                    is_volume_end = True
+            rhythm_type = detect_chapter_rhythm(chapter_number, total_chapters, is_volume_end)
+            context['rhythm_type'] = rhythm_type
+            
             llm_client_for_hygiene = self.llm_router.get_client("context_hygiene")
             context = await ContextHygienePipeline.apply_pipeline(
                 context=context,
@@ -886,6 +879,36 @@ class ChapterGenerationEngine:
                 llm_client=llm_client_for_hygiene
             )
             logger.info(f"[Lifecycle:{task_id}] 上下文卫生管道执行完成")
+
+            # Phase 2.5: PlannerAgent — 生成章节意图
+            try:
+                from web.api.services.agents import PlannerAgent
+                planner = PlannerAgent(llm_client=self.llm_router.get_client("monitoring"))
+                chapter_plan = await planner.plan_chapter(chapter_number, context)
+                context['chapter_plan'] = chapter_plan
+                logger.info(f"[Lifecycle:{task_id}] PlannerAgent: {chapter_plan.get('chapter_intent', '无意图')}")
+
+                plan_injection = ""
+                if chapter_plan.get('reader_experience'):
+                    plan_injection += f"**读者预期感受**：{chapter_plan['reader_experience']}\n"
+                key_scenes = chapter_plan.get('key_scenes', [])
+                if key_scenes:
+                    plan_injection += "**段落创作意图**：\n"
+                    for ks in key_scenes[:5]:
+                        scene_desc = ks.get('scene', '')
+                        reaction = ks.get('reader_reaction', '')
+                        technique = ks.get('technique', '')
+                        if scene_desc:
+                            line = f"- {scene_desc}"
+                            if reaction:
+                                line += f" → 让读者{reaction}"
+                            if technique:
+                                line += f"（{technique}）"
+                            plan_injection += line + "\n"
+                if plan_injection:
+                    context['author_intent_injection'] = plan_injection
+            except Exception as e:
+                logger.debug(f"PlannerAgent跳过: {e}")
 
             outline_text = context.get('outline', {}).get('outline', '') if context.get('outline') else ''
             if outline_text and chapter_number > 5:
@@ -913,6 +936,22 @@ class ChapterGenerationEngine:
             if not chapter_data:
                 raise Exception("AI生成失败")
             
+            # Phase 3.1: 字数自适应补全
+            content = chapter_data.get('content', '')
+            min_word_count = int(self.config.chapter_length * 0.8)
+            if content and len(content) < min_word_count:
+                logger.info(f"[Lifecycle:{task_id}] 字数不足（{len(content)}/{min_word_count}），启动自适应续写")
+                try:
+                    continuation = await self._auto_continue_chapter(
+                        content, context, chapter_number, task_id
+                    )
+                    if continuation:
+                        chapter_data['content'] = content + '\n\n' + continuation
+                        chapter_data['word_count'] = len(chapter_data['content'])
+                        logger.info(f"[Lifecycle:{task_id}] 续写完成，总字数: {chapter_data['word_count']}")
+                except Exception as e:
+                    logger.warning(f"自适应续写失败: {e}")
+            
             # Phase 3.5: 章末规则审查（正则快速检查，<0.1秒）
             content = chapter_data.get('content', '')
             if content:
@@ -937,7 +976,7 @@ class ChapterGenerationEngine:
             self._update_task_phase(task_id, "quality_check")
             self_check_result = None
             if self.config.enable_quality_check:
-                quality = await self._check_quality(chapter_data, context)
+                quality = await self._check_quality(chapter_data, context, chapter_number)
                 self.quality_results[chapter_number] = quality
 
                 critical_issues = [i for i in quality.detailed_issues if getattr(i, 'severity', '') == 'critical']
@@ -946,7 +985,7 @@ class ChapterGenerationEngine:
                     chapter_data = await self._agent_collaborative_revise(
                         chapter_data, context, quality.detailed_issues
                     )
-                    quality = await self._check_quality(chapter_data, context)
+                    quality = await self._check_quality(chapter_data, context, chapter_number)
                     self.quality_results[chapter_number] = quality
                 
                 if quality.overall_score < self._quality_threshold and retry_count < self.config.max_retries:
@@ -973,6 +1012,51 @@ class ChapterGenerationEngine:
             
             # Phase 5: 保存结果
             self._update_task_phase(task_id, "saving")
+
+            # Phase 4.5: NormalizerAgent — 调整字数/节奏/段落
+            try:
+                from web.api.services.agents import NormalizerAgent
+                normalizer = NormalizerAgent()
+                norm_result = await normalizer.normalize(
+                    chapter_data.get('content', ''),
+                    target_length=self.config.chapter_length,
+                    rhythm_type=rhythm_type
+                )
+                if norm_result.get('was_fixed') and norm_result.get('fixed_content'):
+                    chapter_data['content'] = norm_result['fixed_content']
+                    chapter_data['word_count'] = len(norm_result['fixed_content'])
+                    logger.info(f"[Lifecycle:{task_id}] NormalizerAgent: 修复{len(norm_result.get('issues', []))}个问题")
+                elif norm_result.get('issues'):
+                    logger.debug(f"[Lifecycle:{task_id}] NormalizerAgent: 发现{len(norm_result['issues'])}个问题但无需修复")
+            except Exception as e:
+                logger.debug(f"NormalizerAgent跳过: {e}")
+
+            # Phase 4.6: 风格内化润色（仅AI感超标时触发）
+            try:
+                if quality and quality.ai_score > 6.0:
+                    from web.api.services.quality_prompts import HUMANIZE_PROMPT
+                    ref_style = context.get('reference_styles', '')
+                    if not ref_style:
+                        ref_style = context.get('reference_style', '')
+                    if ref_style.startswith('##'):
+                        ref_style = ref_style[len('## 参考风格（请模仿以下风格特征创作）\n'):]
+                    humanize_prompt = HUMANIZE_PROMPT.format(
+                        text=chapter_data.get('content', ''),
+                        reference_style=ref_style[:800] if ref_style else "自然流畅的网文风格"
+                    )
+                    polished = self.llm_router.get_client("generation").generate_text(
+                        prompt=humanize_prompt,
+                        system_prompt="你是一位经验丰富的网文编辑，擅长让AI生成的文字更像真人写的。",
+                        max_tokens=int(self.config.chapter_length * 1.2),
+                        temperature=0.3
+                    )
+                    if polished and len(polished) > len(chapter_data.get('content', '')) * 0.7:
+                        chapter_data['content'] = polished
+                        chapter_data['word_count'] = len(polished)
+                        logger.info(f"[Lifecycle:{task_id}] 风格内化润色完成（AI感{quality.ai_score:.1f}>6.0）")
+            except Exception as e:
+                logger.debug(f"风格内化润色跳过: {e}")
+
             await self._save_chapter(novel_id, chapter_number, chapter_data)
             
             if self_check_result:
@@ -1062,7 +1146,10 @@ class ChapterGenerationEngine:
                     reference_ids=ref_ids,
                     limit=3,
                 )
-                reference_styles = format_reference_styles(refs)
+                total_chapters = novel.get('target_chapters', 50)
+                is_volume_end = False
+                rhythm_type_for_ref = detect_chapter_rhythm(chapter_number, total_chapters, is_volume_end)
+                reference_styles = format_reference_styles(refs, rhythm_type=rhythm_type_for_ref)
             except Exception as e:
                 logger.warning(f"参考风格检索失败: {e}")
 
@@ -1164,21 +1251,20 @@ class ChapterGenerationEngine:
         current_chapter: int
     ) -> str:
         """获取前文章节摘要"""
-        conn = get_connection()
-        cursor = conn.cursor()
-        
         try:
-            context_window = self.config.context_window if hasattr(self.config, 'context_window') else 3
-            
-            cursor.execute("""
-                SELECT chapter_number, title, content
-                FROM chapters
-                WHERE novel_id = ? AND chapter_number < ?
-                ORDER BY chapter_number DESC
-                LIMIT ?
-            """, (novel_id, current_chapter, context_window))
-            
-            chapters = cursor.fetchall()
+            with get_connection() as conn:
+                cursor = conn.cursor()
+                context_window = self.config.context_window if hasattr(self.config, 'context_window') else 3
+                
+                cursor.execute("""
+                    SELECT chapter_number, title, content
+                    FROM chapters
+                    WHERE novel_id = ? AND chapter_number < ?
+                    ORDER BY chapter_number DESC
+                    LIMIT ?
+                """, (novel_id, current_chapter, context_window))
+                
+                chapters = cursor.fetchall()
             
             if not chapters:
                 return "这是第一章，无需前文上下文。"
@@ -1194,6 +1280,56 @@ class ChapterGenerationEngine:
         except Exception as e:
             logger.error(f"获取前文摘要失败: {e}")
             return "这是第一章，无需前文上下文。"
+
+    async def _auto_continue_chapter(
+        self,
+        existing_content: str,
+        context: Dict,
+        chapter_number: int,
+        task_id: str
+    ) -> Optional[str]:
+        """字数不足时自适应续写章节"""
+        target_length = self.config.chapter_length
+        current_length = len(existing_content)
+        needed = target_length - current_length
+
+        if needed < 200:
+            return None
+
+        rhythm_type = context.get('rhythm_type', 'transition')
+        last_500 = existing_content[-500:] if len(existing_content) > 500 else existing_content
+
+        prompt = f"""请续写以下章节内容。当前章节字数不足，需要再写约{needed}字。
+
+**重要规则**：
+1. 必须从上文最后一个场景自然延续，不能重复已写内容
+2. 续写部分必须推进剧情，不能只是情绪渲染
+3. 章尾必须留下钩子（悬念/危机/新信息）
+4. 节奏类型：{rhythm_type}，续写要符合该节奏的情绪曲线
+5. 禁止使用AI痕迹词（心中一紧、嘴角微微上扬、深吸一口气等）
+
+**上文末尾**：
+{last_500}
+
+请直接续写正文，不要加标题或分隔符："""
+
+        try:
+            llm_client = self.llm_router.get_client("writing")
+            loop = asyncio.get_event_loop()
+            continuation = await loop.run_in_executor(
+                None,
+                lambda: llm_client.generate_text(
+                    prompt=prompt,
+                    max_tokens=min(needed + 500, 3000),
+                    temperature=0.85
+                )
+            )
+            if continuation and len(continuation.strip()) > 100:
+                return continuation.strip()
+        except Exception as e:
+            logger.warning(f"续写API调用失败: {e}")
+
+        return None
 
     async def _call_ai_api(
         self,
@@ -1271,7 +1407,7 @@ class ChapterGenerationEngine:
                 thrill_density=thrill_density,
                 compact_memory=context.get('compact_memory', ''),
                 resource_constraints=context.get('resource_constraints', ''),
-                emotional_direction=context.get('emotional_direction', ''),
+                emotional_direction=context.get('author_intent_injection', '') + context.get('emotional_direction', ''),
                 main_promise_check=context.get('main_promise_check', ''),
                 world_setting_enhanced=context.get('world_setting_enhanced', ''),
                 plot_repetition_warning=context.get('plot_repetition_warning', '')
@@ -1305,11 +1441,12 @@ class ChapterGenerationEngine:
             
             title = chapter_title if chapter_title != f'第{chapter_number}章' else f"第{chapter_number}章"
             if '\n' in content:
-                first_line = content.split('\n')[0].strip()
-                if first_line and len(first_line) < 50 and len(first_line) > 1:
+                lines = content.split('\n')
+                first_line = lines[0].strip()
+                if first_line and 1 < len(first_line) < 50:
                     if title == f"第{chapter_number}章":
                         title = first_line
-                    content = '\n'.join(content.split('\n')[1:])
+                    content = '\n'.join(lines[1:])
             
             content = content.strip()
             if not content:
@@ -1332,7 +1469,8 @@ class ChapterGenerationEngine:
     async def _check_quality(
         self,
         chapter_data: Dict,
-        context: Dict
+        context: Dict,
+        chapter_number: int = 0
     ) -> ChapterQuality:
         """质量检查 - 真实计算版"""
         content = chapter_data.get('content', '')
@@ -1647,10 +1785,14 @@ class ChapterGenerationEngine:
             issues.append(f"追读力偏低（{readability_score}/100），建议增加钩子或爽点")
 
         from web.api.services.anti_slop import AntiSlopChecker
+        from web.api.services.quality_prompts import detect_chapter_rhythm
         genre = context.get('novel', {}).get('genre', '') or context.get('genre_profile', {}).get('name', '')
-        slop_checker = AntiSlopChecker(genre=genre)
-        slop_issues = slop_checker.check(content)
-        slop_score = slop_checker.get_slop_score(content)
+        rhythm_type = context.get('rhythm_type', 'transition')
+        ref_ids_str = context.get('novel', {}).get('reference_ids', '')
+        ref_ids = [rid.strip() for rid in ref_ids_str.split(',') if rid.strip()] if ref_ids_str else []
+        slop_checker = AntiSlopChecker(genre=genre, rhythm_type=rhythm_type, reference_ids=ref_ids)
+        slop_issues = slop_checker.check(content, context)
+        slop_score = slop_checker.get_slop_score(content, context)
         for si in slop_issues:
             detailed_issues.append(QualityIssue(
                 category="characterization" if "show_dont_tell" in si.get("type", "") else "factual",
@@ -1664,6 +1806,32 @@ class ChapterGenerationEngine:
             ai_score = max(0, ai_score - slop_score)
             if slop_score > 10:
                 issues.append(f"AI痕迹较重（Anti-Slop扣{slop_score:.0f}分），建议润色")
+
+        # 外部AI检测（可选，需配置API Key）
+        enable_ai_detection = getattr(self.config, 'enable_ai_detection', False)
+        if enable_ai_detection:
+            try:
+                from web.api.services.ai_detector import AIDetector, AntiDetectionRewriter
+                detector_config = {
+                    "gptzero_api_key": getattr(self.config, 'gptzero_api_key', ''),
+                    "zerogpt_api_key": getattr(self.config, 'zerogpt_api_key', ''),
+                    "originality_api_key": getattr(self.config, 'originality_api_key', ''),
+                }
+                detector = AIDetector(detector_config)
+                detection_result = await detector.detect(content)
+                if detection_result.is_ai and detection_result.ai_probability > 0.5:
+                    ai_score = max(0, ai_score - int(detection_result.ai_probability * 15))
+                    issues.append(f"外部AI检测：AI概率{detection_result.ai_probability:.0%}（{detection_result.provider}）")
+                    detailed_issues.append(QualityIssue(
+                        category="factual",
+                        subcategory="ai_detection_external",
+                        severity="warning",
+                        description=f"外部AI检测判定为AI生成（概率{detection_result.ai_probability:.0%}，提供商：{detection_result.provider}）",
+                        evidence=f"检测详情：{detection_result.details}",
+                        suggestion="建议使用反检测改写管线降低AI痕迹"
+                    ))
+            except Exception as e:
+                logger.debug(f"外部AI检测跳过: {e}")
 
         return ChapterQuality(
             ai_score=ai_score,
@@ -1843,49 +2011,44 @@ class ChapterGenerationEngine:
         chapter_data: Dict
     ):
         """保存章节到数据库"""
-        conn = get_connection()
-        cursor = conn.cursor()
-        
         try:
-            # 检查是否已存在
-            cursor.execute("""
-                SELECT id FROM chapters 
-                WHERE novel_id = ? AND chapter_number = ?
-            """, (novel_id, chapter_number))
-            
-            existing = cursor.fetchone()
-            
-            if existing:
-                # 更新
+            with get_connection() as conn:
+                cursor = conn.cursor()
                 cursor.execute("""
-                    UPDATE chapters
-                    SET title = ?, content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP
+                    SELECT id FROM chapters 
                     WHERE novel_id = ? AND chapter_number = ?
-                """, (
-                    chapter_data['title'],
-                    chapter_data['content'],
-                    chapter_data['word_count'],
-                    novel_id,
-                    chapter_number
-                ))
-            else:
-                # 插入
-                import uuid
-                chapter_id = f"{novel_id}_ch{chapter_number}_{uuid.uuid4().hex[:8]}"
+                """, (novel_id, chapter_number))
                 
-                cursor.execute("""
-                    INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                """, (
-                    chapter_id,
-                    novel_id,
-                    chapter_number,
-                    chapter_data['title'],
-                    chapter_data['content'],
-                    chapter_data['word_count']
-                ))
+                existing = cursor.fetchone()
+                
+                if existing:
+                    cursor.execute("""
+                        UPDATE chapters
+                        SET title = ?, content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE novel_id = ? AND chapter_number = ?
+                    """, (
+                        chapter_data['title'],
+                        chapter_data['content'],
+                        chapter_data['word_count'],
+                        novel_id,
+                        chapter_number
+                    ))
+                else:
+                    import uuid
+                    chapter_id = f"{novel_id}_ch{chapter_number}_{uuid.uuid4().hex[:8]}"
+                    
+                    cursor.execute("""
+                        INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    """, (
+                        chapter_id,
+                        novel_id,
+                        chapter_number,
+                        chapter_data['title'],
+                        chapter_data['content'],
+                        chapter_data['word_count']
+                    ))
             
-            conn.commit()
             logger.info(f"第{chapter_number}章已保存到数据库")
             
             try:
@@ -2114,67 +2277,65 @@ class ChapterGenerationEngine:
         self_check: Dict
     ):
         """保存自检结果到数据库"""
-        conn = get_connection()
-        cursor = conn.cursor()
-        
         try:
-            import json as json_lib
-            cursor.execute("""
-                SELECT id FROM chapters 
-                WHERE novel_id = ? AND chapter_number = ?
-            """, (novel_id, chapter_number))
-            chapter = cursor.fetchone()
-            
-            if not chapter:
-                return
-            
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS chapter_self_checks (
-                    id TEXT PRIMARY KEY,
-                    novel_id TEXT NOT NULL,
-                    chapter_number INTEGER NOT NULL,
-                    check_result TEXT,
-                    overall_rating TEXT,
-                    checked_at TEXT,
-                    FOREIGN KEY (novel_id) REFERENCES novels(id)
-                )
-            """)
-            
-            cursor.execute("""
-                SELECT id FROM chapter_self_checks 
-                WHERE novel_id = ? AND chapter_number = ?
-            """, (novel_id, chapter_number))
-            existing = cursor.fetchone()
-            
-            import uuid
-            if existing:
+            with get_connection() as conn:
+                cursor = conn.cursor()
+                import json as json_lib
                 cursor.execute("""
-                    UPDATE chapter_self_checks
-                    SET check_result = ?, overall_rating = ?, checked_at = ?
+                    SELECT id FROM chapters 
                     WHERE novel_id = ? AND chapter_number = ?
-                """, (
-                    self_check.get('check_result', ''),
-                    self_check.get('overall_rating', ''),
-                    self_check.get('checked_at', ''),
-                    novel_id,
-                    chapter_number
-                ))
-            else:
-                check_id = f"check_{novel_id}_ch{chapter_number}_{uuid.uuid4().hex[:8]}"
+                """, (novel_id, chapter_number))
+                chapter = cursor.fetchone()
+                
+                if not chapter:
+                    return
+                
                 cursor.execute("""
-                    INSERT INTO chapter_self_checks 
-                    (id, novel_id, chapter_number, check_result, overall_rating, checked_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                """, (
-                    check_id,
-                    novel_id,
-                    chapter_number,
-                    self_check.get('check_result', ''),
-                    self_check.get('overall_rating', ''),
-                    self_check.get('checked_at', '')
-                ))
+                    CREATE TABLE IF NOT EXISTS chapter_self_checks (
+                        id TEXT PRIMARY KEY,
+                        novel_id TEXT NOT NULL,
+                        chapter_number INTEGER NOT NULL,
+                        check_result TEXT,
+                        overall_rating TEXT,
+                        checked_at TEXT,
+                        FOREIGN KEY (novel_id) REFERENCES novels(id)
+                    )
+                """)
+                
+                cursor.execute("""
+                    SELECT id FROM chapter_self_checks 
+                    WHERE novel_id = ? AND chapter_number = ?
+                """, (novel_id, chapter_number))
+                existing = cursor.fetchone()
+                
+                import uuid
+                if existing:
+                    cursor.execute("""
+                        UPDATE chapter_self_checks
+                        SET check_result = ?, overall_rating = ?, checked_at = ?
+                        WHERE novel_id = ? AND chapter_number = ?
+                    """, (
+                        self_check.get('check_result', ''),
+                        self_check.get('overall_rating', ''),
+                        self_check.get('checked_at', ''),
+                        novel_id,
+                        chapter_number
+                    ))
+                else:
+                    check_id = f"check_{novel_id}_ch{chapter_number}_{uuid.uuid4().hex[:8]}"
+                    cursor.execute("""
+                        INSERT INTO chapter_self_checks 
+                        (id, novel_id, chapter_number, check_result, overall_rating, checked_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    """, (
+                        check_id,
+                        novel_id,
+                        chapter_number,
+                        self_check.get('check_result', ''),
+                        self_check.get('overall_rating', ''),
+                        self_check.get('checked_at', '')
+                    ))
             
-            conn.commit()
             logger.info(f"第{chapter_number}章自检结果已保存")
         
         except Exception as e:
@@ -2201,26 +2362,26 @@ class ChapterGenerationEngine:
     ) -> Optional[str]:
         """生成卷级摘要"""
         try:
-            conn = get_connection()
-            cursor = conn.cursor()
-            
-            cursor.execute("""
-                SELECT * FROM volumes 
-                WHERE novel_id = ? AND volume_number = ?
-            """, (novel_id, volume_number))
-            volume = cursor.fetchone()
-            
-            if not volume:
-                return None
-            
-            cursor.execute("""
-                SELECT chapter_number, title, content 
-                FROM chapters 
-                WHERE novel_id = ? AND chapter_number >= ? AND chapter_number <= ?
-                ORDER BY chapter_number
-            """, (novel_id, volume['start_chapter'], volume['end_chapter']))
-            
-            chapters = cursor.fetchall()
+            with get_connection() as conn:
+                cursor = conn.cursor()
+                
+                cursor.execute("""
+                    SELECT * FROM volumes 
+                    WHERE novel_id = ? AND volume_number = ?
+                """, (novel_id, volume_number))
+                volume = cursor.fetchone()
+                
+                if not volume:
+                    return None
+                
+                cursor.execute("""
+                    SELECT chapter_number, title, content 
+                    FROM chapters 
+                    WHERE novel_id = ? AND chapter_number >= ? AND chapter_number <= ?
+                    ORDER BY chapter_number
+                """, (novel_id, volume['start_chapter'], volume['end_chapter']))
+                
+                chapters = cursor.fetchall()
             
             if not chapters:
                 return None
@@ -2249,12 +2410,11 @@ class ChapterGenerationEngine:
             )
             
             if summary:
-                conn2 = get_connection()
-                cursor2 = conn2.cursor()
-                cursor2.execute("""
-                    UPDATE volumes SET summary = ? WHERE novel_id = ? AND volume_number = ?
-                """, (summary, novel_id, volume_number))
-                conn2.commit()
+                with get_connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute("""
+                        UPDATE volumes SET summary = ? WHERE novel_id = ? AND volume_number = ?
+                    """, (summary, novel_id, volume_number))
             
             return summary
             

@@ -48,35 +48,33 @@ class NovelUpdate(BaseModel):
 @router.get("/")
 async def list_novels():
     """获取小说列表"""
-    novels = fetch_all("SELECT * FROM novels ORDER BY created_at DESC")
+    novels = fetch_all("SELECT id, title, author, genre, description, created_at FROM novels ORDER BY created_at DESC")
     return {"success": True, "data": novels}
 
 
 @router.get("/stats/summary")
-async def get_novels_stats():
-    """获取所有小说的聚合统计（避免前端N+1请求）"""
-    novels = fetch_all("SELECT id, title, genre, created_at FROM novels ORDER BY created_at DESC")
-    stats = []
-    for novel in novels:
-        nid = novel['id']
-        ch_stats = fetch_one(
-            "SELECT COUNT(*) as chapter_count, COALESCE(SUM(word_count), 0) as total_words FROM chapters WHERE novel_id = ?",
-            (nid,)
-        )
-        char_count = fetch_one(
-            "SELECT COUNT(*) as count FROM characters WHERE novel_id = ?",
-            (nid,)
-        )
-        stats.append({
-            "id": nid,
-            "title": novel['title'],
-            "genre": novel['genre'],
-            "created_at": novel['created_at'],
-            "chapter_count": ch_stats['chapter_count'] if ch_stats else 0,
-            "total_words": ch_stats['total_words'] if ch_stats else 0,
-            "character_count": char_count['count'] if char_count else 0,
-        })
+def get_novels_stats():
+    """获取所有小说的聚合统计（单次JOIN查询，避免N+1）"""
+    stats = fetch_all("""
+        SELECT n.id, n.title, n.genre, n.created_at,
+               COUNT(DISTINCT c.id) as chapter_count,
+               COALESCE(SUM(c.word_count), 0) as total_words,
+               COUNT(DISTINCT ch.id) as character_count
+        FROM novels n
+        LEFT JOIN chapters c ON c.novel_id = n.id
+        LEFT JOIN characters ch ON ch.novel_id = n.id
+        GROUP BY n.id
+        ORDER BY n.created_at DESC
+    """)
     return {"success": True, "data": stats}
+
+
+@router.get("/cost-report")
+def cost_report():
+    from llm_client import get_router
+    router = get_router()
+    report = router.get_cost_report()
+    return {"success": True, "data": report}
 
 
 @router.get("/{novel_id}")
@@ -162,7 +160,7 @@ async def delete_novel(novel_id: str):
 
 
 @router.get("/health/{novel_id}")
-async def get_novel_health(novel_id: str):
+def get_novel_health(novel_id: str):
     """
     小说健康度面板 - 全维度诊断
     
@@ -326,7 +324,7 @@ async def get_novel_health(novel_id: str):
 
 
 @router.get("/{novel_id}/context-preview")
-async def get_context_preview(novel_id: str):
+def get_context_preview(novel_id: str):
     from web.api.services.memory_system import NovelMemorySystem, TokenBudgetManager, TRUTH_FILE_TYPES
 
     novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
@@ -373,7 +371,7 @@ async def export_epub(novel_id: str):
 @router.post("/{novel_id}/generate-choices/{chapter_number}")
 async def generate_branch_choices(novel_id: str, chapter_number: int):
     from web.api.services.branching import BranchingNarrativeSystem
-    from llm_client import LLMRouter
+    from llm_client import get_router
 
     chapter = fetch_one(
         "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
@@ -404,7 +402,7 @@ async def generate_branch_choices(novel_id: str, chapter_number: int):
     }
 
     try:
-        router = LLMRouter()
+        router = get_router()
         mgr = BranchingNarrativeSystem(llm_client=router.get_client("reader_simulation"), novel_id=novel_id)
         choices = await mgr.generate_choices(chapter['content'], context)
         return {"success": True, "data": {"choices": choices}}
@@ -439,7 +437,7 @@ async def get_branch_status(novel_id: str):
 
 
 @router.post("/{novel_id}/anti-slop/{chapter_number}")
-async def anti_slop_check(novel_id: str, chapter_number: int):
+def anti_slop_check(novel_id: str, chapter_number: int):
     from web.api.services.anti_slop import AntiSlopChecker
     chapter = fetch_one(
         "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
@@ -458,9 +456,8 @@ async def anti_slop_check(novel_id: str, chapter_number: int):
 
 
 @router.post("/{novel_id}/rule-audit/{chapter_number}")
-async def rule_audit(novel_id: str, chapter_number: int):
+def rule_audit(novel_id: str, chapter_number: int):
     from web.api.services.chapter_engine import ChapterGenerationEngine
-    from web.api.services.novel_generator import GenerationConfig
 
     chapter = fetch_one(
         "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
@@ -490,24 +487,15 @@ async def rule_audit(novel_id: str, chapter_number: int):
     except Exception:
         pass
 
-    engine = ChapterGenerationEngine(GenerationConfig())
-    issues = engine._rule_based_audit(chapter['content'], context)
+    issues = ChapterGenerationEngine._rule_based_audit(chapter['content'], context)
     return {"success": True, "data": {"issues": issues, "total": len(issues)}}
-
-
-@router.get("/cost-report")
-async def cost_report():
-    from llm_client import LLMRouter
-    router = LLMRouter()
-    report = router.get_cost_report()
-    return {"success": True, "data": report}
 
 
 @router.post("/{novel_id}/reader-simulation/{chapter_number}")
 async def reader_simulation(novel_id: str, chapter_number: int):
     from web.api.services.agents.reader_agent import multi_profile_review
     from web.api.services.memory_system import NovelMemorySystem, TRUTH_FILE_TYPES
-    from llm_client import LLMRouter
+    from llm_client import get_router
 
     chapter = fetch_one(
         "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
@@ -541,7 +529,7 @@ async def reader_simulation(novel_id: str, chapter_number: int):
     }
 
     try:
-        router = LLMRouter()
+        router = get_router()
         monitoring_client = router.get_client("reader_simulation")
         result = await multi_profile_review(
             content=chapter['content'],

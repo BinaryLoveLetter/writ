@@ -88,7 +88,7 @@ def get_embeddings(texts: List[str]) -> List[List[float]]:
 
     if model_info["type"] == "flag":
         model = model_info["model"]
-        result = model.encode(texts, max_length=8192)
+        result = model.encode(texts, max_length=512)
         if len(texts) == 1:
             return [result["dense_vecs"].tolist()]
         return [vec.tolist() for vec in result["dense_vecs"]]

@@ -75,7 +75,7 @@ class TestAntiSlopChecker:
     def test_all_slop_categories_have_words(self):
         for category, config in SLOP_WORDS_ZH.items():
             assert "words" in config, f"{category}缺少words字段"
-            assert "threshold" in config, f"{category}缺少threshold字段"
+            assert "base_threshold" in config or "threshold" in config, f"{category}缺少threshold字段"
             assert "label" in config, f"{category}缺少label字段"
             assert len(config["words"]) > 0, f"{category}的words为空"
 

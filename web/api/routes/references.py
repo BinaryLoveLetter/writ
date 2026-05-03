@@ -15,7 +15,7 @@ from web.api.services.reference_search import smart_search_references, infer_gen
 from web.api.services.ref_storage import (
     save_ref_text_to_file, read_ref_text, sample_ref_text,
     delete_ref_files, migrate_existing_to_files, apply_storage_policy,
-    get_storage_stats, METADATA_FIELDS, DEFAULT_STORAGE_POLICY,
+    get_storage_stats, METADATA_FIELDS,
     read_text_range, get_chapter_index, read_chapter
 )
 from web.api.services.text_extractor import extract_text, SUPPORTED_EXTENSIONS
@@ -89,8 +89,8 @@ _MAX_CONCURRENT_ANALYSIS = 2
 def _get_analyze_semaphore():
     global _analyze_semaphore
     if _analyze_semaphore is None:
-        import asyncio
-        _analyze_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_ANALYSIS)
+        import threading
+        _analyze_semaphore = threading.Semaphore(_MAX_CONCURRENT_ANALYSIS)
     return _analyze_semaphore
 
 
@@ -292,7 +292,7 @@ class LinkImportRequest(BaseModel):
 
 
 @router.post("/import-links")
-async def import_from_links(request: LinkImportRequest):
+def import_from_links(request: LinkImportRequest):
     """从链接批量导入小说
 
     支持thunder://迅雷链接和HTTP/HTTPS直链。
@@ -312,7 +312,7 @@ async def import_from_links(request: LinkImportRequest):
             continue
 
         try:
-            result = await download_and_import(url)
+            import asyncio as _aio; result = _aio.run(download_and_import(url))
 
             if not result["success"]:
                 results.append({
@@ -344,7 +344,7 @@ async def import_from_links(request: LinkImportRequest):
 
                         if request.auto_analyze:
                             import asyncio
-                            asyncio.create_task(_auto_analyze(ref_id))
+                            import threading; threading.Thread(target=_auto_analyze, args=(ref_id,), daemon=True).start()
 
                         imported += 1
                         results.append({
@@ -375,7 +375,7 @@ async def import_from_links(request: LinkImportRequest):
 
                 if request.auto_analyze:
                     import asyncio
-                    asyncio.create_task(_auto_analyze(ref_id))
+                    import threading; threading.Thread(target=_auto_analyze, args=(ref_id,), daemon=True).start()
 
                 imported += 1
                 results.append({
@@ -407,7 +407,7 @@ async def import_from_links(request: LinkImportRequest):
 
 
 @router.post("/import-directory")
-async def import_from_directory(request: DirectoryImportRequest):
+def import_from_directory(request: DirectoryImportRequest):
     """从本地目录批量扫描导入小说（支持90G+大规模导入）
 
     扫描指定目录下的所有支持格式文件（txt/epub/pdf/mobi/azw3/html等），
@@ -489,7 +489,7 @@ async def import_from_directory(request: DirectoryImportRequest):
 
             if request.auto_analyze:
                 import asyncio
-                asyncio.create_task(_auto_analyze(ref_id))
+                import threading; threading.Thread(target=_auto_analyze, args=(ref_id,), daemon=True).start()
 
             imported += 1
 
@@ -518,7 +518,7 @@ WATCH_FOLDER = Path(__file__).resolve().parent.parent.parent.parent / "data" / "
 
 
 @router.post("/scan-watch-folder")
-async def scan_watch_folder(batch_size: int = Query(200, description="每批处理文件数，0=全部")):
+def scan_watch_folder(batch_size: int = Query(200, description="每批处理文件数，0=全部")):
     from web.api.services.text_extractor import SUPPORTED_EXTENSIONS, IGNORED_EXTENSIONS
     import shutil
 
@@ -683,14 +683,14 @@ async def get_watch_folder_path():
 
 
 @router.post("/migrate-to-files")
-async def migrate_to_files():
+def migrate_to_files():
     """将已有的数据库内full_text数据迁移到文件系统"""
     count = migrate_existing_to_files()
     return {"success": True, "data": {"message": f"迁移完成，共处理{count}条记录", "migrated": count}}
 
 
 @router.get("/storage-stats")
-async def storage_stats():
+def storage_stats():
     """获取参考小说存储统计信息"""
     stats = get_storage_stats()
     return {"success": True, "data": stats}
@@ -702,7 +702,7 @@ class StoragePolicyRequest(BaseModel):
 
 
 @router.post("/apply-storage-policy")
-async def apply_storage_policy_endpoint(request: StoragePolicyRequest):
+def apply_storage_policy_endpoint(request: StoragePolicyRequest):
     """批量应用存储策略
 
     policy: "keep" | "compress" | "purge"
@@ -756,7 +756,7 @@ async def get_by_type(plot_type: str, limit: int = 10):
 
 
 @router.get("/scan-duplicates")
-async def scan_duplicates(similarity: float = Query(default=0.85, ge=0.5, le=1.0)):
+def scan_duplicates(similarity: float = Query(default=0.85, ge=0.5, le=1.0)):
     """扫描重复的参考小说（标题+内容双重检测）
 
     检测策略：
@@ -957,7 +957,7 @@ async def scan_duplicates(similarity: float = Query(default=0.85, ge=0.5, le=1.0
 
 
 @router.post("/remove-duplicates")
-async def remove_duplicates(ref_ids: List[str] = None):
+def remove_duplicates(ref_ids: List[str] = None):
     """批量删除重复的参考小说"""
     if not ref_ids:
         return {"success": True, "data": {"message": "未指定要删除的ID", "removed": 0}}
@@ -984,23 +984,44 @@ async def remove_duplicates(ref_ids: List[str] = None):
 
 
 @router.post("/build-vector-index")
-async def build_vector_index():
-    """构建向量索引（语义检索用）
-
-    为所有参考小说生成Embedding并存入FAISS索引。
-    使用BGE-M3模型本地GPU加速，3.6万部约需15分钟。
-    """
+def build_vector_index():
+    import torch
+    if torch.cuda.is_available():
+        try:
+            free_mem = torch.cuda.mem_get_info()[0] / (1024**3)
+            if free_mem < 2.0:
+                logger.warning(f"GPU显存不足({free_mem:.1f}GB)，跳过向量索引构建")
+                raise HTTPException(status_code=503, detail=f"GPU显存不足({free_mem:.1f}GB)，至少需要2GB。请释放GPU资源后重试。")
+        except RuntimeError:
+            pass
     try:
-        from web.api.services.vector_search import build_index
-        result = build_index()
-        return {"success": True, "data": result}
+        import subprocess
+        import sys
+        import json
+        import os
+        project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        env = os.environ.copy()
+        env["PYTHONPATH"] = project_root + os.pathsep + env.get("PYTHONPATH", "")
+        result = subprocess.run(
+            [sys.executable, "-c", "from web.api.services.vector_search import build_index; import json; print(json.dumps(build_index()))"],
+            capture_output=True, text=True, timeout=1800, cwd=project_root, env=env
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            data = json.loads(result.stdout.strip())
+            return {"success": True, "data": data}
+        else:
+            err = result.stderr.strip()[-200:] if result.stderr else "未知错误"
+            raise HTTPException(status_code=500, detail=f"构建向量索引失败: {err}")
+    except HTTPException:
+        raise
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=500, detail="构建向量索引超时(30分钟)")
     except Exception as e:
-        raise HTTPException(status_code=500, detail="构建向量索引失败")
+        raise HTTPException(status_code=500, detail=f"构建向量索引失败: {str(e)[:100]}")
 
 
 @router.get("/vector-index-stats")
-async def vector_index_stats():
-    """获取向量索引统计信息"""
+def vector_index_stats():
     try:
         from web.api.services.vector_search import get_index_stats
         return {"success": True, "data": get_index_stats()}
@@ -1009,7 +1030,7 @@ async def vector_index_stats():
 
 
 @router.post("/semantic-search")
-async def semantic_search_api(query: str = Query(..., description="搜索查询"),
+def semantic_search_api(query: str = Query(..., description="搜索查询"),
                                n_results: int = Query(20, description="返回数量"),
                                genre: str = Query(None, description="题材过滤"),
                                min_words: int = Query(0, description="最低字数")):
@@ -1033,7 +1054,7 @@ async def get_genre_taxonomy():
 
 
 @router.post("/batch-classify")
-async def batch_classify_genres():
+def batch_classify_genres():
     import time as _time
     start = _time.time()
     rows = fetch_all(
@@ -1074,7 +1095,7 @@ async def get_reference(ref_id: str):
 
 
 @router.get("/{ref_id}/full-text")
-async def get_full_text(ref_id: str, offset: int = Query(default=0, ge=0), limit: int = Query(default=100000, ge=1, le=1000000)):
+def get_full_text(ref_id: str, offset: int = Query(default=0, ge=0), limit: int = Query(default=100000, ge=1, le=1000000)):
     """获取参考小说全文（分段读取，支持千万字级大文件）
 
     Args:
@@ -1103,7 +1124,7 @@ async def get_full_text(ref_id: str, offset: int = Query(default=0, ge=0), limit
 
 
 @router.get("/{ref_id}/chapters")
-async def get_chapters(ref_id: str):
+def get_chapters(ref_id: str):
     """获取参考小说的章节索引列表
 
     返回所有章节的标题和字符偏移量，前端可据此实现章节导航。
@@ -1126,7 +1147,7 @@ async def get_chapters(ref_id: str):
 
 
 @router.get("/{ref_id}/chapters/{chapter_index}")
-async def get_chapter_text(ref_id: str, chapter_index: int):
+def get_chapter_text(ref_id: str, chapter_index: int):
     """读取指定章节的文本内容
 
     支持按章节索引读取，不加载全文到内存。
@@ -1169,7 +1190,7 @@ async def get_chapter_text(ref_id: str, chapter_index: int):
 
 
 @router.post("/smart-search")
-async def smart_search(request: SmartSearchRequest):
+def smart_search(request: SmartSearchRequest):
     results = smart_search_references(
         query=request.query,
         plot_types=request.plot_types,
@@ -1204,7 +1225,7 @@ async def increment_view(ref_id: str):
 
 
 @router.delete("/{ref_id}")
-async def delete_reference(ref_id: str):
+def delete_reference(ref_id: str):
     ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
     if not ref:
         raise HTTPException(status_code=404, detail="参考作品不存在")
@@ -1243,7 +1264,7 @@ async def update_tags(ref_id: str, request: UpdateTagsRequest):
 
 
 @router.post("/batch-import")
-async def batch_import(items: List[BatchImportItem]):
+def batch_import(items: List[BatchImportItem]):
     """批量导入参考网文（JSON格式）"""
     success_count = 0
     fail_count = 0
@@ -1285,14 +1306,14 @@ async def batch_import(items: List[BatchImportItem]):
 
 
 @router.post("/upload-txt")
-async def upload_txt_file(file: UploadFile = File(...)):
+def upload_txt_file(file: UploadFile = File(...)):
     """上传小说文件，支持txt/epub/pdf/mobi/azw3/html等格式，自动解析分章和元数据"""
     ext = Path(file.filename).suffix.lower() if file.filename else ""
     if ext not in SUPPORTED_EXTENSIONS:
         raise HTTPException(status_code=400, detail=f"不支持的格式{ext}，支持: {', '.join(sorted(SUPPORTED_EXTENSIONS))}")
 
     try:
-        content = await file.read()
+        content = file.file.read()
         text, format_info = extract_text(file_content=content, filename=file.filename)
 
         if not text or len(text.strip()) < 50:
@@ -1313,7 +1334,7 @@ async def upload_txt_file(file: UploadFile = File(...)):
         )
 
         import asyncio
-        asyncio.create_task(_auto_analyze(ref_id))
+        import threading; threading.Thread(target=_auto_analyze, args=(ref_id,), daemon=True).start()
 
         return {
             "success": True,
@@ -1339,7 +1360,7 @@ async def upload_txt_file(file: UploadFile = File(...)):
 
 
 @router.post("/batch-upload-txt")
-async def batch_upload_txt(files: List[UploadFile] = File(...)):
+def batch_upload_txt(files: List[UploadFile] = File(...)):
     """批量上传多个小说文件，支持txt/epub/pdf/mobi/azw3/html等格式"""
     results = []
     success_count = 0
@@ -1357,7 +1378,7 @@ async def batch_upload_txt(files: List[UploadFile] = File(...)):
             continue
 
         try:
-            content = await file.read()
+            content = file.file.read()
             text, format_info = extract_text(file_content=content, filename=file.filename)
 
             if not text or len(text.strip()) < 50:
@@ -1390,7 +1411,7 @@ async def batch_upload_txt(files: List[UploadFile] = File(...)):
             )
 
             import asyncio
-            asyncio.create_task(_auto_analyze(ref_id))
+            import threading; threading.Thread(target=_auto_analyze, args=(ref_id,), daemon=True).start()
 
             results.append({
                 "filename": file.filename,
@@ -1426,18 +1447,18 @@ async def batch_upload_txt(files: List[UploadFile] = File(...)):
     }
 
 
-async def _auto_analyze(ref_id: str):
+def _auto_analyze(ref_id: str):
     """后台自动深度分析任务（带并发控制）"""
     sem = _get_analyze_semaphore()
-    async with sem:
+    with sem:
         try:
-            await _do_deep_analyze(ref_id)
+            _do_deep_analyze(ref_id)
             logger.info(f"参考 {ref_id} 自动深度分析完成")
         except Exception as e:
             logger.error(f"参考 {ref_id} 自动深度分析失败: {e}")
 
 
-async def _do_deep_analyze(ref_id: str):
+def _do_deep_analyze(ref_id: str):
     """执行深度分析（可被上传端点和手动端点共用）"""
     import sys
     from pathlib import Path
@@ -1533,6 +1554,20 @@ async def _do_deep_analyze(ref_id: str):
 
         apply_storage_policy(ref_id)
 
+        try:
+            from web.api.services.ref_storage import extract_and_store_passages, compute_style_fingerprint
+            extract_and_store_passages(ref_id)
+            fingerprint = compute_style_fingerprint(ref_id)
+            if fingerprint:
+                analysis_data['style_fingerprint'] = fingerprint
+                style_notes = json.dumps(analysis_data, ensure_ascii=False)
+                execute_query(
+                    'UPDATE "references" SET style_notes = ? WHERE id = ?',
+                    (style_notes, ref_id)
+                )
+        except Exception as pe:
+            logger.warning(f"段落提取/指纹计算失败（不影响主流程）: {pe}")
+
         return analysis_data
 
     except Exception as e:
@@ -1545,7 +1580,7 @@ async def _do_deep_analyze(ref_id: str):
 
 
 @router.post("/deep-analyze/{ref_id}")
-async def deep_analyze_reference(ref_id: str):
+def deep_analyze_reference(ref_id: str):
     """AI深度分析参考作品 - 提取写作风格、剧情模式、角色原型、节奏特征"""
     ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
     if not ref:
@@ -1555,7 +1590,7 @@ async def deep_analyze_reference(ref_id: str):
     if not samples:
         raise HTTPException(status_code=400, detail="该参考作品无全文内容，无法深度分析")
 
-    analysis_data = await _do_deep_analyze(ref_id)
+    analysis_data = _do_deep_analyze(ref_id)
     if analysis_data is None:
         raise HTTPException(status_code=500, detail="深度分析失败")
 

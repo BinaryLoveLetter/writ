@@ -128,10 +128,24 @@ class NovelMemorySystem:
     @property
     def llm(self):
         if self._llm is None:
-            from llm_client import LLMRouter
-            router = LLMRouter()
+            from llm_client import get_router
+            router = get_router()
             self._llm = router.get_client("monitoring")
         return self._llm
+
+    async def _llm_generate_text(self, prompt, **kwargs):
+        import asyncio
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(
+            None, lambda: self.llm.generate_text(prompt, **kwargs)
+        )
+
+    async def _llm_generate_json(self, prompt, **kwargs):
+        import asyncio
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(
+            None, lambda: self.llm.generate_json(prompt, **kwargs)
+        )
 
     # ================================================================
     # Compact Memory
@@ -158,7 +172,7 @@ class NovelMemorySystem:
 更新后的叙事线："""
 
         try:
-            new_compact = self.llm.generate_text(prompt, max_tokens=200, temperature=0.3)
+            new_compact = await self._llm_generate_text(prompt, max_tokens=200, temperature=0.3)
             new_compact = new_compact.strip().strip('"').strip("'")
             execute_query(
                 "INSERT INTO compact_memory (novel_id, content, chapter_number) VALUES (?, ?, ?)",
@@ -328,7 +342,7 @@ class NovelMemorySystem:
 更新后的完整世界状态JSON："""
 
         try:
-            result = self.llm.generate_json(prompt, max_tokens=500, temperature=0.2)
+            result = await self._llm_generate_json(prompt, max_tokens=500, temperature=0.2)
             if isinstance(result, dict):
                 self._save_truth_file('world_state', result, chapter_number, f"第{chapter_number}章更新")
                 logger.info(f"世界状态已更新（第{chapter_number}章）")
@@ -359,7 +373,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 更新后的完整角色矩阵JSON："""
 
         try:
-            result = self.llm.generate_json(prompt, max_tokens=1000, temperature=0.2)
+            result = await self._llm_generate_json(prompt, max_tokens=1000, temperature=0.2)
             if isinstance(result, dict):
                 self._save_truth_file('character_matrix', result, chapter_number, f"第{chapter_number}章更新")
                 logger.info(f"角色矩阵已更新（第{chapter_number}章）")
@@ -474,7 +488,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 伏笔列表："""
 
         try:
-            result = self.llm.generate_json(prompt, max_tokens=500, temperature=0.2)
+            result = await self._llm_generate_json(prompt, max_tokens=500, temperature=0.2)
             if not isinstance(result, list):
                 result = result.get('hooks', result.get('foreshadowing', [])) if isinstance(result, dict) else []
 
@@ -578,7 +592,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 已被回收的伏笔ID列表："""
 
         try:
-            result = self.llm.generate_json(prompt, max_tokens=200, temperature=0.1)
+            result = await self._llm_generate_json(prompt, max_tokens=200, temperature=0.1)
             if isinstance(result, dict):
                 result = result.get('ids', result.get('resolved', []))
             if not isinstance(result, list):
@@ -687,7 +701,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 更新后的完整副线进度JSON："""
 
         try:
-            result = self.llm.generate_json(prompt, max_tokens=400, temperature=0.2)
+            result = await self._llm_generate_json(prompt, max_tokens=400, temperature=0.2)
             if isinstance(result, dict):
                 self._save_truth_file('subplot_board', result, chapter_number, f"第{chapter_number}章更新")
         except Exception as e:
@@ -709,7 +723,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 更新后的完整情感弧JSON："""
 
         try:
-            result = self.llm.generate_json(prompt, max_tokens=500, temperature=0.2)
+            result = await self._llm_generate_json(prompt, max_tokens=500, temperature=0.2)
             if isinstance(result, dict):
                 self._save_truth_file('emotional_arcs', result, chapter_number, f"第{chapter_number}章更新")
         except Exception as e:
@@ -737,7 +751,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 更新后的JSON："""
 
         try:
-            result = self.llm.generate_json(prompt, max_tokens=300, temperature=0.2)
+            result = await self._llm_generate_json(prompt, max_tokens=300, temperature=0.2)
             if isinstance(result, dict):
                 tone_history = current.get('tone_history', [])
                 tone_history.append({
@@ -780,7 +794,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 角色位置和知识更新："""
 
         try:
-            result = self.llm.generate_json(prompt, max_tokens=500, temperature=0.2)
+            result = await self._llm_generate_json(prompt, max_tokens=500, temperature=0.2)
             if not isinstance(result, list):
                 result = result.get('updates', result.get('characters', [])) if isinstance(result, dict) else []
 
@@ -839,7 +853,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 事件关系列表："""
 
         try:
-            result = self.llm.generate_json(prompt, max_tokens=400, temperature=0.2)
+            result = await self._llm_generate_json(prompt, max_tokens=400, temperature=0.2)
             if not isinstance(result, list):
                 result = result.get('relations', result.get('events', [])) if isinstance(result, dict) else []
 
@@ -1032,7 +1046,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 更新后的完整主线承诺JSON："""
 
         try:
-            result = self.llm.generate_json(prompt, max_tokens=400, temperature=0.2)
+            result = await self._llm_generate_json(prompt, max_tokens=400, temperature=0.2)
             if isinstance(result, dict):
                 result['last_check_chapter'] = chapter_number
                 self._save_truth_file('main_promise', result, chapter_number, f"第{chapter_number}章检查")
@@ -1087,7 +1101,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 摘要："""
 
         try:
-            summary = self.llm.generate_text(prompt, max_tokens=400, temperature=0.3)
+            summary = await self._llm_generate_text(prompt, max_tokens=400, temperature=0.3)
             summary = summary.strip()
 
             execute_query(
@@ -1120,7 +1134,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 合并后的中期摘要："""
 
         try:
-            mid_summary = self.llm.generate_text(prompt, max_tokens=300, temperature=0.2)
+            mid_summary = await self._llm_generate_text(prompt, max_tokens=300, temperature=0.2)
             mid_summary = mid_summary.strip()
 
             execute_query(
@@ -1136,6 +1150,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
     # ================================================================
 
     async def post_chapter_update(self, chapter_number: int, chapter_content: str):
+        import asyncio
         logger.info(f"开始记忆更新流水线（第{chapter_number}章）...")
 
         truth_existing = self.get_all_truth_files()
@@ -1144,19 +1159,28 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
             characters = fetch_all("SELECT * FROM characters WHERE novel_id = ?", (self.novel_id,))
             await self.init_truth_files(dict(novel) if novel else {}, [dict(c) for c in characters])
 
-        await self.update_compact_memory(chapter_number, chapter_content)
-        await self.update_episodic_memory(chapter_number, chapter_content)
-        await self.update_pending_hooks(chapter_number, chapter_content)
+        async def _safe(coro, name):
+            try:
+                await coro
+            except Exception as e:
+                logger.warning(f"{name}失败: {e}")
+
+        await asyncio.gather(
+            _safe(self.update_compact_memory(chapter_number, chapter_content), "Compact Memory更新"),
+            _safe(self.update_episodic_memory(chapter_number, chapter_content), "Episodic Memory更新"),
+            _safe(self.update_pending_hooks(chapter_number, chapter_content), "Pending Hooks更新"),
+            _safe(self.update_subplot_board(chapter_number, chapter_content), "副线进度更新"),
+            _safe(self.update_character_matrix(chapter_number, chapter_content), "角色矩阵更新"),
+            _safe(self.update_emotional_arcs(chapter_number, chapter_content), "情感弧更新"),
+            _safe(self.update_emotional_trajectory(chapter_number, chapter_content), "情感轨迹更新"),
+            _safe(self.update_location_timeline(chapter_number, chapter_content), "位置时间线更新"),
+            _safe(self.update_event_relations(chapter_number, chapter_content), "事件关系更新"),
+            _safe(self.update_tkg(chapter_number, chapter_content), "时序知识图谱更新"),
+            _safe(self.update_world_state(chapter_number, chapter_content), "世界状态更新"),
+            _safe(self.check_main_promise(chapter_number, chapter_content), "主线承诺检查"),
+        )
+
         self.update_resource_ledger(chapter_number, chapter_content)
-        await self.update_subplot_board(chapter_number, chapter_content)
-        await self.update_character_matrix(chapter_number, chapter_content)
-        await self.update_emotional_arcs(chapter_number, chapter_content)
-        await self.update_emotional_trajectory(chapter_number, chapter_content)
-        await self.update_location_timeline(chapter_number, chapter_content)
-        await self.update_event_relations(chapter_number, chapter_content)
-        await self.update_tkg(chapter_number, chapter_content)
-        await self.update_world_state(chapter_number, chapter_content)
-        await self.check_main_promise(chapter_number, chapter_content)
         await self.consolidate_episodic_mid(chapter_number)
 
         logger.info(f"记忆更新流水线完成（第{chapter_number}章）")

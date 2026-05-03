@@ -265,6 +265,15 @@ def get_llm_client() -> LLMClient:
     return llm_client
 
 
+_router_instance = None
+
+def get_router() -> "LLMRouter":
+    global _router_instance
+    if _router_instance is None:
+        _router_instance = LLMRouter()
+    return _router_instance
+
+
 class LLMRouter:
     """
     写作/监控双模型路由器

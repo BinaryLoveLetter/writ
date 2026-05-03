@@ -15,9 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
 from llm_client import LLMClient
 from web.api.services.quality_prompts import (
     SYSTEM_PROMPT_LOW_AI,
-    CONSISTENCY_CHECK_PROMPT,
     CONTINUATION_PROMPT,
-    HUMANIZE_PROMPT,
     OUTLINE_GENERATION_PROMPT,
     get_genre_rules_block,
     detect_genre,
@@ -99,7 +97,7 @@ async def generate_chapter(request: ChapterGenerateRequest):
                 reference_ids=ref_ids,
                 limit=3,
             )
-            reference_style = format_reference_styles(refs)
+            reference_style = format_reference_styles(refs, rhythm_type="transition")
             if reference_style:
                 reference_style = "## 参考风格（请模仿以下风格特征创作）\n" + reference_style
         except Exception as e:
@@ -155,9 +153,23 @@ async def generate_chapter(request: ChapterGenerateRequest):
             llm_client,
             prompt=assembled['full_prompt'],
             system_prompt=assembled['system_prompt'],
-            max_tokens=6000,
+            max_tokens=8000,
             temperature=0.7
         )
+
+        if len(content) < 1500:
+            import logging
+            logging.getLogger(__name__).warning(f"第{request.chapter_number}章生成字数不足({len(content)}字)，尝试续写补足")
+            continuation_prompt = f"请继续写下去，当前章节尚未完成，还需要至少{3000 - len(content)}字才能完成本章。请从上文最后一段自然续写，不要重复已有内容。\n\n已有内容末尾：\n{content[-500:]}"
+            continuation = await _llm_generate(
+                llm_client,
+                prompt=continuation_prompt,
+                system_prompt=assembled['system_prompt'],
+                max_tokens=6000,
+                temperature=0.7
+            )
+            if continuation and len(continuation) > 100:
+                content = content + "\n" + continuation
 
         word_count = len(content)
 

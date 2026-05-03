@@ -64,7 +64,7 @@ class AutoBackupSettings(BaseModel):
 
 
 @router.get("/info")
-async def get_db_info():
+def get_db_info():
     """获取数据库信息"""
     try:
         info = get_database_info()
@@ -74,7 +74,7 @@ async def get_db_info():
 
 
 @router.post("/backup")
-async def create_backup(request: Request, backup_req: BackupRequest = None):
+def create_backup(request: Request, backup_req: BackupRequest = None):
     """创建数据库备份"""
     _verify_admin(request)
     try:
@@ -108,7 +108,7 @@ async def list_db_backups():
 
 
 @router.post("/restore")
-async def restore_from_backup(http_request: Request, request: RestoreRequest):
+def restore_from_backup(http_request: Request, request: RestoreRequest):
     _verify_admin(http_request)
     """从备份恢复数据库"""
     if ".." in request.backup_name or "/" in request.backup_name or "\\" in request.backup_name:
@@ -154,7 +154,7 @@ async def remove_backup(http_request: Request, backup_name: str):
 
 
 @router.post("/export")
-async def export_db(http_request: Request, request: ExportRequest = None):
+def export_db(http_request: Request, request: ExportRequest = None):
     _verify_admin(http_request)
     """导出数据库"""
     try:
@@ -179,7 +179,7 @@ async def export_db(http_request: Request, request: ExportRequest = None):
 
 
 @router.post("/import")
-async def import_db(http_request: Request, request: ImportRequest):
+def import_db(http_request: Request, request: ImportRequest):
     _verify_admin(http_request)
     """导入数据库"""
     if ".." in request.source_path:
@@ -227,7 +227,7 @@ async def update_auto_backup_settings(request: AutoBackupSettings):
 
 
 @router.post("/auto-backup/trigger")
-async def trigger_auto_backup():
+def trigger_auto_backup():
     """手动触发一次自动备份"""
     try:
         scheduler._perform_backup()

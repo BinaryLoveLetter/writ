@@ -214,6 +214,10 @@ app.include_router(examples.router, prefix="/api", tags=["示例数据"])
 # 小说生成路由
 app.include_router(generator.router, prefix="/api/generator", tags=["一键生成"])
 
+# AI检测与反检测路由
+from web.api.routes import detection
+app.include_router(detection.router, prefix="/api/detection", tags=["AI检测与反检测"])
+
 # 预设/模板路由
 app.include_router(presets.router, prefix="/api/presets", tags=["预设/模板"])
 

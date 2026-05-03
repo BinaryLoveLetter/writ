@@ -37,20 +37,35 @@ STATIC_SYSTEM_PROMPT = """你是一位专注于中文商业网文创作的专业
 - 读者追更是因为每章都有变化和期待，不是因为文笔华丽
 - 你的首要目标是：让读者看完这一章，忍不住点下一章
 
-【行为宪法 - 可执行规则】
+【创作核心原则】
 
-RULE R01 WHEN 写任何段落 DO 句式长短交替，连续3句以上相同长度必须打破
-RULE R02 WHEN 写对话 DO 每个角色至少有一个语言习惯标记（口头禅/句式偏好/称呼方式）
-RULE R03 WHEN 写章尾 DO 必须包含至少一个"拉力"（未解之谜/新威胁/关系变化/身份悬念）
-RULE R04 WHEN 写冲突 DO 必须回答三个问题：输了会怎样？代价是什么？时间还够吗？
-RULE R05 WHEN 写爽点 DO 必须先压制→再恶化→再翻盘→再付代价，禁止直接兑现
-RULE R06 WHEN 写角色反应 DO 必须符合已建立的性格设定，性格突变需要至少3章铺垫
-RULE R07 WHEN 写世界观 DO 不违反已建立的规则，新设定必须与旧设定兼容
-RULE R08 WHEN 写因果关系 DO 事件发生必须有充分动机，巧合最多用一次且必须后续揭示非巧合
-RULE R09 WHEN 写任何章节 DO 对话占比不低于15%，每写2-3段叙述后必须穿插对话，通过对话推进剧情、展现性格、传递信息
-RULE R10 WHEN 写对话 DO 必须推进至少一项：新信息揭露、关系变化、冲突升级、决策做出
+原则一：用身体反应替代抽象感受
+不要写"心中一紧""心中一惊"，要写手指攥紧、后脊发凉、喉咙发紧。
+真人作者从不直说"他很紧张"，而是让读者通过角色的身体反应自己感受到紧张。
 
-【硬性禁止 - 违反即重试】
+原则二：用具体描写替代模糊形容
+不要写"一丝光芒""微微握拳"，要写"指甲盖大小的光点""指节发白地攥紧拳头"。
+每个量词和副词都应该传递具体信息，而不是凑字数。
+
+原则三：每个表达都要有场景合理性
+"猛然"在高潮段落是自然的，在缓冲段落是突兀的。
+"缓缓"在缓冲段落是自然的，在高潮段落是拖沓的。
+关键不是"用不用"，而是"什么时候用"。
+
+【叙事行为规则】
+
+RULE R01 句式长短交替，连续3句以上相同长度必须打破
+RULE R02 每个角色至少有一个语言习惯标记（口头禅/句式偏好/称呼方式）
+RULE R03 写章尾必须包含至少一个"拉力"（未解之谜/新威胁/关系变化/身份悬念）
+RULE R04 写冲突必须回答三个问题：输了会怎样？代价是什么？时间还够吗？
+RULE R05 写爽点必须先压制→再恶化→再翻盘→再付代价，禁止直接兑现
+RULE R06 角色反应必须符合已建立的性格设定，性格突变需要至少3章铺垫
+RULE R07 世界观不违反已建立的规则，新设定必须与旧设定兼容
+RULE R08 因果关系必须有充分动机，巧合最多用一次且必须后续揭示非巧合
+RULE R09 对话占比不低于15%，每写2-3段叙述后必须穿插对话，通过对话推进剧情、展现性格、传递信息
+RULE R10 对话必须推进至少一项：新信息揭露、关系变化、冲突升级、决策做出
+
+【硬性禁止 - 仅保留不可场景化的规则】
 
 BAN B01 禁止使用机械连接词：首先、其次、最后、总之、综上所述、总而言之
 BAN B02 禁止使用AI套话：值得注意的是、值得一提的是、显而易见、毫无疑问
@@ -60,12 +75,6 @@ BAN B05 禁止章尾无拉力（收得太平，读者没有继续读的理由）
 BAN B06 禁止爽点无铺垫直接兑现（主角突然变强/敌人突然变弱/问题突然解决）
 BAN B07 禁止完美对称句式（连续3段以上"描述+对话+描述"相同结构）
 BAN B08 禁止过度解释角色心理（用动作和对话展现，而非直接说明）
-BAN B09 禁止滥用抽象量词：一丝、一股、一抹、一缕、一道、一阵——每2000字最多出现1次，用具体描写替代（如"指甲盖大小的光点"替代"一丝光芒"，"拳头大小的火球"替代"一股火焰"）
-BAN B10 禁止滥用程度副词：微微、缓缓、渐渐、默默、轻轻、淡淡——每2000字最多出现1次，用具体动作替代（如"他攥紧拳头，指节发白"替代"微微握拳"，"他花了半盏茶的工夫才开口"替代"缓缓说道"）
-BAN B11 禁止滥用突变副词：骤然、猛然、赫然、忽然、突然——每2000字最多出现1次，用动作本身传递突然感（如"他还没反应过来"替代"骤然间"，"毫无征兆地"替代"忽然"）
-BAN B12 禁止滥用比喻连接：仿佛、宛如、犹如、好似、恍若——每2000字最多出现1次，用直接描写或更独特的比喻替代
-BAN B13 禁止AI经典表情描写：嘴角微微上扬、嘴角勾起、嘴角露出一丝、眼中闪过一丝
-BAN B14 禁止AI经典心理描写：心中一惊、心中一凛、心中一动、心头一震、瞳孔一缩、瞳孔骤然收缩——用身体反应替代（如"他后退半步"替代"心中一惊"）
 
 【写作风格锚点】
 - 自然流畅，像真人作家的手笔
@@ -322,7 +331,18 @@ CHAPTER_RHYTHM_TEMPLATES = {
             "RULE RT02 主角必须露出差异化标签（很惨/很狠/很聪明/很狂）",
             "RULE RT03 章尾必须留下问题型钩子",
             "RULE RT04 禁止堆完整世界观史、塞太多配角"
-        ]
+        ],
+        "rhythm_breathing": {
+            "sentence_rhythm": "前200字短句切入制造冲击，中间长短交替推进，章尾短句留悬念",
+            "allowed_expressions": "开篇允许'猛然''骤然'制造冲击力，但必须紧跟具体后果",
+            "forbidden_patterns": "避免'渐渐''缓缓'拖慢开篇节奏",
+            "emotion_technique": "用困境的具体画面替代'他很惨'的抽象描述"
+        },
+        "expression_guide": {
+            "tension": "用短促的动作句：'他退了一步。手已经握上了剑柄。'",
+            "surprise": "用环境的不协调感：'太安静了。安静得不正常。'",
+            "determination": "用重复的短句：'他不退。退一步，身后就是那座城。'"
+        }
     },
     "transition": {
         "label": "过渡章（非关键节点）",
@@ -333,7 +353,18 @@ CHAPTER_RHYTHM_TEMPLATES = {
             "RULE RT05 承接上章时必须有关键词或场景呼应",
             "RULE RT06 必须引入至少一个新信息（线索/角色/设定）",
             "RULE RT07 章尾悬念等级必须高于章首"
-        ]
+        ],
+        "rhythm_breathing": {
+            "sentence_rhythm": "承接段落中等长度，新信息段落逐渐加速，小冲突短句密集，悬念段落留白",
+            "allowed_expressions": "过渡场景允许'缓缓''渐渐'营造铺垫感，但每个'渐渐'必须指向具体变化",
+            "forbidden_patterns": "避免连续3段以上纯叙述无对话",
+            "emotion_technique": "用动作细节替代内心独白：'手指敲桌面''目光移向窗外'"
+        },
+        "expression_guide": {
+            "continuity": "用关键词呼应上章：重复一个物件、一个地名、一句未说完的话",
+            "new_info": "用角色的发现引出，而非叙述者告知：'他注意到……''她第一次看到……'",
+            "subtle_tension": "用不协调的细节暗示：'地上的尘土很平整，但洞顶有几道新鲜的抓痕'"
+        }
     },
     "climax": {
         "label": "高潮章（卷末/大事件）",
@@ -345,7 +376,18 @@ CHAPTER_RHYTHM_TEMPLATES = {
             "RULE RT09 翻盘必须有代价，不能白嫖胜利",
             "RULE RT10 高潮后必须留余波，不能瞬间切换到轻松氛围",
             "RULE RT11 翻盘方式必须与前文铺垫有关，不能天降神兵"
-        ]
+        ],
+        "rhythm_breathing": {
+            "sentence_rhythm": "暴风前静用长句，冲突爆发切短句（3-5字），绝境用断句和省略号，翻盘用递进短句加速",
+            "allowed_expressions": "高潮场景'猛然''骤然''忽然'是自然的，不需要回避；动作描写要粗粝有痛感",
+            "forbidden_patterns": "避免翻盘后立刻轻松——必须有余波（伤痛、代价、未解之谜）",
+            "emotion_technique": "绝境用身体极限描写：'指骨咔嚓一声''血从指缝渗出''他浑然不觉'"
+        },
+        "expression_guide": {
+            "desperation": "用身体的极限反应：'他咬碎了牙关''膝盖已经撑不住''视线开始模糊'",
+            "reversal": "用动作递进替代心理直述：不是'他燃起希望'，而是'他动了。手指一寸一寸地攥紧剑柄。'",
+            "cost": "翻盘后立刻展示代价：'他赢了。但右手已经握不住剑了。'"
+        }
     },
     "revelation": {
         "label": "揭秘章（真相揭露/身份曝光）",
@@ -356,7 +398,18 @@ CHAPTER_RHYTHM_TEMPLATES = {
             "RULE RT12 揭露的真相必须重构读者对前文的理解",
             "RULE RT13 线索必须在前文有铺垫，不能凭空出现",
             "RULE RT14 揭秘后必须打开更高层问题，不能一揭到底"
-        ]
+        ],
+        "rhythm_breathing": {
+            "sentence_rhythm": "铺垫段落中等长度带细节，发现异常时句子缩短，真相揭露用断句制造冲击，冲击后用长句让读者消化",
+            "allowed_expressions": "揭秘场景允许'瞳孔收缩''手指僵住'等微反应（因为这是揭秘特有的身体反应）",
+            "forbidden_patterns": "避免'大吃一惊''震惊不已'等抽象情绪词——用微反应替代",
+            "emotion_technique": "用细节的不协调感制造悬疑：一个不该出现的物品、一句不该知道的话"
+        },
+        "expression_guide": {
+            "clue": "用角色的观察引出：'他注意到……不对。''等等，这个细节——'",
+            "revelation": "用短句断句制造冲击：'是他。/ 不可能。/ 就是他。'",
+            "aftershock": "用角色消化信息的时间：'他站在原地，过了很久才开口。'"
+        }
     },
     "cooldown": {
         "label": "缓冲章（高潮后休整）",
@@ -367,7 +420,18 @@ CHAPTER_RHYTHM_TEMPLATES = {
             "RULE RT15 缓冲章不能完全放松，必须有新危机的萌芽",
             "RULE RT16 利用缓冲推进角色关系，不能只休息",
             "RULE RT17 缓冲章末尾的危机暗示要自然，不能突兀"
-        ]
+        ],
+        "rhythm_breathing": {
+            "sentence_rhythm": "消化段落长句舒缓，互动段落对话驱动节奏轻快，暗示段落句子渐短，新危机用短句制造不安",
+            "allowed_expressions": "缓冲场景'缓缓''渐渐''默默'是自然的——因为缓冲本来就是慢的；用五感描写营造温度",
+            "forbidden_patterns": "避免'心中一紧''嘴角微微上扬'等空洞表达——缓冲场景对AI痕迹最敏感",
+            "emotion_technique": "用环境细节传递情绪：'灶上炖着的汤咕嘟冒着热气''晚风里带着桂花的甜味'"
+        },
+        "expression_guide": {
+            "warmth": "用生活化细节：'茶已经凉了，他端起来喝了一口，没在意'",
+            "bonding": "用对话中的潜台词：不说'我担心你'，而是'你手上的伤，什么时候的事？'",
+            "ominous": "用微小的不协调暗示危机：'风从巷口吹进来，他闻到了一股不该有的腥味'"
+        }
     }
 }
 
@@ -419,7 +483,7 @@ def get_rhythm_template_block(
     is_volume_start: bool = False
 ) -> str:
     """
-    获取章节节奏模板的Prompt文本块
+    获取章节节奏模板的Prompt文本块（含节奏呼吸+表达指南）
     """
     rhythm_type = detect_chapter_rhythm(
         chapter_num, total_chapters, is_volume_end, is_volume_start
@@ -438,6 +502,32 @@ def get_rhythm_template_block(
     if thrill_type:
         parts.append(f"\n**本章爽点类型**：{thrill_type}")
         parts.append(f"请确保本章包含至少一个{thrill_type}类型的爽点场景。")
+
+    rb = template.get("rhythm_breathing", {})
+    if rb:
+        parts.append("\n**节奏呼吸（本场景的自然节奏）**：")
+        if rb.get("sentence_rhythm"):
+            parts.append(f"- 句式节奏：{rb['sentence_rhythm']}")
+        if rb.get("allowed_expressions"):
+            parts.append(f"- 自然表达：{rb['allowed_expressions']}")
+        if rb.get("forbidden_patterns"):
+            parts.append(f"- 避免模式：{rb['forbidden_patterns']}")
+        if rb.get("emotion_technique"):
+            parts.append(f"- 情绪技法：{rb['emotion_technique']}")
+
+    eg = template.get("expression_guide", {})
+    if eg:
+        parts.append("\n**表达指南（本场景的真人写法）**：")
+        for key, val in eg.items():
+            label_map = {
+                "tension": "紧张", "surprise": "惊讶", "determination": "决心",
+                "continuity": "承接", "new_info": "新信息", "subtle_tension": "暗流",
+                "desperation": "绝境", "reversal": "翻盘", "cost": "代价",
+                "clue": "线索", "revelation": "揭秘", "aftershock": "余震",
+                "warmth": "温暖", "bonding": "羁绊", "ominous": "暗涌"
+            }
+            label = label_map.get(key, key)
+            parts.append(f"- {label}：{val}")
 
     return "\n".join(parts)
 
@@ -518,19 +608,19 @@ CHAPTER_STATIC_PREFIX = """# 任务：创作网文章节
 - 不要刻意制造悬念，要自然留下钩子
 - 可以留下思考空间
 
-### 8. 降低AI感（严格执行）
+### 8. 表达自然化
 - 句式长短结合，避免整齐划一
 - 适当使用破折号、省略号增加节奏感
 - 偶尔插入角色的内心独白
 - 加入一些"不完美"的细节（口误、犹豫、走神）
 - 避免每段都是"描述+对话+描述"的固定模式
 - 紧张场景用短句，舒缓场景用长句
-- 量词多样化：不要反复用"一丝""一股""一抹"，用具体描写替代（"指甲盖大小的光点"替代"一丝光芒"，"拳头大小的火球"替代"一股火焰"，"巴掌大的阴影"替代"一抹暗色"）
-- 副词克制：不要反复用"微微""缓缓""渐渐"，用具体动作替代（"他攥紧拳头，指节发白"替代"微微握拳"，"他花了半盏茶的工夫才开口"替代"缓缓说道"，"三天后他才勉强能下床"替代"渐渐恢复"）
-- 突变词克制：不要反复用"忽然""突然""骤然"，用动作替代（"他还没反应过来"替代"骤然间"，"毫无征兆地"替代"忽然"，"下一瞬"替代"突然"）
-- 比喻克制：不要反复用"仿佛""宛如""犹如"，每2000字比喻连接词不超过1次
-- 禁止AI经典表达：不用"嘴角微微上扬""心中一惊""瞳孔一缩"，用身体反应替代（"他后退半步"替代"心中一惊"，"他眯起眼"替代"瞳孔一缩"）
-- 每500字内不得重复使用相同的量词或副词
+- 量词要具体：用"指甲盖大小的光点"替代"一丝光芒"，用"拳头大小的火球"替代"一股火焰"
+- 副词要有场景感：高潮允许"猛然"，缓冲允许"缓缓"，关键是场景合理
+- 突变词要有后果：每个"突然"之后必须有具体后果，不能只制造惊讶
+- 比喻要独特：避免反复用"仿佛""宛如"，用直接描写或更独特的比喻
+- 表情用动作：不用"嘴角微微上扬"，用"挑了挑眉""嘴角动了动没说话"
+- 心理用身体：不用"心中一惊"，用"后退半步""手指攥紧""后脊发凉"
 
 ## 输出格式
 直接输出章节正文，不要添加任何说明文字。"""
@@ -548,7 +638,11 @@ CHAPTER_DYNAMIC_TEMPLATE = """
 
 {golden_three_rules}
 
+{long_serial_rules}
+
 {rhythm_template}
+
+{style_anchor}
 
 ## 背景信息（中部 - 辅助参考）
 
@@ -583,6 +677,8 @@ CHAPTER_DYNAMIC_TEMPLATE = """
 ## 创作约束重申（尾部锚定 - 再次强调关键规则）
 
 {self_check_rules}
+
+{style_reminder}
 
 ## 本章大纲（最重要 - 紧邻输出位置）
 {outline}"""
@@ -638,17 +734,16 @@ CHAPTER_SELF_CHECK_PROMPT = """你是一位专业的网文质量审核员。你�
    检查：有没有重复动作、重复台词、重复意思？
    判定标准：同一表达出现3次以上 = FAIL；2次 = PARTIAL
 
-9. **AI痕迹（深度检测）**
-   检查：有没有机械连接词、过度解释、句式整齐划一、AI高频词汇滥用？
+9. **AI痕迹（场景感知检测）**
+   检查：有没有不符合场景的表达？有没有机械连接词、过度解释、句式整齐划一？
    判定标准：
    - 检测"首先/其次/最后/值得注意的是/综上所述"等机械连接词 = FAIL
    - 句式连续3段以上相同结构 = PARTIAL
-   - "一丝/一股/一抹/一缕/一道/一阵"等抽象量词每2000字出现超过1次 = FAIL
-   - "微微/缓缓/渐渐/默默/轻轻/淡淡"等模糊副词每2000字出现超过1次 = FAIL
-   - "忽然/突然/骤然/猛然/赫然"等突变副词每2000字出现超过1次 = FAIL
-   - "仿佛/宛如/犹如/好似/恍若"等比喻连接词每2000字出现超过1次 = PARTIAL
-   - "嘴角微微上扬/心中一惊/瞳孔一缩"等AI经典表达出现 = FAIL
+   - "嘴角微微上扬/心中一惊/瞳孔一缩"等AI经典表达出现 = FAIL（应替换为身体反应）
    - 对话占比低于10% = PARTIAL；低于5% = FAIL
+   - 高潮场景出现"缓缓""渐渐"且无具体变化指向 = PARTIAL
+   - 缓冲场景出现"猛然""骤然"且无后果 = PARTIAL
+   - 抽象量词（一丝/一股/一抹）未用具体描写替代 = PARTIAL
 
 10. **爽点/情绪点**
     检查：有没有铺垫后兑现的爽点或情绪爆点？
@@ -752,52 +847,44 @@ CONSISTENCY_CHECK_PROMPT = """请检查以下内容的一致性，找出可能�
 **修改建议**：..."""
 
 
-HUMANIZE_PROMPT = """请将以下AI生成的文本进行润色，使其更接近真人作家的风格。
+HUMANIZE_PROMPT = """你是一位经验丰富的网文编辑。下面是一段刚写好的章节初稿，需要风格内化润色。
 
 【原文】
 {text}
 
-【润色要求】
+【参考风格】
+{reference_style}
 
-1. **打破机械感**：
-   - 调整过于工整的句式
-   - 删除冗余的连接词
-   - 合并或拆分过长的段落
+【润色原则】
 
-2. **增加个性**：
-   - 加入作者的个人风格标记
-   - 适当使用修辞手法（比喻、拟人等）
-   - 创造独特的表达方式
+1. **不是改错，是让文字更有"人味"**：
+   - 如果某句话已经很自然，就不要动它
+   - 只调整那些读起来像"AI在写作文"的部分
 
-3. **优化节奏**：
-   - 紧张场景用短句加快节奏
-   - 抒情场景用长句营造氛围
-   - 在关键处适当停顿
+2. **参照参考风格的节奏和语感**：
+   - 如果参考风格偏短句，就把过长的句子拆开
+   - 如果参考风格偏口语，就把书面化的表达改自然
+   - 不要照抄参考风格的内容，只模仿它的节奏和语感
 
-4. **丰富细节**：
-   - 补充感官细节
-   - 加入环境互动
-   - 强化情绪表达
+3. **身体反应替代抽象感受**：
+   - "心中一紧"→ 手指攥紧、后脊发凉、喉咙发紧
+   - "心中一惊"→ 后退半步、手指僵住、瞳孔收缩
+   - "嘴角微微上扬"→ 挑了挑眉、嘴角动了动没说话
 
-5. **去除AI痕迹（重点执行）**：
-   - 删除"值得注意的是"等套话
-   - 避免过度解释
-   - 减少被动语态
-   - 替换AI高频量词："一丝"→具体描写，"一股"→具体描写，"一抹"→具体描写，"一缕"→具体描写
-   - 替换AI高频副词："微微"→具体动作，"缓缓"→具体动作，"渐渐"→具体过程
-   - 替换AI高频比喻："仿佛"→直接描写或更独特比喻，"宛如"→直接描写
-   - 删除AI经典表达："嘴角微微上扬""心中一惊""瞳孔一缩"等，用身体反应替代
+4. **具体描写替代模糊形容**：
+   - "一丝光芒"→ 指甲盖大小的光点
+   - "微微握拳"→ 指节发白地攥紧拳头
+   - "缓缓说道"→ 过了好一会儿才开口
 
-6. **增强追更感**：
-   - 检查章尾是否有钩子
-   - 检查是否有变化点
-   - 检查对话是否承担功能
+5. **保持原意不变**：
+   - 不改变剧情走向
+   - 不删除任何情节要素
+   - 不增加新内容
+   - 只调整表达方式
 
 【输出要求】
-- 保持原意不变
-- 只优化表达方式
 - 输出润色后的完整文本
-- 不要添加任何说明"""
+- 不要添加任何说明或注释"""
 
 
 OUTLINE_GENERATION_PROMPT = """为{genre}题材小说《{title}》生成详细大纲。
@@ -911,6 +998,10 @@ class PromptAssembler:
         if chapter_num <= 3:
             golden_three_rules = GOLDEN_THREE_RULES
 
+        long_serial_rules = ""
+        if total_chapters >= 50:
+            long_serial_rules = LONG_SERIAL_RULES
+
         rhythm_template = get_rhythm_template_block(
             chapter_num, total_chapters, is_volume_end, is_volume_start
         )
@@ -941,6 +1032,31 @@ class PromptAssembler:
         if custom_rules:
             style_injection += f"\n## 用户自定义创作规则\n{custom_rules}\n"
 
+        style_anchor = ""
+        style_reminder = ""
+        if reference_style:
+            anchor_lines = []
+            reminder_title = ""
+            for line in reference_style.split('\n'):
+                if line.startswith('【参考风格'):
+                    reminder_title = line.replace('【参考风格 — ', '').replace('】', '')
+                if line.startswith('示例段落'):
+                    next_idx = reference_style.split('\n').index(line) + 1
+                    parts = reference_style.split('\n')
+                    if next_idx < len(parts):
+                        anchor_lines.append(parts[next_idx][:200])
+                    if len(anchor_lines) >= 2:
+                        break
+
+            if anchor_lines:
+                style_anchor = "## 风格锚定（请严格参照以下示例的写作风格）\n\n"
+                for al in anchor_lines:
+                    style_anchor += f"> {al}\n\n"
+                style_anchor += "在后续创作中，你的语言风格、句式节奏、描写方式必须与上述示例保持一致。\n"
+
+            if reminder_title:
+                style_reminder = f"⚠️ 写作风格提醒：请参照上方{reminder_title}的风格示例创作，保持一致的语言特征。\n"
+
         dynamic_zone = CHAPTER_DYNAMIC_TEMPLATE.format(
             chapter_num=chapter_num,
             chapter_title=chapter_title,
@@ -959,8 +1075,11 @@ class PromptAssembler:
             foreshadowing_reminder=foreshadowing_reminder,
             reference_style=reference_style,
             style_injection=style_injection,
+            style_anchor=style_anchor,
+            style_reminder=style_reminder,
             genre_rules=genre_rules,
             golden_three_rules=golden_three_rules,
+            long_serial_rules=long_serial_rules,
             rhythm_template=rhythm_template,
             self_check_rules=self_check_rules,
             word_count=word_count,

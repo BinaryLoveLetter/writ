@@ -1,7 +1,15 @@
 <template>
   <div class="references-page">
     <h2 class="title-gothic">📖 参考数据库</h2>
-    
+
+    <div v-if="refStats" class="gothic-card" style="margin-bottom: 16px; padding: 12px 16px; display: flex; gap: 24px; flex-wrap: wrap; font-size: 13px;">
+      <span style="color: var(--jade-light);">📚 总计: {{ refStats.total }} 部</span>
+      <span style="color: var(--gold-accent);">🔬 已分析: {{ refStats.analyzed }} 部</span>
+      <span style="color: var(--ink-light);">📝 总字数: {{ (refStats.total_words / 10000).toFixed(0) }} 万字</span>
+      <span v-if="storageStats" style="color: var(--ink-light);">💾 存储占用: {{ (storageStats.total_size_mb || 0).toFixed(0) }} MB</span>
+      <span v-if="watchFolderPath" style="color: var(--ink-light);">📁 监听: {{ watchFolderPath }}</span>
+    </div>
+
     <div class="search-bar gothic-card" style="margin: 20px 0;">
       <input 
         v-model="searchQuery"
@@ -10,6 +18,22 @@
         placeholder="🔍 搜索关键词，如：霸道总裁、复仇、穿越..."
         style="width: 100%;"
       />
+      <div v-if="searchQuery.trim()" style="margin-top: 8px; display: flex; gap: 8px;">
+        <button class="btn-gothic btn-small" @click="semanticSearch" :disabled="semanticSearching" style="border-color: #9c27b0; font-size: 11px;">
+          {{ semanticSearching ? '⏳ 语义搜索中...' : '🧠 语义搜索' }}
+        </button>
+      </div>
+      <div style="margin-top: 8px; display: flex; gap: 8px; align-items: center;">
+        <button class="btn-gothic btn-small" @click="buildVectorIndex" :disabled="buildingIndex" style="border-color: #e91e63; font-size: 11px;">
+          {{ buildingIndex ? '⏳ 构建索引中...' : '🔮 构建向量索引' }}
+        </button>
+        <button v-if="vectorIndexStats" class="btn-gothic btn-small" @click="loadVectorIndexStats" style="border-color: #795548; font-size: 11px;">
+          📊 索引状态
+        </button>
+        <span v-if="vectorIndexStats" style="font-size: 11px; color: var(--ink-light);">
+          📋 {{ vectorIndexStats.total_vectors || 0 }} 条向量 | 模型: {{ vectorIndexStats.model || 'BGE-M3' }}
+        </span>
+      </div>
     </div>
 
     <div style="margin-bottom: 20px; display: flex; gap: 10px; flex-wrap: wrap;">
@@ -25,12 +49,22 @@
       <button class="btn-gothic btn-small" @click="triggerFileUpload" style="border-color: #2196f3;">
         📄 上传TXT
       </button>
+      <button class="btn-gothic btn-small" @click="batchClassify" :disabled="classifying" style="border-color: #00bcd4;">
+        {{ classifying ? '⏳ 分类中...' : '🏷️ 批量分类' }}
+      </button>
       <button class="btn-gothic btn-small" @click="scanDuplicates" style="border-color: #ff9800;" :disabled="scanningDupes">
         {{ scanningDupes ? '⏳ 扫描中...' : '🔍 查重扫描' }}
       </button>
       <button class="btn-gothic btn-small" @click="scanWatchFolder" style="border-color: #9c27b0;" :disabled="scanningWatch">
         {{ scanningWatch ? '⏳ 扫描中...' : '📁 扫描监听文件夹' }}
       </button>
+      <button class="btn-gothic btn-small" @click="showStorageDialog = true" style="border-color: #607d8b;">
+        💾 存储管理
+      </button>
+      <select v-if="genreOptions.length" v-model="selectedGenre" @change="filterByGenre" class="input-gothic" style="width: auto; padding: 4px 8px; font-size: 12px;">
+        <option value="">🏷️ 按题材筛选</option>
+        <option v-for="g in genreOptions" :key="g" :value="g">{{ g }}</option>
+      </select>
       <input 
         ref="fileInput"
         type="file" 
@@ -117,6 +151,7 @@
         <span class="col-actions" @click.stop>
           <button class="action-btn" @click="previewReference(ref)" title="预览全文">👁️</button>
           <button class="action-btn" @click="deepAnalyze(ref)" :disabled="analyzingRefId === ref.id || ref.analysis_status === 'analyzing'" title="深挖风格">🔬</button>
+          <button class="action-btn" @click="editTags(ref, 'tags')" title="编辑标签">🏷️</button>
           <button class="action-btn action-delete" @click="deleteReference(ref.id)" title="删除">🗑️</button>
         </span>
       </div>
@@ -168,7 +203,19 @@
           <button 
             :class="['tab-btn', { active: importTab === 'txt' }]"
             @click="importTab = 'txt'"
-          >📄 TXT文件上传</button>
+          >📄 批量上传</button>
+          <button 
+            :class="['tab-btn', { active: importTab === 'single' }]"
+            @click="importTab = 'single'"
+          >📑 单文件上传</button>
+          <button 
+            :class="['tab-btn', { active: importTab === 'directory' }]"
+            @click="importTab = 'directory'"
+          >📂 目录导入</button>
+          <button 
+            :class="['tab-btn', { active: importTab === 'links' }]"
+            @click="importTab = 'links'"
+          >🔗 链接导入</button>
         </div>
 
         <div v-if="importTab === 'json'" class="import-section">
@@ -210,6 +257,122 @@
             <div v-for="(result, index) in uploadResults" :key="index" :class="['result-item', result.success ? 'success' : 'fail']">
               <span>{{ result.success ? '✅' : '❌' }} {{ result.filename || result.title }}</span>
               <span class="result-msg">{{ result.message }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="importTab === 'single'" class="import-section">
+          <p class="import-hint">
+            上传单个文件，系统将返回详细的分析结果（风格特征、章节预览等）。支持 txt/epub/pdf/mobi/azw3/html 格式。
+          </p>
+          <div class="upload-area" @click="triggerSingleUpload" @dragover.prevent @drop.prevent="handleSingleDrop">
+            <input ref="singleFileInput" type="file" accept=".txt,.epub,.pdf,.mobi,.azw3,.html,.htm" style="display: none;" @change="handleSingleUpload" />
+            <p class="upload-icon">📑</p>
+            <p>点击选择单个文件</p>
+            <p class="upload-hint">单文件上传将返回更详细的分析结果</p>
+          </div>
+          <div v-if="singleUploadResult" class="upload-results">
+            <h4>导入结果：</h4>
+            <div class="result-item success">
+              <span>✅ {{ singleUploadResult.title || '未知标题' }}</span>
+              <span class="result-msg">{{ singleUploadResult.message }}</span>
+            </div>
+            <div v-if="singleUploadResult.word_count" class="single-result-detail">
+              <span>📝 字数: {{ (singleUploadResult.word_count / 10000).toFixed(1) }}万</span>
+              <span>📖 章节: {{ singleUploadResult.chapter_count || 0 }}</span>
+              <span>📋 格式: {{ singleUploadResult.format_info || 'txt' }}</span>
+              <span v-if="singleUploadResult.analysis_status === 'analyzing'">⏳ 正在自动分析风格...</span>
+            </div>
+            <div v-if="singleUploadResult.style_notes" class="single-style-notes">
+              <h5>🎨 风格特征</h5>
+              <p>{{ singleUploadResult.style_notes }}</p>
+            </div>
+            <div v-if="singleUploadResult.chapters_preview && singleUploadResult.chapters_preview.length" class="single-chapters-preview">
+              <h5>📋 章节预览 (前{{ Math.min(singleUploadResult.chapters_preview.length, 5) }}章)</h5>
+              <div v-for="(ch, idx) in singleUploadResult.chapters_preview.slice(0, 5)" :key="idx" class="chapter-preview-item">
+                <span class="ch-idx">{{ idx + 1 }}</span>
+                <span class="ch-name">{{ ch.title || ch }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="importTab === 'directory'" class="import-section">
+          <p class="import-hint">
+            输入本地目录路径，系统将扫描目录中的所有支持格式的文件并批量导入。与「扫描监听文件夹」不同，此处可指定任意目录。
+          </p>
+          <div class="form-group">
+            <label>目录路径 *</label>
+            <input v-model="directoryPath" class="input-gothic" placeholder="例如：D:\novels\玄幻 或 /home/user/novels" />
+          </div>
+          <div class="form-group" style="display: flex; gap: 16px; align-items: center;">
+            <label style="display: flex; align-items: center; gap: 6px; margin: 0;">
+              <input type="checkbox" v-model="directoryRecursive" /> 递归扫描子目录
+            </label>
+            <label style="display: flex; align-items: center; gap: 6px; margin: 0;">
+              <input type="checkbox" v-model="directoryAutoAnalyze" /> 自动AI分析
+            </label>
+          </div>
+          <div class="form-group">
+            <label>最大文件数</label>
+            <input v-model.number="directoryMaxFiles" type="number" class="input-gothic" min="1" max="10000" style="width: 120px;" />
+          </div>
+          <div class="modal-actions">
+            <button class="btn-gothic" @click="importDirectory" :disabled="!directoryPath.trim() || directoryImporting">
+              {{ directoryImporting ? '⏳ 导入中...' : '📂 开始导入' }}
+            </button>
+          </div>
+          <div v-if="directoryResult" class="upload-results">
+            <h4>导入结果：</h4>
+            <div class="result-item" :class="directoryResult.failed > 0 ? 'success' : 'success'">
+              <span>✅ 导入: {{ directoryResult.imported }} 部</span>
+              <span class="result-msg">跳过: {{ directoryResult.skipped }} | 失败: {{ directoryResult.failed }}</span>
+            </div>
+            <div v-if="directoryResult.errors && directoryResult.errors.length" class="directory-errors">
+              <div v-for="(err, idx) in directoryResult.errors.slice(0, 5)" :key="idx" class="result-item fail">
+                <span>❌ {{ err }}</span>
+              </div>
+              <div v-if="directoryResult.errors.length > 5" class="result-msg">
+                ...还有 {{ directoryResult.errors.length - 5 }} 个错误
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="importTab === 'links'" class="import-section">
+          <p class="import-hint">
+            输入网文链接（每行一个），支持 HTTP/HTTPS 链接和 thunder:// 迅雷链接。系统将自动抓取内容并导入。
+          </p>
+          <div class="form-group">
+            <label>链接列表 *</label>
+            <textarea 
+              v-model="linkUrls" 
+              class="input-gothic import-textarea"
+              rows="6"
+              placeholder="https://www.example.com/novel/12345&#10;https://another-site.com/book/abc&#10;thunder://QUFodHRw..."
+            ></textarea>
+          </div>
+          <div class="form-group" style="display: flex; gap: 16px; align-items: center;">
+            <label style="display: flex; align-items: center; gap: 6px; margin: 0;">
+              <input type="checkbox" v-model="linksAutoAnalyze" /> 自动AI分析
+            </label>
+          </div>
+          <div class="modal-actions">
+            <button class="btn-gothic" @click="importLinks" :disabled="!linkUrls.trim() || linksImporting">
+              {{ linksImporting ? '⏳ 导入中...' : '🔗 开始导入' }}
+            </button>
+          </div>
+          <div v-if="linksResult" class="upload-results">
+            <h4>导入结果：</h4>
+            <div class="result-item" :class="linksResult.failed > 0 ? 'success' : 'success'">
+              <span>✅ 成功: {{ linksResult.imported }} 部</span>
+              <span class="result-msg">失败: {{ linksResult.failed }}</span>
+            </div>
+            <div v-if="linksResult.results && linksResult.results.length" class="link-results">
+              <div v-for="(r, idx) in linksResult.results" :key="idx" :class="['result-item', r.success ? 'success' : 'fail']">
+                <span>{{ r.success ? '✅' : '❌' }} {{ r.title || r.url }}</span>
+                <span class="result-msg">{{ r.success ? '导入成功' : r.message || '导入失败' }}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -345,6 +508,76 @@
         </div>
       </div>
     </div>
+
+    <div v-if="showTagDialog" class="modal-overlay" @click.self="showTagDialog = false" @keydown.escape="showTagDialog = false">
+      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="编辑标签">
+        <h3 class="cinnabar-text" style="margin-bottom: 16px;">🏷️ 编辑标签 — {{ tagEditRef?.title }}</h3>
+        <div class="form-group">
+          <label>{{ tagEditField === 'plot_types' ? '题材类型' : '自定义标签' }}</label>
+          <input v-model="tagEditValue" class="input-gothic" :placeholder="tagEditField === 'plot_types' ? '例如：玄幻,修仙' : '例如：爽文,甜宠'" />
+        </div>
+        <div class="modal-actions">
+          <button class="btn-gothic" @click="saveTags">保存</button>
+          <button class="btn-gothic" @click="showTagDialog = false" style="border-color: var(--ink-medium);">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showStorageDialog" class="modal-overlay" @click.self="showStorageDialog = false" @keydown.escape="showStorageDialog = false">
+      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="存储管理">
+        <h3 class="cinnabar-text" style="margin-bottom: 16px;">💾 存储管理</h3>
+
+        <div v-if="storageStats" class="storage-info-section" style="margin-bottom: 16px;">
+          <div style="display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--ink-light);">
+            <span>📊 总条目: {{ storageStats.total_refs || 0 }}</span>
+            <span>📁 文件存储: {{ storageStats.file_stored || 0 }} 部</span>
+            <span>💾 数据库存储: {{ storageStats.db_stored || 0 }} 部</span>
+            <span>📦 总大小: {{ (storageStats.total_size_mb || 0).toFixed(1) }} MB</span>
+          </div>
+        </div>
+
+        <div class="storage-section" style="margin-bottom: 20px;">
+          <h4 style="color: var(--gold-light); margin-bottom: 10px; font-size: 14px;">📦 数据迁移</h4>
+          <p style="color: var(--ink-light); font-size: 12px; margin-bottom: 10px;">
+            将数据库中的全文数据迁移到文件系统，减少数据库体积，提升查询性能。迁移后原文仍可正常访问。
+          </p>
+          <button class="btn-gothic btn-small" @click="migrateToFiles" :disabled="migrating" style="border-color: #2196f3;">
+            {{ migrating ? '⏳ 迁移中...' : '🔄 执行迁移' }}
+          </button>
+          <div v-if="migrateResult" style="margin-top: 8px; font-size: 12px; color: var(--jade-light);">
+            ✅ {{ migrateResult.message }}
+          </div>
+        </div>
+
+        <div class="storage-section">
+          <h4 style="color: var(--gold-light); margin-bottom: 10px; font-size: 14px;">⚙️ 存储策略</h4>
+          <p style="color: var(--ink-light); font-size: 12px; margin-bottom: 10px;">
+            对已分析的参考小说应用存储策略，控制全文数据的保留方式。
+          </p>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+            <button class="btn-gothic btn-small" @click="applyStoragePolicy('keep')" :disabled="applyingPolicy" style="border-color: #4caf50;">
+              📚 保留全文
+            </button>
+            <button class="btn-gothic btn-small" @click="applyStoragePolicy('compress')" :disabled="applyingPolicy" style="border-color: #ff9800;">
+              🗜️ 压缩存储
+            </button>
+            <button class="btn-gothic btn-small" @click="applyStoragePolicy('purge')" :disabled="applyingPolicy" style="border-color: #f44336;">
+              🗑️ 清除全文
+            </button>
+          </div>
+          <div style="font-size: 11px; color: var(--ink-medium); margin-bottom: 8px;">
+            <span>📚 保留 = 保留原文 | 🗜️ 压缩 = 仅保留摘要+风格 | 🗑️ 清除 = 仅保留元数据</span>
+          </div>
+          <div v-if="policyResult" style="font-size: 12px; color: var(--jade-light);">
+            ✅ {{ policyResult.message }}
+          </div>
+        </div>
+
+        <div class="modal-actions" style="margin-top: 20px;">
+          <button class="btn-gothic" @click="showStorageDialog = false" style="border-color: var(--ink-medium);">关闭</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -395,6 +628,40 @@ const dupeGroups = ref([])
 const dupeStats = ref(null)
 const dupeSelectedIds = ref([])
 
+const refStats = ref(null)
+const storageStats = ref(null)
+const watchFolderPath = ref('')
+const semanticSearching = ref(false)
+const genreOptions = ref([])
+const selectedGenre = ref('')
+const showTagDialog = ref(false)
+const tagEditRef = ref(null)
+const tagEditField = ref('tags')
+const tagEditValue = ref('')
+
+const singleFileInput = ref(null)
+const singleUploadResult = ref(null)
+const directoryPath = ref('')
+const directoryRecursive = ref(true)
+const directoryAutoAnalyze = ref(true)
+const directoryMaxFiles = ref(1000)
+const directoryImporting = ref(false)
+const directoryResult = ref(null)
+const linkUrls = ref('')
+const linksAutoAnalyze = ref(true)
+const linksImporting = ref(false)
+const linksResult = ref(null)
+
+const classifying = ref(false)
+const showStorageDialog = ref(false)
+const migrating = ref(false)
+const migrateResult = ref(null)
+const applyingPolicy = ref(false)
+const policyResult = ref(null)
+
+const buildingIndex = ref(false)
+const vectorIndexStats = ref(null)
+
 const newRef = ref({
   title: '',
   author: '',
@@ -407,6 +674,11 @@ let searchTimer = null
 
 onMounted(() => {
   referenceStore.fetchReferences()
+  loadRefStats()
+  loadStorageStats()
+  loadWatchFolderPath()
+  loadGenreTaxonomy()
+  loadVectorIndexStats()
 })
 
 async function loadReferences() {
@@ -476,6 +748,7 @@ async function deleteReference(refId) {
 }
 
 async function previewReference(ref) {
+  incrementView(ref)
   previewRef.value = ref
   showPreviewDialog.value = true
   previewText.value = ''
@@ -842,18 +1115,288 @@ async function deepAnalyze(ref) {
   }
 }
 
-async function editTags(ref, field) {
-  const label = field === 'plot_types' ? '题材类型' : '自定义标签'
-  const currentValue = ref[field] || ''
-  const newValue = prompt(`编辑${label}（多个用逗号分隔）：`, currentValue)
-  if (newValue === null) return
+async function loadRefStats() {
   try {
-    await axios.put(`/references/${ref.id}/tags`, { [field]: newValue })
-    ref[field] = newValue
-    showToast(`${label}已更新`, 'success')
+    const { data } = await axios.get('/references/stats')
+    if (data.success) refStats.value = data.data
+  } catch {}
+}
+
+async function loadStorageStats() {
+  try {
+    const { data } = await axios.get('/references/storage-stats')
+    if (data.success) storageStats.value = data.data
+  } catch {}
+}
+
+async function loadWatchFolderPath() {
+  try {
+    const { data } = await axios.get('/references/watch-folder-path')
+    if (data.success) watchFolderPath.value = data.data?.path || ''
+  } catch {}
+}
+
+async function loadGenreTaxonomy() {
+  try {
+    const { data } = await axios.get('/references/genre-taxonomy')
+    if (data.success && data.data) {
+      const genres = []
+      for (const [key, val] of Object.entries(data.data)) {
+        if (val.sub_types) genres.push(...val.sub_types)
+        genres.push(key)
+      }
+      genreOptions.value = [...new Set(genres)]
+    }
+  } catch {}
+}
+
+async function semanticSearch() {
+  if (!searchQuery.value.trim()) return
+  semanticSearching.value = true
+  try {
+    const { data } = await axios.post('/references/semantic-search', {
+      query: searchQuery.value.trim(),
+      top_k: 20
+    })
+    if (data.success && data.data) {
+      referenceStore.references = data.data
+      showToast(`语义搜索找到 ${data.data.length} 条结果`, 'success')
+    }
+  } catch (error) {
+    showToast('语义搜索失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    semanticSearching.value = false
+  }
+}
+
+async function filterByGenre() {
+  if (!selectedGenre.value) {
+    referenceStore.fetchReferences()
+    return
+  }
+  try {
+    const { data } = await axios.get(`/references/by-type/${encodeURIComponent(selectedGenre.value)}`)
+    if (data.success) {
+      referenceStore.references = data.data || []
+    }
+  } catch (error) {
+    showToast('筛选失败', 'error')
+  }
+}
+
+function editTags(ref, field) {
+  tagEditRef.value = ref
+  tagEditField.value = field
+  tagEditValue.value = ref[field] || ''
+  showTagDialog.value = true
+}
+
+async function saveTags() {
+  if (!tagEditRef.value) return
+  try {
+    await axios.put(`/references/${tagEditRef.value.id}/tags`, {
+      [tagEditField.value]: tagEditValue.value
+    })
+    tagEditRef.value[tagEditField.value] = tagEditValue.value
+    showTagDialog.value = false
+    showToast('标签已更新', 'success')
   } catch (error) {
     showToast('更新失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   }
+}
+
+async function incrementView(ref) {
+  try {
+    await axios.put(`/references/increment-view/${ref.id}`)
+    if (ref.view_count !== undefined) ref.view_count++
+  } catch {}
+}
+
+function triggerSingleUpload() {
+  singleFileInput.value?.click()
+}
+
+async function handleSingleUpload(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+
+  importing.value = true
+  singleUploadResult.value = null
+  const formData = new FormData()
+  formData.append('file', file)
+
+  try {
+    const response = await axios.post('/references/upload-txt', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 300000
+    })
+    singleUploadResult.value = response.data.data || {}
+    showToast(response.data.data?.message || '上传成功', 'success')
+    loadReferences()
+    loadRefStats()
+  } catch (error) {
+    showToast('上传失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    importing.value = false
+    event.target.value = ''
+  }
+}
+
+function handleSingleDrop(event) {
+  const file = event.dataTransfer?.files?.[0]
+  if (!file) return
+
+  importing.value = true
+  singleUploadResult.value = null
+  const formData = new FormData()
+  formData.append('file', file)
+
+  axios.post('/references/upload-txt', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 300000
+  }).then(response => {
+    singleUploadResult.value = response.data.data || {}
+    showToast(response.data.data?.message || '上传成功', 'success')
+    loadReferences()
+    loadRefStats()
+  }).catch(error => {
+    showToast('上传失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  }).finally(() => {
+    importing.value = false
+  })
+}
+
+async function importDirectory() {
+  if (!directoryPath.value.trim()) return
+
+  directoryImporting.value = true
+  directoryResult.value = null
+  try {
+    const response = await axios.post('/references/import-directory', {
+      directory: directoryPath.value.trim(),
+      recursive: directoryRecursive.value,
+      auto_analyze: directoryAutoAnalyze.value,
+      max_files: directoryMaxFiles.value
+    }, { timeout: 600000 })
+    directoryResult.value = response.data.data || {}
+    showToast(response.data.data?.message || '导入完成', response.data.data?.failed > 0 ? 'warning' : 'success')
+    loadReferences()
+    loadRefStats()
+  } catch (error) {
+    showToast('目录导入失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    directoryImporting.value = false
+  }
+}
+
+async function importLinks() {
+  if (!linkUrls.value.trim()) return
+
+  const urls = linkUrls.value.trim().split('\n').map(u => u.trim()).filter(u => u)
+  if (urls.length === 0) {
+    showToast('请输入至少一个链接', 'warning')
+    return
+  }
+
+  linksImporting.value = true
+  linksResult.value = null
+  try {
+    const response = await axios.post('/references/import-links', {
+      urls: urls,
+      auto_analyze: linksAutoAnalyze.value
+    }, { timeout: 600000 })
+    linksResult.value = response.data.data || {}
+    showToast(response.data.data?.message || '链接导入完成', response.data.data?.failed > 0 ? 'warning' : 'success')
+    loadReferences()
+    loadRefStats()
+  } catch (error) {
+    showToast('链接导入失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    linksImporting.value = false
+  }
+}
+
+async function batchClassify() {
+  classifying.value = true
+  try {
+    const { data } = await axios.post('/references/batch-classify', null, { timeout: 600000 })
+    if (data.success) {
+      const d = data.data
+      showToast(`分类完成：共 ${d.total_unclassified} 部未分类，成功分类 ${d.classified} 部`, d.classified > 0 ? 'success' : 'info')
+      loadReferences()
+      loadGenreTaxonomy()
+    }
+  } catch (error) {
+    showToast('批量分类失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    classifying.value = false
+  }
+}
+
+async function migrateToFiles() {
+  migrating.value = true
+  migrateResult.value = null
+  try {
+    const { data } = await axios.post('/references/migrate-to-files', null, { timeout: 600000 })
+    if (data.success) {
+      migrateResult.value = data.data
+      showToast(data.data?.message || '迁移完成', 'success')
+      loadStorageStats()
+    }
+  } catch (error) {
+    showToast('迁移失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    migrating.value = false
+  }
+}
+
+async function applyStoragePolicy(policy) {
+  const policyNames = { keep: '保留全文', compress: '压缩存储', purge: '清除全文' }
+  const ok = await confirm(`确定对所有已分析参考小说应用「${policyNames[policy]}」策略？${policy === 'purge' ? '此操作不可撤销！' : ''}`, {
+    title: '存储策略',
+    type: policy === 'purge' ? 'danger' : 'warning',
+    confirmText: '确认应用'
+  })
+  if (!ok) return
+
+  applyingPolicy.value = true
+  policyResult.value = null
+  try {
+    const { data } = await axios.post('/references/apply-storage-policy', { policy }, { timeout: 600000 })
+    if (data.success) {
+      policyResult.value = data.data
+      showToast(data.data?.message || '策略已应用', 'success')
+      loadStorageStats()
+    }
+  } catch (error) {
+    showToast('策略应用失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    applyingPolicy.value = false
+  }
+}
+
+async function buildVectorIndex() {
+  buildingIndex.value = true
+  try {
+    const { data } = await axios.post('/references/build-vector-index', null, { timeout: 600000 })
+    if (data.success) {
+      showToast('向量索引构建完成', 'success')
+      loadVectorIndexStats()
+    }
+  } catch (error) {
+    showToast('向量索引构建失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    buildingIndex.value = false
+  }
+}
+
+async function loadVectorIndexStats() {
+  try {
+    const { data } = await axios.get('/references/vector-index-stats')
+    if (data.success) {
+      vectorIndexStats.value = data.data
+    }
+  } catch {}
 }
 </script>
 
@@ -1791,5 +2334,76 @@ textarea.input-gothic {
 .cinnabar-text {
   color: var(--cinnabar);
   letter-spacing: 1px;
+}
+
+.single-result-detail {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  font-size: 12px;
+  color: var(--ink-light);
+}
+
+.single-style-notes {
+  margin-top: 8px;
+  padding: 8px 12px;
+  background: rgba(212, 168, 67, 0.05);
+  border: 1px solid rgba(212, 168, 67, 0.2);
+  border-radius: 4px;
+}
+
+.single-style-notes h5 {
+  color: var(--gold-light);
+  margin: 0 0 6px 0;
+  font-size: 12px;
+}
+
+.single-style-notes p {
+  color: var(--ink-light);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.single-chapters-preview {
+  margin-top: 8px;
+}
+
+.single-chapters-preview h5 {
+  color: var(--gold-light);
+  margin: 0 0 6px 0;
+  font-size: 12px;
+}
+
+.chapter-preview-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--ink-light);
+}
+
+.chapter-preview-item .ch-idx {
+  color: var(--gold-light);
+  min-width: 20px;
+  text-align: right;
+  font-size: 10px;
+}
+
+.chapter-preview-item .ch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.directory-errors {
+  margin-top: 8px;
+}
+
+.link-results {
+  margin-top: 8px;
 }
 </style>

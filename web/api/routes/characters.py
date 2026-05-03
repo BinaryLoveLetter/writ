@@ -189,7 +189,7 @@ async def create_from_template(request: TemplateCreateRequest):
 
 
 @router.post("/batch")
-async def batch_create_characters(request: BatchCreateRequest):
+def batch_create_characters(request: BatchCreateRequest):
     results = []
     for char_info in request.characters:
         char_id = str(uuid4())

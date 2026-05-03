@@ -330,17 +330,15 @@ class BackgroundTaskManager:
         from web.database import get_connection
         import uuid
         
-        conn = get_connection()
-        cursor = conn.cursor()
-        
         try:
-            for vol in volumes:
-                vol_id = str(uuid.uuid4())
-                cursor.execute("""
-                    INSERT OR REPLACE INTO volumes (id, novel_id, volume_number, title, outline, start_chapter, end_chapter)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (vol_id, novel_id, vol.volume_number, vol.title, vol.outline, vol.start_chapter, vol.end_chapter))
-            conn.commit()
+            with get_connection() as conn:
+                cursor = conn.cursor()
+                for vol in volumes:
+                    vol_id = str(uuid.uuid4())
+                    cursor.execute("""
+                        INSERT OR REPLACE INTO volumes (id, novel_id, volume_number, title, outline, start_chapter, end_chapter)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """, (vol_id, novel_id, vol.volume_number, vol.title, vol.outline, vol.start_chapter, vol.end_chapter))
         except Exception as e:
             logger.error(f"保存卷信息失败: {e}")
 

@@ -95,6 +95,7 @@
           <button class="btn-gothic btn-small" @click="expandSelection('action')" aria-label="动作扩写">⚔️ 动作扩写</button>
           <button class="btn-gothic btn-small" @click="selfCheckChapter" aria-label="章节自检">🩺 章节自检</button>
           <button class="btn-gothic btn-small" @click="antiSlopCheck" aria-label="AI痕迹检测">🧹 AI痕迹检测</button>
+          <button class="btn-gothic btn-small" @click="aiDetectChapter" aria-label="AI检测评分">🎯 AI检测评分</button>
           <button class="btn-gothic btn-small" @click="ruleAuditCheck" aria-label="规则审查">📏 规则审查</button>
           <button class="btn-gothic btn-small" @click="toggleSpeech" aria-label="语音旁白">{{ isSpeaking ? '⏹️ 停止朗读' : '🔊 语音旁白' }}</button>
           <button class="btn-gothic btn-small" @click="generateMoodImage" aria-label="氛围配图">🖼️ 氛围配图</button>
@@ -323,6 +324,32 @@
                 <div v-if="issue.evidence" class="issue-evidence">{{ issue.evidence }}</div>
               </div>
             </div>
+            <div v-if="aiDetectResult" class="ai-detect-section">
+              <h4>🎯 AI检测评分</h4>
+              <div class="ai-detect-score-bar">
+                <span>AI概率: {{ (aiDetectResult.ai_probability * 100).toFixed(1) }}%</span>
+                <span :class="aiDetectResult.ai_probability > 0.7 ? 'score-bad' : aiDetectResult.ai_probability > 0.4 ? 'score-ok' : 'score-good'">
+                  {{ aiDetectResult.ai_probability > 0.7 ? '高风险' : aiDetectResult.ai_probability > 0.4 ? '中等' : '低风险' }}
+                </span>
+                <span style="font-size: 11px; color: var(--ink-light);">检测器: {{ aiDetectResult.provider }}</span>
+              </div>
+              <div class="ai-detect-prob-bar">
+                <div class="ai-detect-fill" :style="{ width: (aiDetectResult.ai_probability * 100) + '%' }"></div>
+              </div>
+              <div v-if="aiDetectResult.is_ai" style="margin-top: 8px;">
+                <button class="btn-gothic btn-small" @click="aiRewriteChapter" :disabled="aiRewriting" style="border-color: #e91e63; font-size: 11px;">
+                  {{ aiRewriting ? '⏳ 改写中...' : '🔄 反检测改写' }}
+                </button>
+              </div>
+              <div v-if="aiRewriteResult" style="margin-top: 8px; font-size: 12px;">
+                <div v-if="aiRewriteResult.was_rewritten" style="color: var(--jade-light);">
+                  ✅ 已改写 | 原AI概率: {{ (aiRewriteResult.original_ai_prob * 100).toFixed(1) }}%
+                </div>
+                <div v-else style="color: var(--ink-light);">
+                  ℹ️ 无需改写，当前文本AI概率已足够低
+                </div>
+              </div>
+            </div>
             <div class="cost-info">
               <div class="cost-header" @click="loadCostReport">
                 <span>💰 成本报告</span>
@@ -521,6 +548,9 @@ const publishResult = ref(null)
 const publishLoading = ref(false)
 const antiSlopResult = ref(null)
 const ruleAuditResult = ref(null)
+const aiDetectResult = ref(null)
+const aiRewriting = ref(false)
+const aiRewriteResult = ref(null)
 const costReport = ref(null)
 const foreshadows = ref([])
 const foreshadowLoading = ref(false)
@@ -959,6 +989,54 @@ async function ruleAuditCheck() {
     showToast('规则审查失败', 'error')
   } finally {
     aiLoading.value = false
+  }
+}
+
+async function aiDetectChapter() {
+  if (!novelId.value || !currentChapter.value) {
+    showToast('请先选择章节', 'warning')
+    return
+  }
+  aiLoading.value = true
+  aiDetectResult.value = null
+  aiRewriteResult.value = null
+  try {
+    const chNum = currentChapter.value.chapter_number
+    const res = await axios.get(`/detection/chapter/${novelId.value}/${chNum}`)
+    aiDetectResult.value = res.data
+    aiTab.value = 'quality'
+    const prob = ((res.data.ai_probability || 0) * 100).toFixed(1)
+    showToast(`AI检测完成，AI概率 ${prob}%`, res.data.is_ai ? 'warning' : 'success')
+  } catch (error) {
+    showToast('AI检测失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+async function aiRewriteChapter() {
+  if (!novelId.value || !currentChapter.value) return
+  aiRewriting.value = true
+  aiRewriteResult.value = null
+  try {
+    const chNum = currentChapter.value.chapter_number
+    const res = await axios.post(`/detection/chapter/${novelId.value}/${chNum}/rewrite?target_ai_prob=0.3`)
+    aiRewriteResult.value = res.data
+    if (res.data.was_rewritten) {
+      showToast('反检测改写完成，内容已更新', 'success')
+      const chRes = await axios.get(`/chapters/${novelId.value}`)
+      const chapters = chRes.data?.data || chRes.data || []
+      const updated = chapters.find(c => c.chapter_number === chNum)
+      if (updated) {
+        content.value = updated.content || content.value
+      }
+    } else {
+      showToast('无需改写，当前文本AI概率已足够低', 'info')
+    }
+  } catch (error) {
+    showToast('反检测改写失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  } finally {
+    aiRewriting.value = false
   }
 }
 
@@ -1917,14 +1995,16 @@ async function saveChapterOrder() {
 }
 
 .anti-slop-section,
-.rule-audit-section {
+.rule-audit-section,
+.ai-detect-section {
   margin-top: 12px;
   padding-top: 8px;
   border-top: 1px solid var(--border-color, #333);
 }
 
 .anti-slop-section h4,
-.rule-audit-section h4 {
+.rule-audit-section h4,
+.ai-detect-section h4 {
   font-size: 13px;
   margin-bottom: 6px;
 }
@@ -1943,6 +2023,33 @@ async function saveChapterOrder() {
 .score-good { color: #28a745; }
 .score-ok { color: #ffc107; }
 .score-bad { color: #dc3545; }
+
+.ai-detect-score-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-radius: 4px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  gap: 8px;
+}
+
+.ai-detect-prob-bar {
+  height: 6px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.ai-detect-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #28a745, #ffc107, #dc3545);
+  transition: width 0.5s ease;
+}
 
 .cost-info {
   margin-top: 12px;

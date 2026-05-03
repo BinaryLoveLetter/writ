@@ -46,7 +46,7 @@
         <span class="action-label">机关术</span>
         <span class="action-desc">巧夺天工</span>
       </button>
-      <button class="action-card" @click="importExampleData" aria-label="导入示例">
+      <button class="action-card" @click="previewExampleData" aria-label="导入示例">
         <div class="action-icon-wrap">
           <span class="action-icon">📦</span>
         </div>
@@ -218,6 +218,23 @@
       @close="generateNovelId = null"
       @success="onGenerateSuccess"
     />
+
+    <div v-if="showExamplePreview" class="modal-overlay" @click.self="showExamplePreview = false">
+      <div class="modal-content gothic-card" role="dialog" style="max-width: 600px;">
+        <h3 class="cinnabar-text" style="margin-bottom: 16px;">📦 示例数据预览</h3>
+        <div v-if="examplePreview?.novels" style="max-height: 400px; overflow-y: auto;">
+          <div v-for="n in examplePreview.novels" :key="n.title" class="gothic-card" style="padding: 12px; margin-bottom: 8px;">
+            <div style="font-weight: bold; color: var(--gold-accent);">{{ n.title }}</div>
+            <div style="font-size: 12px; color: var(--ink-light); margin-top: 4px;">题材: {{ n.genre }} | 目标: {{ n.target_chapters }}章</div>
+            <div style="font-size: 12px; color: var(--ink-light); margin-top: 2px;">{{ n.description }}</div>
+          </div>
+        </div>
+        <div class="modal-actions" style="margin-top: 16px;">
+          <button class="btn-gothic" @click="importExampleData(); showExamplePreview = false">确认导入</button>
+          <button class="btn-gothic" @click="showExamplePreview = false" style="border-color: var(--ink-medium);">取消</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -319,6 +336,21 @@ function toggleQuickGenre(genre) {
     quickNovel.value.genres.splice(idx, 1)
   } else {
     quickNovel.value.genres.push(genre)
+  }
+}
+
+const examplePreview = ref(null)
+const showExamplePreview = ref(false)
+
+async function previewExampleData() {
+  try {
+    const res = await axios.get('/examples/preview')
+    if (res.data.success) {
+      examplePreview.value = res.data.data
+      showExamplePreview.value = true
+    }
+  } catch (error) {
+    showToast('预览失败', 'error')
   }
 }
 

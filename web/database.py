@@ -27,9 +27,9 @@ def get_connection():
     conn = getattr(_local, 'db_connection', None)
     if conn is not None:
         try:
-            conn.execute("SELECT 1")
-            return conn
-        except sqlite3.Error:
+            if conn.total_changes >= 0:
+                return conn
+        except Exception:
             try:
                 conn.close()
             except Exception:
@@ -135,19 +135,6 @@ def init_db():
         )
     """)
     
-    # API配置表
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS api_config (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            provider TEXT NOT NULL,
-            api_key TEXT,
-            api_base TEXT,
-            models TEXT,
-            enabled BOOLEAN DEFAULT 1,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-    
     # 角色表
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS characters (
@@ -239,6 +226,21 @@ def init_db():
     """)
     
     cursor.execute("""
+        CREATE TABLE IF NOT EXISTS reference_passages (
+            id TEXT PRIMARY KEY,
+            reference_id TEXT NOT NULL,
+            passage_text TEXT NOT NULL,
+            passage_type TEXT NOT NULL,
+            emotion_intensity TEXT DEFAULT 'medium',
+            style_tags TEXT,
+            quality_score REAL DEFAULT 0,
+            chapter_source TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (reference_id) REFERENCES "references"(id)
+        )
+    """)
+
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS compact_memory (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             novel_id TEXT NOT NULL,
@@ -280,18 +282,23 @@ def _create_indexes():
     try:
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_refs_plot_types ON "references"(plot_types)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_refs_title ON "references"(title)')
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_refs_analysis_status ON "references"(analysis_status)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_refs_storage_type ON "references"(storage_type)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_novels_genre ON novels(genre)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_novels_created_at ON novels(created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapters_novel_id ON chapters(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapters_number ON chapters(novel_id, chapter_number)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_characters_novel_id ON characters(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_memory_novel_type ON novel_memory(novel_id, memory_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_memory_novel_type_key ON novel_memory(novel_id, memory_type, memory_key)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_volumes_novel_id ON volumes(novel_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_volumes_novel_number ON volumes(novel_id, volume_number)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_story_arcs_novel_id ON story_arcs(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_self_checks_novel_id ON chapter_self_checks(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_self_checks_novel_chapter ON chapter_self_checks(novel_id, chapter_number)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_outlines_novel_id ON chapter_outlines(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_outlines_novel_chapter ON chapter_outlines(novel_id, chapter_number)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_passages_ref_type ON reference_passages(reference_id, passage_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_passages_type_score ON reference_passages(passage_type, quality_score)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_compact_memory_novel ON compact_memory(novel_id, chapter_number)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_truth_files_novel_type ON truth_files(novel_id, file_type)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_memory_chapter_range ON novel_memory(novel_id, memory_type, chapter_start, chapter_end)')

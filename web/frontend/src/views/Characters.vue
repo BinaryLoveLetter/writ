@@ -18,6 +18,9 @@
         <button class="btn-gothic" @click="openTemplateDialog" aria-label="从模板创建">
           📋 从模板创建
         </button>
+        <button class="btn-gothic" @click="batchCreateCharacters" aria-label="批量创建" style="border-color: #9c27b0;">
+          📦 批量创建
+        </button>
         <button class="btn-gothic" @click="showRelationshipGraph = true" aria-label="角色关系图">
           🔗 关系图
         </button>
@@ -290,6 +293,30 @@ async function createFromTemplate() {
     characterStore.fetchCharacters(novelId.value)
   } catch (error) {
     showToast('创建失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+  }
+}
+
+async function batchCreateCharacters() {
+  const input = prompt('批量创建角色，每行一个名字（格式：名字,类型 如：李明,配角）')
+  if (!input || !input.trim()) return
+  const lines = input.trim().split('\n').filter(l => l.trim())
+  if (lines.length === 0) return
+  const characters = lines.map(line => {
+    const parts = line.split(',').map(s => s.trim())
+    return {
+      name: parts[0],
+      role_type: parts[1] || 'supporting',
+      novel_id: novelId.value
+    }
+  })
+  try {
+    const res = await axios.post('/characters/batch', { characters, novel_id: novelId.value })
+    if (res.data.success) {
+      showToast(`成功创建 ${characters.length} 个角色`, 'success')
+      characterStore.fetchCharacters(novelId.value)
+    }
+  } catch (error) {
+    showToast('批量创建失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   }
 }
 

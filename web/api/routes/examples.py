@@ -17,7 +17,7 @@ router = APIRouter()
 
 
 @router.post("/examples/import")
-async def import_example_novels():
+def import_example_novels():
     """
     导入示例小说数据
     
@@ -26,62 +26,58 @@ async def import_example_novels():
     """
     try:
         examples = generate_example_novels()
-        conn = get_connection()
-        cursor = conn.cursor()
         
         imported_count = 0
         
-        for novel in examples:
-            try:
-                # 插入小说
-                cursor.execute("""
-                    INSERT INTO novels (id, title, author, genre, description, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                """, (
-                    novel["id"],
-                    novel["title"],
-                    novel["author"],
-                    novel["genre"],
-                    novel["description"],
-                    novel["created_at"]
-                ))
-                
-                # 插入角色
-                for char in novel.get("characters", []):
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            
+            for novel in examples:
+                try:
                     cursor.execute("""
-                        INSERT INTO characters (id, novel_id, name, role, description, personality, abilities)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """, (
-                        Path(novel["id"]).stem + "_" + char["name"],
-                        novel["id"],
-                        char["name"],
-                        char["role"],
-                        char["description"],
-                        char["personality"],
-                        char["abilities"]
-                    ))
-                
-                # 插入章节大纲
-                for chapter in novel.get("chapters", []):
-                    cursor.execute("""
-                        INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline, word_count_target)
+                        INSERT INTO novels (id, title, author, genre, description, created_at)
                         VALUES (?, ?, ?, ?, ?, ?)
                     """, (
-                        f"{novel['id']}_ch{chapter['chapter_number']}",
                         novel["id"],
-                        chapter["chapter_number"],
-                        chapter["title"],
-                        chapter["outline"],
-                        chapter["word_count_target"]
+                        novel["title"],
+                        novel["author"],
+                        novel["genre"],
+                        novel["description"],
+                        novel["created_at"]
                     ))
-                
-                imported_count += 1
-                
-            except Exception as e:
-                logger.error(f"导入小说 {novel['title']} 失败: {e}")
-                continue
-        
-        conn.commit()
+                    
+                    for char in novel.get("characters", []):
+                        cursor.execute("""
+                            INSERT INTO characters (id, novel_id, name, role, description, personality, abilities)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """, (
+                            Path(novel["id"]).stem + "_" + char["name"],
+                            novel["id"],
+                            char["name"],
+                            char["role"],
+                            char["description"],
+                            char["personality"],
+                            char["abilities"]
+                        ))
+                    
+                    for chapter in novel.get("chapters", []):
+                        cursor.execute("""
+                            INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline, word_count_target)
+                            VALUES (?, ?, ?, ?, ?, ?)
+                        """, (
+                            f"{novel['id']}_ch{chapter['chapter_number']}",
+                            novel["id"],
+                            chapter["chapter_number"],
+                            chapter["title"],
+                            chapter["outline"],
+                            chapter["word_count_target"]
+                        ))
+                    
+                    imported_count += 1
+                    
+                except Exception as e:
+                    logger.error(f"导入小说 {novel['title']} 失败: {e}")
+                    continue
         
         logger.info(f"✅ 成功导入 {imported_count} 部示例小说")
         
@@ -107,7 +103,7 @@ async def import_example_novels():
 
 
 @router.get("/examples/preview")
-async def preview_examples():
+def preview_examples():
     """
     预览示例小说（不导入）
     

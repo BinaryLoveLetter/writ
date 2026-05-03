@@ -49,7 +49,7 @@ async def list_chapters(novel_id: str):
 
 
 @router.post("/")
-async def create_chapter(chapter: ChapterCreate):
+def create_chapter(chapter: ChapterCreate):
     """创建章节（支持大纲和正文）"""
     results = []
     created_chapter_id = None
@@ -138,7 +138,7 @@ class ChapterReorder(BaseModel):
 
 
 @router.put("/reorder")
-async def reorder_chapters(data: ChapterReorder):
+def reorder_chapters(data: ChapterReorder):
     for item in data.orders:
         execute_query(
             "UPDATE chapters SET chapter_number = ? WHERE id = ?",
@@ -556,7 +556,7 @@ async def ai_expand_content(novel_id: str, selected_text: str, expand_type: str 
 
 
 @router.get("/export/{novel_id}")
-async def export_novel(novel_id: str, format: str = "txt"):
+def export_novel(novel_id: str, format: str = "txt"):
     if format not in ("txt", "markdown", "json"):
         raise HTTPException(status_code=400, detail="format 必须是 txt/markdown/json")
     """
@@ -626,7 +626,7 @@ class OutlineUpdate(BaseModel):
 
 
 @router.get("/outlines/{novel_id}")
-async def list_outlines(novel_id: str):
+def list_outlines(novel_id: str):
     """获取小说的大纲列表"""
     outlines = fetch_all(
         "SELECT * FROM chapter_outlines WHERE novel_id = ? ORDER BY chapter_number",
@@ -636,7 +636,7 @@ async def list_outlines(novel_id: str):
 
 
 @router.put("/outlines/{novel_id}/{chapter_number}")
-async def update_outline(novel_id: str, chapter_number: int, data: OutlineUpdate):
+def update_outline(novel_id: str, chapter_number: int, data: OutlineUpdate):
     """创建或更新大纲"""
     existing = fetch_one(
         "SELECT id FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
@@ -656,7 +656,7 @@ async def update_outline(novel_id: str, chapter_number: int, data: OutlineUpdate
 
 
 @router.delete("/outlines/{novel_id}/{chapter_number}")
-async def delete_outline(novel_id: str, chapter_number: int):
+def delete_outline(novel_id: str, chapter_number: int):
     """删除大纲"""
     execute_query(
         "DELETE FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
@@ -666,7 +666,7 @@ async def delete_outline(novel_id: str, chapter_number: int):
 
 
 @router.delete("/{chapter_id}")
-async def delete_chapter(chapter_id: str):
+def delete_chapter(chapter_id: str):
     chapter = fetch_one("SELECT * FROM chapters WHERE id = ?", (chapter_id,))
     if not chapter:
         raise HTTPException(status_code=404, detail="章节不存在")

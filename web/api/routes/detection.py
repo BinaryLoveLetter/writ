@@ -1,0 +1,187 @@
+"""
+AI检测与反检测 API路由
+"""
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+from typing import Optional, Dict
+import logging
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+
+class AIDetectRequest(BaseModel):
+    content: str
+    provider: str = "auto"
+
+
+class AIDetectResponse(BaseModel):
+    success: bool
+    is_ai: bool
+    ai_probability: float
+    provider: str
+    details: Dict = {}
+
+
+class AntiDetectRewriteRequest(BaseModel):
+    content: str
+    target_ai_prob: float = 0.3
+    novel_id: Optional[str] = None
+
+
+class AntiDetectRewriteResponse(BaseModel):
+    success: bool
+    rewritten_content: str
+    was_rewritten: bool
+
+
+@router.post("/detect", response_model=AIDetectResponse)
+async def detect_ai_content(req: AIDetectRequest):
+    """检测文本是否为AI生成"""
+    from web.api.services.ai_detector import AIDetector
+    from config import Config
+
+    config = Config()
+    detector = AIDetector({
+        "gptzero_api_key": getattr(config, 'gptzero_api_key', ''),
+        "zerogpt_api_key": getattr(config, 'zerogpt_api_key', ''),
+        "originality_api_key": getattr(config, 'originality_api_key', ''),
+    })
+
+    result = await detector.detect(req.content, provider=req.provider)
+
+    return AIDetectResponse(
+        success=True,
+        is_ai=result.is_ai,
+        ai_probability=result.ai_probability,
+        provider=result.provider,
+        details=result.details
+    )
+
+
+@router.post("/rewrite", response_model=AntiDetectRewriteResponse)
+async def anti_detect_rewrite(req: AntiDetectRewriteRequest):
+    """反检测改写 — 降低AI痕迹"""
+    from web.api.services.ai_detector import AIDetector, AntiDetectionRewriter
+    from llm_client import get_router
+
+    detector = AIDetector()
+    detection_result = await detector.detect(req.content)
+
+    llm_router = get_router()
+    rewriter = AntiDetectionRewriter(llm_router=llm_router)
+
+    rewritten, was_rewritten = await rewriter.rewrite(
+        req.content,
+        detection_result=detection_result,
+        target_ai_prob=req.target_ai_prob
+    )
+
+    return AntiDetectRewriteResponse(
+        success=True,
+        rewritten_content=rewritten,
+        was_rewritten=was_rewritten
+    )
+
+
+@router.get("/chapter/{novel_id}/{chapter_number}")
+async def detect_chapter(novel_id: str, chapter_number: int, provider: str = "auto"):
+    """检测指定章节的AI痕迹"""
+    from web.database import fetch_one
+    from web.api.services.ai_detector import AIDetector
+    from config import Config
+
+    chapter = fetch_one(
+        "SELECT content, title FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, chapter_number)
+    )
+    if not chapter:
+        raise HTTPException(status_code=404, detail="章节不存在")
+
+    config = Config()
+    detector = AIDetector({
+        "gptzero_api_key": getattr(config, 'gptzero_api_key', ''),
+        "zerogpt_api_key": getattr(config, 'zerogpt_api_key', ''),
+        "originality_api_key": getattr(config, 'originality_api_key', ''),
+    })
+
+    result = await detector.detect(chapter['content'], provider=provider)
+
+    return {
+        "success": True,
+        "chapter_number": chapter_number,
+        "title": chapter['title'],
+        "is_ai": result.is_ai,
+        "ai_probability": result.ai_probability,
+        "provider": result.provider,
+        "details": result.details
+    }
+
+
+@router.post("/chapter/{novel_id}/{chapter_number}/rewrite")
+async def rewrite_chapter(novel_id: str, chapter_number: int, target_ai_prob: float = 0.3):
+    """对指定章节执行反检测改写"""
+    from web.database import fetch_one, get_connection
+    from web.api.services.ai_detector import AIDetector, AntiDetectionRewriter
+    from llm_client import get_router
+
+    chapter = fetch_one(
+        "SELECT content, title FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, chapter_number)
+    )
+    if not chapter:
+        raise HTTPException(status_code=404, detail="章节不存在")
+
+    detector = AIDetector()
+    detection_result = await detector.detect(chapter['content'])
+
+    llm_router = get_router()
+    rewriter = AntiDetectionRewriter(llm_router=llm_router)
+
+    rewritten, was_rewritten = await rewriter.rewrite(
+        chapter['content'],
+        detection_result=detection_result,
+        target_ai_prob=target_ai_prob
+    )
+
+    if was_rewritten:
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE chapters SET content = ? WHERE novel_id = ? AND chapter_number = ?",
+                (rewritten, novel_id, chapter_number)
+            )
+
+    return {
+        "success": True,
+        "chapter_number": chapter_number,
+        "title": chapter['title'],
+        "was_rewritten": was_rewritten,
+        "original_ai_prob": detection_result.ai_probability,
+        "rewritten_content_preview": rewritten[:500] if was_rewritten else None
+    }
+
+
+@router.get("/market/trends")
+async def get_market_trends(genre: str = "", platform: str = "起点"):
+    """获取网文市场趋势"""
+    from web.api.services.agents import RadarAgent
+    from llm_client import get_router
+
+    llm_router = get_router()
+    radar = RadarAgent(llm_client=llm_router.get_client("monitoring"))
+    result = await radar.analyze_market(genre=genre, target_platform=platform)
+    return {"success": True, "data": result}
+
+
+@router.get("/market/novel/{novel_id}")
+async def analyze_novel_market(novel_id: str):
+    """分析指定小说的市场定位"""
+    from web.api.services.agents import RadarAgent
+    from llm_client import get_router
+
+    llm_router = get_router()
+    radar = RadarAgent(llm_client=llm_router.get_client("monitoring"))
+    result = await radar.analyze_for_novel(novel_id)
+    return {"success": True, "data": result}

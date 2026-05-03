@@ -153,6 +153,368 @@ def apply_storage_policy(ref_id: str, policy: str = None):
             logger.info(f"参考 {ref_id} 全文已删除（分析结果保留在style_notes中）")
 
 
+CHINESE_IDIOMS = set(
+    "一心一意 三心二意 不可思议 不约而同 井井有条 人山人海 众所周知 "
+    "千方百计 半信半疑 各抒己见 同心协力 名不虚传 喜出望外 四面八方 "
+    "成千上万 有条不紊 栩栩如生 气象万千 水落石出 没精打采 津津有味 "
+    "滔滔不绝 焕然一新 畅所欲言 疑惑不解 目不转睛 眉飞色舞 神机妙算 "
+    "稳如泰山 精打细算 纵横交错 翻来覆去 耀武扬威 腾云驾雾 豁然开朗 "
+    "铺天盖地 震耳欲聋 齐心协力 龙飞凤舞 一尘不染 万马奔腾 不寒而栗 "
+    "天翻地覆 如履薄冰 心旷神怡 惊心动魄 气吞山河 波澜壮阔 浩浩荡荡 "
+    "雷厉风行 风驰电掣 势如破竹 所向披靡 岿然不动 气壮山河 惊天动地 "
+    "风起云涌 叱咤风云 排山倒海 地动山摇 石破天惊 翻江倒海 摧枯拉朽".split()
+)
+
+LITERARY_WORDS = set(
+    "乃 亦 之 其 或 且 虽 然 若 故 尚 尔 矣 焉 乎 哉 兮 "
+    "亦非 乃是 故而 然则 何以 是以 尚且 莫非 岂非 诚然 "
+    "纵然 倘若 固然 乃至 迄今 须臾 俄顷 顷刻 刹那".split()
+)
+
+
+def compute_style_fingerprint(ref_id: str) -> Dict[str, Any]:
+    """计算参考作品的风格指纹（10维量化指标）
+
+    Args:
+        ref_id: 参考小说ID
+
+    Returns:
+        风格指纹字典
+    """
+    text = read_ref_text(ref_id)
+    if not text or len(text) < 1000:
+        return {}
+
+    sample = text[:100000] if len(text) > 100000 else text
+
+    paragraphs = [p.strip() for p in re.split(r'\n\s*\n', sample) if len(p.strip()) > 20]
+    if not paragraphs:
+        return {}
+
+    para_lengths = [len(p) for p in paragraphs]
+    avg_para_length = sum(para_lengths) / len(para_lengths)
+    para_length_std = (sum((l - avg_para_length) ** 2 for l in para_lengths) / len(para_lengths)) ** 0.5
+    para_length_cv = para_length_std / avg_para_length if avg_para_length > 0 else 0
+
+    dialogue_matches = DIALOGUE_PATTERN.findall(sample)
+    dialogue_chars = sum(len(m) for m in dialogue_matches)
+    dialogue_ratio = dialogue_chars / len(sample) if len(sample) > 0 else 0
+
+    sentences = re.split(r'[。！？；…]', sample)
+    sentences = [s.strip() for s in sentences if len(s.strip()) > 2]
+    if not sentences:
+        return {}
+
+    sent_lengths = [len(s) for s in sentences]
+    avg_sent_length = sum(sent_lengths) / len(sent_lengths)
+    short_sent_ratio = sum(1 for l in sent_lengths if l <= 10) / len(sent_lengths)
+    long_sent_ratio = sum(1 for l in sent_lengths if l >= 30) / len(sent_lengths)
+
+    idiom_count = sum(1 for idiom in CHINESE_IDIOMS if idiom in sample)
+    idiom_density = idiom_count / (len(sample) / 1000)
+
+    literary_count = sum(1 for w in LITERARY_WORDS if w in sample)
+    literary_density = literary_count / (len(sample) / 1000)
+
+    verb_count = sum(sample.count(w) for w in ACTION_WORDS)
+    verb_ratio = verb_count / len(sample) if len(sample) > 0 else 0
+
+    sensory_count = sum(sample.count(w) for w in SENSORY_WORDS)
+    sensory_density = sensory_count / (len(sample) / 1000)
+
+    return {
+        "avg_paragraph_length": round(avg_para_length, 1),
+        "paragraph_length_cv": round(para_length_cv, 2),
+        "dialogue_ratio": round(dialogue_ratio, 3),
+        "avg_sentence_length": round(avg_sent_length, 1),
+        "idiom_density": round(idiom_density, 1),
+        "sensory_density": round(sensory_density, 1),
+        "verb_ratio": round(verb_ratio, 3),
+        "literary_density": round(literary_density, 1),
+        "short_sentence_ratio": round(short_sent_ratio, 3),
+        "long_sentence_ratio": round(long_sent_ratio, 3),
+    }
+
+
+def fingerprint_to_instructions(fingerprint: Dict[str, Any]) -> str:
+    """将风格指纹量化指标转化为LLM可理解的创作指令
+
+    Args:
+        fingerprint: 风格指纹字典
+
+    Returns:
+        创作指令字符串
+    """
+    if not fingerprint:
+        return ""
+
+    instructions = []
+
+    avg_para = fingerprint.get('avg_paragraph_length', 150)
+    if avg_para < 100:
+        instructions.append("段落要短促有力，多数段落不超过3句话")
+    elif avg_para > 250:
+        instructions.append("段落可以较长，允许5-8句的详细描写")
+    else:
+        instructions.append("段落长度适中，长短交替出现")
+
+    dialogue_ratio = fingerprint.get('dialogue_ratio', 0.2)
+    if dialogue_ratio > 0.3:
+        instructions.append(f"对话占比约{dialogue_ratio:.0%}，用对话推进剧情")
+    elif dialogue_ratio < 0.1:
+        instructions.append("对话较少，以叙述和描写为主")
+
+    short_ratio = fingerprint.get('short_sentence_ratio', 0.2)
+    if short_ratio > 0.3:
+        instructions.append("多用短句制造节奏感，关键处用1-3字的极短句")
+
+    long_ratio = fingerprint.get('long_sentence_ratio', 0.1)
+    if long_ratio > 0.2:
+        instructions.append("允许长句铺陈，用复杂句式营造氛围")
+
+    literary = fingerprint.get('literary_density', 0)
+    if literary > 5:
+        instructions.append("文白夹杂，适当使用文言词汇增加韵味")
+    elif literary < 1:
+        instructions.append("语言口语化，贴近白话表达")
+
+    idiom = fingerprint.get('idiom_density', 0)
+    if idiom > 3:
+        instructions.append("善用四字成语，但每2000字不超过3个")
+
+    para_cv = fingerprint.get('paragraph_length_cv', 0.3)
+    if para_cv > 0.6:
+        instructions.append("段落长短变化大，节奏感强")
+    elif para_cv < 0.3:
+        instructions.append("段落长度较均匀，保持稳定节奏")
+
+    return "；".join(instructions)
+
+
+EMOTION_KEYWORDS = {
+    "tension": ["紧张", "危险", "威胁", "逼近", "对峙", "紧绷", "凝重", "肃杀", "杀意", "压迫"],
+    "explosion": ["爆发", "怒吼", "厮杀", "粉碎", "毁灭", "轰然", "炸裂", "崩塌", "撕裂", "咆哮"],
+    "revelation": ["发现", "真相", "秘密", "揭露", "震惊", "恍然", "骇然", "不可思议", "竟然", "原来"],
+    "warmth": ["温暖", "微笑", "安宁", "陪伴", "守护", "柔和", "恬淡", "惬意", "温馨", "安心"],
+    "loss": ["失去", "离别", "死亡", "牺牲", "消逝", "坠落", "沉沦", "枯萎", "黯然", "凄凉"],
+    "hope": ["希望", "突破", "觉醒", "重生", "黎明", "曙光", "蜕变", "崛起", "逆转", "涅槃"],
+}
+
+DIALOGUE_PATTERN = re.compile(r'[「"『][^」"』]+[」"』]')
+ACTION_WORDS = set("打 抓 推 拉 扑 闪 躲 挡 劈 砍 刺 踢 跃 翻 冲 撞 掷 挥 扫 扣 掐 压 锁 缠 绞 拔 掷 掷 掷".split())
+SENSORY_WORDS = set("光 影 声 音 气 味 温 冷 热 痛 痒 麻 酸 甜 苦 辣 咸 香 臭 腥".split())
+
+
+def extract_and_store_passages(ref_id: str, max_passages_per_type: int = 3) -> int:
+    """从参考作品中提取代表性段落并存储到 reference_passages 表
+
+    Args:
+        ref_id: 参考小说ID
+        max_passages_per_type: 每种场景类型最多存储的段落数
+
+    Returns:
+        提取并存储的段落总数
+    """
+    existing = fetch_one(
+        "SELECT COUNT(*) as cnt FROM reference_passages WHERE reference_id = ?",
+        (ref_id,)
+    )
+    if existing and existing.get('cnt', 0) > 0:
+        return existing['cnt']
+
+    text = read_ref_text(ref_id)
+    if not text or len(text) < 500:
+        return 0
+
+    paragraphs = _split_into_paragraphs(text)
+    if not paragraphs:
+        return 0
+
+    classified = []
+    for para in paragraphs:
+        if len(para) < 80 or len(para) > 800:
+            continue
+        scores = _compute_passage_scores(para)
+        passage_type = _classify_passage_type(scores)
+        if not passage_type:
+            continue
+        quality = _compute_quality_score(para, scores)
+        emotion_intensity = _compute_emotion_intensity(scores)
+        style_tags = _extract_style_tags(para, scores)
+        classified.append({
+            'text': para,
+            'type': passage_type,
+            'quality': quality,
+            'emotion_intensity': emotion_intensity,
+            'style_tags': style_tags,
+        })
+
+    type_buckets = {}
+    for item in classified:
+        t = item['type']
+        if t not in type_buckets:
+            type_buckets[t] = []
+        type_buckets[t].append(item)
+
+    stored = 0
+    import uuid
+    for ptype, items in type_buckets.items():
+        items.sort(key=lambda x: x['quality'], reverse=True)
+        for item in items[:max_passages_per_type]:
+            try:
+                pid = str(uuid.uuid4())
+                execute_query(
+                    "INSERT OR IGNORE INTO reference_passages "
+                    "(id, reference_id, passage_text, passage_type, emotion_intensity, style_tags, quality_score) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (pid, ref_id, item['text'], ptype, item['emotion_intensity'],
+                     json.dumps(item['style_tags'], ensure_ascii=False), item['quality'])
+                )
+                stored += 1
+            except Exception as e:
+                logger.warning(f"存储段落失败: {e}")
+
+    logger.info(f"参考 {ref_id} 提取了 {stored} 个代表性段落（{len(type_buckets)} 种场景类型）")
+    return stored
+
+
+def _split_into_paragraphs(text: str) -> List[str]:
+    """将文本按段落分割，过滤过短和无效段落"""
+    raw = re.split(r'\n\s*\n|\r\n\s*\r\n', text)
+    result = []
+    for p in raw:
+        p = p.strip()
+        p = re.sub(r'\n+', ' ', p)
+        p = re.sub(r'\s+', ' ', p)
+        if len(p) >= 80:
+            result.append(p)
+    return result
+
+
+def _compute_passage_scores(para: str) -> Dict[str, float]:
+    """计算段落的多维度评分"""
+    char_count = len(para)
+    if char_count == 0:
+        return {'emotion': 0, 'dialogue': 0, 'action': 0, 'description': 0}
+
+    emotion_count = 0
+    for cat, keywords in EMOTION_KEYWORDS.items():
+        for kw in keywords:
+            emotion_count += para.count(kw)
+
+    dialogue_matches = DIALOGUE_PATTERN.findall(para)
+    dialogue_chars = sum(len(m) for m in dialogue_matches)
+
+    action_count = 0
+    for w in ACTION_WORDS:
+        action_count += para.count(w)
+
+    sensory_count = 0
+    for w in SENSORY_WORDS:
+        sensory_count += para.count(w)
+
+    return {
+        'emotion': min(emotion_count / (char_count / 100), 5.0),
+        'dialogue': dialogue_chars / char_count if char_count > 0 else 0,
+        'action': min(action_count / (char_count / 100), 5.0),
+        'description': min(sensory_count / (char_count / 100), 5.0),
+    }
+
+
+def _classify_passage_type(scores: Dict[str, float]) -> Optional[str]:
+    """根据评分分类段落类型"""
+    emotion = scores['emotion']
+    dialogue = scores['dialogue']
+    action = scores['action']
+    description = scores['description']
+
+    if emotion > 1.0 and action > 0.8:
+        return "climax"
+    if dialogue > 0.4:
+        return "dialogue"
+    if action > 0.8 and dialogue < 0.2:
+        return "action"
+    if emotion > 0.6 and description > 0.5:
+        return "emotion"
+    if emotion < 0.3 and dialogue < 0.2 and action < 0.5:
+        return "transition"
+    if emotion < 0.3 and description > 0.3:
+        return "cooldown"
+    if emotion > 0.5 and description < 0.3:
+        return "revelation"
+
+    return None
+
+
+def _compute_quality_score(para: str, scores: Dict[str, float]) -> float:
+    """计算段落的代表性质量评分 (0-1)"""
+    char_count = len(para)
+    length_score = 1.0
+    if char_count < 100:
+        length_score = 0.5
+    elif char_count < 150:
+        length_score = 0.7
+    elif char_count > 600:
+        length_score = 0.6
+    elif char_count > 400:
+        length_score = 0.8
+
+    density = sum(scores.values()) / 4
+    density_score = min(density / 2.0, 1.0)
+
+    sentences = re.split(r'[。！？；]', para)
+    sentences = [s for s in sentences if len(s.strip()) > 2]
+    if len(sentences) > 1:
+        lengths = [len(s) for s in sentences]
+        avg = sum(lengths) / len(lengths)
+        variance = sum((l - avg) ** 2 for l in lengths) / len(lengths)
+        cv = (variance ** 0.5) / avg if avg > 0 else 0
+        rhythm_score = min(cv / 0.5, 1.0)
+    else:
+        rhythm_score = 0.3
+
+    return round(length_score * 0.3 + density_score * 0.4 + rhythm_score * 0.3, 4)
+
+
+def _compute_emotion_intensity(scores: Dict[str, float]) -> str:
+    """根据评分计算情绪强度"""
+    emotion = scores['emotion']
+    if emotion > 1.5:
+        return "high"
+    elif emotion > 0.5:
+        return "medium"
+    return "low"
+
+
+def _extract_style_tags(para: str, scores: Dict[str, float]) -> List[str]:
+    """提取段落的风格标签"""
+    tags = []
+
+    sentences = re.split(r'[。！？；]', para)
+    sentences = [s for s in sentences if len(s.strip()) > 2]
+    if sentences:
+        short_count = sum(1 for s in sentences if len(s) <= 10)
+        short_ratio = short_count / len(sentences)
+        if short_ratio > 0.4:
+            tags.append("短句密集")
+        elif short_ratio < 0.15:
+            tags.append("长句铺陈")
+
+    if scores['dialogue'] > 0.3:
+        tags.append("对话驱动")
+    if scores['action'] > 0.8:
+        tags.append("动作密集")
+    if scores['description'] > 0.5:
+        tags.append("感官描写")
+    if scores['emotion'] > 1.0:
+        tags.append("情绪浓烈")
+
+    if DIALOGUE_PATTERN.search(para):
+        tags.append("含对话")
+
+    return tags[:5]
+
+
 def get_storage_stats() -> dict:
     """获取参考小说存储统计信息"""
     refs = fetch_all(f'SELECT id, storage_path, storage_type, word_count FROM "references"')

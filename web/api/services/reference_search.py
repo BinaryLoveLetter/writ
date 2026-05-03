@@ -307,6 +307,8 @@ def _quality_filter(candidates: List[Dict], min_words: int = 0) -> List[Dict]:
 
 
 async def _ensure_analyzed(refs: List[Dict]) -> List[Dict]:
+    import asyncio
+    to_analyze = []
     for ref in refs:
         if ref.get('style_notes') and ref['style_notes'].strip():
             continue
@@ -318,6 +320,9 @@ async def _ensure_analyzed(refs: List[Dict]) -> List[Dict]:
                     continue
             except Exception:
                 pass
+        to_analyze.append(ref)
+
+    async def _analyze_one(ref):
         try:
             from web.api.routes.references import _do_deep_analyze
             await _do_deep_analyze(ref['id'])
@@ -326,14 +331,18 @@ async def _ensure_analyzed(refs: List[Dict]) -> List[Dict]:
                 ref.update(dict(ref_updated))
         except Exception as e:
             logger.warning(f"自动分析参考 {ref.get('title', '')} 失败: {e}")
+
+    if to_analyze:
+        await asyncio.gather(*[_analyze_one(ref) for ref in to_analyze])
     return refs
 
 
 def _check_style_conflict(refs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """检测参考小说之间的风格冲突
+    """检测参考小说之间的风格冲突，支持风格互补判断
 
     如果多条参考的风格关键词重叠率过低，说明风格差异过大，
     混合使用会导致AI输出四不像，此时降级为只取最相关的1条。
+    如果重叠率适中（20%-50%），说明风格互补，保留多条参考。
 
     Args:
         refs: 参考小说列表
@@ -358,6 +367,7 @@ def _check_style_conflict(refs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             keywords_list.append(set())
 
     conflict_count = 0
+    complement_count = 0
     total_pairs = 0
     for i in range(len(keywords_list)):
         for j in range(i + 1, len(keywords_list)):
@@ -372,10 +382,15 @@ def _check_style_conflict(refs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 overlap_ratio = overlap / union
                 if overlap_ratio < 0.2:
                     conflict_count += 1
+                elif 0.2 <= overlap_ratio <= 0.5:
+                    complement_count += 1
 
     if total_pairs > 0 and conflict_count / total_pairs > 0.5:
         logger.info(f"检测到风格冲突 ({conflict_count}/{total_pairs} 对冲突)，降级为只取Top1参考")
         return refs[:1]
+
+    if complement_count > 0:
+        logger.info(f"检测到风格互补 ({complement_count}/{total_pairs} 对互补)，保留多条参考")
 
     return refs
 
@@ -399,11 +414,15 @@ def _tokenize_query(query: str) -> List[str]:
     return keywords
 
 
-def format_reference_styles(refs: List[Dict[str, Any]]) -> str:
-    """将参考小说列表格式化为可注入Prompt的风格文本
+def format_reference_styles(refs: List[Dict[str, Any]], rhythm_type: str = "transition") -> str:
+    """将参考小说列表格式化为可注入Prompt的风格文本（示例驱动版）
+
+    优先从 reference_passages 表中获取匹配当前节奏类型的段落示例，
+    无段落时降级为抽象描述模式。
 
     Args:
         refs: 参考小说列表
+        rhythm_type: 当前章节的节奏类型（climax/transition/revelation/cooldown/opening）
 
     Returns:
         格式化后的风格文本
@@ -411,26 +430,79 @@ def format_reference_styles(refs: List[Dict[str, Any]]) -> str:
     if not refs:
         return ""
 
+    RHYTHM_TO_PASSAGE = {
+        "opening": ["opening", "climax", "dialogue"],
+        "transition": ["transition", "dialogue", "emotion"],
+        "climax": ["climax", "action", "revelation"],
+        "revelation": ["revelation", "emotion", "dialogue"],
+        "cooldown": ["cooldown", "emotion", "transition"],
+    }
+    fallback_order = ["climax", "dialogue", "action", "emotion", "transition", "cooldown", "revelation"]
+
     ref_parts = []
     for r in refs:
         style_notes = r.get('style_notes', '')
         if not style_notes:
             continue
+
         try:
             analysis = json.loads(style_notes)
-            ref_parts.append(
-                f"《{r.get('title', '')}》({r.get('plot_types', '')})：\n"
-                f"  语言风格：{analysis.get('language_style', '')}\n"
-                f"  节奏特征：{analysis.get('rhythm', '')}\n"
-                f"  角色模式：{analysis.get('character_patterns', '')}\n"
-                f"  剧情模式：{analysis.get('plot_patterns', '')}\n"
-                f"  模仿建议：{analysis.get('imitation_guide', '')}"
-            )
         except (json.JSONDecodeError, TypeError):
             if style_notes:
                 ref_parts.append(f"《{r.get('title', '')}》：{style_notes[:500]}")
+            continue
 
-    return "\n\n".join(ref_parts)
+        preferred_types = RHYTHM_TO_PASSAGE.get(rhythm_type, fallback_order)
+        search_types = preferred_types + [t for t in fallback_order if t not in preferred_types]
+
+        passages = []
+        for ptype in search_types:
+            rows = fetch_all(
+                "SELECT passage_text, style_tags, passage_type FROM reference_passages "
+                "WHERE reference_id = ? AND passage_type = ? "
+                "ORDER BY quality_score DESC LIMIT 2",
+                (r['id'], ptype)
+            )
+            passages.extend(rows)
+            if len(passages) >= 3:
+                break
+
+        if passages:
+            ref_parts.append(f"【参考风格 — 《{r.get('title', '')}》】")
+            ref_parts.append(f"风格概要：{analysis.get('language_style', '')}")
+            ref_parts.append(f"模仿要点：{analysis.get('imitation_guide', '')}")
+            fingerprint = analysis.get('style_fingerprint')
+            if fingerprint:
+                try:
+                    from web.api.services.ref_storage import fingerprint_to_instructions
+                    fp_instructions = fingerprint_to_instructions(fingerprint)
+                    if fp_instructions:
+                        ref_parts.append(f"量化风格指令：{fp_instructions}")
+                except Exception:
+                    pass
+            ref_parts.append("")
+            for p in passages[:3]:
+                ref_parts.append(f"示例段落（{p['passage_type']}）：")
+                ref_parts.append(p['passage_text'])
+                try:
+                    tags = json.loads(p['style_tags']) if p['style_tags'] else []
+                    if tags:
+                        ref_parts.append(f"——技法标注：{'、'.join(tags[:3])}")
+                except (json.JSONDecodeError, TypeError):
+                    pass
+                ref_parts.append("")
+            ref_parts.append("【风格内化 — 请像这位作者一样写，而不是像AI一样写】")
+            ref_parts.append("· 真人作者从不说'心中一紧'，而是让读者通过身体反应自己感受到紧张")
+            ref_parts.append("· 真人作者从不说'嘴角微微上扬'，而是用'挑了挑眉''嘴角动了动没说话'")
+            ref_parts.append("· 真人作者的'猛然'后面一定有具体后果，'缓缓'后面一定有具体变化")
+            ref_parts.append("")
+        else:
+            ref_parts.append(f"【参考风格 — 《{r.get('title', '')}》({r.get('plot_types', '')})】")
+            ref_parts.append(f"语言风格：{analysis.get('language_style', '')}")
+            ref_parts.append(f"节奏特征：{analysis.get('rhythm', '')}")
+            ref_parts.append(f"模仿建议：{analysis.get('imitation_guide', '')}")
+
+    return "\n".join(ref_parts)
 
 
 def _expand_genre(genre: str) -> List[str]:
