@@ -154,9 +154,31 @@ async def update_novel(novel_id: str, novel: NovelUpdate):
 
 @router.delete("/{novel_id}")
 async def delete_novel(novel_id: str):
-    """删除小说"""
-    execute_query("DELETE FROM novels WHERE id = ?", (novel_id,))
-    return {"success": True, "data": {"message": "小说已删除"}}
+    """删除小说及其所有关联数据"""
+    try:
+        existing = fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,))
+        if not existing:
+            raise HTTPException(status_code=404, detail="小说不存在")
+
+        related_tables = [
+            "chapter_self_checks", "chapter_outlines", "foreshadows",
+            "chapters", "characters", "volumes", "novel_memory",
+            "story_arcs", "compact_memory", "truth_files",
+            "generation_tasks"
+        ]
+        for table in related_tables:
+            try:
+                execute_query(f"DELETE FROM {table} WHERE novel_id = ?", (novel_id,))
+            except Exception:
+                pass
+
+        execute_query("DELETE FROM novels WHERE id = ?", (novel_id,))
+        return {"success": True, "data": {"message": "小说已删除"}}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"删除小说失败: {e}")
+        raise HTTPException(status_code=500, detail="删除小说失败")
 
 
 @router.get("/health/{novel_id}")
