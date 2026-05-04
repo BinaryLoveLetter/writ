@@ -3,13 +3,37 @@
 """
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, Dict, Any
 from uuid import uuid4
 import json
+import logging
 
-from web.database import execute_query, fetch_one, fetch_all
+from web.database import execute_query, fetch_one, fetch_all, transaction
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
+
+DEFAULT_TARGET_CHAPTERS = 50
+DEFAULT_CHAPTER_LENGTH = 3000
+WORD_HEALTH_EXCELLENT_THRESHOLD = 0.9
+WORD_HEALTH_GOOD_THRESHOLD = 0.7
+CHAR_ACTIVE_THRESHOLD = 0.3
+FORESHADOW_DANGER_THRESHOLD = 3
+QUALITY_TREND_WINDOW = 3
+QUALITY_TREND_DELTA = 5
+HOOK_TAIL_LENGTH = 500
+OVERALL_HEALTH_BASE = 80
+OVERALL_HEALTH_PENALTIES = {
+    "word_insufficient": 15,
+    "foreshadow_danger": 10,
+    "foreshadow_warning": 5,
+    "low_hook_rate": 10,
+    "low_conflict_rate": 5,
+    "few_active_chars": 5,
+}
+HOOK_RATE_THRESHOLD = 50
+CONFLICT_RATE_THRESHOLD = 40
+MIN_ACTIVE_CHARS = 2
 
 
 class NovelCreate(BaseModel):
@@ -53,7 +77,7 @@ async def list_novels():
 
 
 @router.get("/stats/summary")
-def get_novels_stats():
+def get_novels_stats() -> Dict[str, Any]:
     """获取所有小说的聚合统计（单次JOIN查询，避免N+1）"""
     stats = fetch_all("""
         SELECT n.id, n.title, n.genre, n.created_at,
@@ -70,16 +94,27 @@ def get_novels_stats():
 
 
 @router.get("/cost-report")
-def cost_report():
+def cost_report() -> Dict[str, Any]:
     from llm_client import get_router
     router = get_router()
     report = router.get_cost_report()
     return {"success": True, "data": report}
 
 
+@router.get("/health/{novel_id}")
+def get_novel_health(novel_id: str) -> Dict[str, Any]:
+    """小说健康度面板 - 全维度诊断"""
+    novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+    return _compute_novel_health_data(novel_id, novel)
+
+
 @router.get("/{novel_id}")
 async def get_novel(novel_id: str):
     """获取单个小说详情"""
+    if novel_id in ("health",):
+        raise HTTPException(status_code=404, detail="请使用 /health/{novel_id} 端点")
     novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
@@ -128,14 +163,17 @@ async def create_novel(novel: NovelCreate):
 @router.put("/{novel_id}")
 async def update_novel(novel_id: str, novel: NovelUpdate):
     """更新小说信息 - 支持自定义预设"""
+    ALLOWED_FIELDS = frozenset([
+        'title', 'author', 'genre', 'status', 'description',
+        'target_chapters', 'chapter_length', 'writing_style',
+        'world_setting', 'plot_structure', 'thrill_density',
+        'quality_threshold', 'custom_rules'
+    ])
     updates = []
     params = []
     
-    for field in ['title', 'author', 'genre', 'status', 'description',
-                  'target_chapters', 'chapter_length', 'writing_style',
-                  'world_setting', 'plot_structure', 'thrill_density',
-                  'quality_threshold', 'custom_rules']:
-        value = getattr(novel, field)
+    for field in ALLOWED_FIELDS:
+        value = getattr(novel, field, None)
         if value is not None:
             updates.append(f"{field} = ?")
             params.append(value)
@@ -160,19 +198,23 @@ async def delete_novel(novel_id: str):
         if not existing:
             raise HTTPException(status_code=404, detail="小说不存在")
 
-        related_tables = [
+        ALLOWED_TABLES = [
             "chapter_self_checks", "chapter_outlines", "foreshadows",
             "chapters", "characters", "volumes", "novel_memory",
             "story_arcs", "compact_memory", "truth_files",
             "generation_tasks"
         ]
-        for table in related_tables:
-            try:
-                execute_query(f"DELETE FROM {table} WHERE novel_id = ?", (novel_id,))
-            except Exception:
-                pass
-
-        execute_query("DELETE FROM novels WHERE id = ?", (novel_id,))
+        ALLOWED_TABLE_SET = frozenset(ALLOWED_TABLES)
+        with transaction() as conn:
+            cursor = conn.cursor()
+            for table in ALLOWED_TABLES:
+                if table not in ALLOWED_TABLE_SET:
+                    continue
+                try:
+                    cursor.execute(f"DELETE FROM {table} WHERE novel_id = ?", (novel_id,))
+                except Exception as e:
+                    logger.warning(f"删除关联表 {table} 失败: {e}")
+            cursor.execute("DELETE FROM novels WHERE id = ?", (novel_id,))
         return {"success": True, "data": {"message": "小说已删除"}}
     except HTTPException:
         raise
@@ -181,10 +223,9 @@ async def delete_novel(novel_id: str):
         raise HTTPException(status_code=500, detail="删除小说失败")
 
 
-@router.get("/health/{novel_id}")
-def get_novel_health(novel_id: str):
+def _compute_novel_health_data(novel_id: str, novel: dict) -> Dict[str, Any]:
     """
-    小说健康度面板 - 全维度诊断
+    小说健康度计算 - 内部函数
     
     返回：
     - 进度指标
@@ -193,9 +234,6 @@ def get_novel_health(novel_id: str):
     - 质量趋势
     - 节奏分析
     """
-    novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
-    if not novel:
-        raise HTTPException(status_code=404, detail="小说不存在")
     
     chapters = fetch_all(
         "SELECT * FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
@@ -209,15 +247,15 @@ def get_novel_health(novel_id: str):
         "SELECT * FROM characters WHERE novel_id = ?", (novel_id,)
     )
     
-    total_chapters_target = novel.get('target_chapters', 50) or 50
+    total_chapters_target = novel.get('target_chapters', DEFAULT_TARGET_CHAPTERS) or DEFAULT_TARGET_CHAPTERS
     written_count = len(chapters)
     outline_count = len(outlines)
     progress_pct = round(written_count / total_chapters_target * 100, 1)
     
     total_words = sum(ch.get('word_count', 0) or 0 for ch in chapters)
     avg_words = round(total_words / max(written_count, 1), 0)
-    target_length = novel.get('chapter_length', 3000) or 3000
-    word_health = "优秀" if avg_words >= target_length * 0.9 else "良好" if avg_words >= target_length * 0.7 else "不足"
+    target_length = novel.get('chapter_length', DEFAULT_CHAPTER_LENGTH) or DEFAULT_CHAPTER_LENGTH
+    word_health = "优秀" if avg_words >= target_length * WORD_HEALTH_EXCELLENT_THRESHOLD else "良好" if avg_words >= target_length * WORD_HEALTH_GOOD_THRESHOLD else "不足"
     
     char_health = []
     for ch in characters:
@@ -226,7 +264,7 @@ def get_novel_health(novel_id: str):
         char_health.append({
             "name": name,
             "appearances": appearances,
-            "active": appearances > written_count * 0.3 if written_count > 0 else False
+            "active": appearances > written_count * CHAR_ACTIVE_THRESHOLD if written_count > 0 else False
         })
     active_chars = sum(1 for c in char_health if c['active'])
     
@@ -249,7 +287,7 @@ def get_novel_health(novel_id: str):
                 resolved_count += 1
         except Exception:
             pass
-    foreshadow_health = "危险" if overdue_count > 3 else "警告" if overdue_count > 0 else "健康"
+    foreshadow_health = "危险" if overdue_count > FORESHADOW_DANGER_THRESHOLD else "警告" if overdue_count > 0 else "健康"
     
     quality_checks = fetch_all(
         "SELECT * FROM chapter_self_checks WHERE novel_id = ? ORDER BY chapter_number",
@@ -266,19 +304,19 @@ def get_novel_health(novel_id: str):
             pass
     avg_quality = round(sum(quality_scores) / max(len(quality_scores), 1), 1) if quality_scores else None
     quality_trend = "稳定"
-    if len(quality_scores) >= 4:
-        recent = quality_scores[-3:]
-        earlier = quality_scores[:3]
-        if sum(recent) / 3 > sum(earlier) / 3 + 5:
+    if len(quality_scores) >= QUALITY_TREND_WINDOW * 2:
+        recent = quality_scores[-QUALITY_TREND_WINDOW:]
+        earlier = quality_scores[:QUALITY_TREND_WINDOW]
+        if sum(recent) / QUALITY_TREND_WINDOW > sum(earlier) / QUALITY_TREND_WINDOW + QUALITY_TREND_DELTA:
             quality_trend = "上升"
-        elif sum(recent) / 3 < sum(earlier) / 3 - 5:
+        elif sum(recent) / QUALITY_TREND_WINDOW < sum(earlier) / QUALITY_TREND_WINDOW - QUALITY_TREND_DELTA:
             quality_trend = "下降"
     
     rhythm_analysis = []
     if chapters:
         for i, ch in enumerate(chapters):
             content = ch.get('content', '') or ''
-            has_hook = any(kw in content[-500:] for kw in ['？', '！', '……', '然而', '但是', '就在'])
+            has_hook = any(kw in content[-HOOK_TAIL_LENGTH:] for kw in ['？', '！', '……', '然而', '但是', '就在'])
             has_conflict = any(kw in content for kw in ['突然', '然而', '但是', '不料'])
             rhythm_analysis.append({
                 "chapter": ch.get('chapter_number', i + 1),
@@ -290,19 +328,19 @@ def get_novel_health(novel_id: str):
     hook_rate = sum(1 for r in rhythm_analysis if r['has_hook']) / max(len(rhythm_analysis), 1) * 100
     conflict_rate = sum(1 for r in rhythm_analysis if r['has_conflict']) / max(len(rhythm_analysis), 1) * 100
     
-    overall_health = 80
+    overall_health = OVERALL_HEALTH_BASE
     if word_health == "不足":
-        overall_health -= 15
+        overall_health -= OVERALL_HEALTH_PENALTIES["word_insufficient"]
     if foreshadow_health == "危险":
-        overall_health -= 10
+        overall_health -= OVERALL_HEALTH_PENALTIES["foreshadow_danger"]
     elif foreshadow_health == "警告":
-        overall_health -= 5
-    if hook_rate < 50:
-        overall_health -= 10
-    if conflict_rate < 40:
-        overall_health -= 5
-    if active_chars < 2 and len(characters) > 0:
-        overall_health -= 5
+        overall_health -= OVERALL_HEALTH_PENALTIES["foreshadow_warning"]
+    if hook_rate < HOOK_RATE_THRESHOLD:
+        overall_health -= OVERALL_HEALTH_PENALTIES["low_hook_rate"]
+    if conflict_rate < CONFLICT_RATE_THRESHOLD:
+        overall_health -= OVERALL_HEALTH_PENALTIES["low_conflict_rate"]
+    if active_chars < MIN_ACTIVE_CHARS and len(characters) > 0:
+        overall_health -= OVERALL_HEALTH_PENALTIES["few_active_chars"]
     overall_health = max(0, min(100, overall_health))
     
     return {

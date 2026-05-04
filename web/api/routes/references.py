@@ -244,12 +244,14 @@ async def search_references(page: int = Query(default=1, ge=1), page_size: int =
     total = fetch_one('SELECT COUNT(*) as count FROM "references"')
     return {
         "success": True,
-        "data": references,
-        "pagination": {
-            "page": page,
-            "page_size": page_size,
-            "total": total['count'] if total else 0,
-            "total_pages": (total['count'] + page_size - 1) // page_size if total else 0
+        "data": {
+            "items": references,
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total['count'] if total else 0,
+                "total_pages": (total['count'] + page_size - 1) // page_size if total else 0
+            }
         }
     }
 
@@ -288,7 +290,7 @@ class DirectoryImportRequest(BaseModel):
 
 
 class LinkImportRequest(BaseModel):
-    urls: List[str]
+    urls: List[str] = Field(..., max_length=10)
     auto_analyze: bool = True
 
 
@@ -432,10 +434,26 @@ def import_from_directory(request: DirectoryImportRequest):
         raise HTTPException(status_code=400, detail=f"目录不存在: {request.directory}")
     if not dir_path.is_dir():
         raise HTTPException(status_code=400, detail=f"路径不是目录: {request.directory}")
-    try:
-        dir_path.relative_to(PPath.cwd())
-    except ValueError:
-        raise HTTPException(status_code=403, detail="仅允许访问当前工作目录下的子目录")
+    
+    allowed_roots = [PPath.cwd().resolve()]
+    data_dir = PPath(os.environ.get("DATA_DIR", "data")).resolve()
+    if data_dir.exists():
+        allowed_roots.append(data_dir)
+    import_allowed_dir = PPath(os.environ.get("IMPORT_ALLOWED_DIR", "")).resolve()
+    if import_allowed_dir.exists() and import_allowed_dir.is_dir():
+        allowed_roots.append(import_allowed_dir)
+    
+    path_allowed = False
+    for root in allowed_roots:
+        try:
+            dir_path.relative_to(root)
+            path_allowed = True
+            break
+        except ValueError:
+            continue
+    
+    if not path_allowed:
+        raise HTTPException(status_code=403, detail="仅允许访问当前工作目录、数据目录或IMPORT_ALLOWED_DIR指定目录下的子目录")
 
     all_files = []
     if request.recursive:
@@ -1099,6 +1117,9 @@ def batch_classify_genres():
 @router.get("/{ref_id}")
 async def get_reference(ref_id: str):
     """获取单条参考详情（不含全文，全文通过 /{ref_id}/full-text 获取）"""
+    if ref_id in ("smart-search", "add-reference", "batch-import", "upload-txt",
+                   "batch-upload-txt", "increment-view", "deep-analyze", "remove-duplicates"):
+        raise HTTPException(status_code=404, detail="端点路径错误")
     ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
     if not ref:
         raise HTTPException(status_code=404, detail="参考作品不存在")
@@ -1316,6 +1337,10 @@ def batch_import(items: List[BatchImportItem]):
     }
 
 
+MAX_UPLOAD_SIZE = 100 * 1024 * 1024
+MAX_BATCH_UPLOAD_COUNT = 20
+
+
 @router.post("/upload-txt")
 def upload_txt_file(file: UploadFile = File(...)):
     """上传小说文件，支持txt/epub/pdf/mobi/azw3/html等格式，自动解析分章和元数据"""
@@ -1324,7 +1349,9 @@ def upload_txt_file(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail=f"不支持的格式{ext}，支持: {', '.join(sorted(SUPPORTED_EXTENSIONS))}")
 
     try:
-        content = file.file.read()
+        content = file.file.read(MAX_UPLOAD_SIZE + 1)
+        if len(content) > MAX_UPLOAD_SIZE:
+            raise HTTPException(status_code=400, detail=f"文件大小超过限制（最大{MAX_UPLOAD_SIZE // 1024 // 1024}MB）")
         text, format_info = extract_text(file_content=content, filename=file.filename)
 
         if not text or len(text.strip()) < 50:
@@ -1373,6 +1400,8 @@ def upload_txt_file(file: UploadFile = File(...)):
 @router.post("/batch-upload-txt")
 def batch_upload_txt(files: List[UploadFile] = File(...)):
     """批量上传多个小说文件，支持txt/epub/pdf/mobi/azw3/html等格式"""
+    if len(files) > MAX_BATCH_UPLOAD_COUNT:
+        raise HTTPException(status_code=400, detail=f"单次最多上传{MAX_BATCH_UPLOAD_COUNT}个文件")
     results = []
     success_count = 0
     fail_count = 0
