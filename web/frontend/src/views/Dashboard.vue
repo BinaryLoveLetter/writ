@@ -280,7 +280,7 @@ onMounted(() => {
 
 async function loadDashboard() {
   try {
-    const [novels, statsRes] = await Promise.all([
+    const [, , statsRes] = await Promise.all([
       novelStore.fetchNovels(),
       referenceStore.fetchReferences(),
       axios.get('/novels/stats/summary')
@@ -289,7 +289,7 @@ async function loadDashboard() {
     const refs = referenceStore.references
     const novelStats = (statsRes && statsRes.data && (statsRes.data.data || statsRes.data)) || []
 
-    recentNovels.value = novels.slice(0, 5)
+    recentNovels.value = novelStore.novels.slice(0, 5)
     recentRefs.value = refs.slice(0, 5)
 
     let totalWords = 0
@@ -305,7 +305,7 @@ async function loadDashboard() {
         total_words: ns.total_words || 0
       })
 
-      const novel = novels.find(n => n.id === ns.id)
+      const novel = novelStore.novels.find(n => n.id === ns.id)
       if (novel) {
         novel.chapter_count = ns.chapter_count || 0
         novel.total_words = ns.total_words || 0
@@ -318,6 +318,7 @@ async function loadDashboard() {
     }
   } catch (error) {
     console.error('加载仪表盘失败:', error)
+    showToast('加载仪表盘失败，请刷新重试', 'error')
   }
 }
 
@@ -380,7 +381,7 @@ async function createAndGenerate() {
       description: ''
     })
 
-    const novelId = res.data?.data?.novel_id || res.data?.data?.id || res.data?.id
+    const novelId = res?.data?.novel_id || res?.data?.id || res?.novel_id || res?.id
     if (!novelId) {
       showToast('小说创建成功但未获取到ID，请手动选择', 'warning')
       showQuickGenerate.value = false

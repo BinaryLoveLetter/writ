@@ -366,7 +366,7 @@ async function createCharacter() {
     showDialog.value = false
     showToast('角色创建成功！', 'success')
   } catch (error) {
-    showToast('创建失败，请重试', 'error')
+    showToast('创建失败: ' + (error.response?.data?.detail || error.message || '请重试'), 'error')
   }
 }
 

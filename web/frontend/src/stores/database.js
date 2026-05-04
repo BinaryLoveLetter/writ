@@ -21,7 +21,10 @@ export const useDatabaseStore = defineStore('database', () => {
     try {
       const res = await axios.get('/database/backups')
       backups.value = res.data.data || res.data || []
-    } catch { /* ignore */ }
+    } catch (error) {
+      console.error('获取备份列表失败:', error)
+      backups.value = []
+    }
   }
 
   async function createBackup(name) {

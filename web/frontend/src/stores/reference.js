@@ -15,13 +15,14 @@ export const useReferenceStore = defineStore('reference', () => {
     loading.value = true
     try {
       const res = await axios.get('/references/', { params: { page, page_size: pageSize.value } })
-      const data = res.data.data || res.data || []
-      const pagination = res.data.pagination || {}
+      const rawData = res.data.data || res.data || {}
+      const items = Array.isArray(rawData) ? rawData : (rawData.items || [])
+      const pagination = rawData.pagination || res.data.pagination || {}
 
       if (append) {
-        references.value = [...references.value, ...data]
+        references.value = [...references.value, ...items]
       } else {
-        references.value = data
+        references.value = items
       }
 
       currentPage.value = pagination.page || page

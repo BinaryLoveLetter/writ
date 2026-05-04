@@ -327,14 +327,14 @@
             <div v-if="aiDetectResult" class="ai-detect-section">
               <h4>🎯 AI检测评分</h4>
               <div class="ai-detect-score-bar">
-                <span>AI概率: {{ (aiDetectResult.ai_probability * 100).toFixed(1) }}%</span>
-                <span :class="aiDetectResult.ai_probability > 0.7 ? 'score-bad' : aiDetectResult.ai_probability > 0.4 ? 'score-ok' : 'score-good'">
-                  {{ aiDetectResult.ai_probability > 0.7 ? '高风险' : aiDetectResult.ai_probability > 0.4 ? '中等' : '低风险' }}
+                <span>AI概率: {{ ((aiDetectResult.ai_probability ?? 0) * 100).toFixed(1) }}%</span>
+                <span :class="(aiDetectResult.ai_probability ?? 0) > 0.7 ? 'score-bad' : (aiDetectResult.ai_probability ?? 0) > 0.4 ? 'score-ok' : 'score-good'">
+                  {{ (aiDetectResult.ai_probability ?? 0) > 0.7 ? '高风险' : (aiDetectResult.ai_probability ?? 0) > 0.4 ? '中等' : '低风险' }}
                 </span>
-                <span style="font-size: 11px; color: var(--ink-light);">检测器: {{ aiDetectResult.provider }}</span>
+                <span style="font-size: 11px; color: var(--ink-light);">检测器: {{ aiDetectResult.provider || '内置' }}</span>
               </div>
               <div class="ai-detect-prob-bar">
-                <div class="ai-detect-fill" :style="{ width: (aiDetectResult.ai_probability * 100) + '%' }"></div>
+                <div class="ai-detect-fill" :style="{ width: ((aiDetectResult.ai_probability ?? 0) * 100) + '%' }"></div>
               </div>
               <div v-if="aiDetectResult.is_ai" style="margin-top: 8px;">
                 <button class="btn-gothic btn-small" @click="aiRewriteChapter" :disabled="aiRewriting" style="border-color: #e91e63; font-size: 11px;">
@@ -343,7 +343,7 @@
               </div>
               <div v-if="aiRewriteResult" style="margin-top: 8px; font-size: 12px;">
                 <div v-if="aiRewriteResult.was_rewritten" style="color: var(--jade-light);">
-                  ✅ 已改写 | 原AI概率: {{ (aiRewriteResult.original_ai_prob * 100).toFixed(1) }}%
+                  ✅ 已改写 | 原AI概率: {{ ((aiRewriteResult.original_ai_prob ?? 0) * 100).toFixed(1) }}%
                 </div>
                 <div v-else style="color: var(--ink-light);">
                   ℹ️ 无需改写，当前文本AI概率已足够低
@@ -587,6 +587,7 @@ const dragIndex = ref(-1)
 const dragOverIndex = ref(-1)
 
 let autoSaveTimer = null
+let streamAbortController = null
 let skipAutoSave = false
 
 const saveStatusText = computed(() => {
@@ -651,7 +652,9 @@ async function loadAvailableRefs() {
         return !!(parsed.language_style || parsed.rhythm || parsed.plot_patterns)
       } catch { return false }
     })
-  } catch {
+  } catch (e) {
+    console.error('加载参考库失败:', e)
+    showToast('加载参考库失败', 'warning')
     availableRefs.value = []
   } finally {
     refLoading.value = false
@@ -761,8 +764,16 @@ async function createNewChapter() {
       content: '',
       word_count: 0
     })
-    chapterList.value.push(newCh.data || newCh)
-    switchChapter(newCh.data || newCh)
+    const chapterData = newCh.data || newCh
+    const newChapter = {
+      id: chapterData.chapter_id || chapterData.id,
+      chapter_number: nextNum,
+      title: title,
+      novel_id: novelId.value,
+      word_count: 0
+    }
+    chapterList.value.push(newChapter)
+    switchChapter(newChapter)
     showToast('新章节已创建', 'success')
   } catch (error) {
     console.error('创建章节失败:', error)
@@ -806,7 +817,7 @@ async function generateChapter() {
       characters_info: '',
       reference_ids: selectedRefIds.value.length > 0 ? selectedRefIds.value : undefined
     })
-    aiResult.value = res.data.content || res.data.data?.content || ''
+    aiResult.value = res.data.data?.content || res.data.content || ''
     showToast('章节生成成功！', 'success')
   } catch (error) {
     console.error('生成失败:', error)
@@ -828,7 +839,7 @@ async function suggestContinuation() {
       text: content.value,
       style: 'continue'
     })
-    aiResult.value = res.data.suggestion || ''
+    aiResult.value = res.data.data?.suggestion || res.data.suggestion || ''
     showToast('续写建议已生成', 'success')
   } catch (error) {
     showToast('生成失败', 'error')
@@ -848,9 +859,9 @@ async function checkConsistency() {
     const res = await axios.post('/ai/check-consistency', {
       chapter_content: content.value
     })
-    aiResult.value = res.data.issues || ''
-    if (res.data.quality) {
-      qualityReport.value = res.data.quality
+    aiResult.value = res.data.data?.issues || res.data.issues || ''
+    if (res.data.data?.quality || res.data.quality) {
+      qualityReport.value = res.data.data?.quality || res.data.quality
     }
     showToast('一致性检查完成', 'success')
   } catch (error) {
@@ -865,16 +876,26 @@ async function loadContextPreview() {
   contextLoading.value = true
   try {
     const res = await axios.get(`/novels/${novelId.value}/context-preview`)
-    if (res.data && typeof res.data === 'object') {
+    if (res.data && res.data.data && typeof res.data.data === 'object') {
       const filtered = {}
-      for (const [key, value] of Object.entries(res.data)) {
+      for (const [key, value] of Object.entries(res.data.data)) {
         if (value && typeof value === 'string' && value.trim()) {
           filtered[key] = value
         }
       }
       contextPreview.value = Object.keys(filtered).length > 0 ? filtered : null
+    } else if (res.data && typeof res.data === 'object' && !res.data.data) {
+      const filtered = {}
+      for (const [key, value] of Object.entries(res.data)) {
+        if (value && typeof value === 'string' && value.trim() && key !== 'success') {
+          filtered[key] = value
+        }
+      }
+      contextPreview.value = Object.keys(filtered).length > 0 ? filtered : null
     }
-  } catch {
+  } catch (e) {
+    console.error('加载上下文预览失败:', e)
+    showToast('加载上下文预览失败', 'warning')
     contextPreview.value = null
   } finally {
     contextLoading.value = false
@@ -882,7 +903,6 @@ async function loadContextPreview() {
 }
 
 async function loadQualityReport() {
-  if (qualityReport.value) return
   if (!novelId.value || !currentChapter.value) return
   try {
     const chNum = currentChapter.value.chapter_number
@@ -890,9 +910,22 @@ async function loadQualityReport() {
       axios.post(`/novels/${novelId.value}/anti-slop/${chNum}`),
       axios.post(`/novels/${novelId.value}/rule-audit/${chNum}`)
     ])
+    const slopData = slopRes.status === 'fulfilled' && slopRes.value ? slopRes.value.data?.data : null
+    const auditData = auditRes.status === 'fulfilled' && auditRes.value ? auditRes.value.data?.data : null
+
+    const slopScore = slopData?.slop_score ?? 0
+    const auditIssues = auditData?.issues ?? []
+    const overallScore = Math.max(0, Math.round(100 - slopScore * 10 - auditIssues.length * 3))
+
     qualityReport.value = {
-      slop: slopRes.status === 'fulfilled' ? slopRes.value.data?.data : null,
-      audit: auditRes.status === 'fulfilled' ? auditRes.value.data?.data : null
+      ai_score: Math.round(slopScore * 10),
+      coherence_score: Math.max(0, 100 - auditIssues.filter(i => (i.type || i) === 'coherence').length * 15),
+      consistency_score: Math.max(0, 100 - auditIssues.filter(i => (i.type || i) === 'consistency').length * 15),
+      overall_score: overallScore,
+      slop: slopData,
+      audit: auditData,
+      issues: auditIssues.map(i => typeof i === 'string' ? i : i.message || i.description || JSON.stringify(i)),
+      readability: null
     }
   } catch (error) {
     showToast('加载质量报告失败', 'warning')
@@ -1023,10 +1056,10 @@ async function aiDetectChapter() {
   try {
     const chNum = currentChapter.value.chapter_number
     const res = await axios.get(`/detection/chapter/${novelId.value}/${chNum}`)
-    aiDetectResult.value = res.data
+    aiDetectResult.value = res.data.data || res.data
     aiTab.value = 'quality'
-    const prob = ((res.data.ai_probability || 0) * 100).toFixed(1)
-    showToast(`AI检测完成，AI概率 ${prob}%`, res.data.is_ai ? 'warning' : 'success')
+    const prob = (((res.data.data || res.data).ai_probability || 0) * 100).toFixed(1)
+    showToast(`AI检测完成，AI概率 ${prob}%`, (res.data.data || res.data).is_ai ? 'warning' : 'success')
   } catch (error) {
     showToast('AI检测失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   } finally {
@@ -1043,10 +1076,11 @@ async function aiRewriteChapter() {
   try {
     const chNum = currentChapter.value.chapter_number
     const res = await axios.post(`/detection/chapter/${novelId.value}/${chNum}/rewrite?target_ai_prob=0.3`)
-    aiRewriteResult.value = res.data
-    if (res.data.was_rewritten) {
+    const rewriteData = res.data.data || res.data
+    aiRewriteResult.value = rewriteData
+    if (rewriteData.was_rewritten) {
       showToast('反检测改写完成，内容已更新', 'success')
-      const chRes = await axios.get(`/chapters/${novelId.value}`)
+      const chRes = await axios.get('/chapters/', { params: { novel_id: novelId.value } })
       const chapters = chRes.data?.data || chRes.data || []
       const updated = chapters.find(c => c.chapter_number === chNum)
       if (updated) {
@@ -1070,7 +1104,8 @@ async function loadCostReport() {
   try {
     const res = await axios.get('/novels/cost-report')
     costReport.value = res.data.data || null
-  } catch {
+  } catch (e) {
+    console.error('加载成本报告失败:', e)
     costReport.value = null
     showToast('加载成本报告失败', 'warning')
   }
@@ -1083,7 +1118,8 @@ async function loadForeshadows() {
     const res = await axios.get(`/chapters/foreshadows/${novelId.value}`)
     const data = res.data.data || res.data
     foreshadows.value = Array.isArray(data) ? data : (data.hooks || data.foreshadows || [])
-  } catch {
+  } catch (e) {
+    console.error('加载伏笔数据失败:', e)
     foreshadows.value = []
     showToast('加载伏笔数据失败', 'warning')
   } finally {
@@ -1097,7 +1133,8 @@ async function loadBranchStatus() {
   try {
     const res = await axios.get(`/novels/${novelId.value}/branch-status`)
     branchStatus.value = res.data.data || null
-  } catch {
+  } catch (e) {
+    console.error('加载分支状态失败:', e)
     branchStatus.value = null
     showToast('加载分支状态失败', 'warning')
   } finally {
@@ -1114,9 +1151,10 @@ async function generateChoices() {
   try {
     const chNum = currentChapter.value.chapter_number
     const res = await axios.post(`/novels/${novelId.value}/generate-choices/${chNum}`)
-    branchChoices.value = res.data.data?.choices || []
+    branchChoices.value = (res.data.data || res.data)?.choices || []
     showToast(`生成了${branchChoices.value.length}个分支选择`, 'success')
-  } catch {
+  } catch (e) {
+    console.error('分支生成失败:', e)
     showToast('分支生成失败', 'error')
   } finally {
     branchLoading.value = false
@@ -1133,7 +1171,8 @@ async function applyChoice(choiceId) {
       branchChoices.value = []
       await loadBranchStatus()
     }
-  } catch {
+  } catch (e) {
+    console.error('选择应用失败:', e)
     showToast('选择应用失败', 'error')
   }
 }
@@ -1147,8 +1186,9 @@ async function loadTKGData() {
       axios.get(`/generator/tkg/conflicts/${novelId.value}`)
     ])
     tkgStats.value = statsRes.data.data || null
-    tkgConflicts.value = conflictsRes.data.data?.conflicts || []
-  } catch {
+    tkgConflicts.value = (conflictsRes.data.data || conflictsRes.data)?.conflicts || []
+  } catch (e) {
+    console.error('加载TKG数据失败:', e)
     tkgStats.value = null
     tkgConflicts.value = []
     showToast('加载知识图谱失败', 'warning')
@@ -1170,11 +1210,12 @@ async function extractTKG() {
       chapter_number: chNum
     })
     if (res.data.success) {
-      const added = res.data.data?.added || 0
+      const added = (res.data.data || res.data)?.added || 0
       showToast(`提取完成，新增${added}条关系`, 'success')
       await loadTKGData()
     }
-  } catch {
+  } catch (e) {
+    console.error('图谱提取失败:', e)
     showToast('图谱提取失败', 'error')
   } finally {
     tkgLoading.value = false
@@ -1200,10 +1241,11 @@ async function directorExpand() {
     }
     const res = await axios.post('/generator/director/expand', payload)
     if (res.data.success) {
-      directorResult.value = res.data.data
+      directorResult.value = res.data.data || res.data
       showToast('导演模式扩展完成', 'success')
     }
-  } catch {
+  } catch (e) {
+    console.error('导演模式扩展失败:', e)
     showToast('导演模式扩展失败', 'error')
   } finally {
     aiLoading.value = false
@@ -1328,11 +1370,12 @@ async function generateChecklist() {
       chapter_number: chNum,
     })
     if (res.data.success) {
-      writingChecklist.value = res.data.data.checklist || []
+      writingChecklist.value = (res.data.data || res.data).checklist || []
       checklistReport.value = null
       showToast(`生成了${writingChecklist.value.length}条检查项`, 'success')
     }
-  } catch {
+  } catch (e) {
+    console.error('Checklist生成失败:', e)
     showToast('Checklist生成失败', 'error')
   }
 }
@@ -1350,11 +1393,13 @@ async function checkChecklist() {
       checklist: writingChecklist.value.length > 0 ? writingChecklist.value : null,
     })
     if (res.data.success) {
-      writingChecklist.value = res.data.data.checklist || []
-      checklistReport.value = res.data.data.report || null
+      const checkData = res.data.data || res.data
+      writingChecklist.value = checkData.checklist || []
+      checklistReport.value = checkData.report || null
       showToast('Checklist检查完成', 'success')
     }
-  } catch {
+  } catch (e) {
+    console.error('Checklist检查失败:', e)
     showToast('Checklist检查失败', 'error')
   }
 }
@@ -1371,7 +1416,7 @@ async function summarizeText() {
       text: content.value,
       summary_type: 'plot'
     })
-    aiResult.value = res.data.summary || ''
+    aiResult.value = res.data.data?.summary || res.data.summary || ''
     showToast('总结生成成功', 'success')
   } catch (error) {
     showToast('总结失败', 'error')
@@ -1391,12 +1436,10 @@ async function expandSelection(expandType) {
 
   aiLoading.value = true
   try {
-    const res = await axios.post('/chapters/ai-expand', null, {
-      params: {
-        novel_id: novelId.value,
-        selected_text: selectedText,
-        expand_type: expandType
-      }
+    const res = await axios.post('/chapters/ai-expand', {
+      novel_id: novelId.value,
+      selected_text: selectedText,
+      expand_type: expandType
     })
     const data = res.data.data || res.data
     aiResult.value = data.expanded_text || ''
@@ -1421,10 +1464,10 @@ async function selfCheckChapter() {
       chapter_num: currentChapter.value?.chapter_number || 1,
       genre: novelStore.currentNovel?.genre || ''
     })
-    const data = res.data
-    const checkResult = data.check_result || data.data?.check_result || ''
-    const overall = data.verdict || data.data?.verdict || ''
-    const rating = data.overall_rating || data.data?.overall_rating || ''
+    const data = res.data.data || res.data
+    const checkResult = data.check_result || ''
+    const overall = data.verdict || ''
+    const rating = data.overall_rating || ''
 
     let resultText = `🩺 章节自检结果\n`
     if (overall) resultText += `综合判定：${overall === 'PASS' ? '✅ 通过' : overall === 'PARTIAL' ? '⚠️ 部分通过' : '❌ 未通过'}\n`
@@ -1468,11 +1511,17 @@ async function aiContinueStream() {
   aiLoadingText.value = 'AI正在续写...'
   aiResult.value = ''
   streamProgress.value = 0
+  streamAbortController = new AbortController()
 
   try {
+    const authToken = localStorage.getItem('auth_token') || ''
+    const headers = { 'Content-Type': 'application/json' }
+    if (authToken) {
+      headers['Authorization'] = `Bearer ${authToken}`
+    }
     const response = await fetch(`${API_BASE}/chapters/ai-continue`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         novel_id: novelId.value,
         current_content: content.value,
@@ -1480,7 +1529,8 @@ async function aiContinueStream() {
         style_hint: '',
         outline: outlineText.value,
         stream: true
-      })
+      }),
+      signal: streamAbortController.signal
     })
 
     if (!response.ok) {
@@ -1558,6 +1608,8 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
   if (autoSaveTimer) clearTimeout(autoSaveTimer)
+  if (window.speechSynthesis) window.speechSynthesis.cancel()
+  if (streamAbortController) streamAbortController.abort()
 })
 
 function handleKeydown(e) {
@@ -1620,7 +1672,8 @@ async function saveChapterOrder() {
       chapter_number: i + 1
     }))
     await axios.put('/chapters/reorder', { orders }, { silent: true })
-  } catch {
+  } catch (e) {
+    console.error('章节排序保存失败:', e)
     showToast('章节排序保存失败', 'warning')
   }
 }
