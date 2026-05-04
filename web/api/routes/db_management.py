@@ -6,9 +6,13 @@ from pydantic import BaseModel
 from typing import Optional
 import sys
 import os
+import hmac
+import logging
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+
+logger = logging.getLogger(__name__)
 
 from web.database import (
     backup_database,
@@ -17,21 +21,25 @@ from web.database import (
     delete_backup,
     export_database,
     import_database,
-    get_database_info
+    get_database_info,
+    DB_DIR
 )
 from web.api.services.auto_backup import scheduler
 
 router = APIRouter()
 
-ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", os.environ.get("AUTH_TOKEN", ""))
+_ADMIN_MODE = bool(ADMIN_TOKEN)
+if not ADMIN_TOKEN:
+    logger.warning("⚠️  安全警告: ADMIN_TOKEN 未设置！数据库管理端点需 AUTH_TOKEN 才可访问")
 
 
 def _verify_admin(request: Request):
     if not ADMIN_TOKEN:
-        return
+        raise HTTPException(status_code=403, detail="安全限制：请设置 ADMIN_TOKEN 环境变量后访问此端点")
     auth = request.headers.get("Authorization", "")
     token = auth.replace("Bearer ", "") if auth.startswith("Bearer ") else ""
-    if token != ADMIN_TOKEN:
+    if not hmac.compare_digest(token, ADMIN_TOKEN):
         raise HTTPException(status_code=401, detail="未授权访问")
 
 
@@ -64,8 +72,9 @@ class AutoBackupSettings(BaseModel):
 
 
 @router.get("/info")
-def get_db_info():
+def get_db_info(request: Request):
     """获取数据库信息"""
+    _verify_admin(request)
     try:
         info = get_database_info()
         return {"success": True, "data": info}
@@ -86,7 +95,6 @@ def create_backup(request: Request, backup_req: BackupRequest = None):
                 "success": True,
                 "data": {
                     "message": "备份成功",
-                    "backup_path": str(backup_path),
                     "backup_name": backup_path.name
                 }
             }
@@ -98,8 +106,9 @@ def create_backup(request: Request, backup_req: BackupRequest = None):
 
 
 @router.get("/backups")
-async def list_db_backups():
+async def list_db_backups(request: Request):
     """列出所有备份"""
+    _verify_admin(request)
     try:
         backups = list_backups()
         return {"success": True, "data": backups}
@@ -159,12 +168,16 @@ def export_db(http_request: Request, request: ExportRequest = None):
     """导出数据库"""
     try:
         target_path = request.target_path if request else None
-        
+
         if target_path:
-            exported_path = export_database(target_path)
+            resolved = Path(target_path).resolve()
+            try:
+                resolved.relative_to(DB_DIR.resolve())
+            except ValueError:
+                raise HTTPException(status_code=400, detail="导出路径必须在数据目录内")
+            exported_path = export_database(resolved)
         else:
-            # 默认导出到当前目录
-            exported_path = export_database(Path("."))
+            exported_path = export_database(DB_DIR)
         
         return {
             "success": True,
@@ -182,10 +195,13 @@ def export_db(http_request: Request, request: ExportRequest = None):
 def import_db(http_request: Request, request: ImportRequest):
     _verify_admin(http_request)
     """导入数据库"""
-    if ".." in request.source_path:
-        raise HTTPException(status_code=400, detail="非法的源路径")
+    resolved = Path(request.source_path).resolve()
     try:
-        success = import_database(request.source_path)
+        resolved.relative_to(DB_DIR.resolve())
+    except ValueError:
+        raise HTTPException(status_code=400, detail="导入路径必须在数据目录内")
+    try:
+        success = import_database(str(resolved))
         
         if success:
             return {
@@ -200,8 +216,9 @@ def import_db(http_request: Request, request: ImportRequest):
 
 
 @router.get("/auto-backup/settings")
-async def get_auto_backup_settings():
+async def get_auto_backup_settings(request: Request):
     """获取自动备份设置"""
+    _verify_admin(request)
     return {
         "success": True,
         "data": scheduler.settings
@@ -209,7 +226,8 @@ async def get_auto_backup_settings():
 
 
 @router.post("/auto-backup/settings")
-async def update_auto_backup_settings(request: AutoBackupSettings):
+async def update_auto_backup_settings(http_request: Request, request: AutoBackupSettings):
+    _verify_admin(http_request)
     """更新自动备份设置"""
     try:
         settings_dict = request.model_dump() if hasattr(request, 'model_dump') else request.dict()
@@ -227,7 +245,8 @@ async def update_auto_backup_settings(request: AutoBackupSettings):
 
 
 @router.post("/auto-backup/trigger")
-def trigger_auto_backup():
+def trigger_auto_backup(http_request: Request):
+    _verify_admin(http_request)
     """手动触发一次自动备份"""
     try:
         scheduler._perform_backup()

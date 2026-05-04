@@ -14,8 +14,10 @@ import base64
 import io
 import logging
 import re
+import socket
 import zipfile
 import tempfile
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Optional, Tuple, List
 from urllib.parse import urlparse
@@ -28,7 +30,36 @@ from web.database import fetch_one
 logger = logging.getLogger(__name__)
 
 DOWNLOAD_TIMEOUT = 120
-MAX_DOWNLOAD_SIZE = 200 * 1024 * 1024  # 200MB
+MAX_DOWNLOAD_SIZE = 200 * 1024 * 1024
+
+PRIVATE_NETWORKS = [
+    ip_network("10.0.0.0/8"),
+    ip_network("172.16.0.0/12"),
+    ip_network("192.168.0.0/16"),
+    ip_network("127.0.0.0/8"),
+    ip_network("169.254.0.0/16"),
+    ip_network("0.0.0.0/8"),
+]
+
+
+def _is_safe_url(url: str) -> Tuple[bool, str]:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return False, f"不支持的协议: {parsed.scheme}"
+    hostname = parsed.hostname
+    if not hostname:
+        return False, "URL缺少主机名"
+    try:
+        ip_str = socket.gethostbyname(hostname)
+        addr = ip_address(ip_str)
+        for network in PRIVATE_NETWORKS:
+            if addr in network:
+                return False, f"禁止访问内网地址: {hostname}"
+    except socket.gaierror:
+        return False, f"无法解析主机名: {hostname}"
+    except Exception as e:
+        return False, f"URL校验失败: {str(e)[:100]}"
+    return True, ""
 
 
 def decode_thunder_link(thunder_url: str) -> str:
@@ -111,6 +142,10 @@ async def download_and_import(url: str) -> dict:
         if not real_url:
             return {"success": False, "link_type": "thunder", "message": "迅雷链接解码失败"}
 
+    safe, reason = _is_safe_url(real_url)
+    if not safe:
+        return {"success": False, "link_type": "http", "message": f"URL安全校验失败: {reason}"}
+
     try:
         filename, file_content = await _download_file(real_url)
     except Exception as e:
@@ -163,10 +198,22 @@ async def _download_file(url: str) -> Tuple[Optional[str], Optional[bytes]]:
 
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(DOWNLOAD_TIMEOUT, connect=30),
-        follow_redirects=True,
+        follow_redirects=False,
         headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     ) as client:
-        async with client.stream("GET", url) as response:
+        current_url = url
+        for _ in range(6):
+            safe, reason = _is_safe_url(current_url)
+            if not safe:
+                raise Exception(f"重定向目标安全校验失败: {reason}")
+            response = await client.get(current_url)
+            if response.status_code in (301, 302, 303, 307, 308):
+                redirect_url = response.headers.get("location", "")
+                if redirect_url:
+                    from urllib.parse import urljoin
+                    current_url = urljoin(current_url, redirect_url)
+                    continue
+                raise Exception("重定向缺少location头")
             if response.status_code != 200:
                 raise Exception(f"HTTP {response.status_code}")
 
@@ -187,15 +234,12 @@ async def _download_file(url: str) -> Tuple[Optional[str], Optional[bytes]]:
                 if not filename:
                     filename = "downloaded_file.txt"
 
-            chunks = []
-            total_size = 0
-            async for chunk in response.aiter_bytes(chunk_size=1024 * 64):
-                total_size += len(chunk)
-                if total_size > MAX_DOWNLOAD_SIZE:
-                    raise Exception(f"文件超过{MAX_DOWNLOAD_SIZE // 1024 // 1024}MB限制")
-                chunks.append(chunk)
+            if len(response.content) > MAX_DOWNLOAD_SIZE:
+                raise Exception(f"文件超过{MAX_DOWNLOAD_SIZE // 1024 // 1024}MB限制")
 
-    return filename, b''.join(chunks)
+            return filename, response.content
+
+        raise Exception("重定向次数超过限制")
 
 
 async def _process_archive(file_content: bytes, filename: str, ext: str) -> dict:
@@ -217,6 +261,8 @@ async def _process_archive(file_content: bytes, filename: str, ext: str) -> dict
                 if Path(name).suffix.lower() in SUPPORTED_EXTENSIONS
                 and not name.startswith('__MACOSX')
                 and not Path(name).name.startswith('.')
+                and '..' not in Path(name).parts
+                and not Path(name).is_absolute()
             ]
 
             if not novel_files:

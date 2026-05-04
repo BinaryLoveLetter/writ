@@ -61,15 +61,20 @@ app = FastAPI(
 
 # 配置CORS（允许前端跨域访问）
 import os
+import hmac
 
 ALLOWED_ORIGINS = os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001").split(",")
+
+if "*" in ALLOWED_ORIGINS:
+    logger.error("安全错误: allow_credentials=True 时不允许使用通配符 Origin '*'")
+    ALLOWED_ORIGINS = [o for o in ALLOWED_ORIGINS if o != "*"]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
 _rate_limit_store = defaultdict(list)
@@ -80,11 +85,21 @@ RATE_LIMIT_AI_MAX = 20
 RATE_LIMIT_CLEANUP_INTERVAL = 300
 
 AUTH_TOKEN = os.environ.get("AUTH_TOKEN", "")
+_AUTH_MODE = bool(AUTH_TOKEN)
+if not AUTH_TOKEN:
+    logger.warning("=" * 60)
+    logger.warning("⚠️  安全警告: AUTH_TOKEN 未设置！")
+    logger.warning("⚠️  本地开发模式：所有 API 端点无认证保护")
+    logger.warning("⚠️  生产环境请务必设置 AUTH_TOKEN 环境变量")
+    logger.warning("=" * 60)
 PUBLIC_PATHS = {
     "/", "/health", "/api", "/docs", "/openapi.json",
 }
 PUBLIC_PREFIXES = (
-    "/assets/", "/api/config", "/api/presets",
+    "/assets/", "/api/presets",
+)
+SENSITIVE_PREFIXES = (
+    "/api/database/", "/api/config/",
 )
 
 
@@ -99,15 +114,28 @@ def _is_public_path(path: str) -> bool:
     return False
 
 
+def _is_sensitive_path(path: str) -> bool:
+    for prefix in SENSITIVE_PREFIXES:
+        if path.startswith(prefix):
+            return True
+    return False
+
+
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     if request.method == "OPTIONS":
         return await call_next(request)
 
-    if not AUTH_TOKEN:
+    if _is_public_path(request.url.path):
         return await call_next(request)
 
-    if _is_public_path(request.url.path):
+    if _is_sensitive_path(request.url.path) and not _AUTH_MODE:
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "安全限制：请设置 AUTH_TOKEN 环境变量后访问此端点"}
+        )
+
+    if not AUTH_TOKEN:
         return await call_next(request)
 
     auth_header = request.headers.get("Authorization", "")
@@ -117,11 +145,7 @@ async def auth_middleware(request: Request, call_next):
     elif auth_header.startswith("Token "):
         token = auth_header[6:]
 
-    query_token = request.query_params.get("token", "")
-    if not token and query_token:
-        token = query_token
-
-    if token != AUTH_TOKEN:
+    if not hmac.compare_digest(token, AUTH_TOKEN):
         return JSONResponse(
             status_code=401,
             content={"detail": "未授权访问，请提供有效的认证令牌"}
@@ -156,7 +180,7 @@ async def rate_limit_middleware(request: Request, call_next):
     if path.startswith("/assets/") or path.endswith((".js", ".css", ".ico", ".png", ".jpg", ".svg", ".woff", ".woff2")):
         return await call_next(request)
 
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = request.headers.get("X-Real-IP") or request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or (request.client.host if request.client else "unknown")
     now = time.time()
 
     is_ai_endpoint = "/ai/" in path or "/generator/" in path
@@ -229,16 +253,19 @@ app.include_router(websocket.router, prefix="/api/ws", tags=["WebSocket"])
 async def api_root():
     """API根路径"""
     return {
-        "message": "✨ 天章云锦 - AI网文写作系统 API",
-        "version": "2.0.0",
-        "docs": "/docs"
+        "success": True,
+        "data": {
+            "message": "天章云锦 - AI网文写作系统 API",
+            "version": "2.0.0",
+            "docs": "/docs"
+        }
     }
 
 
 @app.get("/health")
 async def health_check():
     """健康检查"""
-    return {"status": "healthy", "theme": "tianzhang_yunjin"}
+    return {"success": True, "data": {"status": "healthy", "theme": "tianzhang_yunjin"}}
 
 
 # 挂载静态文件（前端构建产物）- 必须放在所有路由之后
@@ -252,8 +279,8 @@ if __name__ == "__main__":
     import uvicorn
     uvicorn.run(
         "web.main:app",
-        host="0.0.0.0",
-        port=8000,
+        host=os.environ.get("HOST", "127.0.0.1"),
+        port=int(os.environ.get("PORT", 8000)),
         reload=True,
         reload_dirs=["web"],
         log_level="info"

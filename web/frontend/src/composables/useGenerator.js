@@ -158,7 +158,7 @@ export function useGenerator(novelId) {
       addLog('正在启动生成任务...', 'info')
 
       const payload = {
-        novel_id: novelId.value,
+        novel_id: typeof novelId === 'function' ? novelId() : novelId.value,
         total_chapters: config.value.total_chapters,
         chapter_length: config.value.chapter_length,
         creativity: config.value.creativity,
@@ -220,7 +220,6 @@ export function useGenerator(novelId) {
   }
 
   async function cancelTask() {
-    if (!confirm('确定要取消生成任务吗？')) return
     cancelling.value = true
     try {
       await axios.post(`/generator/cancel/${taskId.value}`)
@@ -235,7 +234,11 @@ export function useGenerator(novelId) {
 
   function connectWebSocket() {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const wsUrl = `${protocol}//${window.location.host}/api/ws/generator/${taskId.value}`
+    let wsUrl = `${protocol}//${window.location.host}/api/ws/generator/${taskId.value}`
+    const authToken = localStorage.getItem('auth_token') || ''
+    if (authToken) {
+      wsUrl += `?token=${encodeURIComponent(authToken)}`
+    }
     ws = new WebSocket(wsUrl)
     ws.onopen = () => addLog('🔌 WebSocket连接已建立', 'success')
     ws.onmessage = (event) => {
