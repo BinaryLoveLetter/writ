@@ -272,7 +272,7 @@ def list_outlines() -> list:
         try:
             num = int(f.stem.split('_')[1])
             outlines.append(num)
-        except:
+        except (ValueError, IndexError):
             continue
     
     return sorted(outlines)

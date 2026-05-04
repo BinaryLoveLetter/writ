@@ -979,7 +979,8 @@ class PromptAssembler:
         emotional_direction: str = "",
         main_promise_check: str = "",
         world_setting_enhanced: str = "",
-        plot_repetition_warning: str = ""
+        plot_repetition_warning: str = "",
+        style_anchor_from_prev: str = ""
     ) -> dict:
         """
         组装章节生成Prompt
@@ -1056,6 +1057,9 @@ class PromptAssembler:
 
             if reminder_title:
                 style_reminder = f"⚠️ 写作风格提醒：请参照上方{reminder_title}的风格示例创作，保持一致的语言特征。\n"
+
+        if style_anchor_from_prev:
+            style_anchor = style_anchor_from_prev + style_anchor
 
         dynamic_zone = CHAPTER_DYNAMIC_TEMPLATE.format(
             chapter_num=chapter_num,

@@ -379,8 +379,8 @@ def _migrate_db():
             for sql in sqls:
                 try:
                     cursor.execute(sql)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"迁移SQL跳过 (可能已存在): {str(e)[:80]}")
             cursor.execute(
                 "INSERT INTO _migrations (version, name) VALUES (?, ?)",
                 (version, name)
@@ -415,6 +415,30 @@ def fetch_all(query: str, params: tuple = ()):
     cursor.execute(query, params)
     results = cursor.fetchall()
     return [dict(row) for row in results]
+
+
+class DatabaseTransaction:
+    """数据库事务上下文管理器，确保多操作原子性"""
+
+    def __init__(self):
+        self.conn = None
+
+    def __enter__(self):
+        self.conn = get_connection()
+        return self.conn
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if exc_type is not None:
+            self.conn.rollback()
+            logger.error(f"事务回滚: {exc_val}")
+        else:
+            self.conn.commit()
+        return False
+
+
+def transaction():
+    """创建数据库事务上下文"""
+    return DatabaseTransaction()
 
 
 # ========== 数据库备份和恢复功能 ==========

@@ -39,17 +39,10 @@ class ChapterGenerateRequest(BaseModel):
     auto_save: Optional[bool] = True
 
 
-class ChapterGenerateResponse(BaseModel):
-    success: bool
-    content: Optional[str] = None
-    word_count: int = 0
-    message: str = ""
-
-
-class ReferenceSearchRequest(BaseModel):
-    keywords: List[str]
-    plot_types: Optional[List[str]] = []
-    limit: int = 10
+class OutlineGenerateRequest(BaseModel):
+    novel_id: str
+    concept: str
+    genre: str = "玄幻"
 
 
 class SummaryRequest(BaseModel):
@@ -74,7 +67,7 @@ class SelfCheckRequest(BaseModel):
 
 
 async def _llm_generate(llm_client, **kwargs):
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
         None,
         lambda: llm_client.generate_text(**kwargs)
@@ -210,23 +203,29 @@ async def generate_chapter(request: ChapterGenerateRequest):
                     import logging
                     logging.getLogger(__name__).warning(f"记忆系统更新失败: {me}")
 
-        return ChapterGenerateResponse(
-            success=True,
-            content=content,
-            word_count=word_count,
-            message=f"章节生成成功{'并已保存' if saved else ''}"
-        )
+        return {
+            "success": True,
+            "data": {
+                "content": content,
+                "word_count": word_count,
+                "message": f"章节生成成功{'并已保存' if saved else ''}"
+            }
+        }
 
     except Exception as e:
         import logging
         logging.getLogger(__name__).error(f"章节生成失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"生成失败: {str(e)[:200]}")
+        raise HTTPException(status_code=500, detail="章节生成失败，请检查API配置和参数后重试")
 
 
 @router.post("/generate-outline")
-async def generate_outline(novel_id: str, concept: str, genre: str = "玄幻"):
+async def generate_outline(request: OutlineGenerateRequest):
     """生成小说大纲 - 使用题材自适应规则"""
     try:
+        novel_id = request.novel_id
+        concept = request.concept
+        genre = request.genre
+
         llm_client = LLMClient()
 
         genre_rules_block = get_genre_rules_block(genre)
@@ -251,12 +250,17 @@ async def generate_outline(novel_id: str, concept: str, genre: str = "玄幻"):
 
         return {
             "success": True,
-            "outline": response,
-            "message": "大纲生成成功"
+            "data": {
+                "outline": response,
+                "message": "大纲生成成功"
+            }
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail="生成失败")
+        logger.error(f"大纲生成失败: {e}")
+        raise HTTPException(status_code=503, detail=f"大纲生成失败，请检查API配置: {str(e)[:100]}")
 
 
 @router.post("/summarize")
@@ -290,8 +294,10 @@ async def generate_summary(request: SummaryRequest):
 
         return {
             "success": True,
-            "summary": response,
-            "type": request.summary_type
+            "data": {
+                "summary": response,
+                "type": request.summary_type
+            }
         }
 
     except Exception as e:
@@ -316,8 +322,10 @@ async def suggest_continuation(request: ContinuationRequest):
 
         return {
             "success": True,
-            "suggestion": response,
-            "style": request.style
+            "data": {
+                "suggestion": response,
+                "style": request.style
+            }
         }
 
     except Exception as e:
@@ -351,9 +359,11 @@ async def check_consistency(request: ConsistencyCheckRequest):
 
         return {
             "success": True,
-            "issues": response,
-            "verdict": verdict,
-            "message": "一致性检查完成"
+            "data": {
+                "issues": response,
+                "verdict": verdict,
+                "message": "一致性检查完成"
+            }
         }
 
     except Exception as e:
@@ -402,12 +412,14 @@ async def self_check_chapter(request: SelfCheckRequest):
 
         return {
             "success": True,
-            "check_result": response,
-            "overall_rating": overall,
-            "fail_count": fail_count,
-            "partial_count": partial_count,
-            "pass_count": pass_count,
-            "message": "章节自检完成"
+            "data": {
+                "check_result": response,
+                "overall_rating": overall,
+                "fail_count": fail_count,
+                "partial_count": partial_count,
+                "pass_count": pass_count,
+                "message": "章节自检完成"
+            }
         }
 
     except Exception as e:
@@ -421,8 +433,10 @@ async def get_genre_rules(genre: str):
     rules = GENRE_RULES.get(detected, GENRE_RULES["玄幻"])
     return {
         "success": True,
-        "genre": detected,
-        "rules": rules
+        "data": {
+            "genre": detected,
+            "rules": rules
+        }
     }
 
 
@@ -431,5 +445,7 @@ async def get_genre_list():
     """获取所有支持的题材列表"""
     return {
         "success": True,
-        "genres": list(GENRE_RULES.keys())
+        "data": {
+            "genres": list(GENRE_RULES.keys())
+        }
     }

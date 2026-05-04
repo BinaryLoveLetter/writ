@@ -26,9 +26,11 @@ function stopLoading() {
 
 function notifyUser(message, type = 'error') {
   try {
-    const { useToastStore } = require('../stores/toast')
-    const toastStore = useToastStore()
-    toastStore.show(message, type)
+    import('../stores/toast.js').then(({ useToastStore }) => {
+      useToastStore().show(message, type)
+    }).catch(() => {
+      console.error(`[API ${type}]: ${message}`)
+    })
   } catch {
     console.error(`[API ${type}]: ${message}`)
   }

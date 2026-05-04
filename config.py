@@ -26,6 +26,7 @@ class Config(BaseSettings):
     monitoring_llm_api_key: str = Field(default="", description="监控API密钥（留空则使用写作模型密钥）")
     monitoring_llm_model: str = Field(default="", description="监控模型名称（留空则使用写作模型）")
     monitoring_llm_base_url: Optional[str] = Field(default=None, description="监控API基础URL")
+    api_rate_limit_per_key: int = Field(default=10, ge=1, le=100, description="每个API Key每分钟请求限制")
     
     # 项目路径配置（使用相对路径）
     base_dir: Path = Field(default=Path(__file__).parent, description="项目根目录")

@@ -43,6 +43,9 @@ export const useCharacterStore = defineStore('character', {
     async deleteCharacter(id, novelId) {
       await axios.delete(`/characters/${id}`)
       this.characters = this.characters.filter(c => c.id !== id)
+      if (novelId) {
+        await this.fetchCharacters(novelId)
+      }
     }
   }
 })

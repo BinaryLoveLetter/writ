@@ -135,14 +135,14 @@ class NovelMemorySystem:
 
     async def _llm_generate_text(self, prompt, **kwargs):
         import asyncio
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         return await loop.run_in_executor(
             None, lambda: self.llm.generate_text(prompt, **kwargs)
         )
 
     async def _llm_generate_json(self, prompt, **kwargs):
         import asyncio
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         return await loop.run_in_executor(
             None, lambda: self.llm.generate_json(prompt, **kwargs)
         )

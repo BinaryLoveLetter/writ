@@ -582,7 +582,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import axios from '../utils/axios'
 import { useReferenceStore } from '../stores/reference'
 import EmptyState from '../components/EmptyState.vue'
@@ -681,6 +681,13 @@ onMounted(() => {
   loadVectorIndexStats()
 })
 
+onUnmounted(() => {
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
+})
+
 async function loadReferences() {
   await referenceStore.fetchReferences()
 }
@@ -699,8 +706,9 @@ async function handleSearch() {
         query: searchQuery.value,
         limit: 20
       })
-      referenceStore.references = response.data.data
-      showToast(`找到 ${response.data.total} 个相关参考`, 'success')
+      const searchData = response.data.data || response.data
+      referenceStore.references = searchData
+      showToast(`找到 ${searchData?.length || 0} 个相关参考`, 'success')
     } catch (error) {
       console.error('搜索失败:', error)
       showToast('搜索失败', 'error')
@@ -711,7 +719,7 @@ async function handleSearch() {
 async function loadPopular() {
   try {
     const response = await axios.get('/references/popular?limit=20')
-    referenceStore.references = response.data.data
+    referenceStore.references = response.data.data || response.data || []
     showToast('已加载热门参考', 'success')
   } catch (error) {
     showToast('加载失败', 'error')
@@ -748,8 +756,8 @@ async function deleteReference(refId) {
 }
 
 async function previewReference(refItem) {
-  incrementView(ref)
-  previewRef.value = ref
+  incrementView(refItem)
+  previewRef.value = refItem
   showPreviewDialog.value = true
   previewText.value = ''
   previewOffset.value = 0
@@ -762,7 +770,7 @@ async function previewReference(refItem) {
   showChapterList.value = false
 
   try {
-    const chResponse = await axios.get(`/references/${ref.id}/chapters`)
+    const chResponse = await axios.get(`/references/${refItem.id}/chapters`)
     const chData = chResponse.data.data
     if (chData.chapters && chData.chapters.length > 0) {
       chapterList.value = chData.chapters
@@ -771,7 +779,7 @@ async function previewReference(refItem) {
       return
     }
 
-    const response = await axios.get(`/references/${ref.id}/full-text?offset=0&limit=100000`)
+    const response = await axios.get(`/references/${refItem.id}/full-text?offset=0&limit=100000`)
     const data = response.data.data
     previewText.value = data.text || '暂无内容'
     previewOffset.value = data.offset || 0
@@ -1153,7 +1161,9 @@ async function loadGenreTaxonomy() {
       }
       genreOptions.value = [...new Set(genres)]
     }
-  } catch {}
+  } catch (e) {
+    console.warn('加载题材分类失败:', e)
+  }
 }
 
 async function semanticSearch() {
@@ -1211,11 +1221,13 @@ async function saveTags() {
   }
 }
 
-async function incrementView(ref) {
+async function incrementView(refItem) {
   try {
-    await axios.put(`/references/increment-view/${ref.id}`)
-    if (ref.view_count !== undefined) ref.view_count++
-  } catch {}
+    await axios.put(`/references/increment-view/${refItem.id}`)
+    if (refItem.view_count !== undefined) refItem.view_count++
+  } catch (e) {
+    console.warn('浏览计数更新失败:', e)
+  }
 }
 
 function triggerSingleUpload() {

@@ -345,7 +345,7 @@ class BackgroundTaskManager:
     def _save_checkpoint_sync(self, task_id: str, engine: ChapterGenerationEngine):
         """同步保存检查点"""
         try:
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             if loop.is_running():
                 asyncio.create_task(self._async_save_checkpoint(task_id, engine))
             else:

@@ -210,7 +210,7 @@ class ContextHygienePipeline:
 
         if llm_client:
             try:
-                loop = asyncio.get_event_loop()
+                loop = asyncio.get_running_loop()
                 summary = await loop.run_in_executor(
                     None,
                     lambda: llm_client.generate_text(
@@ -574,15 +574,22 @@ class ChapterGenerationEngine:
     
     def __init__(self, config: GenerationConfig):
         self.config = config
-        self.rate_limiter = RateLimiter(rate_limit=config.api_rate_limit)
+        from llm_client import get_router
+        self.llm_router = get_router()
+
+        effective_rate_limit = config.api_rate_limit
+        parallel_info = self.llm_router.get_parallel_info()
+        if parallel_info.get("enabled"):
+            effective_rate_limit = parallel_info.get("writing_throughput", config.api_rate_limit)
+            logger.info(f"多Key并行模式: {parallel_info['writing_keys']}个Key, 总速率 {effective_rate_limit}次/分")
+
+        self.rate_limiter = RateLimiter(rate_limit=effective_rate_limit)
         self.total_tokens_used = 0
         self.quality_results: Dict[int, ChapterQuality] = {}
         self._active_tasks: Dict[str, Dict] = {}
         self._quality_threshold = 60
         self._quality_self_check_threshold = 80
         self._load_quality_threshold()
-        from llm_client import get_router
-        self.llm_router = get_router()
     
     def _load_quality_threshold(self):
         """从小说配置加载质量阈值"""
@@ -793,13 +800,14 @@ class ChapterGenerationEngine:
 
         try:
             llm_client = self.llm_router.get_client("plot_repetition_check")
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             result = await loop.run_in_executor(
                 None,
                 lambda: llm_client.generate_json(
                     prompt=prompt,
                     max_tokens=300,
-                    temperature=0.1
+                    temperature=0.1,
+                    affinity_key=f"novel_{self.config.novel_id}"
                 )
             )
             if isinstance(result, list):
@@ -1048,7 +1056,8 @@ class ChapterGenerationEngine:
                         prompt=humanize_prompt,
                         system_prompt="你是一位经验丰富的网文编辑，擅长让AI生成的文字更像真人写的。",
                         max_tokens=int(self.config.chapter_length * 1.2),
-                        temperature=0.3
+                        temperature=0.3,
+                        affinity_key=f"novel_{self.config.novel_id}"
                     )
                     if polished and len(polished) > len(chapter_data.get('content', '')) * 0.7:
                         chapter_data['content'] = polished
@@ -1220,6 +1229,21 @@ class ChapterGenerationEngine:
                 except Exception:
                     pass
 
+            prev_chapter_excerpt = ""
+            if chapter_number > 1:
+                try:
+                    from web.database import fetch_one
+                    prev_ch = fetch_one(
+                        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ? ORDER BY chapter_number DESC LIMIT 1",
+                        (novel_id, chapter_number - 1)
+                    )
+                    if prev_ch and prev_ch.get('content'):
+                        content = prev_ch['content']
+                        excerpt_len = min(800, len(content))
+                        prev_chapter_excerpt = content[-excerpt_len:] if len(content) > excerpt_len else content
+                except Exception as e:
+                    logger.warning(f"获取前文原文片段失败: {e}")
+
             return {
                 "novel": novel,
                 "outline": dict(outline) if outline else None,
@@ -1230,6 +1254,7 @@ class ChapterGenerationEngine:
                 "volume_summary": volume_summary,
                 "story_arcs": story_arcs,
                 "reference_styles": reference_styles,
+                "prev_chapter_excerpt": prev_chapter_excerpt,
                 "foreshadowing_reminder": formatted.get('foreshadowing_reminder', ''),
                 "character_states_text": formatted.get('characters_info', ''),
                 "compact_memory": budget_mgr.allocate('compact_memory', memory_context.get('compact', '')),
@@ -1315,13 +1340,14 @@ class ChapterGenerationEngine:
 
         try:
             llm_client = self.llm_router.get_client("writing")
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             continuation = await loop.run_in_executor(
                 None,
                 lambda: llm_client.generate_text(
                     prompt=prompt,
                     max_tokens=min(needed + 500, 3000),
-                    temperature=0.85
+                    temperature=0.85,
+                    affinity_key=f"novel_{self.config.novel_id}"
                 )
             )
             if continuation and len(continuation.strip()) > 100:
@@ -1362,6 +1388,17 @@ class ChapterGenerationEngine:
             reference_style = ""
             if context.get('reference_styles'):
                 reference_style = "## 参考风格（请模仿以下风格特征创作）\n" + context['reference_styles']
+
+            style_anchor_from_prev = ""
+            if context.get('prev_chapter_excerpt'):
+                excerpt = context['prev_chapter_excerpt']
+                style_anchor_from_prev = (
+                    "\n## ⚠️ 风格锚定（必须严格保持与以下前文一致的写作风格）\n"
+                    "以下是本书上一章的结尾段落。你的续写必须在语言风格、句式节奏、\n"
+                    "描写方式、对话风格上与这段文字保持高度一致，不能出现任何风格跳跃：\n\n"
+                    f"> {excerpt}\n\n"
+                    "⚠️ 关键要求：你的写作风格、用词习惯、叙述视角必须与上述段落完全一致！\n"
+                )
             
             genre = context['novel'].get('genre', '玄幻')
             chapter_title = context['outline'].get('title', f'第{chapter_number}章') if context['outline'] else f'第{chapter_number}章'
@@ -1410,7 +1447,8 @@ class ChapterGenerationEngine:
                 emotional_direction=context.get('author_intent_injection', '') + context.get('emotional_direction', ''),
                 main_promise_check=context.get('main_promise_check', ''),
                 world_setting_enhanced=context.get('world_setting_enhanced', ''),
-                plot_repetition_warning=context.get('plot_repetition_warning', '')
+                plot_repetition_warning=context.get('plot_repetition_warning', ''),
+                style_anchor_from_prev=style_anchor_from_prev
             )
             
             prompt = assembled['full_prompt']
@@ -1422,14 +1460,15 @@ class ChapterGenerationEngine:
             
             llm_client = self.llm_router.get_client("chapter_generation")
             
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             content = await loop.run_in_executor(
                 None,
                 lambda: llm_client.generate_text(
                     prompt=prompt,
                     system_prompt=system_prompt,
                     temperature=self.config.creativity,
-                    max_tokens=self.config.chapter_length * 2
+                    max_tokens=self.config.chapter_length * 2,
+                    affinity_key=f"novel_{self.config.novel_id}"
                 )
             )
             
@@ -2222,7 +2261,7 @@ class ChapterGenerationEngine:
             )
             
             llm_client = self.llm_router.get_client("self_check")
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             
             check_result = await loop.run_in_executor(
                 None,
@@ -2230,7 +2269,8 @@ class ChapterGenerationEngine:
                     prompt=assembled['full_prompt'],
                     system_prompt=assembled['system_prompt'],
                     max_tokens=2000,
-                    temperature=0.3
+                    temperature=0.3,
+                    affinity_key=f"novel_{self.config.novel_id}"
                 )
             )
             
@@ -2392,7 +2432,7 @@ class ChapterGenerationEngine:
                 chapter_summaries.append(f"第{ch['chapter_number']}章《{ch['title']}》：{content_preview}...")
             
             llm_client = self.llm_router.get_client("context_hygiene")
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             
             summary = await loop.run_in_executor(
                 None,
@@ -2405,7 +2445,8 @@ class ChapterGenerationEngine:
 
 请生成摘要：""",
                     max_tokens=1500,
-                    temperature=0.3
+                    temperature=0.3,
+                    affinity_key=f"novel_{self.config.novel_id}"
                 )
             )
             

@@ -81,34 +81,34 @@
       </div>
       <div class="health-overview">
         <div class="health-score" :class="healthLevel">
-          <span class="score-number">{{ healthData.overall_health }}</span>
+          <span class="score-number">{{ healthData.overall_health ?? 0 }}</span>
           <span class="score-label">/ 100</span>
         </div>
         <div class="health-dimensions">
           <div class="dim-item">
             <span class="dim-label">📊 进度</span>
-            <span class="dim-value">{{ healthData.progress.progress_pct }}%</span>
-            <span class="dim-detail">{{ healthData.progress.written_chapters }}/{{ healthData.progress.total_target }}章 · 均字{{ healthData.progress.avg_words_per_chapter }}</span>
-            <span class="dim-badge" :class="healthData.progress.word_health">{{ healthData.progress.word_health }}</span>
+            <span class="dim-value">{{ healthData.progress?.progress_pct ?? 0 }}%</span>
+            <span class="dim-detail">{{ healthData.progress?.written_chapters ?? 0 }}/{{ healthData.progress?.total_target ?? 0 }}章 · 均字{{ healthData.progress?.avg_words_per_chapter ?? 0 }}</span>
+            <span class="dim-badge" :class="healthData.progress?.word_health">{{ healthData.progress?.word_health ?? '未知' }}</span>
           </div>
           <div class="dim-item">
             <span class="dim-label">👥 角色</span>
-            <span class="dim-value">{{ healthData.characters.active }}/{{ healthData.characters.total }}活跃</span>
+            <span class="dim-value">{{ healthData.characters?.active ?? 0 }}/{{ healthData.characters?.total ?? 0 }}活跃</span>
           </div>
           <div class="dim-item">
             <span class="dim-label">🎭 伏笔</span>
-            <span class="dim-value">{{ healthData.foreshadowing.planted }}埋 / {{ healthData.foreshadowing.resolved }}收</span>
-            <span class="dim-badge" :class="healthData.foreshadowing.health">{{ healthData.foreshadowing.health }}</span>
-            <span v-if="healthData.foreshadowing.overdue > 0" class="dim-warn">⚠️ {{ healthData.foreshadowing.overdue }}逾期</span>
+            <span class="dim-value">{{ healthData.foreshadowing?.planted ?? 0 }}埋 / {{ healthData.foreshadowing?.resolved ?? 0 }}收</span>
+            <span class="dim-badge" :class="healthData.foreshadowing?.health">{{ healthData.foreshadowing?.health ?? '未知' }}</span>
+            <span v-if="healthData.foreshadowing?.overdue > 0" class="dim-warn">⚠️ {{ healthData.foreshadowing.overdue }}逾期</span>
           </div>
           <div class="dim-item">
             <span class="dim-label">✅ 质量</span>
-            <span class="dim-value">{{ healthData.quality.avg_score || '未检测' }}</span>
-            <span class="dim-badge" :class="healthData.quality.trend">{{ healthData.quality.trend }}</span>
+            <span class="dim-value">{{ healthData.quality?.avg_score || '未检测' }}</span>
+            <span class="dim-badge" :class="healthData.quality?.trend">{{ healthData.quality?.trend ?? '稳定' }}</span>
           </div>
           <div class="dim-item">
             <span class="dim-label">🎵 节奏</span>
-            <span class="dim-value">钩子{{ healthData.rhythm.hook_rate }}% · 冲突{{ healthData.rhythm.conflict_rate }}%</span>
+            <span class="dim-value">钩子{{ healthData.rhythm?.hook_rate ?? 0 }}% · 冲突{{ healthData.rhythm?.conflict_rate ?? 0 }}%</span>
           </div>
         </div>
       </div>
@@ -434,7 +434,7 @@ async function generateNextChapter() {
       characters_info: charsInfo
     })
     
-    const generatedContent = response.data.content || response.data.data?.content || ''
+    const generatedContent = response.data.data?.content || response.data.content || ''
     
     if (generatedContent) {
       await chapterStore.createChapter({
@@ -474,6 +474,7 @@ function editNovel() {
 
 // 删除小说
 async function deleteNovel() {
+  if (!novel.value) return
   const ok = await confirm(`确定要删除"${novel.value.title}"吗？此操作不可恢复！`, { title: '删除小说', type: 'danger' })
   if (!ok) {
     return
@@ -541,7 +542,7 @@ async function createNewChapter() {
     })
     if (res.data.success) {
       showToast('新章节已创建', 'success')
-      await loadNovelData()
+      await loadNovelDetail()
       enterEditor()
     }
   } catch (error) {

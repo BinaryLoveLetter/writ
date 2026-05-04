@@ -35,6 +35,11 @@ class VolumeRequest(BaseModel):
     end_chapter: int = 0
 
 
+class SaveOutlineRequest(BaseModel):
+    novel_id: str
+    outline_text: str
+
+
 class StartGenerationRequest(BaseModel):
     novel_id: str
     total_chapters: int = 50
@@ -272,7 +277,7 @@ async def generate_ai_outline(request: AIOutlineRequest):
             prompt += structure_block + thrill_block + style_block + custom_block
         
         llm = LLMClient()
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         outline_text = await loop.run_in_executor(
             None,
             lambda: llm.generate_text(
@@ -300,8 +305,7 @@ async def generate_ai_outline(request: AIOutlineRequest):
                     "writing_style": writing_style or "默认",
                     "has_custom_rules": bool(custom_rules)
                 }
-            },
-            "message": "AI大纲生成成功"
+            }
         }
     
     except HTTPException:
@@ -312,8 +316,10 @@ async def generate_ai_outline(request: AIOutlineRequest):
 
 
 @router.post("/save-outline")
-async def save_ai_outline(novel_id: str, outline_text: str):
+async def save_ai_outline(request: SaveOutlineRequest):
     """将AI生成的大纲解析并保存到chapter_outlines表"""
+    novel_id = request.novel_id
+    outline_text = request.outline_text
     try:
         chapters = re.findall(
             r'第(\d+)章[：:]\s*(.+?)(?:\n|$)',
@@ -438,6 +444,104 @@ async def resume_from_checkpoint(task_id: str):
         raise HTTPException(status_code=500, detail="操作失败，请查看服务端日志")
 
 
+# ==================== 变体方案 API ====================
+
+class VariantRequest(BaseModel):
+    title: str
+    genre: str = "玄幻"
+    description: str = ""
+
+
+class StoryVariant(BaseModel):
+    variant_id: int
+    variant_name: str
+    core_concept: str
+    main_conflict: str
+    tone: str
+    protagonist_type: str
+    story_arc: str
+    hook: str
+    unique_element: str
+
+
+@router.post("/generate-variants")
+async def generate_story_variants(request: VariantRequest):
+    """根据标题生成3个变体方案供用户选择"""
+    try:
+        from llm_client import get_router
+        from web.api.services.genre_profiles import get_genre_rules_block
+
+        genre_rules = get_genre_rules_block(request.genre)
+
+        prompt = f"""你是一位资深网文策划编辑。请根据以下小说标题，生成3个截然不同的故事变体方案。
+
+【小说标题】{request.title}
+【题材】{request.genre}
+{"【用户简介】" + request.description if request.description else ""}
+{genre_rules}
+
+要求：
+1. 三个方案必须在核心冲突、主角类型、故事走向上有明显差异
+2. 每个方案都要有独特的卖点（让读者眼前一亮的元素）
+3. 开篇钩子要足够吸引人
+4. 严格按JSON数组格式输出，不要输出其他内容
+
+输出格式：
+```json
+[
+  {{
+    "variant_name": "方案名称（2-6字，如'逆袭流'、'重生复仇'）",
+    "core_concept": "核心概念（30字以内，概括故事核心）",
+    "main_conflict": "核心冲突（30字以内）",
+    "tone": "基调（如'热血爽文'、'暗黑复仇'、'轻松搞笑'、'悬疑烧脑'）",
+    "protagonist_type": "主角类型（如'废柴逆袭'、'天才陨落'、'重生者'、'穿越者'）",
+    "story_arc": "故事走向（40字以内，从开局到高潮的路径）",
+    "hook": "开篇钩子（30字以内，第一章如何抓住读者）",
+    "unique_element": "独特卖点（20字以内，区别于同类作品的元素）"
+  }}
+]
+```"""
+
+        llm_router = get_router()
+        client = llm_router.get_client("generation")
+        response_text = client.generate_text(
+            prompt=prompt,
+            system_prompt="你是一位资深网文策划编辑，擅长从标题中挖掘多种创意方向。只输出JSON，不要输出其他内容。",
+            max_tokens=2000,
+            temperature=0.85
+        )
+
+        import re
+        json_match = re.search(r'\[[\s\S]*\]', response_text)
+        if not json_match:
+            raise ValueError("AI返回格式异常")
+
+        variants_data = json.loads(json_match.group())
+
+        variants = []
+        for i, v in enumerate(variants_data[:3]):
+            variants.append(StoryVariant(
+                variant_id=i + 1,
+                variant_name=v.get("variant_name", f"方案{i+1}"),
+                core_concept=v.get("core_concept", ""),
+                main_conflict=v.get("main_conflict", ""),
+                tone=v.get("tone", ""),
+                protagonist_type=v.get("protagonist_type", ""),
+                story_arc=v.get("story_arc", ""),
+                hook=v.get("hook", ""),
+                unique_element=v.get("unique_element", "")
+            ))
+
+        return {"success": True, "data": {"title": request.title, "variants": [v.model_dump() for v in variants]}}
+
+    except json.JSONDecodeError as e:
+        logger.error(f"变体方案JSON解析失败: {e}")
+        raise HTTPException(status_code=500, detail="变体方案生成失败，请重试")
+    except Exception as e:
+        logger.error(f"变体方案生成失败: {e}")
+        raise HTTPException(status_code=500, detail="变体方案生成失败，请重试")
+
+
 # ==================== 一键全流程 API ====================
 
 class OneClickRequest(BaseModel):
@@ -465,9 +569,20 @@ class OneClickRequest(BaseModel):
     sequential_generation: Optional[bool] = None
     context_window: int = 5
     enable_volume_summary: bool = True
+    selected_variant: Optional[dict] = None
 
 
 _pipeline_store: Dict[str, dict] = {}
+_pipeline_max_age = 3600
+
+
+def _cleanup_pipeline_store():
+    import time
+    now = time.time()
+    expired = [k for k, v in _pipeline_store.items()
+               if now - v.get("created_at", 0) > _pipeline_max_age]
+    for k in expired:
+        del _pipeline_store[k]
 
 
 @router.post("/one-click")
@@ -491,8 +606,11 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
             "steps": [],
             "novel_id": None,
             "task_id": None,
-            "error": None
+            "error": None,
+            "created_at": __import__("time").time()
         }
+
+        _cleanup_pipeline_store()
 
         detected_genre = detect_genre(request.genre)
 
@@ -512,14 +630,30 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
         thrill_density = request.thrill_density or "标准节奏"
         quality_threshold = request.quality_threshold or "标准模式"
 
+        variant_desc = ""
+        if request.selected_variant:
+            sv = request.selected_variant
+            writing_style = sv.get("tone", writing_style)
+            variant_desc = (
+                f"\n\n【用户选择的创意方向】\n"
+                f"- 方案名：{sv.get('variant_name', '')}\n"
+                f"- 核心概念：{sv.get('core_concept', '')}\n"
+                f"- 核心冲突：{sv.get('main_conflict', '')}\n"
+                f"- 主角类型：{sv.get('protagonist_type', '')}\n"
+                f"- 故事走向：{sv.get('story_arc', '')}\n"
+                f"- 开篇钩子：{sv.get('hook', '')}\n"
+                f"- 独特卖点：{sv.get('unique_element', '')}"
+            )
+
         novel_id = str(uuid.uuid4())
+        enhanced_description = request.description + variant_desc if variant_desc else request.description
         execute_query(
             """INSERT INTO novels 
                (id, title, author, genre, description, target_chapters, chapter_length,
                 writing_style, world_setting, plot_structure, thrill_density,
                 quality_threshold, custom_rules)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (novel_id, request.title, request.author, request.genre, request.description,
+            (novel_id, request.title, request.author, request.genre, enhanced_description,
              request.total_chapters, request.chapter_length, writing_style, world_setting,
              plot_structure, thrill_density, quality_threshold, request.custom_rules)
         )
@@ -684,7 +818,7 @@ async def _pipeline_generate_outline_and_start(
             prompt += structure_block + thrill_block + style_block + custom_block
 
         llm = LLMClient()
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         outline_text = await loop.run_in_executor(
             None,
             lambda: llm.generate_text(

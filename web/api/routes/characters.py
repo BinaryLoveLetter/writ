@@ -63,7 +63,7 @@ class TemplateCreateRequest(BaseModel):
 
 class BatchCreateRequest(BaseModel):
     novel_id: str
-    characters: List[dict]
+    characters: List[CharacterCreate]
 
 
 @router.get("/")

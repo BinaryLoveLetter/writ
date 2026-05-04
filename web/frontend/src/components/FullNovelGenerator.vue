@@ -54,7 +54,7 @@
 </template>
 
 <script setup>
-import { watch } from 'vue'
+import { watch, onUnmounted } from 'vue'
 import { useGenerator } from '../composables/useGenerator'
 import GeneratorConfig from './GeneratorConfig.vue'
 import GeneratorProgress from './GeneratorProgress.vue'
@@ -110,6 +110,10 @@ watch(() => props.visible, (newVal) => {
   if (!newVal) {
     reset()
   }
+})
+
+onUnmounted(() => {
+  cleanup()
 })
 </script>
 

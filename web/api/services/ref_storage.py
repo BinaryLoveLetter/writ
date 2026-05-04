@@ -651,16 +651,20 @@ def delete_ref_files(ref_id: str):
 
 
 CHAPTER_PATTERN = re.compile(
-    r'^(第[零一二三四五六七八九十百千万\d]+[章回卷集部篇]|'
+    r'^(第[零一二三四五六七八九十百千万\d]+[章回卷集部篇节幕]|'
     r'Chapter[_\s]*\d+|'
     r'『\d+』|'
     r'「\d+」|'
     r'[\d]+[\.、]\s*\S.+|'
     r'卷[零一二三四五六七八九十百千万\d]+|'
     r'序[章篇言]|'
-    r'楔子|引子|尾声|后记|番外)',
+    r'楔子|引子|尾声|后记|番外|'
+    r'第\d+节|'
+    r'《[^》]{1,30}》第[\d(（]+[)）部分卷章])',
     re.MULTILINE
 )
+
+_BLANK_LINE_SPLIT = re.compile(r'\n\s*\n\s*\n+')
 
 
 def _get_text_source(ref_id: str):
@@ -725,25 +729,15 @@ def read_text_range(ref_id: str, char_offset: int = 0, char_limit: int = 100000)
 def _read_range_from_file(file_path: Path, char_offset: int, char_limit: int) -> Dict:
     """从文本文件流式读取指定范围，不加载全文"""
     try:
-        total_length = 0
-        result_text = ""
         with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-            if char_offset > 0:
-                f.read(char_offset)
-            result_text = f.read(char_limit)
-            remaining = f.read(1)
-            has_more = len(remaining) > 0
+            content = f.read()
 
-            f.seek(0, 2)
-            total_length = f.tell()
-
-        import os
-        file_size = os.path.getsize(file_path)
-        if total_length == 0 and file_size > 0:
-            total_length = file_size
+        total_length = len(content)
+        chunk = content[char_offset:char_offset + char_limit]
+        has_more = char_offset + char_limit < total_length
 
         return {
-            "text": result_text,
+            "text": chunk,
             "offset": char_offset,
             "total_length": total_length,
             "has_more": has_more
@@ -902,6 +896,14 @@ def _scan_chapters_from_text(full_text: str) -> List[Dict]:
     if len(chapters) > 1:
         chapters = _merge_short_chapters(chapters, full_text)
 
+    if len(chapters) < 3 and len(full_text) > 5000:
+        blank_chapters = _split_by_blank_lines(full_text)
+        if len(blank_chapters) > len(chapters):
+            chapters = blank_chapters
+
+    if len(chapters) < 2 and len(full_text) > 10000:
+        chapters = _split_by_fixed_length(full_text)
+
     return chapters
 
 
@@ -943,6 +945,88 @@ def _merge_short_chapters(chapters: List[Dict], full_text: str, min_chars: int =
             "index": i
         })
 
+    return result
+
+
+def _split_by_blank_lines(full_text: str) -> List[Dict]:
+    """基于连续空行分段（适用于mobi转换文本）"""
+    parts = _BLANK_LINE_SPLIT.split(full_text)
+    chapters = []
+    offset = 0
+
+    for part in parts:
+        part = part.strip()
+        if not part or len(part) < 200:
+            offset += len(part) + 4
+            continue
+
+        lines = part.split('\n')
+        title = ""
+        for line in lines[:5]:
+            stripped = line.strip()
+            if stripped and 2 <= len(stripped) <= 40:
+                title = stripped
+                break
+
+        if not title:
+            title = f"第{len(chapters)+1}章"
+
+        pos = full_text.find(part, offset)
+        if pos == -1:
+            pos = offset
+
+        chapters.append({"title": title, "char_offset": pos})
+        offset = pos + len(part)
+
+    result = []
+    for i, ch in enumerate(chapters):
+        result.append({
+            "title": ch["title"],
+            "char_offset": ch["char_offset"],
+            "index": i
+        })
+    return result
+
+
+def _split_by_fixed_length(full_text: str, chunk_size: int = 4000) -> List[Dict]:
+    """按固定长度智能分段（优先在句号处切分）"""
+    chapters = []
+    offset = 0
+    idx = 0
+
+    while offset < len(full_text):
+        end = offset + chunk_size
+        if end >= len(full_text):
+            end = len(full_text)
+        else:
+            search_start = max(offset + chunk_size // 2, offset)
+            last_period = full_text.rfind('。', search_start, end + 500)
+            if last_period > offset + chunk_size // 3:
+                end = last_period + 1
+            else:
+                last_blank = full_text.rfind('\n\n', search_start, end + 500)
+                if last_blank > offset + chunk_size // 3:
+                    end = last_blank
+
+        idx += 1
+        title = f"第{idx}章"
+        snippet = full_text[offset:min(offset+100, end)]
+        first_lines = [l.strip() for l in snippet.split('\n') if l.strip()]
+        for fl in first_lines[:3]:
+            if 2 <= len(fl) <= 35 and not fl.startswith(('http', 'www', '【', '(', '（')):
+                title = fl
+                break
+
+        chapters.append({"title": title, "char_offset": offset})
+        offset = end
+
+    result = []
+    for i, ch in enumerate(chapters):
+        result.append({
+            "title": ch["title"],
+            "char_offset": ch["char_offset"],
+            "index": i
+        })
     return result
 
 
@@ -1050,13 +1134,8 @@ def _read_chapter_from_file(file_path: Path, start: int, end: Optional[int]) -> 
     """从文件中读取指定章节范围"""
     try:
         with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-            if start > 0:
-                f.read(start)
-            if end:
-                length = end - start
-                return f.read(length)
-            else:
-                return f.read()
+            content = f.read()
+        return content[start:end] if end else content[start:]
     except Exception as e:
         logger.error(f"读取章节失败 {file_path}: {e}")
         return ""

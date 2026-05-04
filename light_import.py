@@ -29,7 +29,7 @@ def _quick_meta(file_path):
         enc = _detect_enc(head)
         try:
             sample = head.decode(enc, errors='ignore')
-        except:
+        except (UnicodeDecodeError, LookupError):
             sample = head.decode('utf-8', errors='ignore')
 
         title = fp.stem
@@ -80,14 +80,14 @@ def _detect_enc(data):
     try:
         data.decode('utf-8')
         return 'utf-8'
-    except:
+    except UnicodeDecodeError:
         pass
     try:
         import chardet
         r = chardet.detect(data)
         if r and r.get('encoding'):
             return r['encoding']
-    except:
+    except (ImportError, Exception):
         pass
     return 'gbk'
 
@@ -148,7 +148,7 @@ def main():
         if result is None:
             skipped += 1
             try: Path(fp_str).unlink()
-            except: pass
+            except OSError: pass
             continue
 
         if 'error' in result:
@@ -164,7 +164,7 @@ def main():
         if content_hash in existing_hashes:
             skipped += 1
             try: Path(fp_str).unlink()
-            except: pass
+            except OSError: pass
             continue
 
         if title in title_map:
@@ -183,7 +183,7 @@ def main():
         title_map[title].add(content_hash)
 
         try: Path(fp_str).unlink()
-        except: pass
+        except OSError: pass
 
         imported += 1
 

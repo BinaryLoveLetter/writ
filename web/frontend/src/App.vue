@@ -104,9 +104,9 @@
         <p>{{ errorMsg }}</p>
         <button class="btn-gothic" @click="hasError = false; errorMsg = ''" aria-label="重试">🔄 重试</button>
       </div>
-      <router-view v-else v-slot="{ Component }">
-        <transition name="page-fade" mode="out-in">
-          <component :is="Component" />
+      <router-view v-else v-slot="{ Component, route }">
+        <transition name="page-fade" mode="out-in" :duration="250">
+          <component :is="Component" :key="route.path" />
         </transition>
       </router-view>
     </main>

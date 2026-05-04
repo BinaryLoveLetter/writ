@@ -4,7 +4,7 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Optional, Dict, Any
 from uuid import uuid4
 import json
 import logging
@@ -38,6 +38,12 @@ class ChapterCreate(BaseModel):
     content: Optional[str] = ""
 
 
+class AIExpandRequest(BaseModel):
+    novel_id: str
+    selected_text: str
+    expand_type: str = "detail"
+
+
 @router.get("/")
 async def list_chapters(novel_id: str):
     """获取章节列表"""
@@ -49,7 +55,7 @@ async def list_chapters(novel_id: str):
 
 
 @router.post("/")
-def create_chapter(chapter: ChapterCreate):
+def create_chapter(chapter: ChapterCreate) -> Dict[str, Any]:
     """创建章节（支持大纲和正文）"""
     results = []
     created_chapter_id = None
@@ -138,7 +144,7 @@ class ChapterReorder(BaseModel):
 
 
 @router.put("/reorder")
-def reorder_chapters(data: ChapterReorder):
+def reorder_chapters(data: ChapterReorder) -> Dict[str, Any]:
     if not data.orders:
         raise HTTPException(status_code=400, detail="排序数据不能为空")
     try:
@@ -165,6 +171,7 @@ async def update_chapter(chapter_id: str, data: ChapterUpdate):
     if not chapter:
         raise HTTPException(status_code=404, detail="章节不存在")
     
+    ALLOWED_UPDATE_FIELDS = frozenset(['title', 'content', 'word_count'])
     updates = []
     params = []
     if data.title is not None:
@@ -197,8 +204,8 @@ async def get_self_check_result(novel_id: str, chapter_number: int):
             (novel_id, chapter_number)
         )
         if not result:
-            return {"success": True, "has_check": False, "message": "暂无自检结果"}
-        return {"success": True, "has_check": True, "data": result}
+            return {"success": True, "data": {"has_check": False, "message": "暂无自检结果"}}
+        return {"success": True, "data": {"has_check": True, "check": result}}
     except Exception as e:
         raise HTTPException(status_code=500, detail="查询失败")
 
@@ -397,7 +404,7 @@ async def ai_continue_writing(request: AIContinueRequest):
             async def generate_stream():
                 llm = LLMClient()
                 full_content = ""
-                loop = asyncio.get_event_loop()
+                loop = asyncio.get_running_loop()
                 queue = asyncio.Queue()
                 
                 def on_chunk(chunk_text):
@@ -453,7 +460,7 @@ async def ai_continue_writing(request: AIContinueRequest):
             )
         
         llm = LLMClient()
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         continuation = await loop.run_in_executor(
             None,
             lambda: llm.generate_text(
@@ -483,16 +490,20 @@ async def ai_continue_writing(request: AIContinueRequest):
 
 
 @router.post("/ai-expand")
-async def ai_expand_content(novel_id: str, selected_text: str, expand_type: str = "detail"):
+async def ai_expand_content(request: AIExpandRequest):
+    """
+    AI扩写 - 对选中文本进行扩写
+
+    expand_type: detail(细节扩写) / emotion(情感扩写) / action(动作扩写)
+    """
+    novel_id = request.novel_id
+    selected_text = request.selected_text
+    expand_type = request.expand_type
+
     if expand_type not in ("detail", "emotion", "action"):
         raise HTTPException(status_code=400, detail="expand_type 必须是 detail/emotion/action")
     if not selected_text.strip():
         raise HTTPException(status_code=400, detail="selected_text 不能为空")
-    """
-    AI扩写 - 对选中文本进行扩写
-    
-    expand_type: detail(细节扩写) / emotion(情感扩写) / action(动作扩写)
-    """
     try:
         original_len = len(selected_text)
         target_min = max(original_len * 2, 100)
@@ -530,8 +541,11 @@ async def ai_expand_content(novel_id: str, selected_text: str, expand_type: str 
 
         max_tokens = max(min(original_len * 6, 1500), 400)
 
-        llm = LLMClient()
-        loop = asyncio.get_event_loop()
+        try:
+            llm = LLMClient()
+        except Exception as e:
+            raise HTTPException(status_code=503, detail=f"LLM客户端初始化失败，请检查API配置: {str(e)}")
+        loop = asyncio.get_running_loop()
         expanded = await loop.run_in_executor(
             None,
             lambda: llm.generate_text(
@@ -563,13 +577,13 @@ async def ai_expand_content(novel_id: str, selected_text: str, expand_type: str 
 
 @router.get("/export/{novel_id}")
 def export_novel(novel_id: str, format: str = "txt"):
-    if format not in ("txt", "markdown", "json"):
-        raise HTTPException(status_code=400, detail="format 必须是 txt/markdown/json")
     """
     导出小说 - 支持多种格式
     
     format: txt/markdown/json
     """
+    if format not in ("txt", "markdown", "json"):
+        raise HTTPException(status_code=400, detail="format 必须是 txt/markdown/json")
     novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
@@ -597,7 +611,7 @@ def export_novel(novel_id: str, format: str = "txt"):
             "total_chapters": len(chapters),
             "total_words": sum(ch.get('word_count', 0) for ch in chapters)
         }
-        return {"success": True, "data": export_data, "format": "json"}
+        return {"success": True, "data": {"export": export_data, "format": "json"}}
     
     elif format == "markdown":
         lines = [f"# {novel['title']}\n"]
@@ -610,7 +624,7 @@ def export_novel(novel_id: str, format: str = "txt"):
             lines.append(f"\n## 第{ch['chapter_number']}章 {ch.get('title', '')}\n\n")
             lines.append(ch.get('content', '') + "\n")
         
-        return {"success": True, "data": {"content": "\n".join(lines)}, "format": "markdown"}
+        return {"success": True, "data": {"content": "\n".join(lines), "format": "markdown"}}
     
     else:
         lines = [f"{novel['title']}\n{'='*40}\n"]
@@ -623,7 +637,7 @@ def export_novel(novel_id: str, format: str = "txt"):
             lines.append(f"\n第{ch['chapter_number']}章 {ch.get('title', '')}\n{'-'*30}\n\n")
             lines.append(ch.get('content', '') + "\n")
         
-        return {"success": True, "data": {"content": "\n".join(lines)}, "format": "txt"}
+        return {"success": True, "data": {"content": "\n".join(lines), "format": "txt"}}
 
 
 class OutlineUpdate(BaseModel):

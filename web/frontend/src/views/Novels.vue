@@ -129,6 +129,42 @@
           </div>
         </div>
 
+        <div class="form-group" v-if="createForm.title.trim() && createForm.genres.length > 0">
+          <label>🎯 创意变体</label>
+          <button 
+            class="btn-gothic btn-variant-gen" 
+            @click="generateVariants" 
+            :disabled="variantLoading"
+            aria-label="生成变体方案"
+          >
+            {{ variantLoading ? '⏳ 生成中...' : '🎲 生成3个创意变体' }}
+          </button>
+          <div v-if="variants.length > 0" class="variant-cards">
+            <div 
+              v-for="v in variants" 
+              :key="v.variant_id"
+              class="variant-card"
+              :class="{ selected: selectedVariant && selectedVariant.variant_id === v.variant_id }"
+              @click="selectVariant(v)"
+            >
+              <div class="variant-header">
+                <span class="variant-name">{{ v.variant_name }}</span>
+                <span class="variant-tone">{{ v.tone }}</span>
+              </div>
+              <div class="variant-body">
+                <p class="variant-concept">{{ v.core_concept }}</p>
+                <p class="variant-conflict">⚡ {{ v.main_conflict }}</p>
+                <p class="variant-protagonist">👤 {{ v.protagonist_type }}</p>
+                <p class="variant-arc">📖 {{ v.story_arc }}</p>
+                <p class="variant-hook">🪝 {{ v.hook }}</p>
+                <p class="variant-unique">✨ {{ v.unique_element }}</p>
+              </div>
+              <div v-if="selectedVariant && selectedVariant.variant_id === v.variant_id" class="variant-check">✅ 已选择</div>
+            </div>
+          </div>
+          <p v-if="variants.length > 0 && !selectedVariant" class="variant-hint">👆 点击选择一个创意方向（可选，不选则自动匹配）</p>
+        </div>
+
         <template #footer>
           <button class="btn-gothic" @click="createNovel" :disabled="!createForm.title.trim()" aria-label="创建">
             ✨ 创建
@@ -235,6 +271,7 @@ const router = useRouter()
 const novelStore = useNovelStore()
 const presetStore = usePresetStore()
 import { showToast } from '../utils/toast'
+import axios from '../utils/axios'
 
 const novels = computed(() => novelStore.novels)
 const loading = computed(() => novelStore.loading)
@@ -255,6 +292,9 @@ const showDeleteDialog = ref(false)
 const currentNovel = ref({})
 const deleteTarget = ref(null)
 const quickSetupData = ref(null)
+const variantLoading = ref(false)
+const variants = ref([])
+const selectedVariant = ref(null)
 
 const createForm = ref({
   title: '',
@@ -277,6 +317,45 @@ async function applyQuickSetup() {
     showToast('已获取推荐配置', 'success')
   } catch (error) {
     showToast('获取推荐配置失败', 'error')
+  }
+}
+
+async function generateVariants() {
+  if (!createForm.value.title.trim()) {
+    showToast('请先输入标题', 'warning')
+    return
+  }
+  if (createForm.value.genres.length === 0) {
+    showToast('请先选择类型', 'warning')
+    return
+  }
+  variantLoading.value = true
+  variants.value = []
+  selectedVariant.value = null
+  try {
+    const res = await axios.post('/generator/generate-variants', {
+      title: createForm.value.title,
+      genre: createForm.value.genres.join(','),
+      description: ''
+    })
+    const data = res.data.data || res.data
+    variants.value = data.variants || []
+    if (variants.value.length === 0) {
+      showToast('未生成变体方案，请重试', 'warning')
+    }
+  } catch (e) {
+    console.error('变体方案生成失败:', e)
+    showToast('变体方案生成失败，请重试', 'error')
+  } finally {
+    variantLoading.value = false
+  }
+}
+
+function selectVariant(v) {
+  if (selectedVariant.value && selectedVariant.value.variant_id === v.variant_id) {
+    selectedVariant.value = null
+  } else {
+    selectedVariant.value = v
   }
 }
 
@@ -303,6 +382,13 @@ async function createNovel() {
       novelData.plot_structure = quickSetupData.value.recommended_plot_structure
       novelData.thrill_density = quickSetupData.value.recommended_thrill_density
       novelData.world_setting = quickSetupData.value.world_setting
+    }
+
+    if (selectedVariant.value) {
+      const sv = selectedVariant.value
+      novelData.writing_style = novelData.writing_style || sv.tone
+      novelData.description = (novelData.description || '') +
+        `\n\n【创意方向】${sv.variant_name} | 核心概念：${sv.core_concept} | 核心冲突：${sv.main_conflict} | 主角类型：${sv.protagonist_type} | 故事走向：${sv.story_arc} | 开篇钩子：${sv.hook} | 独特卖点：${sv.unique_element}`
     }
     
     await novelStore.createNovel(novelData)
@@ -386,6 +472,9 @@ function resetCreateForm() {
   }
   customGenre.value = ''
   quickSetupData.value = null
+  variants.value = []
+  selectedVariant.value = null
+  variantLoading.value = false
 }
 
 function editNovel(novel) {
@@ -455,7 +544,10 @@ function closeDialog() {
   showCreateDialog.value = false
   showEditDialog.value = false
   showDeleteDialog.value = false
-  customEditGenre.value = ''  // 清理自定义输入
+  customEditGenre.value = ''
+  variants.value = []
+  selectedVariant.value = null
+  variantLoading.value = false
 }
 
 function getGenreList(genreStr) {
@@ -764,5 +856,86 @@ select.input-gothic {
 .cinnabar-text {
   color: var(--cinnabar);
   letter-spacing: 1px;
+}
+
+.btn-variant-gen {
+  width: 100%;
+  margin-bottom: 12px;
+  background: linear-gradient(135deg, rgba(220, 38, 38, 0.1), rgba(220, 38, 38, 0.05));
+}
+
+.variant-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.variant-card {
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--ink-medium, #444);
+  border-radius: 8px;
+  padding: 14px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  position: relative;
+}
+
+.variant-card:hover {
+  border-color: var(--cinnabar, #dc2626);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.15);
+}
+
+.variant-card.selected {
+  border-color: var(--cinnabar, #dc2626);
+  background: rgba(220, 38, 38, 0.08);
+  box-shadow: 0 0 0 1px var(--cinnabar, #dc2626);
+}
+
+.variant-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.variant-name {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--cinnabar, #dc2626);
+}
+
+.variant-tone {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(220, 38, 38, 0.15);
+  color: var(--cinnabar, #dc2626);
+}
+
+.variant-body p {
+  margin: 4px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-light, #ccc);
+}
+
+.variant-concept {
+  font-weight: 600;
+  color: var(--ink-lighter, #eee) !important;
+}
+
+.variant-check {
+  text-align: center;
+  margin-top: 8px;
+  font-weight: 700;
+  color: var(--cinnabar, #dc2626);
+}
+
+.variant-hint {
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-medium, #888);
+  margin-top: 8px;
 }
 </style>

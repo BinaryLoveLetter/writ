@@ -349,7 +349,7 @@ class AntiDetectionRewriter:
     async def _llm_deep_rewrite(self, text: str) -> str:
         """LLM深度改写 — 当AI痕迹过重时使用"""
         client = self.llm_router.get_client("writing")
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
 
         prompt = f"""你是一个专业的中文小说编辑。以下文本被AI检测工具标记为"AI生成"，需要改写为更像人类作者写的风格。
 

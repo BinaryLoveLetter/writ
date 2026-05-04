@@ -16,27 +16,13 @@ class AIDetectRequest(BaseModel):
     provider: str = "auto"
 
 
-class AIDetectResponse(BaseModel):
-    success: bool
-    is_ai: bool
-    ai_probability: float
-    provider: str
-    details: Dict = {}
-
-
 class AntiDetectRewriteRequest(BaseModel):
     content: str
     target_ai_prob: float = 0.3
     novel_id: Optional[str] = None
 
 
-class AntiDetectRewriteResponse(BaseModel):
-    success: bool
-    rewritten_content: str
-    was_rewritten: bool
-
-
-@router.post("/detect", response_model=AIDetectResponse)
+@router.post("/detect")
 async def detect_ai_content(req: AIDetectRequest):
     """检测文本是否为AI生成"""
     try:
@@ -52,13 +38,12 @@ async def detect_ai_content(req: AIDetectRequest):
 
         result = await detector.detect(req.content, provider=req.provider)
 
-        return AIDetectResponse(
-            success=True,
-            is_ai=result.is_ai,
-            ai_probability=result.ai_probability,
-            provider=result.provider,
-            details=result.details
-        )
+        return {"success": True, "data": {
+            "is_ai": result.is_ai,
+            "ai_probability": result.ai_probability,
+            "provider": result.provider,
+            "details": result.details
+        }}
     except ImportError:
         raise HTTPException(status_code=501, detail="AI检测服务未配置")
     except Exception as e:
@@ -66,7 +51,7 @@ async def detect_ai_content(req: AIDetectRequest):
         raise HTTPException(status_code=500, detail="AI检测服务暂时不可用，请稍后重试")
 
 
-@router.post("/rewrite", response_model=AntiDetectRewriteResponse)
+@router.post("/rewrite")
 async def anti_detect_rewrite(req: AntiDetectRewriteRequest):
     """反检测改写 — 降低AI痕迹"""
     try:
@@ -85,11 +70,10 @@ async def anti_detect_rewrite(req: AntiDetectRewriteRequest):
             target_ai_prob=req.target_ai_prob
         )
 
-        return AntiDetectRewriteResponse(
-            success=True,
-            rewritten_content=rewritten,
-            was_rewritten=was_rewritten
-        )
+        return {"success": True, "data": {
+            "rewritten_content": rewritten,
+            "was_rewritten": was_rewritten
+        }}
     except ImportError:
         raise HTTPException(status_code=501, detail="反检测改写服务未配置")
     except Exception as e:
