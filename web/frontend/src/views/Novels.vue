@@ -48,7 +48,7 @@
         </div>
         <div class="card-actions" @click.stop>
           <button class="btn-small" @click="editNovel(novel)" aria-label="编辑小说">✏️ 编辑</button>
-          <button class="btn-small btn-delete" @click="confirmDelete(novel)" aria-label="删除小说">️ 删除</button>
+          <button class="btn-small btn-delete" @click="confirmDelete(novel)" aria-label="删除小说">🗑️ 删除</button>
         </div>
       </div>
     </div>

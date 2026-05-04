@@ -208,7 +208,7 @@
           :key="char.id"
           class="character-card-mini"
         >
-          <div class="char-avatar">{{ char.name[0] }}</div>
+          <div class="char-avatar">{{ char.name ? char.name[0] : "?" }}</div>
           <div class="char-info">
             <h4>{{ char.name }}</h4>
             <span class="char-role">{{ char.role }}</span>
@@ -530,8 +530,23 @@ async function exportNovel(format = 'txt') {
 }
 
 // 新建章节
-function createNewChapter() {
-  enterEditor()
+async function createNewChapter() {
+  try {
+    const nextNum = chapters.value.length > 0 ? Math.max(...chapters.value.map(c => c.chapter_number)) + 1 : 1
+    const res = await axios.post('/chapters/', {
+      novel_id: novelId.value,
+      chapter_number: nextNum,
+      title: `第${nextNum}章`,
+      content: ''
+    })
+    if (res.data.success) {
+      showToast('新章节已创建', 'success')
+      await loadNovelData()
+      enterEditor()
+    }
+  } catch (error) {
+    showToast('创建章节失败: ' + (error.response?.data?.detail || '请重试'), 'error')
+  }
 }
 
 async function loadForeshadows() {
@@ -634,7 +649,7 @@ async function deleteChapter(chapter) {
 async function loadOutlines() {
   if (!novelId.value) return
   try {
-    const res = await axios.get(`/api/chapters/outlines/${novelId.value}`)
+    const res = await axios.get(`/chapters/outlines/${novelId.value}`)
     if (res.data?.success) {
       outlines.value = res.data.data || []
     }
@@ -659,7 +674,7 @@ function addOutlineRow() {
 async function saveOutline(ol) {
   if (!novelId.value) return
   try {
-    await axios.put(`/api/chapters/outlines/${novelId.value}/${ol.chapter_number}`, {
+    await axios.put(`/chapters/outlines/${novelId.value}/${ol.chapter_number}`, {
       title: ol.title || '',
       outline: ol.outline || ''
     })
@@ -676,7 +691,7 @@ async function deleteOutline(ol) {
   const ok = await confirm('确定要删除此大纲吗？', { title: '删除大纲', type: 'danger' })
   if (!ok) return
   try {
-    await axios.delete(`/api/chapters/outlines/${novelId.value}/${ol.chapter_number}`)
+    await axios.delete(`/chapters/outlines/${novelId.value}/${ol.chapter_number}`)
     showToast('大纲已删除', 'success')
     await loadOutlines()
   } catch (error) {

@@ -595,7 +595,7 @@ const saveStatusText = computed(() => {
 })
 
 const saveIndicatorStatus = computed(() => {
-  if (saveStatus.value === 'unsaved') return 'saving'
+  if (saveStatus.value === 'unsaved') return 'unsaved'
   return saveStatus.value
 })
 
@@ -707,7 +707,7 @@ async function loadOutlineForChapter(chapterNumber) {
     return
   }
   try {
-    const res = await axios.get(`/api/chapters/outlines/${novelId.value}`)
+    const res = await axios.get(`/chapters/outlines/${novelId.value}`)
     if (res.data?.success && res.data.data) {
       const found = res.data.data.find(o => o.chapter_number === chapterNumber)
       outlineText.value = found?.outline || ''
@@ -881,8 +881,22 @@ async function loadContextPreview() {
   }
 }
 
-function loadQualityReport() {
+async function loadQualityReport() {
   if (qualityReport.value) return
+  if (!novelId.value || !currentChapter.value) return
+  try {
+    const chNum = currentChapter.value.chapter_number
+    const [slopRes, auditRes] = await Promise.allSettled([
+      axios.post(`/novels/${novelId.value}/anti-slop/${chNum}`),
+      axios.post(`/novels/${novelId.value}/rule-audit/${chNum}`)
+    ])
+    qualityReport.value = {
+      slop: slopRes.status === 'fulfilled' ? slopRes.value.data?.data : null,
+      audit: auditRes.status === 'fulfilled' ? auditRes.value.data?.data : null
+    }
+  } catch (error) {
+    showToast('加载质量报告失败', 'warning')
+  }
 }
 
 async function loadReaderSim() {
@@ -1551,7 +1565,7 @@ function handleKeydown(e) {
     if (e.key === 's') {
       e.preventDefault()
       saveContent()
-    } else if (e.key === 'Enter') {
+    } else if (e.key === 'Enter' && e.shiftKey) {
       e.preventDefault()
       suggestContinuation()
     }

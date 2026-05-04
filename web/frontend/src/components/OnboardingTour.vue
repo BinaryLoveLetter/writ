@@ -186,7 +186,7 @@ function finishTour() {
 }
 
 function handleOverlayClick() {
-  closeTour()
+  showTour.value = false
 }
 </script>
 

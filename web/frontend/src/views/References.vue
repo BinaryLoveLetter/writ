@@ -324,7 +324,7 @@
           </div>
           <div v-if="directoryResult" class="upload-results">
             <h4>导入结果：</h4>
-            <div class="result-item" :class="directoryResult.failed > 0 ? 'success' : 'success'">
+            <div class="result-item" :class="directoryResult.failed > 0 ? 'warning' : 'success'">
               <span>✅ 导入: {{ directoryResult.imported }} 部</span>
               <span class="result-msg">跳过: {{ directoryResult.skipped }} | 失败: {{ directoryResult.failed }}</span>
             </div>
@@ -364,7 +364,7 @@
           </div>
           <div v-if="linksResult" class="upload-results">
             <h4>导入结果：</h4>
-            <div class="result-item" :class="linksResult.failed > 0 ? 'success' : 'success'">
+            <div class="result-item" :class="linksResult.failed > 0 ? 'warning' : 'success'">
               <span>✅ 成功: {{ linksResult.imported }} 部</span>
               <span class="result-msg">失败: {{ linksResult.failed }}</span>
             </div>
@@ -747,7 +747,7 @@ async function deleteReference(refId) {
   }
 }
 
-async function previewReference(ref) {
+async function previewReference(refItem) {
   incrementView(ref)
   previewRef.value = ref
   showPreviewDialog.value = true
@@ -781,7 +781,7 @@ async function previewReference(ref) {
     hasNextChapter.value = false
   } catch (error) {
     console.error('加载全文失败:', error)
-    previewText.value = ref.summary || '暂无内容'
+    previewText.value = refItem.summary || '暂无内容'
   } finally {
     previewLoading.value = false
   }
@@ -959,13 +959,13 @@ function handleDrop(event) {
   
   const formData = new FormData()
   for (const file of files) {
-    if (file.name.endsWith('.txt')) {
+    if (file.name.endsWith('.txt') || file.name.endsWith('.epub') || file.name.endsWith('.pdf') || file.name.endsWith('.mobi') || file.name.endsWith('.azw3') || file.name.endsWith('.html') || file.name.endsWith('.htm')) {
       formData.append('files', file)
     }
   }
   
   if (!formData.has('files')) {
-    showToast('请上传 .txt 文件', 'warning')
+    showToast('请上传支持的文件格式（txt/epub/pdf/mobi/azw3/html）', 'warning')
     return
   }
   
