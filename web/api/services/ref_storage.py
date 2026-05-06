@@ -16,7 +16,7 @@ import logging
 import shutil
 import re
 from pathlib import Path
-from typing import Optional, List, Tuple, Dict
+from typing import Optional, List, Tuple, Dict, Any
 from web.database import REF_TEXT_DIR, fetch_one, execute_query, fetch_all
 
 logger = logging.getLogger(__name__)
@@ -211,16 +211,16 @@ def compute_style_fingerprint(ref_id: str) -> Dict[str, Any]:
     long_sent_ratio = sum(1 for l in sent_lengths if l >= 30) / len(sent_lengths)
 
     idiom_count = sum(1 for idiom in CHINESE_IDIOMS if idiom in sample)
-    idiom_density = idiom_count / (len(sample) / 1000)
+    idiom_density = idiom_count / (len(sample) / 1000) if len(sample) > 0 else 0
 
     literary_count = sum(1 for w in LITERARY_WORDS if w in sample)
-    literary_density = literary_count / (len(sample) / 1000)
+    literary_density = literary_count / (len(sample) / 1000) if len(sample) > 0 else 0
 
     verb_count = sum(sample.count(w) for w in ACTION_WORDS)
     verb_ratio = verb_count / len(sample) if len(sample) > 0 else 0
 
     sensory_count = sum(sample.count(w) for w in SENSORY_WORDS)
-    sensory_density = sensory_count / (len(sample) / 1000)
+    sensory_density = sensory_count / (len(sample) / 1000) if len(sample) > 0 else 0
 
     return {
         "avg_paragraph_length": round(avg_para_length, 1),
@@ -791,8 +791,8 @@ def get_chapter_index(ref_id: str) -> List[Dict]:
     if cache_path and cache_path.exists():
         try:
             return json.loads(cache_path.read_text(encoding='utf-8'))
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"操作失败: {e}")
 
     source_type, source = _get_text_source(ref_id)
     if not source_type:
@@ -811,8 +811,8 @@ def get_chapter_index(ref_id: str) -> List[Dict]:
         try:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             cache_path.write_text(json.dumps(chapters, ensure_ascii=False), encoding='utf-8')
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"操作失败: {e}")
 
     return chapters
 

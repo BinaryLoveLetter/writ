@@ -68,7 +68,7 @@ def create_chapter(chapter: ChapterCreate) -> Dict[str, Any]:
                 "SELECT * FROM chapter_outlines WHERE novel_id = ? ORDER BY chapter_number DESC LIMIT 1",
                 (chapter.novel_id,)
             )
-            ch_num = (existing[0]["chapter_number"] + 1) if existing else 1
+            ch_num = ((existing[0]["chapter_number"] or 0) + 1) if existing else 1
         existing_outline = fetch_one(
             "SELECT id FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
             (chapter.novel_id, ch_num)
@@ -94,7 +94,7 @@ def create_chapter(chapter: ChapterCreate) -> Dict[str, Any]:
                 "SELECT * FROM chapters WHERE novel_id = ? ORDER BY chapter_number DESC LIMIT 1",
                 (chapter.novel_id,)
             )
-            ch_num = (existing[0]["chapter_number"] + 1) if existing else 1
+            ch_num = ((existing[0]["chapter_number"] or 0) + 1) if existing else 1
         word_count = len(chapter.content)
         existing_ch = fetch_one(
             "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ?",
@@ -255,8 +255,8 @@ async def list_foreshadows(novel_id: str):
             fdata['id'] = m['id']
             fdata['memory_key'] = m['memory_key']
             foreshadows.append(fdata)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"操作失败: {e}")
     return {"success": True, "data": foreshadows}
 
 
@@ -327,8 +327,8 @@ async def get_urgent_foreshadows(novel_id: str, current_chapter: int = 1):
                     fdata['memory_key'] = m['memory_key']
                     fdata['urgency'] = 'overdue' if (expected and current_chapter >= expected) else 'warning'
                     urgent.append(fdata)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"操作失败: {e}")
     return {"success": True, "data": urgent}
 
 

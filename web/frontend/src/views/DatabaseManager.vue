@@ -290,7 +290,7 @@ async function restoreBackup(filename) {
     }
   } catch (error) {
     console.error('恢复失败:', error)
-    showToast('恢复失败: ' + error.response?.data?.detail, 'error')
+    showToast('恢复失败: ' + (error.response?.data?.detail || error.message || '未知错误'), 'error')
   }
 }
 
@@ -355,7 +355,7 @@ async function importDatabase() {
     }
   } catch (error) {
     console.error('导入失败:', error)
-    showToast('导入失败: ' + error.response?.data?.detail, 'error')
+    showToast('导入失败: ' + (error.response?.data?.detail || error.message || '未知错误'), 'error')
   }
 }
 

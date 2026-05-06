@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Dict, List
+from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
@@ -40,14 +41,14 @@ class PublishingService:
 
         novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
         if not novel:
-            raise ValueError(f"小说不存在: {novel_id}")
+            raise HTTPException(status_code=404, detail=f"小说不存在: {novel_id}")
 
         chapters = fetch_all(
             "SELECT chapter_number, title, content FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
             (novel_id,)
         )
         if not chapters:
-            raise ValueError(f"小说没有章节: {novel_id}")
+            raise HTTPException(status_code=404, detail=f"小说没有章节: {novel_id}")
 
         book = epub.EpubBook()
         book_id = f"writ-{novel_id}"
@@ -99,7 +100,10 @@ h1 {{ text-align: center; margin: 2em 0 1em; }}
         book.add_item(epub.EpubNav())
 
         output_path = OUTPUT_DIR / _safe_filename(novel.get('title', 'novel'), novel_id, "epub")
-        epub.write_epub(str(output_path), book, {})
+        try:
+            epub.write_epub(str(output_path), book, {})
+        except OSError as e:
+            raise HTTPException(status_code=500, detail=f"ePub写入失败: {e}")
         logger.info(f"ePub导出成功: {output_path}")
         return str(output_path)
 
@@ -108,14 +112,14 @@ h1 {{ text-align: center; margin: 2em 0 1em; }}
 
         novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
         if not novel:
-            raise ValueError(f"小说不存在: {novel_id}")
+            raise HTTPException(status_code=404, detail=f"小说不存在: {novel_id}")
 
         chapters = fetch_all(
             "SELECT chapter_number, title, content FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
             (novel_id,)
         )
         if not chapters:
-            raise ValueError(f"小说没有章节: {novel_id}")
+            raise HTTPException(status_code=404, detail=f"小说没有章节: {novel_id}")
 
         html_parts = [f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -149,8 +153,11 @@ p {{ text-indent: 2em; margin: 0.3em 0; }}
         html_content = '\n'.join(html_parts)
 
         output_path = OUTPUT_DIR / _safe_filename(novel.get('title', 'novel'), novel_id, "html")
-        with open(output_path, 'w', encoding='utf-8') as f:
-            f.write(html_content)
+        try:
+            with open(output_path, 'w', encoding='utf-8') as f:
+                f.write(html_content)
+        except OSError as e:
+            raise HTTPException(status_code=500, detail=f"PDF中间文件写入失败: {e}")
 
         logger.info(f"PDF中间文件（HTML）导出成功: {output_path}")
         return str(output_path)
@@ -159,7 +166,7 @@ p {{ text-indent: 2em; margin: 0.3em 0; }}
         from web.database import fetch_one
         novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
         if not novel:
-            raise ValueError(f"小说不存在: {novel_id}")
+            raise HTTPException(status_code=404, detail=f"小说不存在: {novel_id}")
 
         title = novel.get('title', '')
         genre = novel.get('genre', '')
@@ -191,14 +198,14 @@ p {{ text-indent: 2em; margin: 0.3em 0; }}
 
         novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
         if not novel:
-            raise ValueError(f"小说不存在: {novel_id}")
+            raise HTTPException(status_code=404, detail=f"小说不存在: {novel_id}")
 
         chapters = fetch_all(
             "SELECT chapter_number, title, content FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
             (novel_id,)
         )
         if not chapters:
-            raise ValueError(f"小说没有章节: {novel_id}")
+            raise HTTPException(status_code=404, detail=f"小说没有章节: {novel_id}")
 
         script = {
             "metadata": {
@@ -220,8 +227,11 @@ p {{ text-indent: 2em; margin: 0.3em 0; }}
             })
 
         output_path = OUTPUT_DIR / _safe_filename(novel.get('title', 'novel'), novel_id, "audiobook.json")
-        with open(output_path, 'w', encoding='utf-8') as f:
-            json.dump(script, f, ensure_ascii=False, indent=2)
+        try:
+            with open(output_path, 'w', encoding='utf-8') as f:
+                json.dump(script, f, ensure_ascii=False, indent=2)
+        except OSError as e:
+            raise HTTPException(status_code=500, detail=f"有声书脚本写入失败: {e}")
 
         logger.info(f"有声书脚本导出成功: {output_path}")
         return str(output_path)

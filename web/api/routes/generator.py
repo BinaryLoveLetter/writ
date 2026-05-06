@@ -20,11 +20,59 @@ from web.api.services.quality_prompts import (
     WRITING_STYLE_PRESETS, WORLD_SETTING_TEMPLATES,
     CHARACTER_TEMPLATES, detect_genre
 )
-from web.database import fetch_one, fetch_all, execute_query
+from web.database import fetch_one, fetch_all, execute_query, get_connection, transaction
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["小说生成"])
+
+
+def _build_customization_blocks(novel: dict, characters: list, plot_structure: str = '', thrill_density: str = '', custom_rules_override: str = None) -> tuple:
+    main_char = ""
+    if characters:
+        mc = characters[0]
+        main_char = f"{mc.get('name', '主角')}"
+        if mc.get('personality'):
+            main_char += f"，性格：{mc['personality']}"
+        if mc.get('surface_goal'):
+            main_char += f"，表层目标：{mc['surface_goal']}"
+        if mc.get('deep_obsession'):
+            main_char += f"，深层执念：{mc['deep_obsession']}"
+
+    writing_style = novel.get('writing_style', '')
+    world_setting = novel.get('world_setting', '') or novel.get('description', '暂无')
+    custom_rules = custom_rules_override if custom_rules_override is not None else novel.get('custom_rules', '')
+
+    structure_block = ""
+    ps = plot_structure or novel.get('plot_structure', '')
+    if ps and ps in PLOT_STRUCTURE_TEMPLATES:
+        pst = PLOT_STRUCTURE_TEMPLATES[ps]
+        structure_block = f"\n## 剧情结构模板：{pst['label']}\n{pst['description']}\n"
+        for phase in pst['structure']:
+            structure_block += f"- {phase['phase']}({phase['range']})：{phase['description']}\n"
+
+    thrill_block = ""
+    td = thrill_density or novel.get('thrill_density', '')
+    if td and td in THRILL_DENSITY_PRESETS:
+        tdp = THRILL_DENSITY_PRESETS[td]
+        thrill_block = f"\n## 爽点节奏预设：{tdp['label']}\n{tdp['description']}\n"
+        thrill_block += f"- 爽点间隔：每{tdp['thrill_interval']}章一个爽点\n"
+        thrill_block += f"- 冲突密度：{tdp['conflict_density']}\n"
+        thrill_block += f"- 升级速度：{tdp['upgrade_speed']}\n"
+        thrill_block += f"- 节奏指导：{tdp['prompt_modifiers']}\n"
+
+    style_block = ""
+    if writing_style and writing_style in WRITING_STYLE_PRESETS:
+        wsp = WRITING_STYLE_PRESETS[writing_style]
+        style_block = f"\n## 写作风格：{wsp['label']}\n{wsp['description']}\n"
+        style_block += f"- 特点：{'、'.join(wsp['features'])}\n"
+        style_block += f"- 风格指导：{wsp['prompt_modifiers']}\n"
+
+    custom_block = ""
+    if custom_rules:
+        custom_block = f"\n## 用户自定义规则\n{custom_rules}\n"
+
+    return main_char, world_setting, structure_block, thrill_block, style_block, custom_block
 
 
 class VolumeRequest(BaseModel):
@@ -218,49 +266,9 @@ async def generate_ai_outline(request: AIOutlineRequest):
         genre = novel.get('genre', '玄幻')
         genre_rules = get_genre_rules_block(genre)
         
-        main_char = ""
-        if characters:
-            mc = characters[0]
-            main_char = f"{mc.get('name', '主角')}"
-            if mc.get('personality'):
-                main_char += f"，性格：{mc['personality']}"
-            if mc.get('surface_goal'):
-                main_char += f"，表层目标：{mc['surface_goal']}"
-            if mc.get('deep_obsession'):
-                main_char += f"，深层执念：{mc['deep_obsession']}"
-        
-        plot_structure = request.plot_structure or novel.get('plot_structure', '')
-        thrill_density = request.thrill_density or novel.get('thrill_density', '')
-        writing_style = novel.get('writing_style', '')
-        world_setting = novel.get('world_setting', '') or novel.get('description', '暂无')
-        custom_rules = novel.get('custom_rules', '')
-        
-        structure_block = ""
-        if plot_structure and plot_structure in PLOT_STRUCTURE_TEMPLATES:
-            pst = PLOT_STRUCTURE_TEMPLATES[plot_structure]
-            structure_block = f"\n## 剧情结构模板：{pst['label']}\n{pst['description']}\n"
-            for phase in pst['structure']:
-                structure_block += f"- {phase['phase']}({phase['range']})：{phase['description']}\n"
-        
-        thrill_block = ""
-        if thrill_density and thrill_density in THRILL_DENSITY_PRESETS:
-            tdp = THRILL_DENSITY_PRESETS[thrill_density]
-            thrill_block = f"\n## 爽点节奏预设：{tdp['label']}\n{tdp['description']}\n"
-            thrill_block += f"- 爽点间隔：每{tdp['thrill_interval']}章一个爽点\n"
-            thrill_block += f"- 冲突密度：{tdp['conflict_density']}\n"
-            thrill_block += f"- 升级速度：{tdp['upgrade_speed']}\n"
-            thrill_block += f"- 节奏指导：{tdp['prompt_modifiers']}\n"
-        
-        style_block = ""
-        if writing_style and writing_style in WRITING_STYLE_PRESETS:
-            wsp = WRITING_STYLE_PRESETS[writing_style]
-            style_block = f"\n## 写作风格：{wsp['label']}\n{wsp['description']}\n"
-            style_block += f"- 特点：{'、'.join(wsp['features'])}\n"
-            style_block += f"- 风格指导：{wsp['prompt_modifiers']}\n"
-        
-        custom_block = ""
-        if custom_rules:
-            custom_block = f"\n## 用户自定义规则\n{custom_rules}\n"
+        main_char, world_setting, structure_block, thrill_block, style_block, custom_block = _build_customization_blocks(
+            novel, characters, request.plot_structure, request.thrill_density
+        )
         
         prompt = OUTLINE_GENERATION_PROMPT.format(
             genre=genre,
@@ -333,27 +341,30 @@ async def save_ai_outline(request: SaveOutlineRequest):
             )
         
         saved = 0
-        for ch_num_str, ch_title in chapters:
-            ch_num = int(ch_num_str)
-            ch_title = ch_title.strip()[:100]
-            
-            existing = fetch_one(
-                "SELECT id FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
-                (novel_id, ch_num)
-            )
-            
-            if existing:
-                execute_query(
-                    "UPDATE chapter_outlines SET title = ?, outline = ? WHERE novel_id = ? AND chapter_number = ?",
-                    (ch_title, outline_text, novel_id, ch_num)
+        with transaction() as conn:
+            cursor = conn.cursor()
+            for ch_num_str, ch_title in chapters:
+                ch_num = int(ch_num_str)
+                ch_title = ch_title.strip()[:100]
+                
+                cursor.execute(
+                    "SELECT id FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
+                    (novel_id, ch_num)
                 )
-            else:
-                outline_id = str(uuid.uuid4())
-                execute_query(
-                    "INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline) VALUES (?, ?, ?, ?, ?)",
-                    (outline_id, novel_id, ch_num, ch_title, "")
-                )
-            saved += 1
+                existing = cursor.fetchone()
+                
+                if existing:
+                    cursor.execute(
+                        "UPDATE chapter_outlines SET title = ?, outline = ? WHERE novel_id = ? AND chapter_number = ?",
+                        (ch_title, outline_text, novel_id, ch_num)
+                    )
+                else:
+                    outline_id = str(uuid.uuid4())
+                    cursor.execute(
+                        "INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline) VALUES (?, ?, ?, ?, ?)",
+                        (outline_id, novel_id, ch_num, ch_title, "")
+                    )
+                saved += 1
         
         return {
             "success": True,
@@ -389,8 +400,8 @@ async def list_checkpoints():
                         "total_chapters": data.get("progress", {}).get("total_chapters", 0),
                         "status": data.get("progress", {}).get("status", "unknown")
                     })
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"操作失败: {e}")
     
     return {"success": True, "data": checkpoints}
 
@@ -504,11 +515,15 @@ async def generate_story_variants(request: VariantRequest):
 
         llm_router = get_router()
         client = llm_router.get_client("generation")
-        response_text = client.generate_text(
-            prompt=prompt,
-            system_prompt="你是一位资深网文策划编辑，擅长从标题中挖掘多种创意方向。只输出JSON，不要输出其他内容。",
-            max_tokens=2000,
-            temperature=0.85
+        loop = asyncio.get_running_loop()
+        response_text = await loop.run_in_executor(
+            None,
+            lambda: client.generate_text(
+                prompt=prompt,
+                system_prompt="你是一位资深网文策划编辑，擅长从标题中挖掘多种创意方向。只输出JSON，不要输出其他内容。",
+                max_tokens=2000,
+                temperature=0.85
+            )
         )
 
         import re
@@ -570,6 +585,7 @@ class OneClickRequest(BaseModel):
     context_window: int = 5
     enable_volume_summary: bool = True
     selected_variant: Optional[dict] = None
+    world_setting: Optional[str] = None
 
 
 _pipeline_store: Dict[str, dict] = {}
@@ -615,7 +631,7 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
         detected_genre = detect_genre(request.genre)
 
         ws_template = WORLD_SETTING_TEMPLATES.get(detected_genre, {})
-        world_setting = request.world_setting if hasattr(request, 'world_setting') and request.world_setting else ws_template.get("template", "")
+        world_setting = request.world_setting or ws_template.get("template", "")
 
         writing_style = request.writing_style
         if not writing_style:
@@ -759,49 +775,9 @@ async def _pipeline_generate_outline_and_start(
         genre = novel.get('genre', '玄幻')
         genre_rules = get_genre_rules_block(genre)
 
-        main_char = ""
-        if characters:
-            mc = characters[0]
-            main_char = f"{mc.get('name', '主角')}"
-            if mc.get('personality'):
-                main_char += f"，性格：{mc['personality']}"
-            if mc.get('surface_goal'):
-                main_char += f"，表层目标：{mc['surface_goal']}"
-            if mc.get('deep_obsession'):
-                main_char += f"，深层执念：{mc['deep_obsession']}"
-
-        plot_structure = novel.get('plot_structure', '')
-        thrill_density = novel.get('thrill_density', '')
-        writing_style = novel.get('writing_style', '')
-        world_setting = novel.get('world_setting', '') or novel.get('description', '暂无')
-        custom_rules = novel.get('custom_rules', '')
-
-        structure_block = ""
-        if plot_structure and plot_structure in PLOT_STRUCTURE_TEMPLATES:
-            pst = PLOT_STRUCTURE_TEMPLATES[plot_structure]
-            structure_block = f"\n## 剧情结构模板：{pst['label']}\n{pst['description']}\n"
-            for phase in pst['structure']:
-                structure_block += f"- {phase['phase']}({phase['range']})：{phase['description']}\n"
-
-        thrill_block = ""
-        if thrill_density and thrill_density in THRILL_DENSITY_PRESETS:
-            tdp = THRILL_DENSITY_PRESETS[thrill_density]
-            thrill_block = f"\n## 爽点节奏预设：{tdp['label']}\n{tdp['description']}\n"
-            thrill_block += f"- 爽点间隔：每{tdp['thrill_interval']}章一个爽点\n"
-            thrill_block += f"- 冲突密度：{tdp['conflict_density']}\n"
-            thrill_block += f"- 升级速度：{tdp['upgrade_speed']}\n"
-            thrill_block += f"- 节奏指导：{tdp['prompt_modifiers']}\n"
-
-        style_block = ""
-        if writing_style and writing_style in WRITING_STYLE_PRESETS:
-            wsp = WRITING_STYLE_PRESETS[writing_style]
-            style_block = f"\n## 写作风格：{wsp['label']}\n{wsp['description']}\n"
-            style_block += f"- 特点：{'、'.join(wsp['features'])}\n"
-            style_block += f"- 风格指导：{wsp['prompt_modifiers']}\n"
-
-        custom_block = ""
-        if custom_rules:
-            custom_block = f"\n## 用户自定义规则\n{custom_rules}\n"
+        main_char, world_setting, structure_block, thrill_block, style_block, custom_block = _build_customization_blocks(
+            novel, characters
+        )
 
         prompt = OUTLINE_GENERATION_PROMPT.format(
             genre=genre,

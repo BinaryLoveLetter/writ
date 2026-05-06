@@ -56,6 +56,7 @@
             v-model="content"
             class="editor-textarea"
             placeholder="在这里开始您的创作...&#10;&#10;让文字流淌，让故事诞生... 🩸"
+            @keydown="handleEditorKeydown"
           ></textarea>
 
           <div v-if="moodImageUrl" class="mood-image-overlay" @click="moodImageUrl = ''">
@@ -589,6 +590,7 @@ const dragOverIndex = ref(-1)
 let autoSaveTimer = null
 let streamAbortController = null
 let skipAutoSave = false
+let loadVersion = 0
 
 const saveStatusText = computed(() => {
   const map = { saved: '✅ 已保存', saving: '💾 保存中...', unsaved: '● 未保存' }
@@ -610,6 +612,8 @@ const paragraphs = computed(() => {
 })
 
 async function loadEditorData() {
+  loadVersion++
+  const myVersion = loadVersion
   novelId.value = route.query.novel_id || ''
   currentChapterId.value = route.query.chapter_id || ''
 
@@ -620,15 +624,20 @@ async function loadEditorData() {
       await novelStore.fetchNovelById(novelId.value)
     }
 
+    if (myVersion !== loadVersion) return
+
     const chapters = await chapterStore.fetchChapters(novelId.value)
+    if (myVersion !== loadVersion) return
+
     chapterList.value = chapters
 
     if (currentChapterId.value) {
-      await loadChapterContent(currentChapterId.value)
+      await loadChapterContent(currentChapterId.value, myVersion)
     } else if (chapters.length > 0) {
-      await loadChapterContent(chapters[0].id)
+      await loadChapterContent(chapters[0].id, myVersion)
     }
   } catch (error) {
+    if (myVersion !== loadVersion) return
     console.error('加载章节数据失败:', error)
     showToast('加载章节数据失败', 'error')
   }
@@ -672,16 +681,18 @@ function toggleRef(refId) {
   }
 }
 
-async function loadChapterContent(chapterId) {
+async function loadChapterContent(chapterId, version) {
   skipAutoSave = true
   try {
     const ch = await chapterStore.fetchChapterDetail(chapterId)
+    if (version !== undefined && version !== loadVersion) return
     currentChapter.value = ch
     currentChapterId.value = ch.id
     chapterTitle.value = ch.title || ''
     content.value = ch.content || ''
     saveStatus.value = 'saved'
   } catch (error) {
+    if (version !== undefined && version !== loadVersion) return
     console.error('加载章节内容失败:', error)
     showToast('加载章节内容失败', 'error')
   } finally {
@@ -700,8 +711,28 @@ async function switchChapter(ch) {
     path: '/editor',
     query: { novel_id: novelId.value, chapter_id: ch.id }
   })
+  resetAIPanelState()
   loadChapterContent(ch.id)
   loadOutlineForChapter(ch.chapter_number)
+}
+
+function resetAIPanelState() {
+  aiResult.value = ''
+  qualityReport.value = null
+  readerResult.value = null
+  antiSlopResult.value = null
+  ruleAuditResult.value = null
+  aiDetectResult.value = null
+  aiRewriteResult.value = null
+  directorResult.value = null
+  branchChoices.value = []
+  writingChecklist.value = []
+  checklistReport.value = null
+  foreshadows.value = []
+  tkgStats.value = null
+  tkgConflicts.value = []
+  contextPreview.value = null
+  expandedSections.value = {}
 }
 
 async function loadOutlineForChapter(chapterNumber) {
@@ -717,6 +748,20 @@ async function loadOutlineForChapter(chapterNumber) {
     }
   } catch (error) {
     outlineText.value = ''
+  }
+}
+
+function handleEditorKeydown(e) {
+  if (e.key === 'Tab') {
+    e.preventDefault()
+    const ta = e.target
+    const start = ta.selectionStart
+    const end = ta.selectionEnd
+    const inserted = '    '
+    content.value = content.value.substring(0, start) + inserted + content.value.substring(end)
+    setTimeout(() => {
+      ta.selectionStart = ta.selectionEnd = start + inserted.length
+    }, 0)
   }
 }
 
@@ -1056,10 +1101,11 @@ async function aiDetectChapter() {
   try {
     const chNum = currentChapter.value.chapter_number
     const res = await axios.get(`/detection/chapter/${novelId.value}/${chNum}`)
-    aiDetectResult.value = res.data.data || res.data
+    const detectData = res.data.data || res.data || {}
+    aiDetectResult.value = detectData
     aiTab.value = 'quality'
-    const prob = (((res.data.data || res.data).ai_probability || 0) * 100).toFixed(1)
-    showToast(`AI检测完成，AI概率 ${prob}%`, (res.data.data || res.data).is_ai ? 'warning' : 'success')
+    const prob = ((detectData.ai_probability || 0) * 100).toFixed(1)
+    showToast(`AI检测完成，AI概率 ${prob}%`, detectData.is_ai ? 'warning' : 'success')
   } catch (error) {
     showToast('AI检测失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   } finally {
@@ -1511,6 +1557,7 @@ async function aiContinueStream() {
   aiLoadingText.value = 'AI正在续写...'
   aiResult.value = ''
   streamProgress.value = 0
+  if (streamAbortController) streamAbortController.abort()
   streamAbortController = new AbortController()
 
   try {
@@ -1608,7 +1655,10 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
   if (autoSaveTimer) clearTimeout(autoSaveTimer)
-  if (window.speechSynthesis) window.speechSynthesis.cancel()
+  if (window.speechSynthesis) {
+    window.speechSynthesis.cancel()
+    window.speechSynthesis.onvoiceschanged = null
+  }
   if (streamAbortController) streamAbortController.abort()
 })
 

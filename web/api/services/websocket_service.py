@@ -7,6 +7,7 @@ import json
 import logging
 from typing import Dict, Set
 from fastapi import WebSocket, WebSocketDisconnect
+import threading
 
 logger = logging.getLogger(__name__)
 
@@ -15,45 +16,45 @@ class WebSocketManager:
     """WebSocket连接管理器"""
     
     def __init__(self):
-        # task_id -> set of websockets
         self.connections: Dict[str, Set[WebSocket]] = {}
+        self._lock = threading.Lock()
     
     async def connect(self, websocket: WebSocket, task_id: str):
         """建立WebSocket连接"""
         await websocket.accept()
         
-        if task_id not in self.connections:
-            self.connections[task_id] = set()
-        
-        self.connections[task_id].add(websocket)
-        logger.info(f"WebSocket连接建立: {task_id}, 当前连接数: {len(self.connections[task_id])}")
+        with self._lock:
+            if task_id not in self.connections:
+                self.connections[task_id] = set()
+            self.connections[task_id].add(websocket)
+        logger.info(f"WebSocket连接建立: {task_id}, 当前连接数: {len(self.connections.get(task_id, set()))}")
     
     def disconnect(self, websocket: WebSocket, task_id: str):
         """断开WebSocket连接"""
-        if task_id in self.connections:
-            self.connections[task_id].discard(websocket)
-            
-            if not self.connections[task_id]:
-                del self.connections[task_id]
-            
-            logger.info(f"WebSocket连接断开: {task_id}")
+        with self._lock:
+            if task_id in self.connections:
+                self.connections[task_id].discard(websocket)
+                if not self.connections[task_id]:
+                    del self.connections[task_id]
+        logger.info(f"WebSocket连接断开: {task_id}")
     
     async def broadcast(self, task_id: str, message: dict):
-        """向指定任务的所有客户端广播消息"""
-        if task_id not in self.connections:
+        with self._lock:
+            connections_snapshot = list(self.connections.get(task_id, set()))
+        
+        if not connections_snapshot:
             return
         
         message_str = json.dumps(message, ensure_ascii=False)
         
         disconnected = set()
-        for websocket in self.connections[task_id]:
+        for websocket in connections_snapshot:
             try:
                 await websocket.send_text(message_str)
             except Exception as e:
                 logger.error(f"WebSocket发送失败: {e}")
                 disconnected.add(websocket)
         
-        # 清理断开的连接
         for ws in disconnected:
             self.disconnect(ws, task_id)
     

@@ -255,35 +255,33 @@ async def _process_archive(file_content: bytes, filename: str, ext: str) -> dict
     """
     if ext == ".zip":
         try:
-            zf = zipfile.ZipFile(io.BytesIO(file_content))
-            novel_files = [
-                name for name in zf.namelist()
-                if Path(name).suffix.lower() in SUPPORTED_EXTENSIONS
-                and not name.startswith('__MACOSX')
-                and not Path(name).name.startswith('.')
-                and '..' not in Path(name).parts
-                and not Path(name).is_absolute()
-            ]
+            with zipfile.ZipFile(io.BytesIO(file_content)) as zf:
+                novel_files = [
+                    name for name in zf.namelist()
+                    if Path(name).suffix.lower() in SUPPORTED_EXTENSIONS
+                    and not name.startswith('__MACOSX')
+                    and not Path(name).name.startswith('.')
+                    and '..' not in Path(name).parts
+                    and not Path(name).is_absolute()
+                ]
 
-            if not novel_files:
-                return {"success": False, "message": "压缩包中未找到支持格式的文件"}
+                if not novel_files:
+                    return {"success": False, "message": "压缩包中未找到支持格式的文件"}
 
-            results = []
-            for name in novel_files[:100]:
-                try:
-                    content = zf.read(name)
-                    text, format_info = extract_text(file_content=content, filename=name)
-                    if text and len(text.strip()) >= 50:
-                        results.append({
-                            "filename": name,
-                            "text": text,
-                            "format_info": format_info,
-                            "word_count": len(text)
-                        })
-                except Exception as e:
-                    logger.warning(f"解压文件 {name} 失败: {e}")
-
-            zf.close()
+                results = []
+                for name in novel_files[:100]:
+                    try:
+                        content = zf.read(name)
+                        text, format_info = extract_text(file_content=content, filename=name)
+                        if text and len(text.strip()) >= 50:
+                            results.append({
+                                "filename": name,
+                                "text": text,
+                                "format_info": format_info,
+                                "word_count": len(text)
+                            })
+                    except Exception as e:
+                        logger.warning(f"解压文件 {name} 失败: {e}")
 
             if not results:
                 return {"success": False, "message": "压缩包中的文件无法提取有效文本"}

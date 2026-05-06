@@ -32,8 +32,9 @@
             ✍️ 进入编辑器
           </button>
           <button class="btn-gothic" @click="generateNextChapter" :disabled="generatingChapter" aria-label="生成下一章">
-            {{ generatingChapter ? '⏳ 生成中...' : '🤖 生成下一章' }}
+            {{ generatingChapter ? `⏳ 正在生成第${(chapters.length || 0) + 1}章...` : '🤖 生成下一章' }}
           </button>
+          <div v-if="generatingChapter" class="generating-hint">AI写作中，预计需要30秒-2分钟，请耐心等待</div>
           <button class="btn-gothic btn-accent" @click="showFullGenerator = true" aria-label="一键生成全书">
             🚀 一键生成全书
           </button>
@@ -815,6 +816,18 @@ onMounted(() => {
 
 .btn-danger:hover {
   background: rgba(255, 68, 68, 0.1);
+}
+
+.generating-hint {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary, #8b7e74);
+  font-style: italic;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  animation: fadeIn 0.5s ease;
 }
 
 .stats-row {

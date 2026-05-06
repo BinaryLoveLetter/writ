@@ -9,6 +9,7 @@
 4. 图谱可视化数据输出
 """
 
+import asyncio
 import json
 import logging
 from typing import Optional, Dict, List, Set, Tuple
@@ -625,7 +626,10 @@ async def extract_tkg_from_chapter(chapter_content: str, chapter_number: int,
         return []
 
     try:
-        result = llm_client.generate_json(prompt, max_tokens=800, temperature=0.2)
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(
+            None, lambda: llm_client.generate_json(prompt, max_tokens=800, temperature=0.2)
+        )
         if isinstance(result, dict):
             result = result.get("edges", result.get("relations", []))
         if not isinstance(result, list):
@@ -673,7 +677,7 @@ def ensure_tkg_table():
             execute_query("CREATE INDEX IF NOT EXISTS idx_tkg_from ON temporal_kg(from_node)")
             execute_query("CREATE INDEX IF NOT EXISTS idx_tkg_to ON temporal_kg(to_node)")
             execute_query("CREATE INDEX IF NOT EXISTS idx_tkg_type ON temporal_kg(edge_type)")
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"操作失败: {e}")
     except Exception as e:
         logger.warning(f"创建temporal_kg表失败: {e}")

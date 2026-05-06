@@ -27,7 +27,7 @@ export const useCharacterStore = defineStore('character', {
 
     async createCharacter(novelId, data) {
       const res = await axios.post('/characters/', { ...data, novel_id: novelId })
-      await this.fetchCharacters(novelId)
+      try { await this.fetchCharacters(novelId) } catch { /* 创建已成功，刷新失败不影响 */ }
       return res.data
     },
 
@@ -44,7 +44,7 @@ export const useCharacterStore = defineStore('character', {
       await axios.delete(`/characters/${id}`)
       this.characters = this.characters.filter(c => c.id !== id)
       if (novelId) {
-        await this.fetchCharacters(novelId)
+        try { await this.fetchCharacters(novelId) } catch { /* 删除已成功，刷新失败不影响 */ }
       }
     }
   }

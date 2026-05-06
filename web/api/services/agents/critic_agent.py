@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 logger = logging.getLogger(__name__)
@@ -65,11 +66,15 @@ class CriticAgent:
             return self._rule_based_evaluate(content, truth_files, chapter_number)
 
         try:
-            result = self.llm.generate_json(
-                prompt=prompt,
-                system_prompt=self.system_prompt,
-                max_tokens=1000,
-                temperature=self.temperature
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(
+                None,
+                lambda: self.llm.generate_json(
+                    prompt=prompt,
+                    system_prompt=self.system_prompt,
+                    max_tokens=1000,
+                    temperature=self.temperature
+                )
             )
             if isinstance(result, dict):
                 result = result.get('issues', result.get('problems', []))

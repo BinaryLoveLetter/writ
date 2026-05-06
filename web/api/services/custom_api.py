@@ -1,7 +1,8 @@
 """
 自定义API配置服务
 """
-from fastapi import APIRouter, HTTPException
+import asyncio
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from typing import List, Optional
 import os
@@ -67,7 +68,8 @@ async def get_available_models(api_key: str, base_url: Optional[str] = None, pro
         
         return common_models.get(provider, ["default-model"])
         
-    except Exception:
+    except Exception as e:
+        logger.warning(f"操作失败: {e}")
         return []
 
 
@@ -110,7 +112,9 @@ async def test_connection(request: APITestRequest):
         if provider in ("minimax", "custom") or request.base_url:
             test_params["api_base"] = request.base_url if request.base_url else None
 
-        response = completion(**test_params)
+        response = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: completion(**test_params)
+        )
         
         # 获取可用模型
         available_models = await get_available_models(
@@ -164,9 +168,11 @@ async def list_providers():
 
 
 @router.post("/save-config")
-def save_config(request: APITestRequest):
+def save_config(body: APITestRequest, request: Request):
+    from web.api.routes.api_config import _verify_admin
+    _verify_admin(request)
     try:
-        provider = detect_provider(request.base_url) if request.base_url else "unknown"
+        provider = detect_provider(body.base_url) if body.base_url else "unknown"
 
         from web.api.routes.api_config import _write_env
 
@@ -174,23 +180,23 @@ def save_config(request: APITestRequest):
         if provider:
             updates["LLM_PROVIDER"] = provider
             updates["DEFAULT_PROVIDER"] = provider
-        if request.api_key:
-            updates["LLM_API_KEY"] = request.api_key
-            updates["OPENAI_API_KEY"] = request.api_key
-        if request.base_url:
-            updates["LLM_BASE_URL"] = request.base_url
-            updates["OPENAI_BASE_URL"] = request.base_url
-        if request.model:
-            updates["LLM_MODEL"] = request.model
-            updates["OPENAI_MODEL"] = request.model
+        if body.api_key:
+            updates["LLM_API_KEY"] = body.api_key
+            updates["OPENAI_API_KEY"] = body.api_key
+        if body.base_url:
+            updates["LLM_BASE_URL"] = body.base_url
+            updates["OPENAI_BASE_URL"] = body.base_url
+        if body.model:
+            updates["LLM_MODEL"] = body.model
+            updates["OPENAI_MODEL"] = body.model
 
         _write_env(updates, remove_keys=["MULTI_KEY_SLOTS"])
 
         try:
             from llm_client import reset_router
             reset_router()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"操作失败: {e}")
 
         logger.info(f"API配置已保存: provider={provider}, model={request.model}")
 

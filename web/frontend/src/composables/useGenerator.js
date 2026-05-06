@@ -56,6 +56,8 @@ export function useGenerator(novelId) {
 
   let pollInterval = null
   let ws = null
+  let pollFailures = 0
+  const MAX_POLL_FAILURES = 5
 
   const estimatedWords = computed(() =>
     ((config.value.total_chapters * config.value.chapter_length) / 10000).toFixed(0)
@@ -190,9 +192,11 @@ export function useGenerator(novelId) {
   }
 
   function pollProgress() {
+    pollFailures = 0
     pollInterval = setInterval(async () => {
       try {
         const response = await axios.get(`/generator/status/${taskId.value}`)
+        pollFailures = 0
         const status = response.data.data
         progressPercent.value = status.progress_percent
         completedChapters.value = status.completed_chapters
@@ -201,20 +205,32 @@ export function useGenerator(novelId) {
         if (status.current_chapter > 0) addLog(`正在生成第 ${status.current_chapter} 章...`, 'info')
         if (status.status === 'completed') {
           clearInterval(pollInterval)
+          pollInterval = null
+          isGenerating.value = false
           addLog('🎉 生成完成！', 'success')
           showToast('小说生成完成！', 'success')
         } else if (status.status === 'failed') {
           clearInterval(pollInterval)
+          pollInterval = null
+          isGenerating.value = false
           addLog('❌ 生成失败: ' + status.error_message, 'error')
           showToast('生成失败', 'error')
-          isGenerating.value = false
         } else if (status.status === 'cancelled') {
           clearInterval(pollInterval)
-          addLog('⚠️ 任务已取消', 'warning')
+          pollInterval = null
           isGenerating.value = false
+          addLog('⚠️ 任务已取消', 'warning')
         }
       } catch (error) {
+        pollFailures++
         console.error('获取进度失败:', error)
+        if (pollFailures >= MAX_POLL_FAILURES) {
+          clearInterval(pollInterval)
+          pollInterval = null
+          isGenerating.value = false
+          addLog('❌ 连续获取进度失败，生成任务可能已中断', 'error')
+          showToast('服务器连接中断，请检查网络后重试', 'error')
+        }
       }
     }, 2000)
   }
@@ -254,6 +270,8 @@ export function useGenerator(novelId) {
           if (data.status === 'completed') {
             addLog('🎉 生成完成！', 'success')
             showToast('小说生成完成！', 'success')
+            isGenerating.value = false
+            cleanup()
           } else if (data.status === 'failed') {
             addLog('❌ 生成失败', 'error')
             showToast('生成失败', 'error')
@@ -269,9 +287,16 @@ export function useGenerator(novelId) {
     }
     ws.onerror = () => {
       addLog('⚠️ WebSocket连接错误，切换到轮询模式', 'warning')
+      cleanup()
       pollProgress()
     }
-    ws.onclose = () => addLog('🔌 WebSocket连接已关闭', 'info')
+    ws.onclose = () => {
+      addLog('🔌 WebSocket连接已关闭', 'info')
+      if (isGenerating.value && completedChapters.value < config.value.total_chapters && !pollInterval) {
+        addLog('⚠️ 生成任务中断，尝试轮询恢复', 'warning')
+        pollProgress()
+      }
+    }
   }
 
   function formatTime(seconds) {

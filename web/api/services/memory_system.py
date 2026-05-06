@@ -1159,26 +1159,25 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
             characters = fetch_all("SELECT * FROM characters WHERE novel_id = ?", (self.novel_id,))
             await self.init_truth_files(dict(novel) if novel else {}, [dict(c) for c in characters])
 
-        async def _safe(coro, name):
+        updates = [
+            (self.update_compact_memory, "Compact Memory更新"),
+            (self.update_episodic_memory, "Episodic Memory更新"),
+            (self.update_pending_hooks, "Pending Hooks更新"),
+            (self.update_subplot_board, "副线进度更新"),
+            (self.update_character_matrix, "角色矩阵更新"),
+            (self.update_emotional_arcs, "情感弧更新"),
+            (self.update_emotional_trajectory, "情感轨迹更新"),
+            (self.update_location_timeline, "位置时间线更新"),
+            (self.update_event_relations, "事件关系更新"),
+            (self.update_tkg, "时序知识图谱更新"),
+            (self.update_world_state, "世界状态更新"),
+            (self.check_main_promise, "主线承诺检查"),
+        ]
+        for update_fn, name in updates:
             try:
-                await coro
+                await update_fn(chapter_number, chapter_content)
             except Exception as e:
                 logger.warning(f"{name}失败: {e}")
-
-        await asyncio.gather(
-            _safe(self.update_compact_memory(chapter_number, chapter_content), "Compact Memory更新"),
-            _safe(self.update_episodic_memory(chapter_number, chapter_content), "Episodic Memory更新"),
-            _safe(self.update_pending_hooks(chapter_number, chapter_content), "Pending Hooks更新"),
-            _safe(self.update_subplot_board(chapter_number, chapter_content), "副线进度更新"),
-            _safe(self.update_character_matrix(chapter_number, chapter_content), "角色矩阵更新"),
-            _safe(self.update_emotional_arcs(chapter_number, chapter_content), "情感弧更新"),
-            _safe(self.update_emotional_trajectory(chapter_number, chapter_content), "情感轨迹更新"),
-            _safe(self.update_location_timeline(chapter_number, chapter_content), "位置时间线更新"),
-            _safe(self.update_event_relations(chapter_number, chapter_content), "事件关系更新"),
-            _safe(self.update_tkg(chapter_number, chapter_content), "时序知识图谱更新"),
-            _safe(self.update_world_state(chapter_number, chapter_content), "世界状态更新"),
-            _safe(self.check_main_promise(chapter_number, chapter_content), "主线承诺检查"),
-        )
 
         self.update_resource_ledger(chapter_number, chapter_content)
         await self.consolidate_episodic_mid(chapter_number)
@@ -1209,8 +1208,8 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
                 results = search_references(query_text, limit=3)
                 if results:
                     vector_recall = "\n\n".join([r.get('content', r.get('preview', ''))[:300] for r in results[:3]])
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"操作失败: {e}")
 
         return {
             "compact": compact,

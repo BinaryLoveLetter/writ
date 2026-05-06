@@ -238,11 +238,10 @@ async def search_references_for_generation(
         参考小说列表（已包含style_notes）
     """
     if reference_ids:
-        refs = []
-        for ref_id in reference_ids[:limit]:
-            ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
-            if ref:
-                refs.append(dict(ref))
+        ids = reference_ids[:limit]
+        placeholders = ','.join('?' * len(ids))
+        rows = fetch_all(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id IN ({placeholders})', tuple(ids))
+        refs = [dict(r) for r in rows] if rows else []
         if refs:
             refs = await _ensure_analyzed(refs)
             return _check_style_conflict(refs)
@@ -255,12 +254,13 @@ async def search_references_for_generation(
     filtered = _quality_filter(candidates, min_words=10000)
     top_refs = filtered[:limit * 3]
 
-    ref_ids = [r["id"] for r in top_refs]
-    refs = []
-    for rid in ref_ids[:limit * 3]:
-        ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (rid,))
-        if ref:
-            refs.append(dict(ref))
+    ref_ids = [r["id"] for r in top_refs[:limit * 3]]
+    if ref_ids:
+        placeholders = ','.join('?' * len(ref_ids))
+        rows = fetch_all(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id IN ({placeholders})', tuple(ref_ids))
+        refs = [dict(r) for r in rows] if rows else []
+    else:
+        refs = []
 
     if not refs:
         results = smart_search_references(limit=limit, only_analyzed=True)
@@ -318,14 +318,15 @@ async def _ensure_analyzed(refs: List[Dict]) -> List[Dict]:
                 parsed = json.loads(analysis_status) if isinstance(analysis_status, str) and analysis_status.startswith('{') else None
                 if parsed and parsed.get('language_style'):
                     continue
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"操作失败: {e}")
         to_analyze.append(ref)
 
     async def _analyze_one(ref):
         try:
             from web.api.routes.references import _do_deep_analyze
-            await _do_deep_analyze(ref['id'])
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, lambda: _do_deep_analyze(ref['id']))
             ref_updated = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref['id'],))
             if ref_updated:
                 ref.update(dict(ref_updated))
@@ -478,8 +479,8 @@ def format_reference_styles(refs: List[Dict[str, Any]], rhythm_type: str = "tran
                     fp_instructions = fingerprint_to_instructions(fingerprint)
                     if fp_instructions:
                         ref_parts.append(f"量化风格指令：{fp_instructions}")
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"操作失败: {e}")
             ref_parts.append("")
             for p in passages[:3]:
                 ref_parts.append(f"示例段落（{p['passage_type']}）：")

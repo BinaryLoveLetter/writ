@@ -7,7 +7,7 @@
       <div class="config-form gothic-card">
         <div class="form-header">
           <h3 class="cinnabar-text" style="margin: 0;">🔧 API连接配置</h3>
-          <a href="https://help.minimaxi.com/" target="_blank" class="help-link">
+          <a href="https://platform.deepseek.com/api_keys" target="_blank" class="help-link">
             ❓ 如何获取API密钥？
           </a>
         </div>
@@ -81,7 +81,6 @@
           <button 
             class="btn-gothic" 
             @click="saveConfig"
-            :disabled="!testResult.success"
             style="background: var(--jade-green); border-color: var(--jade-light);"
           >
             💾 保存配置

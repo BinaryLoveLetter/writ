@@ -109,9 +109,8 @@
             v-for="novel in recentNovels" 
             :key="novel.id" 
             class="novel-item"
-            @click="openNovel(novel.id)"
           >
-            <div class="novel-item-info">
+            <div class="novel-item-info" @click="openNovel(novel.id)">
               <h4>{{ novel.title }}</h4>
               <div class="novel-item-meta">
                 <span class="imperial-badge">{{ novel.genre || '未分类' }}</span>
@@ -119,7 +118,10 @@
                 <span v-if="novel.total_words" class="gold-badge">✍️ {{ novel.total_words }}字</span>
               </div>
             </div>
-            <span class="novel-item-arrow">→</span>
+            <div class="novel-item-actions">
+              <button class="quick-edit-btn" @click.stop="openEditor(novel.id)" title="继续编辑">✍️</button>
+              <span class="novel-item-arrow" @click="openNovel(novel.id)">→</span>
+            </div>
           </div>
         </div>
       </div>
@@ -324,6 +326,10 @@ async function loadDashboard() {
 
 function openNovel(novelId) {
   router.push(`/novels/${novelId}`)
+}
+
+function openEditor(novelId) {
+  router.push({ path: '/editor', query: { novel_id: novelId } })
 }
 
 function startGenerate(novelId) {
@@ -890,6 +896,39 @@ function onGenerateSuccess() {
   font-size: 12px;
   color: var(--ink-light);
   flex-wrap: wrap;
+}
+
+.novel-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quick-edit-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(212, 168, 67, 0.08);
+  border: 1px solid var(--border-gold);
+  color: var(--gold-accent);
+  font-size: 14px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.3s;
+  opacity: 0;
+  transform: scale(0.8);
+}
+
+.novel-item:hover .quick-edit-btn {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.quick-edit-btn:hover {
+  background: rgba(212, 168, 67, 0.2);
+  box-shadow: 0 2px 8px rgba(212, 168, 67, 0.15);
 }
 
 .novel-item-arrow, .ref-item-arrow {

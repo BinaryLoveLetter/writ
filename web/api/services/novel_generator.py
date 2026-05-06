@@ -271,11 +271,12 @@ class ProgressTracker:
         async with self._lock:
             self._progresses[task_id].error_message = error_message
     
-    def register_callback(self, task_id: str, callback: Callable):
+    async def register_callback(self, task_id: str, callback: Callable):
         """注册进度回调"""
-        if task_id not in self._callbacks:
-            self._callbacks[task_id] = []
-        self._callbacks[task_id].append(callback)
+        async with self._lock:
+            if task_id not in self._callbacks:
+                self._callbacks[task_id] = []
+            self._callbacks[task_id].append(callback)
     
     async def _notify_callbacks(self, task_id: str, progress: TaskProgress):
         """通知回调"""

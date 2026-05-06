@@ -55,7 +55,7 @@ def api_call(method, endpoint, data=None, timeout=120):
         return {"success": False, "error": str(e)}, 500
 
 
-def test_step(name, func):
+def run_step(name, func):
     print(f"\n{'='*60}")
     print(f"📌 {name}")
     print(f"{'='*60}")
@@ -331,23 +331,23 @@ def main():
         sys.exit(1)
     print(f"服务状态: ✅ 正常运行")
 
-    novel_id = test_step("Step 1: 创建小说", step1_create_novel)
+    novel_id = run_step("Step 1: 创建小说", step1_create_novel)
     if not novel_id:
         print("❌ 无法创建小说，测试终止")
         sys.exit(1)
 
-    test_step("Step 2: 创建角色", lambda: step2_create_characters(novel_id))
-    test_step("Step 3: 保存大纲", lambda: step3_save_outlines(novel_id))
+    run_step("Step 2: 创建角色", lambda: step2_create_characters(novel_id))
+    run_step("Step 3: 保存大纲", lambda: step3_save_outlines(novel_id))
 
-    generated, total_words, chapter_contents = test_step(
+    generated, total_words, chapter_contents = run_step(
         "Step 4: 生成5章内容",
         lambda: step4_generate_chapters(novel_id)
     )
 
-    test_step("Step 5: 质量检测", lambda: step5_quality_check(novel_id))
-    test_step("Step 6: 一致性检查", lambda: step6_consistency_check(novel_id))
-    test_step("Step 7: 验证章节保存", lambda: step7_check_chapters_saved(novel_id))
-    test_step("Step 8: 参考库与向量索引", step8_check_references_and_vectors)
+    run_step("Step 5: 质量检测", lambda: step5_quality_check(novel_id))
+    run_step("Step 6: 一致性检查", lambda: step6_consistency_check(novel_id))
+    run_step("Step 7: 验证章节保存", lambda: step7_check_chapters_saved(novel_id))
+    run_step("Step 8: 参考库与向量索引", step8_check_references_and_vectors)
 
     analyze_quality(chapter_contents)
 

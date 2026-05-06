@@ -8,6 +8,7 @@
 - 休闲读者：追求沉浸感和代入感
 """
 
+import asyncio
 import json
 import logging
 from typing import Dict, List, Optional
@@ -95,10 +96,14 @@ class ReaderAgent:
 读者评价（JSON）："""
 
         try:
-            result = self.llm.generate_json(
-                prompt=prompt,
-                max_tokens=500,
-                temperature=self.profile.get('temperature', 0.6)
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(
+                None,
+                lambda: self.llm.generate_json(
+                    prompt=prompt,
+                    max_tokens=500,
+                    temperature=self.profile.get('temperature', 0.6)
+                )
             )
             return self._normalize_response(result)
         except Exception as e:

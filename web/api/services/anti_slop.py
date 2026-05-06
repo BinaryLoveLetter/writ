@@ -354,8 +354,8 @@ class AntiSlopChecker:
                             if slop_word not in self._ref_alternatives:
                                 self._ref_alternatives[slop_word] = []
                             self._ref_alternatives[slop_word].append(context_snippet)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"操作失败: {e}")
 
         AntiSlopChecker._ref_alternatives_cache[cache_key] = self._ref_alternatives
 
@@ -363,9 +363,6 @@ class AntiSlopChecker:
         cat_alternatives = EMOTION_ALTERNATIVES.get(category, {})
         word_alternatives = cat_alternatives.get(word, {})
         if not word_alternatives:
-            default = word_alternatives.get("default")
-            if default:
-                return default
             return None
 
         rhythm_key = self.rhythm_type

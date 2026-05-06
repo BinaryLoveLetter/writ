@@ -8,6 +8,7 @@
 4. 集成Anti-Slop检查项
 """
 
+import asyncio
 import json
 import logging
 from typing import Optional, Dict, List
@@ -289,7 +290,10 @@ class WritingChecklist:
 检查清单："""
 
         try:
-            result = self.llm.generate_json(prompt, max_tokens=500, temperature=0.3)
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(
+                None, lambda: self.llm.generate_json(prompt, max_tokens=500, temperature=0.3)
+            )
             if isinstance(result, dict):
                 result = result.get("checklist", result.get("items", []))
             if not isinstance(result, list):

@@ -89,7 +89,7 @@ class BackgroundTaskManager:
         self._tasks[task_id] = task
         
         # 注册进度回调（用于WebSocket推送）
-        progress_tracker.register_callback(
+        await progress_tracker.register_callback(
             task_id,
             lambda progress: self._on_progress_update(task_id, progress)
         )

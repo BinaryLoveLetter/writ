@@ -285,8 +285,8 @@ def _compute_novel_health_data(novel_id: str, novel: dict) -> Dict[str, Any]:
                     overdue_count += 1
             elif fdata.get('status') == 'resolved':
                 resolved_count += 1
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"操作失败: {e}")
     foreshadow_health = "危险" if overdue_count > FORESHADOW_DANGER_THRESHOLD else "警告" if overdue_count > 0 else "健康"
     
     quality_checks = fetch_all(
@@ -300,8 +300,8 @@ def _compute_novel_health_data(novel_id: str, novel: dict) -> Dict[str, Any]:
             score = result.get('overall_score', 0)
             if score:
                 quality_scores.append(score)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"操作失败: {e}")
     avg_quality = round(sum(quality_scores) / max(len(quality_scores), 1), 1) if quality_scores else None
     quality_trend = "稳定"
     if len(quality_scores) >= QUALITY_TREND_WINDOW * 2:
@@ -448,7 +448,8 @@ async def generate_branch_choices(novel_id: str, chapter_number: int):
         from web.api.services.memory_system import NovelMemorySystem
         memory = NovelMemorySystem(novel_id)
         truth_files = memory.get_all_truth_files()
-    except Exception:
+    except Exception as e:
+        logger.warning(f"获取记忆文件失败: {e}")
         truth_files = {}
 
     from web.api.services.genre_profiles import get_genre_profile
@@ -545,8 +546,8 @@ def rule_audit(novel_id: str, chapter_number: int):
         from web.api.services.memory_system import NovelMemorySystem
         memory = NovelMemorySystem(novel_id)
         context['truth_files'] = memory.get_all_truth_files()
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"操作失败: {e}")
 
     issues = ChapterGenerationEngine._rule_based_audit(chapter['content'], context)
     return {"success": True, "data": {"issues": issues, "total": len(issues)}}
@@ -575,7 +576,8 @@ async def reader_simulation(novel_id: str, chapter_number: int):
             data = memory.get_truth_file(tf_type)
             if data:
                 truth_files[tf_type] = data
-    except Exception:
+    except Exception as e:
+        logger.warning(f"获取记忆文件失败: {e}")
         truth_files = {}
 
     from web.api.services.genre_profiles import get_genre_profile

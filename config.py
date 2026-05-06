@@ -6,14 +6,20 @@ import os
 from pathlib import Path
 from typing import Optional
 from dotenv import load_dotenv
-from pydantic import Field
+from pydantic import Field, ConfigDict
 from pydantic_settings import BaseSettings
 
 
 class Config(BaseSettings):
     """系统配置类"""
-    
-    # LLM配置
+
+    model_config = ConfigDict(
+        env_file=".env.local",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
     llm_provider: str = Field(default="openai", description="LLM提供商")
     llm_api_key: str = Field(default="", description="API密钥")
     llm_model: str = Field(default="gpt-4", description="模型名称")
@@ -21,30 +27,21 @@ class Config(BaseSettings):
     llm_temperature: float = Field(default=0.8, ge=0.0, le=1.0, description="温度参数")
     llm_max_tokens: int = Field(default=4000, gt=0, description="最大token数")
 
-    # 监控模型配置（高频低精度任务使用便宜模型，节省成本）
     monitoring_llm_provider: str = Field(default="", description="监控LLM提供商（留空则使用写作模型）")
     monitoring_llm_api_key: str = Field(default="", description="监控API密钥（留空则使用写作模型密钥）")
     monitoring_llm_model: str = Field(default="", description="监控模型名称（留空则使用写作模型）")
     monitoring_llm_base_url: Optional[str] = Field(default=None, description="监控API基础URL")
     api_rate_limit_per_key: int = Field(default=10, ge=1, le=100, description="每个API Key每分钟请求限制")
-    
-    # 项目路径配置（使用相对路径）
+
     base_dir: Path = Field(default=Path(__file__).parent, description="项目根目录")
     data_dir: Path = Field(default=Path(__file__).parent / "data", description="数据目录")
     prompts_dir: Path = Field(default=Path(__file__).parent / "prompts", description="Prompt模板目录")
     output_dir: Path = Field(default=Path(__file__).parent / "output", description="输出目录")
     logs_dir: Path = Field(default=Path(__file__).parent / "logs", description="日志目录")
-    
-    # 小说配置
+
     default_chapter_count: int = Field(default=50, ge=10, le=200, description="默认章节数")
     min_chapter_words: int = Field(default=3000, description="每章最小字数")
     max_chapter_words: int = Field(default=5000, description="每章最大字数")
-    
-    class Config:
-        env_file = ".env.local"
-        env_file_encoding = "utf-8"
-        case_sensitive = False
-        extra = "ignore"  # 忽略额外字段
     
     def validate_config(self) -> bool:
         """验证配置是否有效"""

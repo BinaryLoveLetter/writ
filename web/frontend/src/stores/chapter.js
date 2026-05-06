@@ -31,6 +31,9 @@ export const useChapterStore = defineStore('chapter', {
         const res = await axios.get(`/chapters/detail/${chapterId}`)
         this.currentChapter = res.data.data || res.data
         return this.currentChapter
+      } catch (error) {
+        this.currentChapter = null
+        throw error
       } finally {
         this.loading = false
       }

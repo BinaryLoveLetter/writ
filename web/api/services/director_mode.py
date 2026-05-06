@@ -13,6 +13,7 @@
 import json
 import logging
 import re
+import asyncio
 from typing import Optional, Dict, List
 
 logger = logging.getLogger(__name__)
@@ -241,10 +242,14 @@ class DirectorModeEngine:
             }
 
         try:
-            result = self.llm.generate_text(
-                prompt=prompt,
-                max_tokens=1200,
-                temperature=0.7,
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(
+                None,
+                lambda: self.llm.generate_text(
+                    prompt=prompt,
+                    max_tokens=1200,
+                    temperature=0.7,
+                )
             )
 
             if not result or not result.strip():

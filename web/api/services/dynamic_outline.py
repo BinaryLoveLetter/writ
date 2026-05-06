@@ -14,6 +14,7 @@
 
 import json
 import logging
+import asyncio
 from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -125,7 +126,10 @@ class DynamicOutlineManager:
 
         try:
             if self.llm:
-                result = self.llm.generate_json(prompt=prompt, max_tokens=2000, temperature=0.7)
+                loop = asyncio.get_running_loop()
+                result = await loop.run_in_executor(
+                    None, lambda: self.llm.generate_json(prompt=prompt, max_tokens=2000, temperature=0.7)
+                )
                 if isinstance(result, list):
                     result = result[0] if result else {}
             else:
@@ -220,7 +224,10 @@ class DynamicOutlineManager:
 
         try:
             if self.llm:
-                result = self.llm.generate_json(prompt=prompt, max_tokens=3000, temperature=0.6)
+                loop = asyncio.get_running_loop()
+                result = await loop.run_in_executor(
+                    None, lambda: self.llm.generate_json(prompt=prompt, max_tokens=3000, temperature=0.6)
+                )
                 if isinstance(result, list):
                     result = result[0] if result else {}
                 return result
@@ -288,7 +295,10 @@ class DynamicOutlineManager:
 
         try:
             if self.llm:
-                result = self.llm.generate_json(prompt=prompt, max_tokens=1500, temperature=0.6)
+                loop = asyncio.get_running_loop()
+                result = await loop.run_in_executor(
+                    None, lambda: self.llm.generate_json(prompt=prompt, max_tokens=1500, temperature=0.6)
+                )
                 if isinstance(result, list):
                     result = result[0] if result else {}
                 return result
@@ -345,7 +355,10 @@ class DynamicOutlineManager:
 
         try:
             if self.llm:
-                result = self.llm.generate_json(prompt=prompt, max_tokens=500, temperature=0.3)
+                loop = asyncio.get_running_loop()
+                result = await loop.run_in_executor(
+                    None, lambda: self.llm.generate_json(prompt=prompt, max_tokens=500, temperature=0.3)
+                )
                 if isinstance(result, list):
                     result = result[0] if result else {}
                 return result

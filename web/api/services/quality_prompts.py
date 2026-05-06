@@ -1531,5 +1531,6 @@ def _get_scale_presets():
     try:
         from web.api.services.novel_generator import SCALE_PRESETS
         return {k.value: v for k, v in SCALE_PRESETS.items()}
-    except Exception:
+    except Exception as e:
+        logger.warning(f"操作失败: {e}")
         return {}

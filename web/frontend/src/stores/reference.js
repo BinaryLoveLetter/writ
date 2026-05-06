@@ -42,7 +42,7 @@ export const useReferenceStore = defineStore('reference', () => {
 
   async function addReference(data) {
     const res = await axios.post('/references/add-reference', data)
-    await fetchReferences(1)
+    try { await fetchReferences(1) } catch { /* 添加已成功，刷新失败不影响 */ }
     return res.data
   }
 

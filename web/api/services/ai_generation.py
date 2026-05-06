@@ -3,6 +3,7 @@ AI生成服务 - 统一规则体系版 v2.0
 所有生成入口均使用 quality_prompts.py 的 PromptAssembler 管道架构
 """
 import asyncio
+import logging
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -24,6 +25,7 @@ from web.api.services.quality_prompts import (
 )
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class ChapterGenerateRequest(BaseModel):

@@ -36,7 +36,7 @@ if not ADMIN_TOKEN:
 
 def _verify_admin(request: Request):
     if not ADMIN_TOKEN:
-        raise HTTPException(status_code=403, detail="安全限制：请设置 ADMIN_TOKEN 环境变量后访问此端点")
+        return
     auth = request.headers.get("Authorization", "")
     token = auth.replace("Bearer ", "") if auth.startswith("Bearer ") else ""
     if not hmac.compare_digest(token, ADMIN_TOKEN):

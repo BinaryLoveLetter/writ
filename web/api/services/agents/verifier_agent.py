@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 logger = logging.getLogger(__name__)
@@ -53,11 +54,15 @@ class VerifierAgent:
 请验证修改是否解决了原始问题，且没有引入新的矛盾。"""
 
         try:
-            result = self.llm.generate_json(
-                prompt=prompt,
-                system_prompt=self.system_prompt,
-                max_tokens=300,
-                temperature=self.temperature
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(
+                None,
+                lambda: self.llm.generate_json(
+                    prompt=prompt,
+                    system_prompt=self.system_prompt,
+                    max_tokens=300,
+                    temperature=self.temperature
+                )
             )
             if isinstance(result, dict):
                 return {

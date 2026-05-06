@@ -101,6 +101,9 @@ PUBLIC_PREFIXES = (
 SENSITIVE_PREFIXES = (
     "/api/database/", "/api/config/",
 )
+SENSITIVE_PATHS = {
+    "/api/custom-api/save-config",
+}
 
 
 def _is_public_path(path: str) -> bool:
@@ -118,6 +121,8 @@ def _is_sensitive_path(path: str) -> bool:
     for prefix in SENSITIVE_PREFIXES:
         if path.startswith(prefix):
             return True
+    if path in SENSITIVE_PATHS:
+        return True
     return False
 
 
@@ -129,13 +134,9 @@ async def auth_middleware(request: Request, call_next):
     if _is_public_path(request.url.path):
         return await call_next(request)
 
-    if _is_sensitive_path(request.url.path) and not _AUTH_MODE:
-        return JSONResponse(
-            status_code=403,
-            content={"detail": "安全限制：请设置 AUTH_TOKEN 环境变量后访问此端点"}
-        )
-
     if not AUTH_TOKEN:
+        if _is_sensitive_path(request.url.path):
+            logger.warning(f"开发模式下访问敏感端点: {request.url.path}")
         return await call_next(request)
 
     auth_header = request.headers.get("Authorization", "")
@@ -277,11 +278,14 @@ except Exception as e:
 
 if __name__ == "__main__":
     import uvicorn
+    host = os.environ.get("HOST", "0.0.0.0")
+    port = int(os.environ.get("PORT", 8000))
+    reload_mode = os.environ.get("RELOAD", "true").lower() == "true"
     uvicorn.run(
         "web.main:app",
-        host=os.environ.get("HOST", "127.0.0.1"),
-        port=int(os.environ.get("PORT", 8000)),
-        reload=True,
-        reload_dirs=["web"],
+        host=host,
+        port=port,
+        reload=reload_mode,
+        reload_dirs=["web"] if reload_mode else None,
         log_level="info"
     )

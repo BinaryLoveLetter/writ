@@ -29,7 +29,7 @@ export const useDatabaseStore = defineStore('database', () => {
 
   async function createBackup(name) {
     const res = await axios.post('/database/backup', { backup_name: name })
-    await fetchBackups()
+    try { await fetchBackups() } catch { /* 备份已成功，刷新失败不影响 */ }
     return res.data
   }
 

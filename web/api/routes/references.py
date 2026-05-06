@@ -141,8 +141,8 @@ def _infer_genre_from_path(file_path, root_dir, genre_folder_map) -> str:
 
         if matched_genres:
             return ",".join(matched_genres[:3])
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"操作失败: {e}")
 
     return ""
 
@@ -249,8 +249,8 @@ async def search_references(page: int = Query(default=1, ge=1), page_size: int =
             "pagination": {
                 "page": page,
                 "page_size": page_size,
-                "total": total['count'] if total else 0,
-                "total_pages": (total['count'] + page_size - 1) // page_size if total else 0
+                "total": (total['count'] or 0) if total else 0,
+                "total_pages": ((total['count'] or 0) + page_size - 1) // page_size if total else 0
             }
         }
     }
@@ -618,8 +618,8 @@ def scan_watch_folder(batch_size: int = Query(200, description="每批处理文�
                     if dest.exists():
                         dest = skipped_dir / f"{file_path.stem}_{int(time.time())}{file_path.suffix}"
                     shutil.move(str(file_path), str(dest))
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"操作失败: {e}")
                 continue
 
             text, format_info = extract_text(file_path=str(file_path))
@@ -632,8 +632,8 @@ def scan_watch_folder(batch_size: int = Query(200, description="每批处理文�
                     if dest.exists():
                         dest = skipped_dir / f"{file_path.stem}_{int(time.time())}{file_path.suffix}"
                     shutil.move(str(file_path), str(dest))
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"操作失败: {e}")
                 continue
 
             parsed = parse_novel_text(text, file_path.name)
@@ -647,8 +647,8 @@ def scan_watch_folder(batch_size: int = Query(200, description="每批处理文�
                     if dest.exists():
                         dest = skipped_dir / f"{file_path.stem}_{int(time.time())}{file_path.suffix}"
                     shutil.move(str(file_path), str(dest))
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"操作失败: {e}")
                 continue
             parsed["title"] = dup_check["new_title"]
 
@@ -670,8 +670,8 @@ def scan_watch_folder(batch_size: int = Query(200, description="每批处理文�
                 if dest.exists():
                     dest = imported_dir / f"{file_path.stem}_{int(time.time())}{file_path.suffix}"
                 shutil.move(str(file_path), str(dest))
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"操作失败: {e}")
 
             imported += 1
             type_stats[ext] = type_stats.get(ext, 0) + 1

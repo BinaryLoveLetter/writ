@@ -565,7 +565,8 @@ def generate_search_replace_patches(content: str, issues: list, llm_client=None)
                     reason=item.get('reason', '')
                 ))
         return patches
-    except Exception:
+    except Exception as e:
+        logger.warning(f"操作失败: {e}")
         return []
 
 
@@ -602,8 +603,8 @@ class ChapterGenerationEngine:
                 if preset:
                     self._quality_threshold = preset['min_overall_score']
                     self._quality_self_check_threshold = preset.get('auto_retry_threshold', 80)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"操作失败: {e}")
 
     def _make_task_id(self, novel_id: str, chapter_number: int) -> str:
         return f"{novel_id}_ch{chapter_number}"
@@ -1052,12 +1053,15 @@ class ChapterGenerationEngine:
                         text=chapter_data.get('content', ''),
                         reference_style=ref_style[:800] if ref_style else "自然流畅的网文风格"
                     )
-                    polished = self.llm_router.get_client("generation").generate_text(
-                        prompt=humanize_prompt,
-                        system_prompt="你是一位经验丰富的网文编辑，擅长让AI生成的文字更像真人写的。",
-                        max_tokens=int(self.config.chapter_length * 1.2),
-                        temperature=0.3,
-                        affinity_key=f"novel_{self.config.novel_id}"
+                    polished = await asyncio.get_running_loop().run_in_executor(
+                        None,
+                        lambda: self.llm_router.get_client("generation").generate_text(
+                            prompt=humanize_prompt,
+                            system_prompt="你是一位经验丰富的网文编辑，擅长让AI生成的文字更像真人写的。",
+                            max_tokens=int(self.config.chapter_length * 1.2),
+                            temperature=0.3,
+                            affinity_key=f"novel_{self.config.novel_id}"
+                        )
                     )
                     if polished and len(polished) > len(chapter_data.get('content', '')) * 0.7:
                         chapter_data['content'] = polished
@@ -1226,8 +1230,8 @@ class ChapterGenerationEngine:
                         collapsed = ContextHygienePipeline.run_collapse(mid_chapters, limit=8)
                         if collapsed:
                             previous_summary += f"\n\n【紧邻前文压缩】\n{collapsed}"
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"操作失败: {e}")
 
             prev_chapter_excerpt = ""
             if chapter_number > 1:

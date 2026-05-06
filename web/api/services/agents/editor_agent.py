@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 logger = logging.getLogger(__name__)
@@ -58,11 +59,15 @@ class EditorAgent:
 请输出JSON数组，每个元素包含 search_text、replace_text、reason。"""
 
         try:
-            result = self.llm.generate_json(
-                prompt=prompt,
-                system_prompt=self.system_prompt,
-                max_tokens=800,
-                temperature=self.temperature
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(
+                None,
+                lambda: self.llm.generate_json(
+                    prompt=prompt,
+                    system_prompt=self.system_prompt,
+                    max_tokens=800,
+                    temperature=self.temperature
+                )
             )
             if isinstance(result, dict):
                 result = result.get('patches', result.get('edits', []))

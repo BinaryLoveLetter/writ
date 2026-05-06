@@ -32,6 +32,9 @@ export const useNovelStore = defineStore('novel', {
         const res = await axios.get(`/novels/${id}`)
         this.currentNovel = res.data.data || res.data
         return this.currentNovel
+      } catch (error) {
+        this.currentNovel = null
+        throw error
       } finally {
         this.loading = false
       }
@@ -39,13 +42,13 @@ export const useNovelStore = defineStore('novel', {
 
     async createNovel(data) {
       const res = await axios.post('/novels/', data)
-      await this.fetchNovels(true)
+      try { await this.fetchNovels(true) } catch { /* 创建已成功，刷新失败不影响 */ }
       return res.data
     },
 
     async updateNovel(id, data) {
       await axios.put(`/novels/${id}`, data)
-      await this.fetchNovels(true)
+      try { await this.fetchNovels(true) } catch { /* 更新已成功，刷新失败不影响 */ }
     },
 
     async deleteNovel(id) {

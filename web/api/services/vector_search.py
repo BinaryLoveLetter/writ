@@ -22,7 +22,8 @@ except UnicodeEncodeError:
             VECTOR_DIR = Path(short_path)
         else:
             VECTOR_DIR = Path("C:/writ_vector_index")
-    except Exception:
+    except Exception as e:
+        logger.warning(f"向量索引目录初始化失败: {e}")
         VECTOR_DIR = Path("C:/writ_vector_index")
 META_PATH = VECTOR_DIR / "metadata.json"
 INDEX_PATH = VECTOR_DIR / "index.faiss"
@@ -512,8 +513,8 @@ def get_index_stats() -> Dict:
         try:
             import torch
             gpu_name = torch.cuda.get_device_name(0)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"操作失败: {e}")
     return {
         "total_vectors": _faiss_index.ntotal if _faiss_index else 0,
         "index_type": _index_type,

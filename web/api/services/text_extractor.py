@@ -173,7 +173,8 @@ def _try_decode(data: bytes, prefer_encodings: list = None) -> str:
                 if len(text.strip()) > 0:
                     score = _chinese_quality_score(text)
                     candidates.append((text, enc, score))
-            except Exception:
+            except Exception as e:
+                logger.debug(f"跳过: {e}")
                 continue
 
     if candidates:
@@ -186,7 +187,8 @@ def _try_decode(data: bytes, prefer_encodings: list = None) -> str:
     for enc in prefer_encodings:
         try:
             return data.decode(enc, errors='replace')
-        except Exception:
+        except Exception as e:
+            logger.debug(f"跳过: {e}")
             continue
 
     return data.decode('utf-8', errors='replace')
@@ -455,7 +457,8 @@ def _extract_mobi_with_lib(file_path: str = None, file_content: bytes = None) ->
                         text = _html_to_text(content).strip()
                         if text and len(text) > 20:
                             texts.append(text)
-                    except Exception:
+                    except Exception as e:
+                        logger.debug(f"跳过: {e}")
                         continue
                 if texts:
                     combined = "\n\n".join(texts)
@@ -472,7 +475,8 @@ def _extract_mobi_with_lib(file_path: str = None, file_content: bytes = None) ->
                         text = _html_to_text(content).strip()
                         if text:
                             all_texts.append(text)
-                    except Exception:
+                    except Exception as e:
+                        logger.debug(f"跳过: {e}")
                         continue
                 if all_texts:
                     combined = "\n\n".join(all_texts)
@@ -485,8 +489,8 @@ def _extract_mobi_with_lib(file_path: str = None, file_content: bytes = None) ->
             if file_content:
                 try:
                     os.unlink(mobi_path)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"操作失败: {e}")
 
         return ""
 
@@ -571,7 +575,8 @@ def _extract_mobi_html(data: bytes) -> str:
                 try:
                     decompressed = _palmdoc_lz77_decompress(record_data)
                     decompressed_parts.append(decompressed)
-                except Exception:
+                except Exception as e:
+                    logger.debug(f"LZ77解压失败，使用原始数据: {e}")
                     decompressed_parts.append(record_data)
             elif compression == 1:
                 decompressed_parts.append(record_data)
@@ -677,7 +682,8 @@ def _extract_html_from_binary(data: bytes) -> str:
                     html_chunk = html_chunk[:end_pos + 7]
                 return _html_to_text(html_chunk)
         return ""
-    except Exception:
+    except Exception as e:
+        logger.warning(f"操作失败: {e}")
         return ""
 
 
@@ -713,7 +719,8 @@ def _extract_zip(file_path: str = None, file_content: bytes = None) -> str:
                         text = _html_to_text(data.decode('utf-8', errors='replace'))
                     if text and len(text.strip()) > 50:
                         texts.append(text.strip())
-                except Exception:
+                except Exception as e:
+                    logger.debug(f"跳过: {e}")
                     continue
 
         if not texts:

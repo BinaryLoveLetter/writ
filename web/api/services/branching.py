@@ -8,6 +8,7 @@
 - 分支合并防止分支爆炸
 """
 
+import asyncio
 import json
 import logging
 import uuid
@@ -79,7 +80,10 @@ class BranchingNarrativeSystem:
 
         try:
             if self.llm:
-                result = self.llm.generate_json(prompt=prompt, max_tokens=800, temperature=0.7)
+                loop = asyncio.get_running_loop()
+                result = await loop.run_in_executor(
+                    None, lambda: self.llm.generate_json(prompt=prompt, max_tokens=800, temperature=0.7)
+                )
                 if isinstance(result, list):
                     for i, choice in enumerate(result):
                         if not choice.get('choice_id'):
