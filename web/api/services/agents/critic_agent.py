@@ -66,15 +66,14 @@ class CriticAgent:
             return self._rule_based_evaluate(content, truth_files, chapter_number)
 
         try:
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(
-                None,
-                lambda: self.llm.generate_json(
+            result = await asyncio.wait_for(
+                self.llm.async_generate_json(
                     prompt=prompt,
                     system_prompt=self.system_prompt,
                     max_tokens=1000,
                     temperature=self.temperature
-                )
+                ),
+                timeout=90
             )
             if isinstance(result, dict):
                 result = result.get('issues', result.get('problems', []))

@@ -11,6 +11,7 @@ __pycache__/
 venv/
 env/
 ENV/
+.venv_test/
 *.egg-info/
 dist-packages/
 build/
@@ -59,9 +60,3 @@ desktop.ini
 # 输出文件
 output/
 
-# 移动端构建目录（独立项目，不纳入主项目版本控制）
-mobile/
-apk_build/
-
-# APK产物
-*.apk

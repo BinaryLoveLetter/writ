@@ -11,7 +11,7 @@ import re
 import json
 import logging
 import time
-from web.database import execute_query, fetch_all, fetch_one
+from web.database import execute_query, fetch_all, fetch_one, async_fetch_one, async_fetch_all, async_execute_query
 from web.api.services.reference_search import smart_search_references, infer_genre
 from web.api.services.ref_storage import (
     save_ref_text_to_file, read_ref_text, sample_ref_text,
@@ -237,11 +237,11 @@ def parse_novel_text(text: str, filename: str = "") -> dict:
 async def search_references(page: int = Query(default=1, ge=1), page_size: int = Query(default=50, ge=1, le=200)):
     """获取参考小说列表（分页）"""
     offset = (page - 1) * page_size
-    references = fetch_all(
+    references = await async_fetch_all(
         f'SELECT {METADATA_FIELDS} FROM "references" ORDER BY created_at DESC LIMIT ? OFFSET ?',
         (page_size, offset)
     )
-    total = fetch_one('SELECT COUNT(*) as count FROM "references"')
+    total = await async_fetch_one('SELECT COUNT(*) as count FROM "references"')
     return {
         "success": True,
         "data": {
@@ -259,7 +259,7 @@ async def search_references(page: int = Query(default=1, ge=1), page_size: int =
 @router.get("/analysis-status/{ref_id}")
 async def get_analysis_status(ref_id: str):
     """查询参考小说的分析状态"""
-    ref = fetch_one('SELECT id, analysis_status, style_notes FROM "references" WHERE id = ?', (ref_id,))
+    ref = await async_fetch_one('SELECT id, analysis_status, style_notes FROM "references" WHERE id = ?', (ref_id,))
     if not ref:
         raise HTTPException(status_code=404, detail="参考作品不存在")
     return {"success": True, "data": {"id": ref['id'], "analysis_status": ref.get('analysis_status', 'pending'), "style_notes": ref.get('style_notes', '')}}
@@ -268,9 +268,9 @@ async def get_analysis_status(ref_id: str):
 @router.get("/stats")
 async def reference_stats():
     """获取参考数据库统计信息"""
-    total = fetch_one('SELECT COUNT(*) as count FROM "references"')
-    by_type = fetch_all('SELECT plot_types, COUNT(*) as count FROM "references" GROUP BY plot_types ORDER BY count DESC LIMIT 10')
-    total_words = fetch_one('SELECT SUM(word_count) as total FROM "references"')
+    total = await async_fetch_one('SELECT COUNT(*) as count FROM "references"')
+    by_type = await async_fetch_all('SELECT plot_types, COUNT(*) as count FROM "references" GROUP BY plot_types ORDER BY count DESC LIMIT 10')
+    total_words = await async_fetch_one('SELECT SUM(word_count) as total FROM "references"')
 
     return {
         "success": True,
@@ -768,7 +768,7 @@ def apply_storage_policy_endpoint(request: StoragePolicyRequest):
     }
 @router.get("/popular")
 async def popular_references(limit: int = Query(default=20, ge=1, le=100)):
-    references = fetch_all(
+    references = await async_fetch_all(
         f'SELECT {METADATA_FIELDS} FROM "references" ORDER BY view_count DESC, rating DESC LIMIT ?',
         (limit,)
     )
@@ -777,7 +777,7 @@ async def popular_references(limit: int = Query(default=20, ge=1, le=100)):
 
 @router.get("/by-type/{plot_type}")
 async def get_by_type(plot_type: str, limit: int = 10):
-    references = fetch_all(
+    references = await async_fetch_all(
         f'SELECT {METADATA_FIELDS} FROM "references" WHERE plot_types LIKE ? LIMIT ?',
         (f'%{plot_type}%', limit)
     )
@@ -1120,7 +1120,7 @@ async def get_reference(ref_id: str):
     if ref_id in ("smart-search", "add-reference", "batch-import", "upload-txt",
                    "batch-upload-txt", "increment-view", "deep-analyze", "remove-duplicates"):
         raise HTTPException(status_code=404, detail="端点路径错误")
-    ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
+    ref = await async_fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
     if not ref:
         raise HTTPException(status_code=404, detail="参考作品不存在")
     return {"success": True, "data": ref}
@@ -1240,7 +1240,7 @@ async def add_reference(ref: ReferenceCreate):
     if not ref.title:
         raise HTTPException(status_code=400, detail="标题不能为空")
     ref_id = str(uuid4())
-    execute_query(
+    await async_execute_query(
         'INSERT INTO "references" (id, title, author, plot_types, tags, summary, key_plots, style_notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         (ref_id, ref.title, ref.author, ref.plot_types, ref.tags, ref.summary, ref.key_plots or "", ref.style_notes or "")
     )
@@ -1249,7 +1249,7 @@ async def add_reference(ref: ReferenceCreate):
 
 @router.put("/increment-view/{ref_id}")
 async def increment_view(ref_id: str):
-    execute_query(
+    await async_execute_query(
         'UPDATE "references" SET view_count = view_count + 1 WHERE id = ?',
         (ref_id,)
     )
@@ -1274,7 +1274,7 @@ class UpdateTagsRequest(BaseModel):
 @router.put("/{ref_id}/tags")
 async def update_tags(ref_id: str, request: UpdateTagsRequest):
     """更新参考小说的题材标签和自定义标签"""
-    ref = fetch_one('SELECT * FROM "references" WHERE id = ?', (ref_id,))
+    ref = await async_fetch_one('SELECT * FROM "references" WHERE id = ?', (ref_id,))
     if not ref:
         raise HTTPException(status_code=404, detail="参考作品不存在")
 
@@ -1291,7 +1291,7 @@ async def update_tags(ref_id: str, request: UpdateTagsRequest):
         raise HTTPException(status_code=400, detail="至少需要更新一个字段")
 
     params.append(ref_id)
-    execute_query(f'UPDATE "references" SET {", ".join(updates)} WHERE id = ?', params)
+    await async_execute_query(f'UPDATE "references" SET {", ".join(updates)} WHERE id = ?', params)
     return {"success": True, "data": {"message": "标签更新成功"}}
 
 
@@ -1500,9 +1500,6 @@ def _auto_analyze(ref_id: str):
 
 def _do_deep_analyze(ref_id: str):
     """执行深度分析（可被上传端点和手动端点共用）"""
-    import sys
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
     from llm_client import LLMClient
 
     ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))

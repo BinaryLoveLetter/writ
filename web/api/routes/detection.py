@@ -85,11 +85,11 @@ async def anti_detect_rewrite(req: AntiDetectRewriteRequest):
 async def detect_chapter(novel_id: str, chapter_number: int, provider: str = "auto"):
     """检测指定章节的AI痕迹"""
     try:
-        from web.database import fetch_one
+        from web.database import async_fetch_one
         from web.api.services.ai_detector import AIDetector
         from config import Config
 
-        chapter = fetch_one(
+        chapter = await async_fetch_one(
             "SELECT content, title FROM chapters WHERE novel_id = ? AND chapter_number = ?",
             (novel_id, chapter_number)
         )
@@ -131,11 +131,11 @@ async def rewrite_chapter(novel_id: str, chapter_number: int, target_ai_prob: fl
     if not 0 < target_ai_prob < 1:
         raise HTTPException(status_code=400, detail="target_ai_prob必须在0到1之间")
     try:
-        from web.database import fetch_one, get_connection
+        from web.database import async_fetch_one, get_connection
         from web.api.services.ai_detector import AIDetector, AntiDetectionRewriter
         from llm_client import get_router
 
-        chapter = fetch_one(
+        chapter = await async_fetch_one(
             "SELECT content, title FROM chapters WHERE novel_id = ? AND chapter_number = ?",
             (novel_id, chapter_number)
         )

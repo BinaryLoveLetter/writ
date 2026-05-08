@@ -4,13 +4,10 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from typing import Optional
-import sys
 import os
 import hmac
 import logging
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).parent.parent))
 
 logger = logging.getLogger(__name__)
 
@@ -230,7 +227,7 @@ async def update_auto_backup_settings(http_request: Request, request: AutoBackup
     _verify_admin(http_request)
     """更新自动备份设置"""
     try:
-        settings_dict = request.model_dump() if hasattr(request, 'model_dump') else request.dict()
+        settings_dict = request.model_dump()
         scheduler.update_settings(settings_dict)
         
         return {

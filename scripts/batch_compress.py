@@ -6,8 +6,11 @@
 import sys
 import os
 import time
+from pathlib import Path
 
-sys.path.insert(0, str(os.path.join(os.path.dirname(__file__), '..')))
+_project_root = Path(__file__).resolve().parent.parent
+if str(_project_root) not in sys.path:
+    sys.path.insert(0, str(_project_root))
 
 from web.database import fetch_all
 from web.api.services.ref_storage import apply_storage_policy, get_storage_stats

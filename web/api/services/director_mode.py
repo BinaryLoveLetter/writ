@@ -280,20 +280,20 @@ class DirectorModeEngine:
         genre = ""
 
         try:
-            from web.database import fetch_one
-            novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (novel_id,))
+            from web.database import fetch_one, async_fetch_one, async_fetch_all, async_execute_query
+            novel = await async_fetch_one("SELECT genre FROM novels WHERE id = ?", (novel_id,))
             if novel:
                 genre = novel.get("genre", "")
 
             if chapter_number > 0:
-                prev_ch = fetch_one(
+                prev_ch = await async_fetch_one(
                     "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
                     (novel_id, chapter_number - 1)
                 )
                 if prev_ch and prev_ch.get("content"):
                     context_text = prev_ch["content"][-500:]
 
-                curr_ch = fetch_one(
+                curr_ch = await async_fetch_one(
                     "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
                     (novel_id, chapter_number)
                 )

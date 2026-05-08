@@ -13,14 +13,13 @@ import uuid
 
 from web.api.services.novel_generator import GenerationConfig, NovelScale, SCALE_PRESETS, VolumeConfig
 from web.api.services.task_manager import task_manager
-from llm_client import LLMClient
 from web.api.services.quality_prompts import (
     get_genre_rules_block, OUTLINE_GENERATION_PROMPT,
     PLOT_STRUCTURE_TEMPLATES, THRILL_DENSITY_PRESETS,
     WRITING_STYLE_PRESETS, WORLD_SETTING_TEMPLATES,
     CHARACTER_TEMPLATES, detect_genre
 )
-from web.database import fetch_one, fetch_all, execute_query, get_connection, transaction
+from web.database import fetch_one, fetch_all, execute_query, get_connection, transaction, async_fetch_one, async_fetch_all, async_execute_query
 
 logger = logging.getLogger(__name__)
 
@@ -255,11 +254,11 @@ async def generate_ai_outline(request: AIOutlineRequest):
     - 自动读取小说的 writing_style, world_setting, custom_rules
     """
     try:
-        novel = fetch_one("SELECT * FROM novels WHERE id = ?", (request.novel_id,))
+        novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (request.novel_id,))
         if not novel:
             raise HTTPException(status_code=404, detail="小说不存在")
         
-        characters = fetch_all(
+        characters = await async_fetch_all(
             "SELECT * FROM characters WHERE novel_id = ?", (request.novel_id,)
         )
         
@@ -284,17 +283,14 @@ async def generate_ai_outline(request: AIOutlineRequest):
             prompt += "\n\n## 自定义配置（必须遵循）\n"
             prompt += structure_block + thrill_block + style_block + custom_block
         
+        from llm_client import LLMClient
         llm = LLMClient()
-        loop = asyncio.get_running_loop()
-        outline_text = await loop.run_in_executor(
-            None,
-            lambda: llm.generate_text(
+        outline_text = await llm.async_generate_text(
                 prompt=prompt,
                 system_prompt="你是一位资深网文大纲策划师，擅长设计让读者欲罢不能的节奏和伏笔。严格按照用户选择的结构模板和节奏预设来设计大纲。输出简洁高效的大纲，每章只需标题+核心事件+钩子。",
                 temperature=0.8,
                 max_tokens=4000
             )
-        )
         
         if not outline_text:
             raise HTTPException(status_code=500, detail="AI大纲生成失败，返回为空")
@@ -663,7 +659,7 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
 
         novel_id = str(uuid.uuid4())
         enhanced_description = request.description + variant_desc if variant_desc else request.description
-        execute_query(
+        await async_execute_query(
             """INSERT INTO novels 
                (id, title, author, genre, description, target_chapters, chapter_length,
                 writing_style, world_setting, plot_structure, thrill_density,
@@ -710,7 +706,7 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
                         char_data[k] = v
 
             char_id = str(uuid.uuid4())
-            execute_query(
+            await async_execute_query(
                 """INSERT INTO characters 
                    (id, novel_id, name, role, personality, background,
                     surface_goal, stage_goal, deep_obsession, arc_type,
@@ -769,8 +765,8 @@ async def _pipeline_generate_outline_and_start(
         _pipeline_store[pipeline_id]["status"] = "generating_outline"
         logger.info(f"[一键全流程] 步骤3: 生成大纲 novel_id={novel_id}")
 
-        novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
-        characters = fetch_all("SELECT * FROM characters WHERE novel_id = ?", (novel_id,))
+        novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+        characters = await async_fetch_all("SELECT * FROM characters WHERE novel_id = ?", (novel_id,))
 
         genre = novel.get('genre', '玄幻')
         genre_rules = get_genre_rules_block(genre)
@@ -793,17 +789,14 @@ async def _pipeline_generate_outline_and_start(
             prompt += "\n\n## 自定义配置（必须遵循）\n"
             prompt += structure_block + thrill_block + style_block + custom_block
 
+        from llm_client import LLMClient
         llm = LLMClient()
-        loop = asyncio.get_running_loop()
-        outline_text = await loop.run_in_executor(
-            None,
-            lambda: llm.generate_text(
+        outline_text = await llm.async_generate_text(
                 prompt=prompt,
                 system_prompt="你是一位资深网文大纲策划师，擅长设计让读者欲罢不能的节奏和伏笔。严格按照用户选择的结构模板和节奏预设来设计大纲。输出简洁高效的大纲，每章只需标题+核心事件+钩子。",
                 temperature=0.8,
                 max_tokens=4000
             )
-        )
 
         if not outline_text:
             _pipeline_store[pipeline_id]["status"] = "failed"
@@ -826,18 +819,18 @@ async def _pipeline_generate_outline_and_start(
         for ch_num_str, ch_title in chapters:
             ch_num = int(ch_num_str)
             ch_title = ch_title.strip()[:100]
-            existing = fetch_one(
+            existing = await async_fetch_one(
                 "SELECT id FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
                 (novel_id, ch_num)
             )
             if existing:
-                execute_query(
+                await async_execute_query(
                     "UPDATE chapter_outlines SET title = ?, outline = ? WHERE novel_id = ? AND chapter_number = ?",
                     (ch_title, outline_text, novel_id, ch_num)
                 )
             else:
                 outline_id = str(uuid.uuid4())
-                execute_query(
+                await async_execute_query(
                     "INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline) VALUES (?, ?, ?, ?, ?)",
                     (outline_id, novel_id, ch_num, ch_title, "")
                 )
@@ -967,7 +960,7 @@ async def tkg_extract_from_chapter(request: TKGExtractRequest):
 
         ensure_tkg_table()
 
-        chapter = fetch_one(
+        chapter = await async_fetch_one(
             "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
             (request.novel_id, request.chapter_number)
         )
@@ -1119,10 +1112,10 @@ async def generate_checklist(request: ChecklistRequest):
         from web.api.services.memory_system import NovelMemorySystem
         from web.database import fetch_one
 
-        novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
+        novel = await async_fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
         genre = novel.get("genre", "") if novel else ""
 
-        outline = fetch_one(
+        outline = await async_fetch_one(
             "SELECT outline FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
             (request.novel_id, request.chapter_number)
         )
@@ -1157,7 +1150,7 @@ async def check_checklist(request: ChecklistCheckRequest):
         from web.api.services.writing_checklist import WritingChecklist
         from web.database import fetch_one
 
-        chapter = fetch_one(
+        chapter = await async_fetch_one(
             "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
             (request.novel_id, request.chapter_number)
         )
@@ -1169,7 +1162,7 @@ async def check_checklist(request: ChecklistCheckRequest):
         if request.checklist:
             checked = engine.check_completed(chapter["content"], request.checklist)
         else:
-            novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
+            novel = await async_fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
             genre = novel.get("genre", "") if novel else ""
             from web.api.services.memory_system import NovelMemorySystem
             memory = NovelMemorySystem(request.novel_id)
@@ -1241,7 +1234,7 @@ async def expand_stage_outline(request: StageOutlineRequest):
         from web.database import fetch_one, fetch_all
         from llm_client import get_router
 
-        novel = fetch_one("SELECT genre, outline FROM novels WHERE id = ?", (request.novel_id,))
+        novel = await async_fetch_one("SELECT genre, outline FROM novels WHERE id = ?", (request.novel_id,))
         if not novel:
             raise HTTPException(status_code=404, detail="小说不存在")
 
@@ -1253,7 +1246,7 @@ async def expand_stage_outline(request: StageOutlineRequest):
             except (json.JSONDecodeError, TypeError):
                 rough_outline = {}
 
-        chapters = fetch_all(
+        chapters = await async_fetch_all(
             "SELECT chapter_number, title, content FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
             (request.novel_id,)
         )
@@ -1283,10 +1276,10 @@ async def generate_chapter_beats(request: ChapterBeatsRequest):
         from web.database import fetch_one
         from llm_client import get_router
 
-        novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
+        novel = await async_fetch_one("SELECT genre FROM novels WHERE id = ?", (request.novel_id,))
         genre = request.genre or (novel.get('genre', '') if novel else '')
 
-        prev_ch = fetch_one(
+        prev_ch = await async_fetch_one(
             "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
             (request.novel_id, request.chapter_number - 1)
         )
@@ -1313,7 +1306,7 @@ async def check_outline_adaptation(request: OutlineAdaptationRequest):
         from web.database import fetch_one
         from llm_client import get_router
 
-        chapter = fetch_one(
+        chapter = await async_fetch_one(
             "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
             (request.novel_id, request.chapter_number)
         )

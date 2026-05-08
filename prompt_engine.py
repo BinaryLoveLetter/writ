@@ -15,17 +15,18 @@ class PromptEngine:
     """Prompt模板渲染引擎"""
     
     def __init__(self):
-        """初始化渲染引擎"""
         self.prompts_dir = config.prompts_dir
         
-        # 创建Jinja2环境
+        if not self.prompts_dir.exists():
+            logger.warning(f"Prompt模板目录不存在: {self.prompts_dir}")
+            self.prompts_dir.mkdir(parents=True, exist_ok=True)
+        
         self.env = Environment(
             loader=FileSystemLoader(str(self.prompts_dir)),
             trim_blocks=True,
             lstrip_blocks=True
         )
         
-        # 模板缓存
         self._template_cache: Dict[str, Template] = {}
     
     def render_template(self, template_path: str, **kwargs) -> str:

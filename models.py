@@ -4,11 +4,13 @@
 """
 from typing import List, Optional, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict, field_serializer
 
 
 class WorldSetting(BaseModel):
     """世界观设定"""
+    model_config = ConfigDict()
+
     genre: str = Field(default="", description="题材类型")
     theme: str = Field(default="", description="主题")
     background: str = Field(default="", description="世界背景描述")
@@ -18,11 +20,12 @@ class WorldSetting(BaseModel):
     geography: Optional[str] = Field(None, description="地理环境")
     history: Optional[str] = Field(None, description="历史背景")
     additional_info: Dict[str, Any] = Field(default_factory=dict, description="其他信息")
-    
-    class Config:
-        json_encoders = {
-            datetime: lambda v: v.isoformat()
-        }
+
+    @field_serializer('additional_info')
+    def serialize_datetime_fields(self, v: Any) -> Any:
+        if isinstance(v, datetime):
+            return v.isoformat()
+        return v
 
 
 class CharacterRelationship(BaseModel):
@@ -64,6 +67,8 @@ class Character(BaseModel):
 
 class ChapterOutline(BaseModel):
     """章节大纲"""
+    model_config = ConfigDict()
+
     chapter_number: int = Field(default=1, ge=1, description="章节号")
     title: str = Field(default="", description="章节标题")
     key_points: List[str] = Field(default_factory=list, description="关键情节点")
@@ -72,11 +77,6 @@ class ChapterOutline(BaseModel):
     volume: Optional[str] = Field(None, description="所属卷名")
     summary: Optional[str] = Field(None, description="章节摘要")
     hooks: List[str] = Field(default_factory=list, description="悬念钩子")
-    
-    class Config:
-        json_encoders = {
-            datetime: lambda v: v.isoformat()
-        }
 
 
 class Chapter(BaseModel):
@@ -117,7 +117,8 @@ class MemoryEntry(BaseModel):
 
 class NovelState(BaseModel):
     """小说完整状态"""
-    # 基本信息
+    model_config = ConfigDict()
+
     title: Optional[str] = Field(None, description="小说标题")
     genre: str = Field(default="", description="题材")
     theme: str = Field(default="", description="主题")
@@ -142,12 +143,7 @@ class NovelState(BaseModel):
     created_at: datetime = Field(default_factory=datetime.now, description="创建时间")
     updated_at: datetime = Field(default_factory=datetime.now, description="更新时间")
     last_generated_chapter: Optional[int] = Field(None, description="最后生成的章节号")
-    
-    class Config:
-        json_encoders = {
-            datetime: lambda v: v.isoformat()
-        }
-    
+
     def add_chapter(self, chapter: Chapter):
         """添加章节并更新状态"""
         # 检查是否已存在该章节
@@ -209,8 +205,7 @@ class NovelState(BaseModel):
         return [m for m in self.memories if m.importance >= min_importance]
     
     def to_dict(self) -> dict:
-        """转换为字典（用于JSON序列化）"""
-        return self.dict()
+        return self.model_dump()
     
     @classmethod
     def from_dict(cls, data: dict) -> 'NovelState':

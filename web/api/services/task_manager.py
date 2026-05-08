@@ -32,6 +32,9 @@ from web.api.services.websocket_service import websocket_manager
 logger = logging.getLogger(__name__)
 
 
+CHAPTER_GENERATION_TIMEOUT = 600
+
+
 class BackgroundTaskManager:
     """后台任务管理器"""
     
@@ -165,10 +168,17 @@ class BackgroundTaskManager:
                 if pause_event:
                     await pause_event.wait()
                 
-                result = await engine.generate_single_chapter(
-                    chapter_number=chapter_num,
-                    novel_id=config.novel_id
-                )
+                try:
+                    result = await asyncio.wait_for(
+                        engine.generate_single_chapter(
+                            chapter_number=chapter_num,
+                            novel_id=config.novel_id
+                        ),
+                        timeout=CHAPTER_GENERATION_TIMEOUT
+                    )
+                except asyncio.TimeoutError:
+                    logger.error(f"第{chapter_num}章生成超时（{CHAPTER_GENERATION_TIMEOUT}秒），跳过")
+                    result = None
                 
                 if result:
                     total_successful += 1
@@ -226,10 +236,17 @@ class BackgroundTaskManager:
             if pause_event:
                 await pause_event.wait()
             
-            result = await engine.generate_single_chapter(
-                chapter_number=chapter_num,
-                novel_id=config.novel_id
-            )
+            try:
+                result = await asyncio.wait_for(
+                    engine.generate_single_chapter(
+                        chapter_number=chapter_num,
+                        novel_id=config.novel_id
+                    ),
+                    timeout=CHAPTER_GENERATION_TIMEOUT
+                )
+            except asyncio.TimeoutError:
+                logger.error(f"第{chapter_num}章生成超时（{CHAPTER_GENERATION_TIMEOUT}秒），跳过")
+                result = None
             
             if result:
                 total_successful += 1
@@ -277,9 +294,12 @@ class BackgroundTaskManager:
                 if not self._running:
                     return None
                 
-                result = await engine.generate_single_chapter(
-                    chapter_number=chapter_num,
-                    novel_id=config.novel_id
+                result = await asyncio.wait_for(
+                    engine.generate_single_chapter(
+                        chapter_number=chapter_num,
+                        novel_id=config.novel_id
+                    ),
+                    timeout=CHAPTER_GENERATION_TIMEOUT
                 )
                 
                 if result:

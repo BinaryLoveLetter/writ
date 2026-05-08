@@ -1,0 +1,81 @@
+# 天章云锦 (Writ) - 开发进度
+
+## 项目信息
+- **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
+- **开始日期**: 2025-05-09
+- **最后更新**: 2026-05-09
+
+## 里程碑
+
+### M1: 项目可运行性修复 ✅
+- **日期**: 2026-05-09
+- **摘要**: 修复所有导致项目无法启动的问题——数据库路径、环境变量加载、Pydantic v2 迁移、前端静态文件挂载
+- **修改文件**: `web/database.py`, `config.py`, `models.py`, `web/main.py`, `.env.local`
+- **提交**: 待提交
+
+### M2: 异步事件循环阻塞修复 ✅
+- **日期**: 2026-05-09
+- **摘要**: 消除同步 sqlite3 和 litellm 调用对 async 事件循环的阻塞——数据库异步包装、LLM 异步接口、Agent 超时保护
+- **修改文件**: `web/database.py`, `llm_client.py`, 6个routes文件, 7个services文件, 7个Agent文件
+- **提交**: 待提交
+
+### M3: 代码健壮性与配置体系完善 ✅
+- **日期**: 2026-05-09
+- **摘要**: 配置校验增强、死变量清理、端到端超时控制、config 懒加载优化、Pydantic v1 残留清理
+- **修改文件**: `config.py`, `.env.local`, `task_manager.py`, `llm_client.py`, `novel_generator.py`, `storage.py`, `business.py`, `db_management.py`
+- **提交**: 待提交
+
+---
+
+## API Key 与凭证
+> ⚠️ 本节追踪 API Key 的使用位置。绝不写入实际 Key 值。
+
+| 服务 | 配置文件 | 环境变量 | 状态 |
+|------|---------|---------|------|
+| DeepSeek | `.env.local` | `LLM_API_KEY` | ✅ 已配置（sk-cp- 前缀，通过 base_url 使用 OpenAI 兼容协议） |
+
+---
+
+## 需手动操作事项
+> AI 无法执行、需要用户手动操作的事项。
+
+- [ ] 生产环境设置 `AUTH_TOKEN` 环境变量（当前本地开发模式无认证保护）
+- [ ] 生产环境设置 `ADMIN_TOKEN` 环境变量（数据库管理端点需要）
+- [ ] 确认 DeepSeek API Key 的有效期，过期前需要续期
+- [ ] 为 8 个 Agent（Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar）编写单元测试
+- [ ] 考虑是否删除 `prompt_engine.py` 死代码（web 路径不触达，但 CLI/GUI 可能使用）
+
+---
+
+## 已知问题与技术债
+
+| # | 问题 | 严重度 | 状态 |
+|---|------|--------|------|
+| 1 | `prompt_engine.py` 是死代码（web 不使用） | 🟢 | 待处理 |
+| 2 | 8 个 Agent 无单元测试 | 🟡 | 待处理 |
+| 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅） | 🟢 | 已接受 |
+| 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 待处理 |
+
+---
+
+## 变更日志
+
+### 2026-05-09
+- 修复 DB_PATH 相对路径问题，改用 `_PROJECT_ROOT` 绝对路径
+- 删除 `web/.env.local` 假 placeholder，统一使用根目录 `.env.local`
+- 移除 `config.py` 双重 `load_dotenv()`，仅靠 pydantic_settings 管理
+- `models.py` 全部迁移到 Pydantic v2 `ConfigDict` + `@field_serializer`
+- `web/main.py` sys.path insert 改为 `resolve()` 绝对路径 + 去重
+- `web/main.py` StaticFiles 挂载改用 `Path(__file__)` 绝对路径
+- `database.py` 新增 `async_fetch_one`/`async_fetch_all`/`async_execute_query` 异步包装
+- 6 个 routes + 7 个 services 中 101 处同步 DB 调用替换为异步版本
+- `llm_client.py` 新增 `async_generate_text()` 方法（使用 `litellm.acompletion`）
+- `custom_api.py` 从直接调 `litellm.completion` 改为走 `LLMClient`
+- 清理 6 个文件的冗余 `sys.path.insert` hack
+- `generator.py` 模块级 `LLMClient` import 改为函数内懒导入
+- `config.py` 新增 API Key 前缀与 provider 匹配校验
+- 删除 `.env.local` 中死变量 `OPENAI_API_KEY`
+- `task_manager.py` 新增 `CHAPTER_GENERATION_TIMEOUT=600` 端到端超时
+- 7 个 Agent 新增 `asyncio.wait_for(..., timeout=90)` 超时保护
+- `llm_client.py` 从 `_get_config()` 改为 `import config as _config_module`
+- `_model_to_dict` 移除 Pydantic v1 fallback，`storage.py`/`business.py` 中 `.dict()` 全部替换为 `.model_dump()`

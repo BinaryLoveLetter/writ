@@ -54,15 +54,14 @@ class VerifierAgent:
 请验证修改是否解决了原始问题，且没有引入新的矛盾。"""
 
         try:
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(
-                None,
-                lambda: self.llm.generate_json(
+            result = await asyncio.wait_for(
+                self.llm.async_generate_json(
                     prompt=prompt,
                     system_prompt=self.system_prompt,
                     max_tokens=300,
                     temperature=self.temperature
-                )
+                ),
+                timeout=90
             )
             if isinstance(result, dict):
                 return {

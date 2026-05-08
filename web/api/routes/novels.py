@@ -8,7 +8,7 @@ from uuid import uuid4
 import json
 import logging
 
-from web.database import execute_query, fetch_one, fetch_all, transaction
+from web.database import execute_query, fetch_one, fetch_all, transaction, async_execute_query, async_fetch_one, async_fetch_all
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -72,7 +72,7 @@ class NovelUpdate(BaseModel):
 @router.get("/")
 async def list_novels():
     """获取小说列表"""
-    novels = fetch_all("SELECT id, title, author, genre, description, created_at FROM novels ORDER BY created_at DESC")
+    novels = await async_fetch_all("SELECT id, title, author, genre, description, created_at FROM novels ORDER BY created_at DESC")
     return {"success": True, "data": novels}
 
 
@@ -115,7 +115,7 @@ async def get_novel(novel_id: str):
     """获取单个小说详情"""
     if novel_id in ("health",):
         raise HTTPException(status_code=404, detail="请使用 /health/{novel_id} 端点")
-    novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+    novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
     return {"success": True, "data": novel}
@@ -139,7 +139,7 @@ async def create_novel(novel: NovelCreate):
     
     writing_style = novel.writing_style
     
-    execute_query(
+    await async_execute_query(
         """INSERT INTO novels 
            (id, title, author, genre, description, target_chapters, chapter_length,
             writing_style, world_setting, plot_structure, thrill_density,
@@ -185,7 +185,7 @@ async def update_novel(novel_id: str, novel: NovelUpdate):
     params.append(novel_id)
     
     query = f"UPDATE novels SET {', '.join(updates)} WHERE id = ?"
-    execute_query(query, tuple(params))
+    await async_execute_query(query, tuple(params))
     
     return {"success": True, "data": {"message": "小说更新成功"}}
 
@@ -194,7 +194,7 @@ async def update_novel(novel_id: str, novel: NovelUpdate):
 async def delete_novel(novel_id: str):
     """删除小说及其所有关联数据"""
     try:
-        existing = fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,))
+        existing = await async_fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,))
         if not existing:
             raise HTTPException(status_code=404, detail="小说不存在")
 
@@ -434,14 +434,14 @@ async def generate_branch_choices(novel_id: str, chapter_number: int):
     from web.api.services.branching import BranchingNarrativeSystem
     from llm_client import get_router
 
-    chapter = fetch_one(
+    chapter = await async_fetch_one(
         "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
         (novel_id, chapter_number)
     )
     if not chapter or not chapter.get('content'):
         raise HTTPException(status_code=404, detail="章节不存在")
 
-    novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (novel_id,))
+    novel = await async_fetch_one("SELECT genre FROM novels WHERE id = ?", (novel_id,))
     genre = novel.get('genre', '') if novel else ''
 
     try:
@@ -559,14 +559,14 @@ async def reader_simulation(novel_id: str, chapter_number: int):
     from web.api.services.memory_system import NovelMemorySystem, TRUTH_FILE_TYPES
     from llm_client import get_router
 
-    chapter = fetch_one(
+    chapter = await async_fetch_one(
         "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
         (novel_id, chapter_number)
     )
     if not chapter or not chapter.get('content'):
         raise HTTPException(status_code=404, detail="章节不存在")
 
-    novel = fetch_one("SELECT genre FROM novels WHERE id = ?", (novel_id,))
+    novel = await async_fetch_one("SELECT genre FROM novels WHERE id = ?", (novel_id,))
     genre = novel.get('genre', '') if novel else ''
 
     try:

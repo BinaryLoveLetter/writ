@@ -153,7 +153,7 @@ class NovelBusiness:
     def _generate_single_character(self, world_setting: WorldSetting,
                                   role: str) -> Character:
         """生成单个人物"""
-        world_desc = json.dumps(world_setting.dict(), ensure_ascii=False, indent=2)
+        world_desc = json.dumps(world_setting.model_dump(), ensure_ascii=False, indent=2)
         
         prompt = self.prompt_engine.render_character_prompt(
             world_setting=world_desc,
@@ -179,7 +179,7 @@ class NovelBusiness:
                           characters: List[Character], total_chapters: int,
                           genre: str, theme: str) -> List[ChapterOutline]:
         """生成章节大纲"""
-        world_desc = json.dumps(world_setting.dict(), ensure_ascii=False, indent=2)
+        world_desc = json.dumps(world_setting.model_dump(), ensure_ascii=False, indent=2)
         
         # 格式化人物列表
         chars_desc = "\n".join([
@@ -335,7 +335,7 @@ class NovelBusiness:
                           chapter_title: str, chapter_content: str) -> ConsistencyCheckResult:
         """执行一致性检查"""
         world_desc = json.dumps(
-            novel_state.world_setting.dict() if novel_state.world_setting else {},
+            novel_state.world_setting.model_dump() if novel_state.world_setting else {},
             ensure_ascii=False
         )
         
@@ -410,7 +410,7 @@ class NovelBusiness:
         for name in char_names:
             char = novel_state.get_character_by_name(name)
             if char:
-                active_chars.append(char.dict())
+                active_chars.append(char.model_dump())
         
         return active_chars
     
@@ -465,7 +465,7 @@ class NovelBusiness:
         
         related_chars = novel_state.characters[:5]
         world_desc = json.dumps(
-            novel_state.world_setting.dict() if novel_state.world_setting else {},
+            novel_state.world_setting.model_dump() if novel_state.world_setting else {},
             ensure_ascii=False
         )
 

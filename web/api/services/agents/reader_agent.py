@@ -96,14 +96,13 @@ class ReaderAgent:
 读者评价（JSON）："""
 
         try:
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(
-                None,
-                lambda: self.llm.generate_json(
+            result = await asyncio.wait_for(
+                self.llm.async_generate_json(
                     prompt=prompt,
                     max_tokens=500,
                     temperature=self.profile.get('temperature', 0.6)
-                )
+                ),
+                timeout=90
             )
             return self._normalize_response(result)
         except Exception as e:

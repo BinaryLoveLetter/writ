@@ -10,7 +10,7 @@ import json
 import logging
 import asyncio
 
-from web.database import execute_query, fetch_one, fetch_all
+from web.database import execute_query, fetch_one, fetch_all, async_execute_query, async_fetch_one, async_fetch_all
 from llm_client import LLMClient
 from web.api.services.quality_prompts import STATIC_SYSTEM_PROMPT
 
@@ -47,7 +47,7 @@ class AIExpandRequest(BaseModel):
 @router.get("/")
 async def list_chapters(novel_id: str):
     """获取章节列表"""
-    chapters = fetch_all(
+    chapters = await async_fetch_all(
         "SELECT * FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
         (novel_id,)
     )
@@ -133,7 +133,7 @@ def create_chapter(chapter: ChapterCreate) -> Dict[str, Any]:
 
 @router.get("/detail/{chapter_id}")
 async def get_chapter(chapter_id: str):
-    chapter = fetch_one("SELECT * FROM chapters WHERE id = ?", (chapter_id,))
+    chapter = await async_fetch_one("SELECT * FROM chapters WHERE id = ?", (chapter_id,))
     if not chapter:
         raise HTTPException(status_code=404, detail="章节不存在")
     return {"success": True, "data": chapter}
@@ -167,7 +167,7 @@ class ChapterUpdate(BaseModel):
 
 @router.put("/detail/{chapter_id}")
 async def update_chapter(chapter_id: str, data: ChapterUpdate):
-    chapter = fetch_one("SELECT * FROM chapters WHERE id = ?", (chapter_id,))
+    chapter = await async_fetch_one("SELECT * FROM chapters WHERE id = ?", (chapter_id,))
     if not chapter:
         raise HTTPException(status_code=404, detail="章节不存在")
     
@@ -187,7 +187,7 @@ async def update_chapter(chapter_id: str, data: ChapterUpdate):
     if updates:
         updates.append("updated_at = CURRENT_TIMESTAMP")
         params.append(chapter_id)
-        execute_query(
+        await async_execute_query(
             f"UPDATE chapters SET {', '.join(updates)} WHERE id = ?",
             tuple(params)
         )
@@ -199,7 +199,7 @@ async def update_chapter(chapter_id: str, data: ChapterUpdate):
 async def get_self_check_result(novel_id: str, chapter_number: int):
     """获取章节自检结果"""
     try:
-        result = fetch_one(
+        result = await async_fetch_one(
             "SELECT * FROM chapter_self_checks WHERE novel_id = ? AND chapter_number = ?",
             (novel_id, chapter_number)
         )
@@ -214,7 +214,7 @@ async def get_self_check_result(novel_id: str, chapter_number: int):
 async def get_all_self_checks(novel_id: str):
     """获取小说所有章节的自检结果"""
     try:
-        results = fetch_all(
+        results = await async_fetch_all(
             "SELECT * FROM chapter_self_checks WHERE novel_id = ? ORDER BY chapter_number",
             (novel_id,)
         )
@@ -244,7 +244,7 @@ class ForeshadowUpdate(BaseModel):
 @router.get("/foreshadows/{novel_id}")
 async def list_foreshadows(novel_id: str):
     """获取小说的所有伏笔"""
-    memories = fetch_all(
+    memories = await async_fetch_all(
         'SELECT * FROM novel_memory WHERE novel_id = ? AND memory_type = "foreshadowing"',
         (novel_id,)
     )
@@ -271,7 +271,7 @@ async def create_foreshadow(data: ForeshadowCreate):
         "importance": data.importance,
         "status": "planted"
     }
-    execute_query(
+    await async_execute_query(
         'INSERT OR REPLACE INTO novel_memory (novel_id, memory_type, memory_key, memory_data) VALUES (?, "foreshadowing", ?, ?)',
         (data.novel_id, memory_key, json.dumps(fdata, ensure_ascii=False))
     )
@@ -281,7 +281,7 @@ async def create_foreshadow(data: ForeshadowCreate):
 @router.put("/foreshadows/{novel_id}/{memory_key}")
 async def update_foreshadow(novel_id: str, memory_key: str, data: ForeshadowUpdate):
     """更新伏笔状态（如标记为已回收）"""
-    existing = fetch_one(
+    existing = await async_fetch_one(
         'SELECT * FROM novel_memory WHERE novel_id = ? AND memory_type = "foreshadowing" AND memory_key = ?',
         (novel_id, memory_key)
     )
@@ -300,7 +300,7 @@ async def update_foreshadow(novel_id: str, memory_key: str, data: ForeshadowUpda
     if data.actual_payoff_chapter is not None:
         fdata['actual_payoff_chapter'] = data.actual_payoff_chapter
     
-    execute_query(
+    await async_execute_query(
         'UPDATE novel_memory SET memory_data = ?, updated_at = CURRENT_TIMESTAMP WHERE novel_id = ? AND memory_type = "foreshadowing" AND memory_key = ?',
         (json.dumps(fdata, ensure_ascii=False), novel_id, memory_key)
     )
@@ -310,7 +310,7 @@ async def update_foreshadow(novel_id: str, memory_key: str, data: ForeshadowUpda
 @router.get("/foreshadows-urgent/{novel_id}")
 async def get_urgent_foreshadows(novel_id: str, current_chapter: int = 1):
     """获取需要紧急回收的伏笔"""
-    memories = fetch_all(
+    memories = await async_fetch_all(
         'SELECT * FROM novel_memory WHERE novel_id = ? AND memory_type = "foreshadowing"',
         (novel_id,)
     )
@@ -353,10 +353,10 @@ async def ai_continue_writing(request: AIContinueRequest):
     - stream=True: SSE流式返回，实时推送生成内容
     """
     try:
-        novel = fetch_one("SELECT * FROM novels WHERE id = ?", (request.novel_id,))
+        novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (request.novel_id,))
         genre = novel.get('genre', '玄幻') if novel else '玄幻'
         
-        characters = fetch_all(
+        characters = await async_fetch_all(
             "SELECT name, personality, speech_habits FROM characters WHERE novel_id = ?",
             (request.novel_id,)
         )

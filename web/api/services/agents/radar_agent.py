@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import json
 
@@ -42,16 +43,14 @@ class RadarAgent:
 请提供市场洞察："""
 
         try:
-            import asyncio
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(
-                None,
-                lambda: self.llm.generate_json(
+            result = await asyncio.wait_for(
+                self.llm.async_generate_json(
                     prompt=prompt,
                     system_prompt=self.system_prompt,
                     max_tokens=600,
                     temperature=self.temperature
-                )
+                ),
+                timeout=90
             )
             if isinstance(result, dict) and 'hot_genres' in result:
                 return result

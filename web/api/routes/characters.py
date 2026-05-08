@@ -7,7 +7,7 @@ from typing import List, Optional
 from uuid import uuid4
 import logging
 
-from web.database import execute_query, fetch_one, fetch_all
+from web.database import execute_query, fetch_one, fetch_all, async_execute_query, async_fetch_one, async_fetch_all
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -69,7 +69,7 @@ class BatchCreateRequest(BaseModel):
 @router.get("/")
 async def list_characters(novel_id: str):
     try:
-        characters = fetch_all(
+        characters = await async_fetch_all(
             "SELECT * FROM characters WHERE novel_id = ? ORDER BY created_at",
             (novel_id,)
         )
@@ -100,7 +100,7 @@ async def list_character_templates():
 @router.get("/relationships/{novel_id}")
 async def get_relationships(novel_id: str):
     try:
-        characters = fetch_all(
+        characters = await async_fetch_all(
             "SELECT id, name, role, relationships FROM characters WHERE novel_id = ?",
             (novel_id,)
         )
@@ -142,7 +142,7 @@ async def create_character(character: CharacterCreate):
         raise HTTPException(status_code=400, detail="角色姓名不能为空")
     try:
         char_id = str(uuid4())
-        execute_query(
+        await async_execute_query(
             """INSERT INTO characters
                (id, novel_id, name, role, gender, age, personality, appearance, background, relationships,
                 surface_goal, stage_goal, deep_obsession, arc_type, speech_habits, speech_examples,
@@ -183,7 +183,7 @@ async def create_from_template(request: TemplateCreateRequest):
                     char_data[key] = value
 
         char_id = str(uuid4())
-        execute_query(
+        await async_execute_query(
             """INSERT INTO characters
                (id, novel_id, name, role, personality, background,
                 surface_goal, stage_goal, deep_obsession, arc_type,
@@ -255,7 +255,7 @@ def batch_create_characters(request: BatchCreateRequest):
 @router.get("/{character_id}")
 async def get_character(character_id: str):
     try:
-        character = fetch_one("SELECT * FROM characters WHERE id = ?", (character_id,))
+        character = await async_fetch_one("SELECT * FROM characters WHERE id = ?", (character_id,))
         if not character:
             raise HTTPException(status_code=404, detail="角色不存在")
         return {"success": True, "data": character}
@@ -269,7 +269,7 @@ async def get_character(character_id: str):
 @router.put("/{character_id}")
 async def update_character(character_id: str, character: CharacterUpdate):
     try:
-        existing = fetch_one("SELECT id FROM characters WHERE id = ?", (character_id,))
+        existing = await async_fetch_one("SELECT id FROM characters WHERE id = ?", (character_id,))
         if not existing:
             raise HTTPException(status_code=404, detail="角色不存在")
 
@@ -289,7 +289,7 @@ async def update_character(character_id: str, character: CharacterUpdate):
 
         params.append(character_id)
         query = f"UPDATE characters SET {', '.join(updates)} WHERE id = ?"
-        execute_query(query, tuple(params))
+        await async_execute_query(query, tuple(params))
 
         return {"success": True, "data": {"message": "角色更新成功"}}
     except HTTPException:
@@ -302,10 +302,10 @@ async def update_character(character_id: str, character: CharacterUpdate):
 @router.delete("/{character_id}")
 async def delete_character(character_id: str):
     try:
-        existing = fetch_one("SELECT id FROM characters WHERE id = ?", (character_id,))
+        existing = await async_fetch_one("SELECT id FROM characters WHERE id = ?", (character_id,))
         if not existing:
             raise HTTPException(status_code=404, detail="角色不存在")
-        execute_query("DELETE FROM characters WHERE id = ?", (character_id,))
+        await async_execute_query("DELETE FROM characters WHERE id = ?", (character_id,))
         return {"success": True, "data": {"message": "角色已删除"}}
     except HTTPException:
         raise

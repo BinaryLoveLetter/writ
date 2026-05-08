@@ -36,14 +36,14 @@ class PublishingService:
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     async def export_epub(self, novel_id: str, include_cover: bool = True) -> str:
-        from web.database import fetch_one, fetch_all
+        from web.database import fetch_one, fetch_all, async_fetch_one, async_fetch_all, async_execute_query
         from ebooklib import epub
 
-        novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+        novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
         if not novel:
             raise HTTPException(status_code=404, detail=f"小说不存在: {novel_id}")
 
-        chapters = fetch_all(
+        chapters = await async_fetch_all(
             "SELECT chapter_number, title, content FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
             (novel_id,)
         )
@@ -110,11 +110,11 @@ h1 {{ text-align: center; margin: 2em 0 1em; }}
     async def export_pdf(self, novel_id: str, template: str = "trade_paperback") -> str:
         from web.database import fetch_one, fetch_all
 
-        novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+        novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
         if not novel:
             raise HTTPException(status_code=404, detail=f"小说不存在: {novel_id}")
 
-        chapters = fetch_all(
+        chapters = await async_fetch_all(
             "SELECT chapter_number, title, content FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
             (novel_id,)
         )
@@ -164,7 +164,7 @@ p {{ text-indent: 2em; margin: 0.3em 0; }}
 
     async def generate_cover_prompt(self, novel_id: str) -> Dict:
         from web.database import fetch_one
-        novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+        novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
         if not novel:
             raise HTTPException(status_code=404, detail=f"小说不存在: {novel_id}")
 
@@ -196,11 +196,11 @@ p {{ text-indent: 2em; margin: 0.3em 0; }}
     async def generate_audiobook_script(self, novel_id: str) -> str:
         from web.database import fetch_one, fetch_all
 
-        novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+        novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
         if not novel:
             raise HTTPException(status_code=404, detail=f"小说不存在: {novel_id}")
 
-        chapters = fetch_all(
+        chapters = await async_fetch_all(
             "SELECT chapter_number, title, content FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
             (novel_id,)
         )

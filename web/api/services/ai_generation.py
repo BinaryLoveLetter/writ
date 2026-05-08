@@ -8,10 +8,6 @@ import logging
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional, List
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
 
 from llm_client import LLMClient
 from web.api.services.quality_prompts import (
@@ -69,6 +65,8 @@ class SelfCheckRequest(BaseModel):
 
 
 async def _llm_generate(llm_client, **kwargs):
+    if hasattr(llm_client, 'async_generate_text'):
+        return await llm_client.async_generate_text(**kwargs)
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
         None,
@@ -80,7 +78,7 @@ async def _llm_generate(llm_client, **kwargs):
 async def generate_chapter(request: ChapterGenerateRequest):
     """AI生成章节内容 - 使用PromptAssembler管道架构"""
     try:
-        from web.database import fetch_one, fetch_all
+        from web.database import fetch_one, fetch_all, async_fetch_one, async_fetch_all, async_execute_query
         llm_client = LLMClient()
 
         reference_style = ""
@@ -101,7 +99,7 @@ async def generate_chapter(request: ChapterGenerateRequest):
 
         outline = request.outline or ""
         if not outline and request.novel_id:
-            outline_row = fetch_one(
+            outline_row = await async_fetch_one(
                 "SELECT outline FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
                 (request.novel_id, request.chapter_number)
             )
@@ -110,7 +108,7 @@ async def generate_chapter(request: ChapterGenerateRequest):
 
         previous_chapter = request.previous_chapter or ""
         if not previous_chapter and request.novel_id:
-            prev_row = fetch_one(
+            prev_row = await async_fetch_one(
                 "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
                 (request.novel_id, request.chapter_number - 1)
             )
@@ -119,7 +117,7 @@ async def generate_chapter(request: ChapterGenerateRequest):
 
         characters_info = request.characters_info or ""
         if not characters_info and request.novel_id:
-            chars = fetch_all(
+            chars = await async_fetch_all(
                 "SELECT name, role, personality, appearance FROM characters WHERE novel_id = ?",
                 (request.novel_id,)
             )
@@ -173,19 +171,19 @@ async def generate_chapter(request: ChapterGenerateRequest):
             try:
                 from web.database import execute_query, fetch_one
                 from uuid import uuid4
-                existing = fetch_one(
+                existing = await async_fetch_one(
                     "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ?",
                     (request.novel_id, request.chapter_number)
                 )
                 if existing:
-                    execute_query(
+                    await async_execute_query(
                         """UPDATE chapters SET title = ?, content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP
                            WHERE novel_id = ? AND chapter_number = ?""",
                         (request.chapter_title, content, word_count, request.novel_id, request.chapter_number)
                     )
                 else:
                     chapter_id = f"{request.novel_id}_ch{request.chapter_number}_{uuid4().hex[:8]}"
-                    execute_query(
+                    await async_execute_query(
                         """INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count)
                            VALUES (?, ?, ?, ?, ?, ?)""",
                         (chapter_id, request.novel_id, request.chapter_number,

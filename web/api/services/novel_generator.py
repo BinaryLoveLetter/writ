@@ -23,9 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 def _model_to_dict(model: BaseModel) -> dict:
-    if hasattr(model, 'model_dump'):
-        return model.model_dump()
-    return model.dict()
+    return model.model_dump()
 
 
 # ==================== 数据模型 ====================

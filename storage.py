@@ -86,7 +86,7 @@ def save_chapter(chapter: Chapter, novel_state: Optional[NovelState] = None) -> 
     file_path = config.data_dir / "chapters" / f"chapter_{chapter.chapter_number:03d}.json"
     
     with open(file_path, 'w', encoding='utf-8') as f:
-        json.dump(chapter.dict(), f, ensure_ascii=False, indent=2, default=str)
+        json.dump(chapter.model_dump(), f, ensure_ascii=False, indent=2, default=str)
     
     # 同时保存为txt格式（方便阅读）
     txt_path = config.data_dir / "chapters" / f"chapter_{chapter.chapter_number:03d}.txt"
@@ -169,7 +169,7 @@ def save_character(character: Character) -> Path:
     file_path = config.data_dir / "characters" / f"{character.name}.json"
     
     with open(file_path, 'w', encoding='utf-8') as f:
-        json.dump(character.dict(), f, ensure_ascii=False, indent=2, default=str)
+        json.dump(character.model_dump(), f, ensure_ascii=False, indent=2, default=str)
     
     return file_path
 
@@ -227,7 +227,7 @@ def save_outline(outline: ChapterOutline) -> Path:
     file_path = config.data_dir / "outlines" / f"outline_{outline.chapter_number:03d}.json"
     
     with open(file_path, 'w', encoding='utf-8') as f:
-        json.dump(outline.dict(), f, ensure_ascii=False, indent=2, default=str)
+        json.dump(outline.model_dump(), f, ensure_ascii=False, indent=2, default=str)
     
     return file_path
 

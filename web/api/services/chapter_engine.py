@@ -20,11 +20,8 @@ from web.api.services.novel_generator import (
     RateLimiter,
     estimate_cost,
 )
-from web.database import get_connection, fetch_one, fetch_all, execute_query
+from web.database import get_connection, fetch_one, fetch_all, execute_query, async_fetch_one, async_fetch_all, async_execute_query
 from web.api.services.reference_search import search_references_for_generation, format_reference_styles
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
 from llm_client import LLMClient
 from web.api.services.quality_prompts import (
     PromptAssembler,
@@ -1129,12 +1126,12 @@ class ChapterGenerationEngine:
     ) -> Optional[Dict]:
         """获取生成上下文（HEMA+ Truth记忆架构）"""
         try:
-            novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+            novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
             if not novel:
                 return None
             novel = dict(novel)
 
-            outline = fetch_one(
+            outline = await async_fetch_one(
                 "SELECT * FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
                 (novel_id, chapter_number)
             )
@@ -1144,7 +1141,7 @@ class ChapterGenerationEngine:
 
             truth_existing = memory.get_all_truth_files()
             if not truth_existing:
-                characters = fetch_all("SELECT * FROM characters WHERE novel_id = ?", (novel_id,))
+                characters = await async_fetch_all("SELECT * FROM characters WHERE novel_id = ?", (novel_id,))
                 await memory.init_truth_files(novel, [dict(c) for c in characters])
 
             memory_context = await memory.build_context(chapter_number)
@@ -1167,7 +1164,7 @@ class ChapterGenerationEngine:
                 logger.warning(f"参考风格检索失败: {e}")
 
             volume_info = None
-            vol_row = fetch_one(
+            vol_row = await async_fetch_one(
                 "SELECT * FROM volumes WHERE novel_id = ? AND start_chapter <= ? AND end_chapter >= ?",
                 (novel_id, chapter_number, chapter_number)
             )
@@ -1176,7 +1173,7 @@ class ChapterGenerationEngine:
 
             volume_summary = None
             if volume_info and volume_info.get('volume_number', 0) > 1:
-                prev_vol = fetch_one(
+                prev_vol = await async_fetch_one(
                     "SELECT summary FROM volumes WHERE novel_id = ? AND volume_number = ? AND summary IS NOT NULL",
                     (novel_id, volume_info['volume_number'] - 1)
                 )
@@ -1184,7 +1181,7 @@ class ChapterGenerationEngine:
                     volume_summary = prev_vol['summary']
 
             story_arcs = []
-            arc_rows = fetch_all(
+            arc_rows = await async_fetch_all(
                 "SELECT * FROM story_arcs WHERE novel_id = ? AND status = 'active'",
                 (novel_id,)
             )
@@ -1221,7 +1218,7 @@ class ChapterGenerationEngine:
             if chapter_number > 5:
                 try:
                     lookback = min(20, chapter_number - 1)
-                    mid_chapters = fetch_all(
+                    mid_chapters = await async_fetch_all(
                         "SELECT chapter_number, title, content FROM chapters WHERE novel_id = ? AND chapter_number < ? AND chapter_number >= ? ORDER BY chapter_number DESC LIMIT 10",
                         (novel_id, chapter_number, chapter_number - lookback)
                     )
@@ -1237,7 +1234,7 @@ class ChapterGenerationEngine:
             if chapter_number > 1:
                 try:
                     from web.database import fetch_one
-                    prev_ch = fetch_one(
+                    prev_ch = await async_fetch_one(
                         "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ? ORDER BY chapter_number DESC LIMIT 1",
                         (novel_id, chapter_number - 1)
                     )

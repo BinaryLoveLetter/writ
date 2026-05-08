@@ -14,7 +14,7 @@ import logging
 import uuid
 from typing import Dict, List, Optional
 
-from web.database import fetch_one, execute_query
+from web.database import fetch_one, execute_query, async_fetch_one, async_fetch_all, async_execute_query
 
 logger = logging.getLogger(__name__)
 
@@ -246,7 +246,7 @@ class BranchingNarrativeSystem:
 
     async def merge_similar_branches(self) -> Dict:
         vars = self._get_hidden_variables()
-        row = fetch_one(
+        row = await async_fetch_one(
             "SELECT content FROM truth_files WHERE novel_id = ? AND file_type = ?",
             (self.novel_id, 'branch_history')
         )

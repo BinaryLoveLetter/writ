@@ -6,9 +6,9 @@ import json
 import time
 import threading
 from typing import Optional, Dict, Any, Union, List
-from litellm import completion
-from config import config
+from litellm import completion, acompletion
 import logging
+import config as _config_module
 
 logger = logging.getLogger(__name__)
 
@@ -18,12 +18,14 @@ class LLMClient:
 
     def __init__(self, provider: str = None, api_key: str = None, model: str = None,
                  base_url: str = None, temperature: float = None, max_tokens: int = None):
-        self.config = config
-        self.api_key = api_key or config.llm_api_key
-        self.model = model or config.get_litellm_model()
-        self.temperature = temperature if temperature is not None else config.llm_temperature
-        self.max_tokens = max_tokens or config.llm_max_tokens
-        self.base_url = base_url or config.llm_base_url
+        _cfg = _config_module.config
+        self.api_key = api_key or _cfg.llm_api_key
+        self.model = model or _cfg.get_litellm_model()
+        self.temperature = temperature if temperature is not None else _cfg.llm_temperature
+        self.max_tokens = max_tokens or _cfg.llm_max_tokens
+        self.base_url = base_url or _cfg.llm_base_url
+
+    DEFAULT_TIMEOUT = 120
 
     def generate_text(
         self,
@@ -32,6 +34,7 @@ class LLMClient:
         max_tokens: Optional[int] = None,
         temperature: Optional[float] = None,
         retry_count: int = 3,
+        timeout: Optional[float] = None,
         **kwargs
     ) -> str:
         messages = []
@@ -45,6 +48,7 @@ class LLMClient:
             "temperature": temperature or self.temperature,
             "max_tokens": max_tokens or self.max_tokens,
             "api_key": self.api_key,
+            "timeout": timeout or self.DEFAULT_TIMEOUT,
         }
         if self.base_url:
             params["api_base"] = self.base_url
@@ -189,6 +193,126 @@ class LLMClient:
         estimated_tokens = int(chinese_chars * 1.7 + other_chars * 0.25)
         return estimated_tokens
 
+    async def async_generate_text(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+        retry_count: int = 3,
+        timeout: Optional[float] = None,
+        **kwargs
+    ) -> str:
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+
+        params = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature or self.temperature,
+            "max_tokens": max_tokens or self.max_tokens,
+            "api_key": self.api_key,
+            "timeout": timeout or self.DEFAULT_TIMEOUT,
+        }
+        if self.base_url:
+            params["api_base"] = self.base_url
+
+        last_error = None
+        for attempt in range(retry_count):
+            try:
+                logger.info(f"异步调用LLM [{self.model}] (尝试 {attempt + 1}/{retry_count})")
+                response = await acompletion(**params)
+                content = response.choices[0].message.content
+                logger.info(f"LLM异步调用成功，消耗token: {response.usage.total_tokens}")
+                return content
+            except Exception as e:
+                last_error = e
+                logger.warning(f"LLM异步调用失败 (尝试 {attempt + 1}/{retry_count}): {e}")
+                if attempt < retry_count - 1:
+                    import asyncio
+                    wait_time = 2 ** attempt
+                    logger.info(f"等待 {wait_time} 秒后重试...")
+                    await asyncio.sleep(wait_time)
+
+        logger.error(f"LLM异步调用最终失败: {last_error}")
+        raise last_error
+
+    async def async_generate_json(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+        retry_count: int = 3,
+        max_tokens: int = None,
+        temperature: Optional[float] = None,
+        **kwargs
+    ) -> Dict[str, Any]:
+        json_prompt = prompt + "\n\n请确保输出合法的JSON格式。"
+
+        effective_max_tokens = max_tokens or max(self.max_tokens, 8000)
+
+        response_text = await self.async_generate_text(
+            prompt=json_prompt,
+            system_prompt=system_prompt,
+            retry_count=retry_count,
+            max_tokens=effective_max_tokens,
+            temperature=temperature,
+            **kwargs
+        )
+
+        try:
+            return json.loads(response_text)
+        except json.JSONDecodeError:
+            try:
+                import re
+                json_match = re.search(r'```(?:json)?\s*(.*?)\s*```', response_text, re.DOTALL)
+                if json_match:
+                    json_str = json_match.group(1)
+                    try:
+                        return json.loads(json_str)
+                    except json.JSONDecodeError:
+                        pass
+
+                for opener, closer in [('[', ']'), ('{', '}')]:
+                    start = response_text.find(opener)
+                    if start != -1:
+                        end = response_text.rfind(closer)
+                        if end != -1 and end > start:
+                            json_str = response_text[start:end + 1]
+                            try:
+                                return json.loads(json_str)
+                            except json.JSONDecodeError:
+                                pass
+
+                        end = len(response_text)
+                        while end > start:
+                            json_str = response_text[start:end]
+                            try:
+                                return json.loads(json_str)
+                            except json.JSONDecodeError:
+                                last_comma = json_str.rfind(',')
+                                if last_comma == -1:
+                                    break
+                                if opener == '[':
+                                    json_str = json_str[:last_comma] + ']'
+                                else:
+                                    json_str = json_str[:last_comma] + '}'
+                                try:
+                                    return json.loads(json_str)
+                                except json.JSONDecodeError:
+                                    end = last_comma
+                                    continue
+                            break
+
+                raise ValueError("无法提取有效JSON")
+            except ValueError:
+                raise
+            except Exception as e:
+                logger.error(f"JSON解析失败: {e}")
+                logger.error(f"原始响应: {response_text[:500]}")
+                raise ValueError(f"无法解析JSON响应: {e}")
+
     def test_connection(self) -> bool:
         try:
             response = self.generate_text(
@@ -280,10 +404,11 @@ class MultiKeyLLMClient:
         if not api_keys and not slot_configs:
             raise ValueError("至少需要一个API Key或slot配置")
 
-        self.model = model or config.get_litellm_model()
-        self.base_url = base_url or config.llm_base_url
-        self.temperature = temperature if temperature is not None else config.llm_temperature
-        self.max_tokens = max_tokens or config.llm_max_tokens
+        _cfg = _config_module.config
+        self.model = model or _cfg.get_litellm_model()
+        self.base_url = base_url or _cfg.llm_base_url
+        self.temperature = temperature if temperature is not None else _cfg.llm_temperature
+        self.max_tokens = max_tokens or _cfg.llm_max_tokens
         self.rate_limit_per_key = rate_limit_per_key
 
         self.slots: List[KeySlot] = []
@@ -428,6 +553,8 @@ class MultiKeyLLMClient:
         logger.error(f"LLM调用最终失败 {slot.display_name}: {last_error}")
         raise last_error
 
+    DEFAULT_TIMEOUT = 120
+
     def generate_text(
         self,
         prompt: str,
@@ -435,7 +562,8 @@ class MultiKeyLLMClient:
         max_tokens: Optional[int] = None,
         temperature: Optional[float] = None,
         retry_count: int = 3,
-        affinity_key: str = None
+        affinity_key: str = None,
+        timeout: Optional[float] = None
     ) -> str:
         slot = self._pick_affinity_slot(affinity_key) if affinity_key else self._pick_fastest_slot()
 
@@ -450,8 +578,72 @@ class MultiKeyLLMClient:
         messages.append({"role": "user", "content": prompt})
 
         params = self._build_params_for_slot(slot, messages, temperature, max_tokens)
+        params["timeout"] = timeout or self.DEFAULT_TIMEOUT
 
         return self._call_with_slot(slot, params, retry_count)
+
+    async def _async_call_with_slot(self, slot: KeySlot, params: dict, retry_count: int = 3) -> str:
+        params["api_key"] = slot.api_key
+
+        slot_base_url = slot.base_url or self.base_url
+        if slot_base_url:
+            params["api_base"] = slot_base_url
+
+        last_error = None
+        for attempt in range(retry_count):
+            try:
+                logger.info(
+                    f"异步调用LLM [{params.get('model', self.model)}] "
+                    f"{slot.display_name} "
+                    f"(尝试 {attempt + 1}/{retry_count})"
+                )
+                response = await acompletion(**params)
+                content = response.choices[0].message.content
+                logger.info(f"LLM异步调用成功，消耗token: {response.usage.total_tokens}")
+                self._total_calls += 1
+                return content
+            except Exception as e:
+                last_error = e
+                slot.report_error()
+                self._total_errors += 1
+                logger.warning(
+                    f"LLM异步调用失败 {slot.display_name} "
+                    f"(尝试 {attempt + 1}/{retry_count}): {e}"
+                )
+                if attempt < retry_count - 1:
+                    import asyncio
+                    wait_time = 2 ** attempt
+                    await asyncio.sleep(wait_time)
+
+        logger.error(f"LLM异步调用最终失败 {slot.display_name}: {last_error}")
+        raise last_error
+
+    async def async_generate_text(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+        retry_count: int = 3,
+        affinity_key: str = None,
+        timeout: Optional[float] = None
+    ) -> str:
+        slot = self._pick_affinity_slot(affinity_key) if affinity_key else self._pick_fastest_slot()
+
+        if not slot.acquire(timeout=120):
+            slot = self._pick_slot()
+            if not slot.acquire(timeout=60):
+                raise RuntimeError("所有API Key均达到速率限制，请稍后重试")
+
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+
+        params = self._build_params_for_slot(slot, messages, temperature, max_tokens)
+        params["timeout"] = timeout or self.DEFAULT_TIMEOUT
+
+        return await self._async_call_with_slot(slot, params, retry_count)
 
     def generate_json(
         self,
@@ -469,6 +661,57 @@ class MultiKeyLLMClient:
             system_prompt=system_prompt,
             retry_count=retry_count,
             max_tokens=effective_max_tokens,
+            affinity_key=affinity_key
+        )
+
+        try:
+            return json.loads(response_text)
+        except json.JSONDecodeError:
+            try:
+                import re
+                json_match = re.search(r'```(?:json)?\s*(.*?)\s*```', response_text, re.DOTALL)
+                if json_match:
+                    json_str = json_match.group(1)
+                    try:
+                        return json.loads(json_str)
+                    except json.JSONDecodeError:
+                        pass
+
+                for opener, closer in [('[', ']'), ('{', '}')]:
+                    start = response_text.find(opener)
+                    if start != -1:
+                        end = response_text.rfind(closer)
+                        if end != -1 and end > start:
+                            json_str = response_text[start:end + 1]
+                            try:
+                                return json.loads(json_str)
+                            except json.JSONDecodeError:
+                                pass
+
+                raise ValueError("无法提取有效JSON")
+            except ValueError:
+                raise
+            except Exception as e:
+                raise ValueError(f"无法解析JSON响应: {e}")
+
+    async def async_generate_json(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+        retry_count: int = 3,
+        max_tokens: int = None,
+        temperature: Optional[float] = None,
+        affinity_key: str = None
+    ) -> Dict[str, Any]:
+        json_prompt = prompt + "\n\n请确保输出合法的JSON格式。"
+        effective_max_tokens = max_tokens or max(self.max_tokens, 8000)
+
+        response_text = await self.async_generate_text(
+            prompt=json_prompt,
+            system_prompt=system_prompt,
+            retry_count=retry_count,
+            max_tokens=effective_max_tokens,
+            temperature=temperature,
             affinity_key=affinity_key
         )
 
@@ -555,11 +798,14 @@ def _parse_multi_keys(key_str: str) -> List[str]:
 
 
 # 全局LLM客户端实例
-llm_client = LLMClient()
+_llm_client_instance = None
 
 
 def get_llm_client() -> LLMClient:
-    return llm_client
+    global _llm_client_instance
+    if _llm_client_instance is None:
+        _llm_client_instance = LLMClient()
+    return _llm_client_instance
 
 
 _router_instance = None
@@ -578,6 +824,7 @@ def reset_router():
     _router_instance = None
     try:
         from pathlib import Path
+        _cfg = _config_module.config
         env_file = Path(__file__).parent / ".env.local"
         if env_file.exists():
             env_vars = {}
@@ -588,24 +835,24 @@ def reset_router():
                     env_vars[key.strip()] = val.strip()
 
             if "LLM_API_KEY" in env_vars:
-                config.llm_api_key = env_vars["LLM_API_KEY"]
+                _cfg.llm_api_key = env_vars["LLM_API_KEY"]
             if "LLM_BASE_URL" in env_vars:
-                config.llm_base_url = env_vars["LLM_BASE_URL"]
+                _cfg.llm_base_url = env_vars["LLM_BASE_URL"]
             if "LLM_MODEL" in env_vars:
-                config.llm_model = env_vars["LLM_MODEL"]
+                _cfg.llm_model = env_vars["LLM_MODEL"]
             if "LLM_PROVIDER" in env_vars:
-                config.llm_provider = env_vars["LLM_PROVIDER"]
+                _cfg.llm_provider = env_vars["LLM_PROVIDER"]
             if "MONITORING_LLM_MODEL" in env_vars:
-                config.monitoring_llm_model = env_vars["MONITORING_LLM_MODEL"]
+                _cfg.monitoring_llm_model = env_vars["MONITORING_LLM_MODEL"]
             if "MONITORING_LLM_API_KEY" in env_vars:
-                config.monitoring_llm_api_key = env_vars["MONITORING_LLM_API_KEY"]
+                _cfg.monitoring_llm_api_key = env_vars["MONITORING_LLM_API_KEY"]
             if "MONITORING_LLM_BASE_URL" in env_vars:
-                config.monitoring_llm_base_url = env_vars["MONITORING_LLM_BASE_URL"]
+                _cfg.monitoring_llm_base_url = env_vars["MONITORING_LLM_BASE_URL"]
             if "MONITORING_LLM_PROVIDER" in env_vars:
-                config.monitoring_llm_provider = env_vars["MONITORING_LLM_PROVIDER"]
+                _cfg.monitoring_llm_provider = env_vars["MONITORING_LLM_PROVIDER"]
             if "API_RATE_LIMIT_PER_KEY" in env_vars:
                 val = env_vars["API_RATE_LIMIT_PER_KEY"]
-                config.api_rate_limit_per_key = int(val) if val.isdigit() else 10
+                _cfg.api_rate_limit_per_key = int(val) if val.isdigit() else 10
 
             logger.info("配置已从.env.local重新加载")
     except Exception as e:
@@ -655,14 +902,15 @@ class LLMRouter:
 
     def _create_writing_client(self):
         """创建写作模型客户端（支持多Key和跨提供商）"""
+        _cfg = _config_module.config
         slot_configs = self._load_slot_configs()
         if slot_configs:
             client = MultiKeyLLMClient(
                 api_keys=[],
-                model=config.get_litellm_model(),
-                base_url=config.llm_base_url,
-                temperature=config.llm_temperature,
-                max_tokens=config.llm_max_tokens,
+                model=_cfg.get_litellm_model(),
+                base_url=_cfg.llm_base_url,
+                temperature=_cfg.llm_temperature,
+                max_tokens=_cfg.llm_max_tokens,
                 slot_configs=slot_configs
             )
             total_throughput = sum(s.get("rate_limit", 10) for s in slot_configs)
@@ -670,18 +918,18 @@ class LLMRouter:
             logger.info(f"写作模型: 跨提供商并行模式 ({len(slot_configs)}个Key, {len(providers)}个提供商, 总吞吐 {total_throughput}次/分)")
             return client
 
-        keys = _parse_multi_keys(config.llm_api_key)
-        model = config.get_litellm_model()
-        base_url = config.llm_base_url
+        keys = _parse_multi_keys(_cfg.llm_api_key)
+        model = _cfg.get_litellm_model()
+        base_url = _cfg.llm_base_url
 
         if len(keys) > 1:
-            rate_limit = getattr(config, 'api_rate_limit_per_key', 10)
+            rate_limit = getattr(_cfg, 'api_rate_limit_per_key', 10)
             client = MultiKeyLLMClient(
                 api_keys=keys,
                 model=model,
                 base_url=base_url,
-                temperature=config.llm_temperature,
-                max_tokens=config.llm_max_tokens,
+                temperature=_cfg.llm_temperature,
+                max_tokens=_cfg.llm_max_tokens,
                 rate_limit_per_key=rate_limit
             )
             logger.info(f"写作模型: 多Key并行模式 ({len(keys)}个Key, 总吞吐 {len(keys)*rate_limit}次/分)")
@@ -716,25 +964,26 @@ class LLMRouter:
 
     def _create_monitoring_client(self):
         """创建监控模型客户端（支持多Key）"""
-        if not config.monitoring_llm_model:
+        _cfg = _config_module.config
+        if not _cfg.monitoring_llm_model:
             return self.writing_client
 
         try:
             keys = _parse_multi_keys(
-                config.monitoring_llm_api_key or config.llm_api_key
+                _cfg.monitoring_llm_api_key or _cfg.llm_api_key
             )
-            provider = config.monitoring_llm_provider or config.llm_provider
-            base_url = config.monitoring_llm_base_url or config.llm_base_url
+            provider = _cfg.monitoring_llm_provider or _cfg.llm_provider
+            base_url = _cfg.monitoring_llm_base_url or _cfg.llm_base_url
 
             if base_url:
-                model = config.monitoring_llm_model
+                model = _cfg.monitoring_llm_model
             elif provider:
-                model = f"{provider}/{config.monitoring_llm_model}"
+                model = f"{provider}/{_cfg.monitoring_llm_model}"
             else:
-                model = config.monitoring_llm_model
+                model = _cfg.monitoring_llm_model
 
             if len(keys) > 1:
-                rate_limit = getattr(config, 'api_rate_limit_per_key', 10)
+                rate_limit = getattr(_cfg, 'api_rate_limit_per_key', 10)
                 client = MultiKeyLLMClient(
                     api_keys=keys,
                     model=model,
@@ -769,6 +1018,15 @@ class LLMRouter:
         model_type = self.TASK_MODEL_MAP.get(task_type, "writing")
         self._cost_tracker[model_type] += 1
         return client.generate_text(prompt=prompt, **kwargs)
+
+    async def async_generate_text(self, task_type: str, prompt: str, **kwargs) -> str:
+        client = self.get_client(task_type)
+        model_type = self.TASK_MODEL_MAP.get(task_type, "writing")
+        self._cost_tracker[model_type] += 1
+        if hasattr(client, 'async_generate_text'):
+            return await client.async_generate_text(prompt=prompt, **kwargs)
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, lambda: client.generate_text(prompt=prompt, **kwargs))
 
     def generate_json(self, task_type: str, prompt: str, **kwargs) -> Dict[str, Any]:
         client = self.get_client(task_type)

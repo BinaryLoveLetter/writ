@@ -320,7 +320,6 @@ python main.py export txt --output "小说.txt"
 - [ ] AI模型微调
 - [ ] 语音朗读集成
 - [ ] 插图生成
-- [ ] 移动端应用
 
 ---
 

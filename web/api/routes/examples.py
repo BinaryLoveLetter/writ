@@ -2,10 +2,6 @@
 示例数据API - 提供一键导入示例小说功能
 """
 from fastapi import APIRouter, HTTPException
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from web.api.services.example_data import generate_example_novels
 from web.database import get_connection

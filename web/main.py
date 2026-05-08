@@ -14,7 +14,9 @@ from pathlib import Path
 from collections import defaultdict
 
 # 添加项目根目录到路径
-sys.path.insert(0, str(Path(__file__).parent.parent))
+_PROJECT_ROOT = str(Path(__file__).parent.parent.resolve())
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
 
 # 初始化配置
 from config import init_config
@@ -270,10 +272,15 @@ async def health_check():
 
 
 # 挂载静态文件（前端构建产物）- 必须放在所有路由之后
+_FRONTEND_DIST = Path(__file__).parent / "frontend" / "dist"
+
 try:
-    app.mount("/", StaticFiles(directory="web/frontend/dist", html=True), name="frontend")
+    if _FRONTEND_DIST.exists():
+        app.mount("/", StaticFiles(directory=str(_FRONTEND_DIST.resolve()), html=True), name="frontend")
+    else:
+        logger.warning(f"前端构建产物目录不存在: {_FRONTEND_DIST.resolve()}")
 except Exception as e:
-    logger.warning(f"前端静态文件目录不存在: {e}")
+    logger.warning(f"前端静态文件挂载失败: {e}")
 
 
 if __name__ == "__main__":

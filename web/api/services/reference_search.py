@@ -8,7 +8,7 @@
 import json
 import logging
 from typing import List, Optional, Dict, Any
-from web.database import fetch_all, fetch_one
+from web.database import fetch_all, fetch_one, async_fetch_one, async_fetch_all, async_execute_query
 
 METADATA_FIELDS = (
     "id, title, author, plot_types, tags, summary, key_plots, "
@@ -240,7 +240,7 @@ async def search_references_for_generation(
     if reference_ids:
         ids = reference_ids[:limit]
         placeholders = ','.join('?' * len(ids))
-        rows = fetch_all(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id IN ({placeholders})', tuple(ids))
+        rows = await async_fetch_all(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id IN ({placeholders})', tuple(ids))
         refs = [dict(r) for r in rows] if rows else []
         if refs:
             refs = await _ensure_analyzed(refs)
@@ -257,7 +257,7 @@ async def search_references_for_generation(
     ref_ids = [r["id"] for r in top_refs[:limit * 3]]
     if ref_ids:
         placeholders = ','.join('?' * len(ref_ids))
-        rows = fetch_all(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id IN ({placeholders})', tuple(ref_ids))
+        rows = await async_fetch_all(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id IN ({placeholders})', tuple(ref_ids))
         refs = [dict(r) for r in rows] if rows else []
     else:
         refs = []
@@ -327,7 +327,7 @@ async def _ensure_analyzed(refs: List[Dict]) -> List[Dict]:
             from web.api.routes.references import _do_deep_analyze
             loop = asyncio.get_running_loop()
             await loop.run_in_executor(None, lambda: _do_deep_analyze(ref['id']))
-            ref_updated = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref['id'],))
+            ref_updated = await async_fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref['id'],))
             if ref_updated:
                 ref.update(dict(ref_updated))
         except Exception as e:

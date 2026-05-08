@@ -6,13 +6,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from typing import List, Optional
 import os
-import sys
 import logging
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
-
-from litellm import completion
+from llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
 
@@ -112,8 +109,14 @@ async def test_connection(request: APITestRequest):
         if provider in ("minimax", "custom") or request.base_url:
             test_params["api_base"] = request.base_url if request.base_url else None
 
-        response = await asyncio.get_running_loop().run_in_executor(
-            None, lambda: completion(**test_params)
+        llm = LLMClient(
+            api_key=request.api_key,
+            model=model_to_test,
+            base_url=request.base_url
+        )
+        response = await llm.async_generate_text(
+            prompt="Hello",
+            max_tokens=10
         )
         
         # 获取可用模型

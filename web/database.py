@@ -14,7 +14,10 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 import os
-DB_DIR = Path(os.getenv('DB_DIR', 'data'))
+_PROJECT_ROOT = Path(__file__).parent.parent.resolve()
+DB_DIR = Path(os.getenv('DB_DIR', str(_PROJECT_ROOT / 'data')))
+if not DB_DIR.is_absolute():
+    DB_DIR = _PROJECT_ROOT / DB_DIR
 DB_PATH = DB_DIR / "novel_writer.db"
 BACKUP_DIR = DB_DIR / "backups"
 REF_TEXT_DIR = DB_DIR / "reference_texts"
@@ -652,3 +655,22 @@ def get_database_info() -> dict:
             info["error"] = str(e)
     
     return info
+
+
+# ========== 异步包装函数（避免同步sqlite3阻塞async事件循环） ==========
+
+import asyncio
+
+async def async_execute_query(query: str, params: tuple = ()):
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, execute_query, query, params)
+
+
+async def async_fetch_one(query: str, params: tuple = ()):
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, fetch_one, query, params)
+
+
+async def async_fetch_all(query: str, params: tuple = ()):
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, fetch_all, query, params)

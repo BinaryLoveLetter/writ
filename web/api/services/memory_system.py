@@ -11,7 +11,7 @@ import json
 import logging
 from typing import Optional, Dict, Any
 
-from web.database import fetch_one, fetch_all, execute_query
+from web.database import fetch_one, fetch_all, execute_query, async_fetch_one, async_fetch_all, async_execute_query
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +174,7 @@ class NovelMemorySystem:
         try:
             new_compact = await self._llm_generate_text(prompt, max_tokens=200, temperature=0.3)
             new_compact = new_compact.strip().strip('"').strip("'")
-            execute_query(
+            await async_execute_query(
                 "INSERT INTO compact_memory (novel_id, content, chapter_number) VALUES (?, ?, ?)",
                 (self.novel_id, new_compact, chapter_number)
             )
@@ -1104,7 +1104,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
             summary = await self._llm_generate_text(prompt, max_tokens=400, temperature=0.3)
             summary = summary.strip()
 
-            execute_query(
+            await async_execute_query(
                 "INSERT OR REPLACE INTO novel_memory (novel_id, memory_type, memory_key, memory_data, chapter_start, chapter_end, priority, heat) VALUES (?, 'episodic_recent', ?, ?, ?, ?, 1, 1)",
                 (self.novel_id, f"ch{chapter_number}", summary, chapter_number, chapter_number)
             )
@@ -1117,7 +1117,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
             return
 
         start_ch = max(1, chapter_number - 4)
-        rows = fetch_all(
+        rows = await async_fetch_all(
             "SELECT memory_key, memory_data FROM novel_memory WHERE novel_id = ? AND memory_type = 'episodic_recent' AND chapter_start >= ? AND chapter_start <= ? ORDER BY chapter_start",
             (self.novel_id, start_ch, chapter_number)
         )
@@ -1137,7 +1137,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
             mid_summary = await self._llm_generate_text(prompt, max_tokens=300, temperature=0.2)
             mid_summary = mid_summary.strip()
 
-            execute_query(
+            await async_execute_query(
                 "INSERT OR REPLACE INTO novel_memory (novel_id, memory_type, memory_key, memory_data, chapter_start, chapter_end, priority, heat) VALUES (?, 'episodic_mid', ?, ?, ?, ?, 0, 0)",
                 (self.novel_id, f"mid_{start_ch}_{chapter_number}", mid_summary, start_ch, chapter_number)
             )
@@ -1155,8 +1155,8 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 
         truth_existing = self.get_all_truth_files()
         if not truth_existing:
-            novel = fetch_one("SELECT * FROM novels WHERE id = ?", (self.novel_id,))
-            characters = fetch_all("SELECT * FROM characters WHERE novel_id = ?", (self.novel_id,))
+            novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (self.novel_id,))
+            characters = await async_fetch_all("SELECT * FROM characters WHERE novel_id = ?", (self.novel_id,))
             await self.init_truth_files(dict(novel) if novel else {}, [dict(c) for c in characters])
 
         updates = [
@@ -1196,10 +1196,10 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
         vector_recall = ""
         try:
             from web.api.services.vector_search import search_references
-            novel = fetch_one("SELECT genre, reference_ids FROM novels WHERE id = ?", (self.novel_id,))
+            novel = await async_fetch_one("SELECT genre, reference_ids FROM novels WHERE id = ?", (self.novel_id,))
             if novel:
                 query_text = f"第{chapter_number}章"
-                outline = fetch_one(
+                outline = await async_fetch_one(
                     "SELECT outline FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
                     (self.novel_id, chapter_number)
                 )
