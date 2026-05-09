@@ -7,6 +7,12 @@
 
 ## 里程碑
 
+### M4: 可运行基线与烟雾检查 ✅
+- **日期**: 2026-05-09
+- **摘要**: 固化常规单测、前端验证和后端启动健康检查；将真实接口脚本排除出默认 pytest；新增无 LLM 调用的一键烟雾检查脚本
+- **修改文件**: `tests/conftest.py`, `scripts/smoke_check.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **提交**: 待提交
+
 ### M1: 项目可运行性修复 ✅
 - **日期**: 2026-05-09
 - **摘要**: 修复所有导致项目无法启动的问题——数据库路径、环境变量加载、Pydantic v2 迁移、前端静态文件挂载
@@ -61,6 +67,10 @@
 ## 变更日志
 
 ### 2026-05-09
+- 将 `tests/test_all_endpoints.py` 排除出默认 pytest，避免导入阶段执行真实 HTTP/LLM 集成流程
+- 新增 `scripts/smoke_check.py`，用于本地启动后端并验证 `/health`、`/api` 与前端构建产物
+- 新增 `RUNTIME_CHECKS.md`，记录单测、前端测试/构建、烟雾检查和手工集成脚本的执行方式
+- 验证当前基线：后端单测 31 passed、前端单测 25 passed、前端构建通过、后端健康检查通过
 - 修复 DB_PATH 相对路径问题，改用 `_PROJECT_ROOT` 绝对路径
 - 删除 `web/.env.local` 假 placeholder，统一使用根目录 `.env.local`
 - 移除 `config.py` 双重 `load_dotenv()`，仅靠 pydantic_settings 管理
