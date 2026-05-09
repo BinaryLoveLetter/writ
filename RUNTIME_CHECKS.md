@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-35 passed
+36 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -34,6 +34,10 @@ it should be run intentionally.
 `tests/test_api_smoke.py` is included in the stable run. It uses an isolated
 temporary SQLite database and exercises the core non-LLM API CRUD path without
 touching `data/novel_writer.db`.
+
+`tests/test_pipeline_persistence.py` is included in the stable run. It uses an
+isolated temporary SQLite database and verifies one-click generation pipeline
+status can be restored from SQLite after the in-memory cache is cleared.
 
 ## 2. Frontend Checks
 

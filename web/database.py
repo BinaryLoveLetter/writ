@@ -267,6 +267,20 @@ def init_db():
             UNIQUE(novel_id, file_type)
         )
     """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS generation_pipelines (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT,
+            task_id TEXT,
+            status TEXT NOT NULL,
+            steps TEXT DEFAULT '[]',
+            error TEXT,
+            created_at REAL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
+        )
+    """)
     
     conn.commit()
     
@@ -305,6 +319,9 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_compact_memory_novel ON compact_memory(novel_id, chapter_number)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_truth_files_novel_type ON truth_files(novel_id, file_type)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_memory_chapter_range ON novel_memory(novel_id, memory_type, chapter_start, chapter_end)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_pipelines_novel ON generation_pipelines(novel_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_pipelines_task ON generation_pipelines(task_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_pipelines_status ON generation_pipelines(status)')
         conn.commit()
     except Exception as e:
         logger.warning(f"创建索引失败（可忽略）: {e}")

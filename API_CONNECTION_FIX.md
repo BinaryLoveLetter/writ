@@ -1,4 +1,4 @@
-# 🔧 API配置连接超时问题修复
+﻿# 🔧 API配置连接超时问题修复
 
 **修复时间**: 2026-04-28  
 **问题**: 前端API配置页面测试连接时显示"连接超时"
@@ -113,7 +113,7 @@ Response:
 2. **填写配置信息**
    ```
    提供商: 选择"MiniMax"或输入自定义URL
-   API Key: sk-cp-_xRZnW1eVfZMCpJo-BB9Flz8SufuSyXbRH3Z5FZMVrhF5aq11vQcSnRg66wnUM-nQ3jFC2ch67_JITolSaQs_7jS6dh1sO8zN6FrEA8V2qb_plpi_cVrOy4
+   API Key: sk-cp-...
    Base URL: https://api.minimaxi.com/v1
    模型名称: MiniMax-M2.7
    ```

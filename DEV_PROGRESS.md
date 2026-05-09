@@ -39,7 +39,14 @@
 - **摘要**: 新增 `scripts/llm_connection_check.py`，用于安全校验本地 LLM 配置，并可显式执行极短 live 请求；错误输出会遮蔽已配置密钥
 - **修改文件**: `scripts/llm_connection_check.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
 - **验证**: `py_compile` 通过；`scripts/llm_connection_check.py` dry run 通过；`scripts/llm_connection_check.py --live --max-tokens 16 --timeout 45` 通过
-- **提交**: 待提交
+- **提交**: 已提交
+
+### M14: 一键全流程 pipeline 状态持久化 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `generation_pipelines` 持久化表，将一键全流程的状态、步骤、小说 ID、任务 ID 和错误信息写入 SQLite；`/api/generator/pipeline/{pipeline_id}` 可在内存缓存清空后从数据库恢复历史 pipeline 状态
+- **修改文件**: `web/database.py`, `web/api/routes/generator.py`, `tests/test_pipeline_persistence.py`, `API_CONNECTION_FIX.md`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 36 passed；`scripts/smoke_check.py --port 8765 --wait-seconds 90` 通过
+- **提交**: 已提交
 
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
@@ -120,13 +127,17 @@
 | 2 | 8 个 Agent 无单元测试 | 🟡 | 待处理 |
 | 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅） | 🟢 | 已接受 |
 | 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 待处理 |
-| 5 | 一键全流程流水线状态仍为内存态，服务重启后无法查询历史 pipeline | 🟡 | 待处理 |
+| 5 | 一键全流程 pipeline 状态已持久化；真实服务重启后的浏览器级恢复流程仍需手工演练 | 🟢 | 已缓解 |
 
 ---
 
 ## 变更日志
 
 ### 2026-05-10
+- 持久化一键全流程 pipeline 状态：新增 `generation_pipelines` 表和索引，记录 `status`、`steps`、`novel_id`、`task_id`、`error` 与创建时间
+- `/api/generator/pipeline/{pipeline_id}` 在内存缓存清空后可从 SQLite 读取历史状态；新增 `tests/test_pipeline_persistence.py` 回归覆盖该场景
+- 清理历史文档中的真实 MiniMax API Key 字符串，改为安全占位符，避免后续提交继续携带密钥
+- 更新后端稳定测试基线为 36 passed；本地 smoke check 通过
 - 新增 `scripts/llm_connection_check.py`，支持 dry run 配置检查和显式 `--live` 极短请求
 - 使用 MiniMax 配置执行 live 连通性检查通过，未记录或提交任何 API Key 字符
 - 本地 `.env.local` 已切换到 MiniMax 兼容接口，配置项为 `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`；密钥文件仍由 `.gitignore` 忽略

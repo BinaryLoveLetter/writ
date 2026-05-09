@@ -622,6 +622,88 @@ _pipeline_store: Dict[str, dict] = {}
 _pipeline_max_age = 3600
 
 
+def _default_pipeline_info(status: str = "initializing") -> dict:
+    return {
+        "status": status,
+        "steps": [],
+        "novel_id": None,
+        "task_id": None,
+        "error": None,
+        "created_at": __import__("time").time(),
+    }
+
+
+def _pipeline_row_to_info(row: dict | None) -> dict | None:
+    if not row:
+        return None
+    try:
+        steps = json.loads(row.get("steps") or "[]")
+    except json.JSONDecodeError:
+        steps = []
+    return {
+        "status": row.get("status") or "unknown",
+        "steps": steps,
+        "novel_id": row.get("novel_id"),
+        "task_id": row.get("task_id"),
+        "error": row.get("error"),
+        "created_at": row.get("created_at") or 0,
+    }
+
+
+async def _persist_pipeline(pipeline_id: str) -> None:
+    info = _pipeline_store.get(pipeline_id)
+    if not info:
+        return
+    await async_execute_query(
+        """INSERT INTO generation_pipelines
+           (id, novel_id, task_id, status, steps, error, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+           ON CONFLICT(id) DO UPDATE SET
+             novel_id = excluded.novel_id,
+             task_id = excluded.task_id,
+             status = excluded.status,
+             steps = excluded.steps,
+             error = excluded.error,
+             created_at = excluded.created_at,
+             updated_at = CURRENT_TIMESTAMP""",
+        (
+            pipeline_id,
+            info.get("novel_id"),
+            info.get("task_id"),
+            info.get("status", "unknown"),
+            json.dumps(info.get("steps", []), ensure_ascii=False),
+            info.get("error"),
+            info.get("created_at", 0),
+        ),
+    )
+
+
+async def _load_pipeline(pipeline_id: str) -> dict | None:
+    if pipeline_id in _pipeline_store:
+        return _pipeline_store[pipeline_id]
+    row = await async_fetch_one(
+        "SELECT * FROM generation_pipelines WHERE id = ?",
+        (pipeline_id,),
+    )
+    info = _pipeline_row_to_info(row)
+    if info:
+        _pipeline_store[pipeline_id] = info
+    return info
+
+
+async def _set_pipeline_fields(pipeline_id: str, **fields) -> None:
+    info = _pipeline_store.setdefault(pipeline_id, _default_pipeline_info())
+    for key, value in fields.items():
+        info[key] = value
+    await _persist_pipeline(pipeline_id)
+
+
+async def _append_pipeline_step(pipeline_id: str, step: dict) -> None:
+    info = _pipeline_store.setdefault(pipeline_id, _default_pipeline_info())
+    info.setdefault("steps", []).append(step)
+    await _persist_pipeline(pipeline_id)
+
+
 def _cleanup_pipeline_store():
     import time
     now = time.time()
@@ -647,14 +729,8 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
     """
     try:
         pipeline_id = str(uuid.uuid4())
-        _pipeline_store[pipeline_id] = {
-            "status": "initializing",
-            "steps": [],
-            "novel_id": None,
-            "task_id": None,
-            "error": None,
-            "created_at": __import__("time").time()
-        }
+        _pipeline_store[pipeline_id] = _default_pipeline_info()
+        await _persist_pipeline(pipeline_id)
 
         _cleanup_pipeline_store()
 
@@ -703,8 +779,8 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
              request.total_chapters, request.chapter_length, writing_style, world_setting,
              plot_structure, thrill_density, quality_threshold, request.custom_rules)
         )
-        _pipeline_store[pipeline_id]["novel_id"] = novel_id
-        _pipeline_store[pipeline_id]["steps"].append({
+        await _set_pipeline_fields(pipeline_id, novel_id=novel_id)
+        await _append_pipeline_step(pipeline_id, {
             "step": "create_novel", "status": "done",
             "novel_id": novel_id,
             "auto_filled": {
@@ -715,7 +791,7 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
                 "quality_threshold": quality_threshold
             }
         })
-        _pipeline_store[pipeline_id]["status"] = "creating_characters"
+        await _set_pipeline_fields(pipeline_id, status="creating_characters")
         logger.info(f"[一键全流程] 步骤1完成: 小说创建 novel_id={novel_id}")
 
         default_templates = ["废柴逆袭", "腹黑反派", "忠诚伙伴"]
@@ -754,11 +830,11 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
             )
             created_chars.append({"id": char_id, "name": name, "template": tk, "role": tpl["role"]})
 
-        _pipeline_store[pipeline_id]["steps"].append({
+        await _append_pipeline_step(pipeline_id, {
             "step": "create_characters", "status": "done",
             "characters": created_chars
         })
-        _pipeline_store[pipeline_id]["status"] = "generating_outline"
+        await _set_pipeline_fields(pipeline_id, status="generating_outline")
         logger.info(f"[一键全流程] 步骤2完成: 角色创建 {len(created_chars)}个")
 
         background_tasks.add_task(
@@ -796,7 +872,7 @@ async def _pipeline_generate_outline_and_start(
 ):
     """后台执行：生成大纲 → 保存大纲 → 启动引擎"""
     try:
-        _pipeline_store[pipeline_id]["status"] = "generating_outline"
+        await _set_pipeline_fields(pipeline_id, status="generating_outline")
         logger.info(f"[一键全流程] 步骤3: 生成大纲 novel_id={novel_id}")
 
         novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
@@ -833,16 +909,15 @@ async def _pipeline_generate_outline_and_start(
             )
 
         if not outline_text:
-            _pipeline_store[pipeline_id]["status"] = "failed"
-            _pipeline_store[pipeline_id]["error"] = "大纲生成返回为空"
+            await _set_pipeline_fields(pipeline_id, status="failed", error="大纲生成返回为空")
             logger.error(f"[一键全流程] 大纲生成失败: 返回为空")
             return
 
-        _pipeline_store[pipeline_id]["steps"].append({
+        await _append_pipeline_step(pipeline_id, {
             "step": "generate_outline", "status": "done",
             "outline_length": len(outline_text)
         })
-        _pipeline_store[pipeline_id]["status"] = "saving_outline"
+        await _set_pipeline_fields(pipeline_id, status="saving_outline")
         logger.info(f"[一键全流程] 步骤3完成: 大纲生成 {len(outline_text)}字")
 
         chapters = re.findall(r'第(\d+)章[：:]\s*(.+?)(?:\n|$)', outline_text)
@@ -870,11 +945,11 @@ async def _pipeline_generate_outline_and_start(
                 )
             saved += 1
 
-        _pipeline_store[pipeline_id]["steps"].append({
+        await _append_pipeline_step(pipeline_id, {
             "step": "save_outline", "status": "done",
             "saved_chapters": saved
         })
-        _pipeline_store[pipeline_id]["status"] = "starting_generation"
+        await _set_pipeline_fields(pipeline_id, status="starting_generation")
         logger.info(f"[一键全流程] 步骤4完成: 大纲保存 {saved}章")
 
         scale = None
@@ -906,27 +981,25 @@ async def _pipeline_generate_outline_and_start(
 
         task_id = await task_manager.start_full_novel_generation(config)
 
-        _pipeline_store[pipeline_id]["steps"].append({
+        await _append_pipeline_step(pipeline_id, {
             "step": "start_generation", "status": "done",
             "task_id": task_id
         })
-        _pipeline_store[pipeline_id]["task_id"] = task_id
-        _pipeline_store[pipeline_id]["status"] = "generating"
+        await _set_pipeline_fields(pipeline_id, task_id=task_id, status="generating")
         logger.info(f"[一键全流程] 步骤5完成: 引擎启动 task_id={task_id}")
 
     except Exception as e:
-        _pipeline_store[pipeline_id]["status"] = "failed"
-        _pipeline_store[pipeline_id]["error"] = str(e)
+        await _set_pipeline_fields(pipeline_id, status="failed", error=str(e))
         logger.error(f"[一键全流程] 后台步骤失败: {e}", exc_info=True)
 
 
 @router.get("/pipeline/{pipeline_id}")
 async def get_pipeline_status(pipeline_id: str):
     """查询一键全流程进度"""
-    if pipeline_id not in _pipeline_store:
+    info = await _load_pipeline(pipeline_id)
+    if not info:
         raise HTTPException(status_code=404, detail="流水线不存在")
 
-    info = _pipeline_store[pipeline_id]
     result = {
         "pipeline_id": pipeline_id,
         "status": info["status"],
