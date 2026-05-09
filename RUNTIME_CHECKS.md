@@ -89,3 +89,20 @@ does not start one by itself. It also disables environment proxy use by
 default so localhost checks do not get routed through a system proxy. Pass
 `--trust-env-proxy` only when checking a remote backend that intentionally
 requires proxy settings.
+
+## LLM Provider Checks
+
+Validate local LLM configuration without spending API quota:
+
+```bash
+.venv\Scripts\python.exe scripts\llm_connection_check.py
+```
+
+Send one tiny live request to the configured provider:
+
+```bash
+.venv\Scripts\python.exe scripts\llm_connection_check.py --live --max-tokens 16 --timeout 45
+```
+
+The live check redacts configured secrets from error output, but it still uses
+real provider quota. Keep it separate from routine checks.

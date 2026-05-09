@@ -32,6 +32,13 @@
 - **摘要**: 将本地 `.env.local` 的 LLM 配置切换为 MiniMax 兼容接口；`.env.local` 已被 `.gitignore` 忽略，不提交任何 API Key 字符
 - **修改文件**: `DEV_PROGRESS.md`（`.env.local` 仅本地修改，不提交）
 - **验证**: `config.init_config()` 可读取 `LLM_PROVIDER=minimax`, `LLM_BASE_URL`, `LLM_MODEL=MiniMax-M2.7`，且 `LLM_API_KEY` 已配置；未调用真实 LLM，避免产生额度消耗
+- **提交**: 已提交
+
+### M13: MiniMax LLM 连通性检查脚本 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `scripts/llm_connection_check.py`，用于安全校验本地 LLM 配置，并可显式执行极短 live 请求；错误输出会遮蔽已配置密钥
+- **修改文件**: `scripts/llm_connection_check.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile` 通过；`scripts/llm_connection_check.py` dry run 通过；`scripts/llm_connection_check.py --live --max-tokens 16 --timeout 45` 通过
 - **提交**: 待提交
 
 ### M8: 非 LLM API 回归烟雾测试 ✅
@@ -101,7 +108,7 @@
 - [ ] 确认 MiniMax API Key 的额度与有效期，过期或余额不足前需要续期/充值
 - [ ] 为 8 个 Agent（Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar）编写单元测试
 - [ ] 考虑是否删除 `prompt_engine.py` 死代码（web 路径不触达，但 CLI/GUI 可能使用）
-- [ ] 使用真实 LLM 执行一次“启动全书生成 -> 中断 -> 从检查点恢复 -> 导出”的端到端演练
+- [ ] 使用真实 LLM 执行一次“启动全书生成 -> 中断 -> 从检查点恢复 -> 导出”的端到端演练（MiniMax 连通性已通过）
 
 ---
 
@@ -120,6 +127,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 新增 `scripts/llm_connection_check.py`，支持 dry run 配置检查和显式 `--live` 极短请求
+- 使用 MiniMax 配置执行 live 连通性检查通过，未记录或提交任何 API Key 字符
 - 本地 `.env.local` 已切换到 MiniMax 兼容接口，配置项为 `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`；密钥文件仍由 `.gitignore` 忽略
 - 使用 `config.init_config()` 验证配置可读取；未执行真实 LLM 调用，避免产生 API 费用
 - 修复断点续传恢复：检查点保存 `novel_id` 和生成配置，恢复时沿用原 task_id，从第一个未完成章节继续，并跳过已完成章节
