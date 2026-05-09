@@ -25,6 +25,13 @@
 - **摘要**: 修复全书生成检查点恢复链路，保存生成配置与小说 ID，恢复时从第一个未完成章节继续并保留已完成章节状态；补充断点续传回归测试；修复 `smoke_check.py` 通过管道捕获后端输出时可能阻塞启动的问题
 - **修改文件**: `.gitignore`, `scripts/smoke_check.py`, `web/api/routes/generator.py`, `web/api/services/novel_generator.py`, `web/api/services/task_manager.py`, `tests/test_generation_resume.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
 - **验证**: `pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 35 passed；`scripts/smoke_check.py --port 8765 --wait-seconds 90` 通过
+- **提交**: 已提交
+
+### M12: 本地 MiniMax API 配置 ✅
+- **日期**: 2026-05-10
+- **摘要**: 将本地 `.env.local` 的 LLM 配置切换为 MiniMax 兼容接口；`.env.local` 已被 `.gitignore` 忽略，不提交任何 API Key 字符
+- **修改文件**: `DEV_PROGRESS.md`（`.env.local` 仅本地修改，不提交）
+- **验证**: `config.init_config()` 可读取 `LLM_PROVIDER=minimax`, `LLM_BASE_URL`, `LLM_MODEL=MiniMax-M2.7`，且 `LLM_API_KEY` 已配置；未调用真实 LLM，避免产生额度消耗
 - **提交**: 待提交
 
 ### M8: 非 LLM API 回归烟雾测试 ✅
@@ -82,7 +89,7 @@
 
 | 服务 | 配置文件 | 环境变量 | 状态 |
 |------|---------|---------|------|
-| DeepSeek | `.env.local` | `LLM_API_KEY` | ✅ 已配置（通过 base_url 使用兼容协议） |
+| MiniMax | `.env.local` | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | ✅ 已配置（本地文件忽略，不提交密钥） |
 
 ---
 
@@ -91,7 +98,7 @@
 
 - [ ] 生产环境设置 `AUTH_TOKEN` 环境变量（当前本地开发模式无认证保护）
 - [ ] 生产环境设置 `ADMIN_TOKEN` 环境变量（数据库管理端点需要）
-- [ ] 确认 DeepSeek API Key 的有效期，过期前需要续期
+- [ ] 确认 MiniMax API Key 的额度与有效期，过期或余额不足前需要续期/充值
 - [ ] 为 8 个 Agent（Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar）编写单元测试
 - [ ] 考虑是否删除 `prompt_engine.py` 死代码（web 路径不触达，但 CLI/GUI 可能使用）
 - [ ] 使用真实 LLM 执行一次“启动全书生成 -> 中断 -> 从检查点恢复 -> 导出”的端到端演练
@@ -113,6 +120,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 本地 `.env.local` 已切换到 MiniMax 兼容接口，配置项为 `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`；密钥文件仍由 `.gitignore` 忽略
+- 使用 `config.init_config()` 验证配置可读取；未执行真实 LLM 调用，避免产生 API 费用
 - 修复断点续传恢复：检查点保存 `novel_id` 和生成配置，恢复时沿用原 task_id，从第一个未完成章节继续，并跳过已完成章节
 - `ProgressTracker` 在章节重试成功后会从失败列表移除该章节，避免恢复状态残留
 - 新增 `tests/test_generation_resume.py`，覆盖旧版计数式检查点、新版章节列表式检查点、非连续完成章节恢复和失败转成功状态
