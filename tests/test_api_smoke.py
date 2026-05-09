@@ -1,0 +1,109 @@
+from fastapi.testclient import TestClient
+
+
+def _reset_db_connection(db_module):
+    conn = getattr(db_module._local, "db_connection", None)
+    if conn is not None:
+        conn.close()
+        db_module._local.db_connection = None
+
+
+def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
+    """Exercise the core non-LLM API path against an isolated SQLite DB."""
+    import web.database as db
+    from web.api.services import auto_backup
+    from web.main import app
+
+    db_dir = tmp_path / "data"
+    monkeypatch.setattr(db, "DB_DIR", db_dir)
+    monkeypatch.setattr(db, "DB_PATH", db_dir / "novel_writer.db")
+    monkeypatch.setattr(db, "BACKUP_DIR", db_dir / "backups")
+    monkeypatch.setattr(db, "REF_TEXT_DIR", db_dir / "reference_texts")
+    monkeypatch.setattr(auto_backup.scheduler, "start", lambda: None)
+    monkeypatch.setattr(auto_backup.scheduler, "stop", lambda: None)
+    _reset_db_connection(db)
+
+    with TestClient(app) as client:
+        health = client.get("/health")
+        assert health.status_code == 200
+        assert health.json()["data"]["status"] == "healthy"
+
+        novel_resp = client.post(
+            "/api/novels/",
+            json={
+                "title": "烟雾测试小说",
+                "author": "测试作者",
+                "genre": "玄幻",
+                "description": "非 LLM API 回归测试",
+                "target_chapters": 3,
+                "chapter_length": 1200,
+            },
+        )
+        assert novel_resp.status_code == 200
+        novel_id = novel_resp.json()["data"]["novel_id"]
+
+        list_resp = client.get("/api/novels/")
+        assert list_resp.status_code == 200
+        assert any(item["id"] == novel_id for item in list_resp.json()["data"])
+
+        char_resp = client.post(
+            "/api/characters/",
+            json={
+                "novel_id": novel_id,
+                "name": "林测试",
+                "role": "protagonist",
+                "personality": "沉稳",
+            },
+        )
+        assert char_resp.status_code == 200
+        character_id = char_resp.json()["data"]["character_id"]
+
+        chapter_resp = client.post(
+            "/api/chapters/",
+            json={
+                "novel_id": novel_id,
+                "chapter_number": 1,
+                "title": "第一章 烟雾测试",
+                "outline": "创建一章测试大纲",
+                "content": "林测试走进山门，突然听见钟声响起。新的试炼开始了。",
+            },
+        )
+        assert chapter_resp.status_code == 200
+        chapter_id = chapter_resp.json()["data"]["chapter_id"]
+
+        chapter_detail = client.get(f"/api/chapters/detail/{chapter_id}")
+        assert chapter_detail.status_code == 200
+        assert chapter_detail.json()["data"]["title"] == "第一章 烟雾测试"
+
+        update_resp = client.put(
+            f"/api/chapters/detail/{chapter_id}",
+            json={"title": "第一章 更新后"},
+        )
+        assert update_resp.status_code == 200
+
+        outline_resp = client.get(f"/api/chapters/outlines/{novel_id}")
+        assert outline_resp.status_code == 200
+        assert outline_resp.json()["data"][0]["title"] == "第一章 烟雾测试"
+
+        health_resp = client.get(f"/api/novels/health/{novel_id}")
+        assert health_resp.status_code == 200
+        health_data = health_resp.json()["data"]
+        assert health_data["progress"]["written_chapters"] == 1
+        assert health_data["characters"]["total"] == 1
+
+        export_resp = client.get(f"/api/chapters/export/{novel_id}?format=json")
+        assert export_resp.status_code == 200
+        export_data = export_resp.json()["data"]["export"]
+        assert export_data["total_chapters"] == 1
+        assert export_data["total_words"] > 0
+
+        delete_char_resp = client.delete(f"/api/characters/{character_id}")
+        assert delete_char_resp.status_code == 200
+
+        delete_novel_resp = client.delete(f"/api/novels/{novel_id}")
+        assert delete_novel_resp.status_code == 200
+
+        missing_resp = client.get(f"/api/novels/{novel_id}")
+        assert missing_resp.status_code == 404
+
+    _reset_db_connection(db)

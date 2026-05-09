@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-31 passed
+32 passed
 ```
 
 The default pytest run excludes the manual integration scripts:
@@ -24,6 +24,10 @@ The default pytest run excludes the manual integration scripts:
 
 Those scripts require a running backend and may call real API/LLM workflows, so
 they should be run intentionally.
+
+`tests/test_api_smoke.py` is included in the stable run. It uses an isolated
+temporary SQLite database and exercises the core non-LLM API CRUD path without
+touching `data/novel_writer.db`.
 
 ## 2. Frontend Checks
 

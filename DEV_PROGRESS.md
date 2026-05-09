@@ -7,6 +7,12 @@
 
 ## 里程碑
 
+### M8: 非 LLM API 回归烟雾测试 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
+- **修改文件**: `tests/test_api_smoke.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **提交**: 已提交
+
 ### M7: 多平台实时项目信息搜索技能 ✅
 - **日期**: 2026-05-10
 - **摘要**: 创建全局 `project-research-multisource` 技能，固化 8+ 平台实时搜索、交叉验证、可信度标注和结构化报告输出格式
@@ -85,6 +91,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 新增 `tests/test_api_smoke.py`，使用临时 SQLite 数据库验证核心非 LLM API CRUD 链路
+- 更新 `RUNTIME_CHECKS.md`，将稳定后端测试基线更新为 32 passed，并说明 API 烟雾测试不会触碰真实数据库
 - 创建全局 `project-research-multisource` 技能，支持 8+ 平台实时搜索、交叉验证、结构化报告和可信度标注
 - 固化输出格式：核心结论 → 最新进展 → 多源对比表 → 风险 → 行动建议
 - 技能内容已通过 `quick_validate.py` 规范检查
