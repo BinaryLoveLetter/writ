@@ -134,18 +134,10 @@ class NovelMemorySystem:
         return self._llm
 
     async def _llm_generate_text(self, prompt, **kwargs):
-        import asyncio
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            None, lambda: self.llm.generate_text(prompt, **kwargs)
-        )
+        return await self.llm.async_generate_text(prompt, **kwargs)
 
     async def _llm_generate_json(self, prompt, **kwargs):
-        import asyncio
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            None, lambda: self.llm.generate_json(prompt, **kwargs)
-        )
+        return await self.llm.async_generate_json(prompt, **kwargs)
 
     # ================================================================
     # Compact Memory
@@ -1150,7 +1142,6 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
     # ================================================================
 
     async def post_chapter_update(self, chapter_number: int, chapter_content: str):
-        import asyncio
         logger.info(f"开始记忆更新流水线（第{chapter_number}章）...")
 
         truth_existing = self.get_all_truth_files()

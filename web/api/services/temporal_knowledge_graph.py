@@ -9,7 +9,6 @@
 4. 图谱可视化数据输出
 """
 
-import asyncio
 import json
 import logging
 from typing import Optional, Dict, List, Set, Tuple
@@ -626,10 +625,7 @@ async def extract_tkg_from_chapter(chapter_content: str, chapter_number: int,
         return []
 
     try:
-        loop = asyncio.get_running_loop()
-        result = await loop.run_in_executor(
-            None, lambda: llm_client.generate_json(prompt, max_tokens=800, temperature=0.2)
-        )
+        result = await llm_client.async_generate_json(prompt, max_tokens=800, temperature=0.2)
         if isinstance(result, dict):
             result = result.get("edges", result.get("relations", []))
         if not isinstance(result, list):

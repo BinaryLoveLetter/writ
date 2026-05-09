@@ -7,7 +7,6 @@ from pydantic import BaseModel
 from typing import Optional, List, Dict
 import logging
 import json
-import asyncio
 import re
 import uuid
 
@@ -511,15 +510,11 @@ async def generate_story_variants(request: VariantRequest):
 
         llm_router = get_router()
         client = llm_router.get_client("generation")
-        loop = asyncio.get_running_loop()
-        response_text = await loop.run_in_executor(
-            None,
-            lambda: client.generate_text(
-                prompt=prompt,
-                system_prompt="你是一位资深网文策划编辑，擅长从标题中挖掘多种创意方向。只输出JSON，不要输出其他内容。",
-                max_tokens=2000,
-                temperature=0.85
-            )
+        response_text = await client.async_generate_text(
+            prompt=prompt,
+            system_prompt="你是一位资深网文策划编辑，擅长从标题中挖掘多种创意方向。只输出JSON，不要输出其他内容。",
+            max_tokens=2000,
+            temperature=0.85
         )
 
         import re

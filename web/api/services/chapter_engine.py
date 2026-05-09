@@ -207,14 +207,10 @@ class ContextHygienePipeline:
 
         if llm_client:
             try:
-                loop = asyncio.get_running_loop()
-                summary = await loop.run_in_executor(
-                    None,
-                    lambda: llm_client.generate_text(
-                        prompt=f"请将以下章节内容压缩为一段不超过{max_chars}字的摘要，保留核心主线、角色变化和关键设定：\n\n{full_text[:3000]}",
-                        max_tokens=max_chars * 2,
-                        temperature=0.3
-                    )
+                summary = await llm_client.async_generate_text(
+                    prompt=f"请将以下章节内容压缩为一段不超过{max_chars}字的摘要，保留核心主线、角色变化和关键设定：\n\n{full_text[:3000]}",
+                    max_tokens=max_chars * 2,
+                    temperature=0.3
                 )
                 if summary:
                     return summary[:max_chars]
@@ -798,15 +794,11 @@ class ChapterGenerationEngine:
 
         try:
             llm_client = self.llm_router.get_client("plot_repetition_check")
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(
-                None,
-                lambda: llm_client.generate_json(
-                    prompt=prompt,
-                    max_tokens=300,
-                    temperature=0.1,
-                    affinity_key=f"novel_{self.config.novel_id}"
-                )
+            result = await llm_client.async_generate_json(
+                prompt=prompt,
+                max_tokens=300,
+                temperature=0.1,
+                affinity_key=f"novel_{self.config.novel_id}"
             )
             if isinstance(result, list):
                 return [f"与第{r.get('chapter', '?')}章重复：{r.get('description', '')}" for r in result if isinstance(r, dict)]
@@ -1050,15 +1042,13 @@ class ChapterGenerationEngine:
                         text=chapter_data.get('content', ''),
                         reference_style=ref_style[:800] if ref_style else "自然流畅的网文风格"
                     )
-                    polished = await asyncio.get_running_loop().run_in_executor(
-                        None,
-                        lambda: self.llm_router.get_client("generation").generate_text(
-                            prompt=humanize_prompt,
-                            system_prompt="你是一位经验丰富的网文编辑，擅长让AI生成的文字更像真人写的。",
-                            max_tokens=int(self.config.chapter_length * 1.2),
-                            temperature=0.3,
-                            affinity_key=f"novel_{self.config.novel_id}"
-                        )
+                    polished = await self.llm_router.async_generate_text(
+                        "generation",
+                        prompt=humanize_prompt,
+                        system_prompt="你是一位经验丰富的网文编辑，擅长让AI生成的文字更像真人写的。",
+                        max_tokens=int(self.config.chapter_length * 1.2),
+                        temperature=0.3,
+                        affinity_key=f"novel_{self.config.novel_id}"
                     )
                     if polished and len(polished) > len(chapter_data.get('content', '')) * 0.7:
                         chapter_data['content'] = polished
@@ -1341,15 +1331,11 @@ class ChapterGenerationEngine:
 
         try:
             llm_client = self.llm_router.get_client("writing")
-            loop = asyncio.get_running_loop()
-            continuation = await loop.run_in_executor(
-                None,
-                lambda: llm_client.generate_text(
-                    prompt=prompt,
-                    max_tokens=min(needed + 500, 3000),
-                    temperature=0.85,
-                    affinity_key=f"novel_{self.config.novel_id}"
-                )
+            continuation = await llm_client.async_generate_text(
+                prompt=prompt,
+                max_tokens=min(needed + 500, 3000),
+                temperature=0.85,
+                affinity_key=f"novel_{self.config.novel_id}"
             )
             if continuation and len(continuation.strip()) > 100:
                 return continuation.strip()
@@ -1461,16 +1447,12 @@ class ChapterGenerationEngine:
             
             llm_client = self.llm_router.get_client("chapter_generation")
             
-            loop = asyncio.get_running_loop()
-            content = await loop.run_in_executor(
-                None,
-                lambda: llm_client.generate_text(
-                    prompt=prompt,
-                    system_prompt=system_prompt,
-                    temperature=self.config.creativity,
-                    max_tokens=self.config.chapter_length * 2,
-                    affinity_key=f"novel_{self.config.novel_id}"
-                )
+            content = await llm_client.async_generate_text(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                temperature=self.config.creativity,
+                max_tokens=self.config.chapter_length * 2,
+                affinity_key=f"novel_{self.config.novel_id}"
             )
             
             if not content:
@@ -2262,17 +2244,13 @@ class ChapterGenerationEngine:
             )
             
             llm_client = self.llm_router.get_client("self_check")
-            loop = asyncio.get_running_loop()
             
-            check_result = await loop.run_in_executor(
-                None,
-                lambda: llm_client.generate_text(
-                    prompt=assembled['full_prompt'],
-                    system_prompt=assembled['system_prompt'],
-                    max_tokens=2000,
-                    temperature=0.3,
-                    affinity_key=f"novel_{self.config.novel_id}"
-                )
+            check_result = await llm_client.async_generate_text(
+                prompt=assembled['full_prompt'],
+                system_prompt=assembled['system_prompt'],
+                max_tokens=2000,
+                temperature=0.3,
+                affinity_key=f"novel_{self.config.novel_id}"
             )
             
             if not check_result:
@@ -2433,22 +2411,18 @@ class ChapterGenerationEngine:
                 chapter_summaries.append(f"第{ch['chapter_number']}章《{ch['title']}》：{content_preview}...")
             
             llm_client = self.llm_router.get_client("context_hygiene")
-            loop = asyncio.get_running_loop()
             
-            summary = await loop.run_in_executor(
-                None,
-                lambda: llm_client.generate_text(
-                    prompt=f"""请为以下卷的所有章节生成一份简洁的卷级摘要（不超过800字），概括主要剧情发展、角色变化和关键事件：
+            summary = await llm_client.async_generate_text(
+                prompt=f"""请为以下卷的所有章节生成一份简洁的卷级摘要（不超过800字），概括主要剧情发展、角色变化和关键事件：
 
 卷名：{volume['title']}
 章节内容：
 {chr(10).join(chapter_summaries)}
 
 请生成摘要：""",
-                    max_tokens=1500,
-                    temperature=0.3,
-                    affinity_key=f"novel_{self.config.novel_id}"
-                )
+                max_tokens=1500,
+                temperature=0.3,
+                affinity_key=f"novel_{self.config.novel_id}"
             )
             
             if summary:

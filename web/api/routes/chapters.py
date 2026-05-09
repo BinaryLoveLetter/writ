@@ -460,15 +460,11 @@ async def ai_continue_writing(request: AIContinueRequest):
             )
         
         llm = LLMClient()
-        loop = asyncio.get_running_loop()
-        continuation = await loop.run_in_executor(
-            None,
-            lambda: llm.generate_text(
-                prompt=prompt,
-                system_prompt=system_prompt,
-                temperature=0.75,
-                max_tokens=request.continue_length * 2
-            )
+        continuation = await llm.async_generate_text(
+            prompt=prompt,
+            system_prompt=system_prompt,
+            temperature=0.75,
+            max_tokens=request.continue_length * 2
         )
         
         if not continuation:
@@ -545,15 +541,11 @@ async def ai_expand_content(request: AIExpandRequest):
             llm = LLMClient()
         except Exception as e:
             raise HTTPException(status_code=503, detail=f"LLM客户端初始化失败，请检查API配置: {str(e)}")
-        loop = asyncio.get_running_loop()
-        expanded = await loop.run_in_executor(
-            None,
-            lambda: llm.generate_text(
-                prompt=prompt,
-                system_prompt=EXPAND_SYSTEM_PROMPT,
-                temperature=0.7,
-                max_tokens=max_tokens
-            )
+        expanded = await llm.async_generate_text(
+            prompt=prompt,
+            system_prompt=EXPAND_SYSTEM_PROMPT,
+            temperature=0.7,
+            max_tokens=max_tokens
         )
         
         if not expanded:

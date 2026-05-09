@@ -8,7 +8,7 @@ import time
 import sys
 import uuid
 
-BASE = "http://localhost:8001/api"
+BASE = "http://localhost:8000/api"
 FAST_TIMEOUT = 15
 SLOW_TIMEOUT = 180
 DATA_TIMEOUT = 300

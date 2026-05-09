@@ -14,7 +14,6 @@ AI检测与反检测模块
 import re
 import json
 import logging
-import asyncio
 import random
 from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass, field
@@ -349,7 +348,6 @@ class AntiDetectionRewriter:
     async def _llm_deep_rewrite(self, text: str) -> str:
         """LLM深度改写 — 当AI痕迹过重时使用"""
         client = self.llm_router.get_client("writing")
-        loop = asyncio.get_running_loop()
 
         prompt = f"""你是一个专业的中文小说编辑。以下文本被AI检测工具标记为"AI生成"，需要改写为更像人类作者写的风格。
 
@@ -367,13 +365,10 @@ class AntiDetectionRewriter:
 
 请改写以上文本："""
 
-        rewritten = await loop.run_in_executor(
-            None,
-            lambda: client.generate_text(
-                prompt=prompt,
-                max_tokens=len(text) + 500,
-                temperature=0.9
-            )
+        rewritten = await client.async_generate_text(
+            prompt=prompt,
+            max_tokens=len(text) + 500,
+            temperature=0.9
         )
 
         if rewritten and len(rewritten.strip()) > len(text) * 0.5:

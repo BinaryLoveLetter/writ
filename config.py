@@ -56,7 +56,7 @@ class Config(BaseSettings):
             )
         
         key_provider_hints = [
-            ("sk-cp-", "deepseek"),
+            ("sk-cp-", "minimax"),
             ("sk-ant-", "anthropic"),
             ("sk-proj-", "openai"),
             ("sk-", "openai"),
