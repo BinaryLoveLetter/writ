@@ -17,13 +17,12 @@ Expected result at the current baseline:
 32 passed
 ```
 
-The default pytest run excludes the manual integration scripts:
+The default pytest run excludes the manual end-to-end script:
 
-- `tests/test_all_endpoints.py`
 - `tests/test_e2e_5chapters.py`
 
-Those scripts require a running backend and may call real API/LLM workflows, so
-they should be run intentionally.
+That script requires a running backend and may call real API/LLM workflows, so
+it should be run intentionally.
 
 `tests/test_api_smoke.py` is included in the stable run. It uses an isolated
 temporary SQLite database and exercises the core non-LLM API CRUD path without
@@ -61,14 +60,15 @@ The smoke check starts a temporary backend, verifies:
 
 It does not call real LLM endpoints.
 
-## Manual Integration Scripts
+## Manual Integration Checks
 
-Run these only when you explicitly want real API coverage:
+Run these only when you explicitly want live API coverage:
 
 ```bash
-.venv\Scripts\python.exe tests\test_all_endpoints.py
+.venv\Scripts\python.exe scripts\api_integration_check.py
 .venv\Scripts\python.exe tests\test_e2e_5chapters.py
 ```
 
-Before running them, start the backend and confirm `.env.local` points to a
-valid provider/key if LLM endpoints are included.
+`scripts\api_integration_check.py` defaults to non-LLM checks. Add
+`--include-llm` only when `.env.local` points to a valid provider/key and real
+LLM cost is expected.

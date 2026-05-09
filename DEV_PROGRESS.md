@@ -7,6 +7,12 @@
 
 ## 里程碑
 
+### M9: 手工集成检查脚本整理与批量角色修复 ✅
+- **日期**: 2026-05-10
+- **摘要**: 将真实后端端点检查从 pytest 文件迁移为 `scripts/api_integration_check.py`，默认跳过 LLM；修复角色批量创建接口对 Pydantic 模型误用 `.get()` 的问题
+- **修改文件**: `scripts/api_integration_check.py`, `tests/conftest.py`, `web/api/routes/characters.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -91,6 +97,10 @@
 ## 变更日志
 
 ### 2026-05-10
+- 新增 `scripts/api_integration_check.py`，用于对运行中的后端执行手工 API 集成检查，默认只跑非 LLM 链路，显式 `--include-llm` 才调用真实 LLM
+- 删除会误导 pytest 收集的 `tests/test_all_endpoints.py`，保留 `tests/test_e2e_5chapters.py` 作为显式手工端到端脚本
+- 修复 `web/api/routes/characters.py` 中批量创建角色时对 Pydantic `CharacterCreate` 误用 `.get()` 的问题
+- 更新 `RUNTIME_CHECKS.md` 的手工集成检查说明
 - 新增 `tests/test_api_smoke.py`，使用临时 SQLite 数据库验证核心非 LLM API CRUD 链路
 - 更新 `RUNTIME_CHECKS.md`，将稳定后端测试基线更新为 32 passed，并说明 API 烟雾测试不会触碰真实数据库
 - 创建全局 `project-research-multisource` 技能，支持 8+ 平台实时搜索、交叉验证、结构化报告和可信度标注

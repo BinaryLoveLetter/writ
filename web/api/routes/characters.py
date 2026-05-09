@@ -219,6 +219,7 @@ def batch_create_characters(request: BatchCreateRequest):
         raise HTTPException(status_code=400, detail="单次批量创建不能超过50个角色")
     results = []
     for char_info in request.characters:
+        char_data = char_info.model_dump()
         char_id = str(uuid4())
         try:
             execute_query(
@@ -228,20 +229,20 @@ def batch_create_characters(request: BatchCreateRequest):
                     arc_type, speech_habits, speech_examples, power_level, power_ceiling, power_cost)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (char_id, request.novel_id,
-                 char_info.get("name", "未命名"), char_info.get("role", "supporting"),
-                 char_info.get("gender", ""), char_info.get("age", ""),
-                 char_info.get("personality", ""), char_info.get("appearance", ""),
-                 char_info.get("background", ""), char_info.get("relationships", ""),
-                 char_info.get("surface_goal", ""), char_info.get("stage_goal", ""),
-                 char_info.get("deep_obsession", ""), char_info.get("arc_type", ""),
-                 char_info.get("speech_habits", ""), char_info.get("speech_examples", ""),
-                 char_info.get("power_level", ""), char_info.get("power_ceiling", ""),
-                 char_info.get("power_cost", ""))
+                 char_data.get("name", "未命名"), char_data.get("role", "supporting"),
+                 char_data.get("gender", ""), char_data.get("age", ""),
+                 char_data.get("personality", ""), char_data.get("appearance", ""),
+                 char_data.get("background", ""), char_data.get("relationships", ""),
+                 char_data.get("surface_goal", ""), char_data.get("stage_goal", ""),
+                 char_data.get("deep_obsession", ""), char_data.get("arc_type", ""),
+                 char_data.get("speech_habits", ""), char_data.get("speech_examples", ""),
+                 char_data.get("power_level", ""), char_data.get("power_ceiling", ""),
+                 char_data.get("power_cost", ""))
             )
-            results.append({"name": char_info.get("name"), "id": char_id, "status": "created"})
+            results.append({"name": char_data.get("name"), "id": char_id, "status": "created"})
         except Exception as e:
             logger.error(f"批量创建角色失败: {e}")
-            results.append({"name": char_info.get("name"), "status": "failed"})
+            results.append({"name": char_data.get("name"), "status": "failed"})
 
     return {
         "success": True,
