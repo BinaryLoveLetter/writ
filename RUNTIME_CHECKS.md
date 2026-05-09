@@ -72,3 +72,9 @@ Run these only when you explicitly want live API coverage:
 `scripts\api_integration_check.py` defaults to non-LLM checks. Add
 `--include-llm` only when `.env.local` points to a valid provider/key and real
 LLM cost is expected.
+
+`scripts\api_integration_check.py` talks to an already running backend and
+does not start one by itself. It also disables environment proxy use by
+default so localhost checks do not get routed through a system proxy. Pass
+`--trust-env-proxy` only when checking a remote backend that intentionally
+requires proxy settings.

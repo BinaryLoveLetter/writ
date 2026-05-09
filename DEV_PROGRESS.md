@@ -13,6 +13,13 @@
 - **修改文件**: `scripts/api_integration_check.py`, `tests/conftest.py`, `web/api/routes/characters.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
 - **提交**: 已提交
 
+### M10: 全流程自动化成熟度评估与本地集成检查稳固化 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `AUTOMATION_READINESS_REVIEW.md`，明确当前项目对“全流程自动化网文写作”的覆盖范围与剩余闭环；同时让手工 API 集成检查默认直连本机后端，避免本地代理导致的误报
+- **修改文件**: `AUTOMATION_READINESS_REVIEW.md`, `scripts/api_integration_check.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q`、`npm test -- --run`、`npm run build`、`scripts/smoke_check.py`、临时数据库上的 `scripts/api_integration_check.py`
+- **提交**: 待提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -68,7 +75,7 @@
 
 | 服务 | 配置文件 | 环境变量 | 状态 |
 |------|---------|---------|------|
-| DeepSeek | `.env.local` | `LLM_API_KEY` | ✅ 已配置（sk-cp- 前缀，通过 base_url 使用 OpenAI 兼容协议） |
+| DeepSeek | `.env.local` | `LLM_API_KEY` | ✅ 已配置（通过 base_url 使用兼容协议） |
 
 ---
 

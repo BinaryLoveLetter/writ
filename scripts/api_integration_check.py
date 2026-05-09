@@ -25,9 +25,11 @@ class ApiIntegrationCheck:
     root_url: str
     include_llm: bool = False
     auth_token: str = ""
+    trust_env_proxy: bool = False
     stats: dict[str, int] = field(default_factory=lambda: {"pass": 0, "fail": 0, "timeout": 0, "skip": 0})
     results: list[tuple[str, str, Any, str]] = field(default_factory=list)
     ids: dict[str, str] = field(default_factory=lambda: {"novel": "", "character": "", "chapter": "", "foreshadow": ""})
+    _session: requests.Session | None = field(default=None, init=False, repr=False)
 
     @property
     def api_url(self) -> str:
@@ -38,6 +40,15 @@ class ApiIntegrationCheck:
         if self.auth_token:
             headers["Authorization"] = f"Bearer {self.auth_token}"
         return headers
+
+    def _client(self) -> requests.Session:
+        if self._session is None:
+            self._session = requests.Session()
+            # Local integration checks should talk directly to localhost.
+            # Some Windows/dev environments proxy localhost and return a
+            # misleading 502 when the backend is not running.
+            self._session.trust_env = self.trust_env_proxy
+        return self._session
 
     def call(
         self,
@@ -54,7 +65,7 @@ class ApiIntegrationCheck:
         base = self.api_url if api else self.root_url.rstrip("/")
         url = f"{base}{path}"
         try:
-            response = requests.request(
+            response = self._client().request(
                 method,
                 url,
                 json=data,
@@ -266,12 +277,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root-url", default="http://127.0.0.1:8000", help="Backend root URL, not the /api URL.")
     parser.add_argument("--include-llm", action="store_true", help="Run endpoints that may call real LLM providers.")
     parser.add_argument("--auth-token", default="", help="Bearer token when AUTH_TOKEN is enabled.")
+    parser.add_argument(
+        "--trust-env-proxy",
+        action="store_true",
+        help="Allow requests to use proxy settings from the environment. Disabled by default for localhost checks.",
+    )
     args = parser.parse_args(argv)
 
     check = ApiIntegrationCheck(
         root_url=args.root_url,
         include_llm=args.include_llm,
         auth_token=args.auth_token,
+        trust_env_proxy=args.trust_env_proxy,
     )
     try:
         check.run_fast_checks()
