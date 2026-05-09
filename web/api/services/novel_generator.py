@@ -11,6 +11,7 @@
 """
 
 import asyncio
+import inspect
 import json
 import logging
 from datetime import datetime
@@ -150,6 +151,7 @@ class GenerationConfig(BaseModel):
     sequential_generation: bool = Field(default=False, description="是否顺序生成（长篇推荐）")
     context_window: int = Field(ge=1, le=20, default=5, description="上下文窗口（最近N章摘要）")
     enable_volume_summary: bool = Field(default=True, description="启用卷级摘要（长篇推荐）")
+    checkpoint_interval: int = Field(ge=1, le=100, default=5, description="每隔N章保存一次检查点")
 
 
 class TaskProgress(BaseModel):
@@ -285,10 +287,9 @@ class ProgressTracker:
         if task_id in self._callbacks:
             for callback in self._callbacks[task_id]:
                 try:
-                    if asyncio.iscoroutinefunction(callback):
-                        await callback(progress)
-                    else:
-                        callback(progress)
+                    result = callback(progress)
+                    if inspect.isawaitable(result):
+                        await result
                 except Exception as e:
                     logger.error(f"Callback error: {e}")
 

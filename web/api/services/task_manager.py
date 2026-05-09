@@ -43,6 +43,7 @@ class BackgroundTaskManager:
         self._checkpoint_manager = CheckpointManager()
         self._running = True
         self._pause_events: Dict[str, asyncio.Event] = {}
+        self._task_engines: Dict[str, ChapterGenerationEngine] = {}
     
     async def start_full_novel_generation(
         self,
@@ -137,6 +138,9 @@ class BackgroundTaskManager:
                 current_chapter=None,
                 status=TaskStatus.CANCELLED
             )
+            engine = self._task_engines.get(task_id)
+            if engine:
+                await self._async_save_checkpoint(task_id, engine)
         
         except Exception as e:
             logger.error(f"❌ 任务 {task_id} 失败: {e}", exc_info=True)
@@ -146,6 +150,8 @@ class BackgroundTaskManager:
                 "success": False,
                 "error": str(e)
             })
+        finally:
+            self._task_engines.pop(task_id, None)
     
     async def _execute_volume_generation(
         self,
@@ -155,6 +161,7 @@ class BackgroundTaskManager:
     ):
         """分卷顺序生成（适合百万字长篇）"""
         engine = ChapterGenerationEngine(config)
+        self._task_engines[task_id] = engine
         total_successful = 0
         total_failed = 0
         
@@ -211,7 +218,7 @@ class BackgroundTaskManager:
                         chapter_failed=chapter_num
                     )
                 
-                if chapter_num % 5 == 0:
+                if self._should_save_checkpoint(chapter_num, config):
                     self._save_checkpoint_sync(task_id, engine)
             
             if config.enable_volume_summary:
@@ -241,6 +248,7 @@ class BackgroundTaskManager:
     ):
         """顺序生成（适合20万字以上作品）"""
         engine = ChapterGenerationEngine(config)
+        self._task_engines[task_id] = engine
         total_successful = 0
         total_failed = 0
         
@@ -285,7 +293,7 @@ class BackgroundTaskManager:
                     chapter_failed=chapter_num
                 )
             
-            if chapter_num % 5 == 0:
+            if self._should_save_checkpoint(chapter_num, config):
                 self._save_checkpoint_sync(task_id, engine)
         
         stats = engine.get_statistics()
@@ -309,6 +317,7 @@ class BackgroundTaskManager:
     ):
         """并发生成（适合短篇作品）"""
         engine = ChapterGenerationEngine(config)
+        self._task_engines[task_id] = engine
         semaphore = asyncio.Semaphore(config.max_concurrent)
         completed_chapters = await self._get_completed_chapters(task_id)
         
@@ -342,7 +351,7 @@ class BackgroundTaskManager:
                         chapter_failed=chapter_num
                     )
                 
-                if chapter_num % 5 == 0:
+                if self._should_save_checkpoint(chapter_num, config):
                     self._save_checkpoint_sync(task_id, engine)
                 
                 return result
@@ -377,6 +386,10 @@ class BackgroundTaskManager:
         if not progress:
             return set()
         return set(progress.completed_chapters)
+
+    @staticmethod
+    def _should_save_checkpoint(chapter_num: int, config: GenerationConfig) -> bool:
+        return chapter_num % config.checkpoint_interval == 0
     
     async def _save_volumes_to_db(self, novel_id: str, volumes: list):
         """保存卷结构到数据库"""

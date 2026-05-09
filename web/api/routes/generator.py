@@ -101,6 +101,7 @@ class StartGenerationRequest(BaseModel):
     sequential_generation: Optional[bool] = None
     context_window: int = 5
     enable_volume_summary: bool = True
+    checkpoint_interval: int = 5
 
 
 @router.get("/presets")
@@ -169,7 +170,8 @@ async def start_full_novel_generation(request: StartGenerationRequest):
             volumes=volumes,
             sequential_generation=sequential,
             context_window=request.context_window,
-            enable_volume_summary=request.enable_volume_summary
+            enable_volume_summary=request.enable_volume_summary,
+            checkpoint_interval=request.checkpoint_interval
         )
         
         task_id = await task_manager.start_full_novel_generation(config)

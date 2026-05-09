@@ -55,6 +55,13 @@
 - **验证**: `py_compile` 通过；`tests/test_publish_readiness.py` = 2 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 38 passed；`scripts/smoke_check.py --port 8765 --wait-seconds 90` 通过
 - **提交**: 已提交
 
+### M16: 真实 MiniMax 断点恢复最小闭环演练 ✅
+- **日期**: 2026-05-10
+- **摘要**: 为真实演练补上 `checkpoint_interval` 配置与取消时检查点保存；修复进度回调未 await 的问题；新增 `scripts/live_minimax_e2e_check.py`，完成 2 章 MiniMax 生成、主动中断、从检查点恢复、导出 JSON 与发布就绪门槛的最小闭环验证
+- **修改文件**: `web/api/services/novel_generator.py`, `web/api/services/task_manager.py`, `web/api/routes/generator.py`, `tests/test_generation_resume.py`, `scripts/live_minimax_e2e_check.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile` 通过；`tests/test_generation_resume.py` = 5 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 40 passed；`scripts/live_minimax_e2e_check.py --root-url http://127.0.0.1:8771 --chapters 2 --chapter-length 1000 --keep-data` 通过，最终 `readiness_score=96`
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -122,7 +129,6 @@
 - [ ] 确认 MiniMax API Key 的额度与有效期，过期或余额不足前需要续期/充值
 - [ ] 为 8 个 Agent（Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar）编写单元测试
 - [ ] 考虑是否删除 `prompt_engine.py` 死代码（web 路径不触达，但 CLI/GUI 可能使用）
-- [ ] 使用真实 LLM 执行一次“启动全书生成 -> 中断 -> 从检查点恢复 -> 导出”的端到端演练（MiniMax 连通性已通过）
 - [ ] 使用一部真实完整成书样本校准 `scripts/publish_readiness_check.py` 的阈值与人工验收标准
 
 ---
@@ -142,6 +148,12 @@
 ## 变更日志
 
 ### 2026-05-10
+- 新增 `GenerationConfig.checkpoint_interval` 与 `/api/generator/start` 参数，支持低章数任务每章保存检查点
+- 任务被取消时会保存当前检查点，真实中断后可从已完成章节之后继续恢复
+- 修复 `ProgressTracker` 对返回 awaitable 的回调未 await 的问题，避免进度推送协程被遗漏
+- 新增 `scripts/live_minimax_e2e_check.py`，用于真实 MiniMax 最小闭环演练：建书、建角色、大纲、生成、取消、检查点、恢复、导出、发布就绪检查
+- 已使用 MiniMax 完成 2 章真实 LLM 演练：第 1 章生成后取消，检查点记录完成章节 `[1]`，从第 2 章恢复并生成完成，JSON 导出 2 章，发布就绪门槛得分 96
+- 更新后端稳定测试基线为 40 passed
 - 新增离线发布就绪门槛 `web/api/services/publish_readiness.py`，不调用 LLM，基于 SQLite 和现有规则检查生成可发布判定
 - 新增 `scripts/publish_readiness_check.py --novel-id <novel_id>`，支持文本报告和 `--json` 结构化输出，适合导出前自动化拦截
 - 新增 `tests/test_publish_readiness.py`，覆盖完整干净小说通过和未完成/元信息泄露小说失败两类场景

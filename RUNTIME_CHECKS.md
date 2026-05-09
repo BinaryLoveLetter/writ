@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-38 passed
+40 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -38,6 +38,10 @@ touching `data/novel_writer.db`.
 `tests/test_pipeline_persistence.py` is included in the stable run. It uses an
 isolated temporary SQLite database and verifies one-click generation pipeline
 status can be restored from SQLite after the in-memory cache is cleared.
+
+`tests/test_generation_resume.py` verifies checkpoint resume behavior,
+checkpoint interval defaults, and checkpoint persistence when a generation task
+is cancelled.
 
 `tests/test_publish_readiness.py` is included in the stable run. It verifies the
 deterministic publish-readiness gate without making LLM calls.
@@ -113,6 +117,21 @@ Send one tiny live request to the configured provider:
 
 The live check redacts configured secrets from error output, but it still uses
 real provider quota. Keep it separate from routine checks.
+
+## Live MiniMax End-to-End Drill
+
+Run this only when you intentionally want to spend real provider quota. Start a
+backend first, then run:
+
+```bash
+.venv\Scripts\python.exe scripts\live_minimax_e2e_check.py --root-url http://127.0.0.1:8000
+```
+
+The default drill creates a 2-chapter test novel at the minimum supported
+chapter length, starts generation, cancels after chapter 1, verifies the
+checkpoint, resumes from chapter 2, exports JSON, and runs the offline publish
+readiness gate. Use `--keep-data` if you want to inspect the generated local
+database records afterward.
 
 ## Publish Readiness Gate
 

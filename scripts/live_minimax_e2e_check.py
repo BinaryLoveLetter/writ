@@ -1,0 +1,289 @@
+"""Run a small live MiniMax end-to-end generation exercise.
+
+This script intentionally calls the configured LLM provider. It creates a tiny
+test novel, starts generation, cancels after the first chapter to verify a
+checkpoint is written, resumes from that checkpoint, exports JSON, and runs the
+offline publish-readiness gate with relaxed progress thresholds.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+import requests
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from config import init_config  # noqa: E402
+
+
+FAST_TIMEOUT = 20
+SLOW_TIMEOUT = 900
+
+
+class LiveE2E:
+    def __init__(self, root_url: str, chapters: int, chapter_length: int, keep_data: bool = False):
+        self.root_url = root_url.rstrip("/")
+        self.api_url = f"{self.root_url}/api"
+        self.chapters = chapters
+        self.chapter_length = chapter_length
+        self.keep_data = keep_data
+        self.session = requests.Session()
+        self.session.trust_env = False
+        self.novel_id = ""
+        self.task_id = ""
+        self.resumed = False
+
+    def _reset_session(self) -> None:
+        self.session.close()
+        self.session = requests.Session()
+        self.session.trust_env = False
+
+    def call(
+        self,
+        method: str,
+        path: str,
+        *,
+        data: dict[str, Any] | None = None,
+        timeout: int = FAST_TIMEOUT,
+        api: bool = True,
+        expect_success: bool = True,
+    ) -> dict[str, Any]:
+        base = self.api_url if api else self.root_url
+        url = f"{base}{path}"
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                response = self.session.request(method, url, json=data, timeout=timeout)
+                break
+            except requests.RequestException as exc:
+                last_error = exc
+                self._reset_session()
+                if attempt == 2:
+                    raise
+                time.sleep(1)
+        else:
+            raise RuntimeError(f"{method} {path} failed: {last_error}")
+        try:
+            body = response.json()
+        except ValueError:
+            body = {"raw": response.text[:300]}
+        if response.status_code >= 400 or (expect_success and body.get("success") is False):
+            raise RuntimeError(f"{method} {path} failed [{response.status_code}]: {body}")
+        return body
+
+    def run(self) -> dict[str, Any]:
+        self._check_provider()
+        self.call("GET", "/health", api=False)
+        self._create_novel()
+        self._create_characters()
+        self._save_outlines()
+        self._start_generation()
+        self._cancel_after_first_chapter()
+        self._resume_generation()
+        export = self._export_json()
+        readiness = self._run_publish_readiness()
+        return {
+            "novel_id": self.novel_id,
+            "task_id": self.task_id,
+            "resumed": self.resumed,
+            "exported_chapters": export["total_chapters"],
+            "exported_words": export["total_words"],
+            "readiness_passed": readiness["passed"],
+            "readiness_score": readiness["score"],
+        }
+
+    def cleanup(self) -> None:
+        if self.keep_data or not self.novel_id:
+            return
+        try:
+            self.call("DELETE", f"/novels/{self.novel_id}", expect_success=False)
+        except Exception as exc:
+            print(f"Cleanup warning: {exc}", file=sys.stderr)
+
+    def _check_provider(self) -> None:
+        cfg = init_config()
+        if not cfg.llm_api_key:
+            raise RuntimeError("LLM_API_KEY is not configured.")
+        print(f"Provider: {cfg.llm_provider}, model: {cfg.llm_model}")
+
+    def _create_novel(self) -> None:
+        title = f"Live MiniMax E2E {uuid.uuid4().hex[:6]}"
+        body = self.call(
+            "POST",
+            "/novels/",
+            data={
+                "title": title,
+                "author": "LiveCheck",
+                "genre": "玄幻",
+                "description": "少年林澈在旧碑前听见裂响，发现守山人隐瞒多年的灵脉真相。",
+                "target_chapters": self.chapters,
+                "chapter_length": self.chapter_length,
+                "writing_style": "热血爽文",
+                "world_setting": "青岚山界，修士以灵脉淬体，宗门以试炼选拔弟子。",
+                "plot_structure": "三幕式",
+                "thrill_density": "密集爽文",
+                "quality_threshold": "宽松模式",
+            },
+        )
+        self.novel_id = body["data"]["novel_id"]
+        print(f"Novel: {self.novel_id}")
+
+    def _create_characters(self) -> None:
+        for character in [
+            {"name": "林澈", "role": "protagonist", "personality": "沉稳但敢赌", "speech_habits": "先看清代价"},
+            {"name": "顾青禾", "role": "supporting", "personality": "冷静敏锐", "speech_habits": "别急"},
+            {"name": "赵砚", "role": "antagonist", "personality": "自负多疑", "speech_habits": "凭你也配"},
+        ]:
+            self.call("POST", "/characters/", data={**character, "novel_id": self.novel_id})
+        print("Characters created")
+
+    def _save_outlines(self) -> None:
+        outlines = [
+            ("旧碑裂响", "林澈被赵砚逼到旧碑前，意外唤醒灵脉印记，并发现山门试炼被人动过手脚。章尾：碑中传出第二个人的声音。"),
+            ("山门夜试", "林澈与顾青禾联手追查试炼阵眼，赵砚暗中封路，林澈用新得印记反制。章尾：阵眼下露出失踪弟子的血字。"),
+            ("血字回声", "血字指向守山长老，林澈被迫在公开试炼中自证清白，真正的幕后人露出线索。章尾：长老叫出林澈父亲的名字。"),
+        ]
+        for number in range(1, self.chapters + 1):
+            title, outline = outlines[number - 1]
+            self.call(
+                "PUT",
+                f"/chapters/outlines/{self.novel_id}/{number}",
+                data={"title": title, "outline": outline},
+            )
+        print(f"Outlines saved: {self.chapters}")
+
+    def _start_generation(self) -> None:
+        body = self.call(
+            "POST",
+            "/generator/start",
+            data={
+                "novel_id": self.novel_id,
+                "total_chapters": self.chapters,
+                "chapter_length": self.chapter_length,
+                "creativity": 0.45,
+                "max_concurrent": 1,
+                "enable_quality_check": False,
+                "auto_retry": False,
+                "max_retries": 0,
+                "api_rate_limit": 60,
+                "sequential_generation": True,
+                "context_window": 1,
+                "enable_volume_summary": False,
+                "checkpoint_interval": 1,
+            },
+        )
+        self.task_id = body["data"]["task_id"]
+        print(f"Task started: {self.task_id}")
+
+    def _cancel_after_first_chapter(self) -> None:
+        deadline = time.monotonic() + SLOW_TIMEOUT
+        while time.monotonic() < deadline:
+            status = self.call("GET", f"/generator/status/{self.task_id}")["data"]
+            print(
+                f"Status: {status['status']} "
+                f"{status['completed_chapters']}/{status['total_chapters']} "
+                f"{status['progress_percent']:.1f}%"
+            )
+            if status["completed_chapters"] >= 1 and status["status"] == "running":
+                self.call("POST", f"/generator/cancel/{self.task_id}")
+                print("Task cancelled after first chapter")
+                self._wait_for_status({"cancelled", "completed", "failed"})
+                self._require_checkpoint()
+                return
+            if status["status"] in {"completed", "failed", "cancelled"}:
+                raise RuntimeError(f"Task finished before cancellation target: {status}")
+            time.sleep(5)
+        raise TimeoutError("Timed out waiting for first chapter before cancellation.")
+
+    def _resume_generation(self) -> None:
+        body = self.call("POST", f"/generator/resume/{self.task_id}")
+        self.resumed = True
+        print(f"Resumed from chapter {body['data']['resumed_from_chapter']}")
+        self._wait_for_status({"completed"})
+
+    def _wait_for_status(self, terminal_statuses: set[str]) -> dict[str, Any]:
+        deadline = time.monotonic() + SLOW_TIMEOUT
+        last_status = {}
+        while time.monotonic() < deadline:
+            status = self.call("GET", f"/generator/status/{self.task_id}")["data"]
+            last_status = status
+            print(
+                f"Status: {status['status']} "
+                f"{status['completed_chapters']}/{status['total_chapters']} "
+                f"{status['progress_percent']:.1f}%"
+            )
+            if status["status"] in terminal_statuses:
+                if status["status"] != "completed" and terminal_statuses == {"completed"}:
+                    raise RuntimeError(f"Task did not complete successfully: {status}")
+                return status
+            time.sleep(5)
+        raise TimeoutError(f"Timed out waiting for {terminal_statuses}; last={last_status}")
+
+    def _require_checkpoint(self) -> None:
+        checkpoints = self.call("GET", "/generator/checkpoints")["data"]
+        for checkpoint in checkpoints:
+            if checkpoint["task_id"] == self.task_id:
+                if checkpoint["completed_chapters"] < 1:
+                    raise RuntimeError(f"Checkpoint has no completed chapters: {checkpoint}")
+                print(f"Checkpoint found: {checkpoint}")
+                return
+        raise RuntimeError(f"Checkpoint not found for {self.task_id}")
+
+    def _export_json(self) -> dict[str, Any]:
+        export = self.call("GET", f"/chapters/export/{self.novel_id}?format=json")["data"]["export"]
+        if export["total_chapters"] < self.chapters:
+            raise RuntimeError(f"Exported chapter count too low: {export['total_chapters']}")
+        print(f"Export JSON: {export['total_chapters']} chapters, {export['total_words']} chars")
+        return export
+
+    def _run_publish_readiness(self) -> dict[str, Any]:
+        from web.api.services.publish_readiness import ReadinessOptions, evaluate_novel_publish_readiness
+
+        result = evaluate_novel_publish_readiness(
+            self.novel_id,
+            ReadinessOptions(
+                min_progress_pct=100.0,
+                min_overall_health=40.0,
+                min_chapter_word_ratio=0.25,
+                max_avg_slop_score=30.0,
+                max_chapter_slop_score=30.0,
+                require_self_checks=False,
+            ),
+        )
+        print(f"Publish readiness: passed={result['passed']} score={result['score']}")
+        if not result["passed"]:
+            blockers = [i for i in result["issues"] if i["severity"] == "blocker"]
+            for issue in blockers[:5]:
+                print(f"  blocker: {issue['code']} {issue['message']}")
+        return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run a small live MiniMax E2E exercise.")
+    parser.add_argument("--root-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--chapters", type=int, default=2)
+    parser.add_argument("--chapter-length", type=int, default=1000)
+    parser.add_argument("--keep-data", action="store_true")
+    args = parser.parse_args(argv)
+
+    runner = LiveE2E(args.root_url, args.chapters, args.chapter_length, args.keep_data)
+    try:
+        result = runner.run()
+        print("\nLive E2E result:")
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    finally:
+        runner.cleanup()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

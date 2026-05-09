@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 
@@ -77,3 +79,79 @@ async def test_progress_moves_chapter_from_failed_to_completed():
     progress = await progress_tracker.get_progress(task_id)
     assert progress.completed_chapters == [2]
     assert progress.failed_chapters == []
+
+
+@pytest.mark.asyncio
+async def test_cancelled_generation_saves_checkpoint(monkeypatch):
+    from web.api.services.novel_generator import GenerationConfig, TaskStatus, progress_tracker
+    from web.api.services.task_manager import BackgroundTaskManager
+
+    manager = BackgroundTaskManager()
+    saved = {}
+    task_id = "cancel-checkpoint-test"
+    config = GenerationConfig(
+        novel_id="novel-1",
+        total_chapters=2,
+        chapter_length=1000,
+        sequential_generation=True,
+        checkpoint_interval=1,
+    )
+
+    class FakeEngine:
+        def __init__(self, config):
+            self.config = config
+            self.quality_results = {}
+
+        async def generate_single_chapter(self, chapter_number, novel_id):
+            await progress_tracker.update_progress(
+                task_id,
+                current_chapter=chapter_number,
+                chapter_completed=chapter_number,
+            )
+            await asyncio.sleep(30)
+
+        def get_statistics(self):
+            return {"fake": True}
+
+    def fake_save_checkpoint(saved_task_id, progress, context):
+        saved["task_id"] = saved_task_id
+        saved["progress"] = progress
+        saved["context"] = context
+
+    monkeypatch.setattr("web.api.services.task_manager.ChapterGenerationEngine", FakeEngine)
+    monkeypatch.setattr(manager._checkpoint_manager, "save_checkpoint", fake_save_checkpoint)
+
+    await manager.start_full_novel_generation(config, task_id=task_id)
+
+    for _ in range(50):
+        progress = await progress_tracker.get_progress(task_id)
+        if progress and progress.completed_chapters:
+            break
+        await asyncio.sleep(0.01)
+
+    assert await manager.cancel_task(task_id) is True
+
+    task = manager._tasks[task_id]
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+    progress = await progress_tracker.get_progress(task_id)
+    assert progress.status == TaskStatus.CANCELLED
+    assert saved["task_id"] == task_id
+    assert saved["progress"].completed_chapters == [1]
+    assert saved["context"]["novel_id"] == "novel-1"
+    assert saved["context"]["config"]["checkpoint_interval"] == 1
+
+
+def test_checkpoint_interval_config_defaults_and_accepts_one():
+    from web.api.services.novel_generator import GenerationConfig
+    from web.api.services.task_manager import BackgroundTaskManager
+
+    default_config = GenerationConfig(novel_id="novel-1", total_chapters=2)
+    assert default_config.checkpoint_interval == 5
+
+    fast_config = GenerationConfig(novel_id="novel-1", total_chapters=2, checkpoint_interval=1)
+    assert BackgroundTaskManager._should_save_checkpoint(1, fast_config) is True
+    assert BackgroundTaskManager._should_save_checkpoint(2, fast_config) is True
