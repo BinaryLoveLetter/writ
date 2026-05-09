@@ -48,6 +48,13 @@
 - **验证**: `pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 36 passed；`scripts/smoke_check.py --port 8765 --wait-seconds 90` 通过
 - **提交**: 已提交
 
+### M15: 离线发布就绪门槛 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增不调用 LLM 的发布前硬性检查，覆盖生成进度、章节编号、健康度、角色与大纲完整性、自检覆盖率、Anti-Slop 分数和规则审计结果；提供 CLI 文本/JSON 输出，便于导出前自动化拦截
+- **修改文件**: `web/api/services/publish_readiness.py`, `scripts/publish_readiness_check.py`, `tests/test_publish_readiness.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile` 通过；`tests/test_publish_readiness.py` = 2 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 38 passed；`scripts/smoke_check.py --port 8765 --wait-seconds 90` 通过
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -116,6 +123,7 @@
 - [ ] 为 8 个 Agent（Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar）编写单元测试
 - [ ] 考虑是否删除 `prompt_engine.py` 死代码（web 路径不触达，但 CLI/GUI 可能使用）
 - [ ] 使用真实 LLM 执行一次“启动全书生成 -> 中断 -> 从检查点恢复 -> 导出”的端到端演练（MiniMax 连通性已通过）
+- [ ] 使用一部真实完整成书样本校准 `scripts/publish_readiness_check.py` 的阈值与人工验收标准
 
 ---
 
@@ -134,6 +142,10 @@
 ## 变更日志
 
 ### 2026-05-10
+- 新增离线发布就绪门槛 `web/api/services/publish_readiness.py`，不调用 LLM，基于 SQLite 和现有规则检查生成可发布判定
+- 新增 `scripts/publish_readiness_check.py --novel-id <novel_id>`，支持文本报告和 `--json` 结构化输出，适合导出前自动化拦截
+- 新增 `tests/test_publish_readiness.py`，覆盖完整干净小说通过和未完成/元信息泄露小说失败两类场景
+- 更新后端稳定测试基线为 38 passed；本地 smoke check 通过
 - 持久化一键全流程 pipeline 状态：新增 `generation_pipelines` 表和索引，记录 `status`、`steps`、`novel_id`、`task_id`、`error` 与创建时间
 - `/api/generator/pipeline/{pipeline_id}` 在内存缓存清空后可从 SQLite 读取历史状态；新增 `tests/test_pipeline_persistence.py` 回归覆盖该场景
 - 清理历史文档中的真实 MiniMax API Key 字符串，改为安全占位符，避免后续提交继续携带密钥

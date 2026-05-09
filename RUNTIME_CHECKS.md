@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-36 passed
+38 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -38,6 +38,9 @@ touching `data/novel_writer.db`.
 `tests/test_pipeline_persistence.py` is included in the stable run. It uses an
 isolated temporary SQLite database and verifies one-click generation pipeline
 status can be restored from SQLite after the in-memory cache is cleared.
+
+`tests/test_publish_readiness.py` is included in the stable run. It verifies the
+deterministic publish-readiness gate without making LLM calls.
 
 ## 2. Frontend Checks
 
@@ -110,3 +113,16 @@ Send one tiny live request to the configured provider:
 
 The live check redacts configured secrets from error output, but it still uses
 real provider quota. Keep it separate from routine checks.
+
+## Publish Readiness Gate
+
+Run this after generation and before export/manual publishing review:
+
+```bash
+.venv\Scripts\python.exe scripts\publish_readiness_check.py --novel-id <novel_id>
+```
+
+The gate reads the local SQLite database and does not call real LLM providers.
+It checks manuscript progress, chapter numbering, health score, outlines,
+characters, self-check coverage, anti-slop score, and rule-based audit findings.
+Use `--json` for automation-friendly output.
