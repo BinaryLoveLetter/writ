@@ -14,7 +14,14 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-32 passed
+35 passed
+```
+
+On Windows, if pytest reports a permission error under the default temp/cache
+directory, run with an explicit writable temporary base:
+
+```bash
+.venv\Scripts\python.exe -m pytest -q --basetemp=.tmp\pytest_<unique> -p no:cacheprovider
 ```
 
 The default pytest run excludes the manual end-to-end script:
@@ -59,6 +66,10 @@ The smoke check starts a temporary backend, verifies:
 - `web/frontend/dist` build output
 
 It does not call real LLM endpoints.
+
+The script writes backend startup output to a temporary log under `.tmp/`
+instead of piping server output directly, which avoids Windows pipe buffering
+from blocking backend startup during the check.
 
 ## Manual Integration Checks
 

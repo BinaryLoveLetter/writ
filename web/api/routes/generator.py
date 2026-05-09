@@ -388,17 +388,41 @@ async def list_checkpoints():
             try:
                 with open(os.path.join(checkpoint_dir, f), 'r', encoding='utf-8') as fp:
                     data = json.load(fp)
+                    progress = data.get("progress", {})
+                    completed_chapters = _normalize_chapter_numbers(
+                        progress.get("completed_chapters", [])
+                    )
                     checkpoints.append({
                         "task_id": data.get("task_id", f.replace('.json', '')),
                         "saved_at": data.get("saved_at", ""),
-                        "completed_chapters": data.get("progress", {}).get("completed_chapters", 0),
-                        "total_chapters": data.get("progress", {}).get("total_chapters", 0),
-                        "status": data.get("progress", {}).get("status", "unknown")
+                        "completed_chapters": len(completed_chapters),
+                        "completed_chapter_numbers": completed_chapters,
+                        "total_chapters": progress.get("total_chapters", 0),
+                        "status": progress.get("status", "unknown")
                     })
             except Exception as e:
                 logger.warning(f"操作失败: {e}")
     
     return {"success": True, "data": checkpoints}
+
+
+def _normalize_chapter_numbers(value) -> List[int]:
+    """Normalize old count-style and new list-style checkpoint chapter data."""
+    if value is None:
+        return []
+    if isinstance(value, int):
+        return list(range(1, max(value, 0) + 1))
+    if isinstance(value, list):
+        chapters = []
+        for item in value:
+            try:
+                chapter_num = int(item)
+            except (TypeError, ValueError):
+                continue
+            if chapter_num > 0:
+                chapters.append(chapter_num)
+        return sorted(set(chapters))
+    return []
 
 
 @router.post("/resume/{task_id}")
@@ -414,32 +438,47 @@ async def resume_from_checkpoint(task_id: str):
         
         progress_data = checkpoint.get('progress', {})
         context = checkpoint.get('context', {})
-        novel_id = context.get('novel_id', '')
+        config_data = dict(context.get('config') or {})
+        novel_id = context.get('novel_id') or config_data.get('novel_id', '')
         
         if not novel_id:
             raise HTTPException(status_code=400, detail="检查点数据不完整")
         
-        completed = progress_data.get('completed_chapters', 0)
-        total = progress_data.get('total_chapters', 50)
-        
-        config = GenerationConfig(
-            novel_id=novel_id,
-            total_chapters=total,
-            chapter_length=progress_data.get('chapter_length', 3000),
-            creativity=progress_data.get('creativity', 0.7),
-            sequential_generation=True
+        completed_chapters = _normalize_chapter_numbers(progress_data.get('completed_chapters', []))
+        failed_chapters = _normalize_chapter_numbers(progress_data.get('failed_chapters', []))
+        total = int(config_data.get('total_chapters') or progress_data.get('total_chapters') or 50)
+        completed_set = set(completed_chapters)
+        resume_from = next(
+            (chapter_num for chapter_num in range(1, total + 1) if chapter_num not in completed_set),
+            total + 1,
         )
+        if resume_from > total:
+            raise HTTPException(status_code=400, detail="检查点已无剩余章节可恢复")
+
+        config_data["novel_id"] = novel_id
+        config_data["total_chapters"] = total
+        config_data.setdefault("chapter_length", 3000)
+        config_data.setdefault("sequential_generation", True)
+        config_data = {
+            key: value for key, value in config_data.items()
+            if key in GenerationConfig.model_fields
+        }
+        config = GenerationConfig(**config_data)
         
-        new_task_id = await task_manager.start_full_novel_generation(config)
-        
-        cm.delete_checkpoint(task_id)
+        resumed_task_id = await task_manager.start_full_novel_generation(
+            config,
+            task_id=task_id,
+            start_chapter=resume_from,
+            initial_completed_chapters=completed_chapters,
+            initial_failed_chapters=failed_chapters,
+        )
         
         return {
             "success": True,
             "data": {
-                "task_id": new_task_id,
-                "resumed_from_chapter": completed + 1,
-                "message": f"已从第{completed + 1}章恢复生成任务"
+                "task_id": resumed_task_id,
+                "resumed_from_chapter": resume_from,
+                "message": f"已从第{resume_from}章恢复生成任务"
             }
         }
     

@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 def _model_to_dict(model: BaseModel) -> dict:
-    return model.model_dump()
+    return model.model_dump(mode="json")
 
 
 # ==================== 数据模型 ====================
@@ -224,10 +224,14 @@ class ProgressTracker:
             if chapter_completed is not None:
                 if chapter_completed not in progress.completed_chapters:
                     progress.completed_chapters.append(chapter_completed)
+                if chapter_completed in progress.failed_chapters:
+                    progress.failed_chapters.remove(chapter_completed)
             
             if chapter_failed is not None:
                 if chapter_failed not in progress.failed_chapters:
                     progress.failed_chapters.append(chapter_failed)
+                if chapter_failed in progress.completed_chapters:
+                    progress.completed_chapters.remove(chapter_failed)
             
             # 计算进度百分比
             progress.progress_percent = (

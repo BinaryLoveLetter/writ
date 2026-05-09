@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import tempfile
 import subprocess
 import sys
 import time
@@ -83,23 +84,37 @@ def run_smoke(host: str, port: int, wait_seconds: int) -> int:
     env.setdefault("HOST", host)
     env.setdefault("PORT", str(port))
 
-    process = subprocess.Popen(
-        [python, "-m", "uvicorn", "web.main:app", "--host", host, "--port", str(port)],
-        cwd=str(ROOT),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
+    log_dir = ROOT / ".tmp"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w+",
         encoding="utf-8",
         errors="replace",
-        env=env,
-    )
+        delete=False,
+        dir=str(log_dir),
+        prefix="smoke_check_",
+        suffix=".log",
+    ) as log_file:
+        log_path = Path(log_file.name)
+        process = subprocess.Popen(
+            [python, "-m", "uvicorn", "web.main:app", "--host", host, "--port", str(port)],
+            cwd=str(ROOT),
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+        )
 
     try:
         ok, error = _wait_for_backend(base_url, wait_seconds)
         if not ok:
             output = ""
-            if process.poll() is not None and process.stdout:
-                output = process.stdout.read()
+            try:
+                output = log_path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                pass
             raise RuntimeError(f"backend did not become healthy: {error}\n{output}")
 
         _check_api_root(base_url)
@@ -119,6 +134,10 @@ def run_smoke(host: str, port: int, wait_seconds: int) -> int:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=10)
+        try:
+            log_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def main() -> int:

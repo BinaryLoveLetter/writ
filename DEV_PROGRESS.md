@@ -18,6 +18,13 @@
 - **摘要**: 新增 `AUTOMATION_READINESS_REVIEW.md`，明确当前项目对“全流程自动化网文写作”的覆盖范围与剩余闭环；同时让手工 API 集成检查默认直连本机后端，避免本地代理导致的误报
 - **修改文件**: `AUTOMATION_READINESS_REVIEW.md`, `scripts/api_integration_check.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
 - **验证**: `pytest -q`、`npm test -- --run`、`npm run build`、`scripts/smoke_check.py`、临时数据库上的 `scripts/api_integration_check.py`
+- **提交**: 已提交
+
+### M11: 断点续传恢复闭环与烟雾检查稳定化 ✅
+- **日期**: 2026-05-10
+- **摘要**: 修复全书生成检查点恢复链路，保存生成配置与小说 ID，恢复时从第一个未完成章节继续并保留已完成章节状态；补充断点续传回归测试；修复 `smoke_check.py` 通过管道捕获后端输出时可能阻塞启动的问题
+- **修改文件**: `.gitignore`, `scripts/smoke_check.py`, `web/api/routes/generator.py`, `web/api/services/novel_generator.py`, `web/api/services/task_manager.py`, `tests/test_generation_resume.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 35 passed；`scripts/smoke_check.py --port 8765 --wait-seconds 90` 通过
 - **提交**: 待提交
 
 ### M8: 非 LLM API 回归烟雾测试 ✅
@@ -87,6 +94,7 @@
 - [ ] 确认 DeepSeek API Key 的有效期，过期前需要续期
 - [ ] 为 8 个 Agent（Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar）编写单元测试
 - [ ] 考虑是否删除 `prompt_engine.py` 死代码（web 路径不触达，但 CLI/GUI 可能使用）
+- [ ] 使用真实 LLM 执行一次“启动全书生成 -> 中断 -> 从检查点恢复 -> 导出”的端到端演练
 
 ---
 
@@ -98,12 +106,18 @@
 | 2 | 8 个 Agent 无单元测试 | 🟡 | 待处理 |
 | 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅） | 🟢 | 已接受 |
 | 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 待处理 |
+| 5 | 一键全流程流水线状态仍为内存态，服务重启后无法查询历史 pipeline | 🟡 | 待处理 |
 
 ---
 
 ## 变更日志
 
 ### 2026-05-10
+- 修复断点续传恢复：检查点保存 `novel_id` 和生成配置，恢复时沿用原 task_id，从第一个未完成章节继续，并跳过已完成章节
+- `ProgressTracker` 在章节重试成功后会从失败列表移除该章节，避免恢复状态残留
+- 新增 `tests/test_generation_resume.py`，覆盖旧版计数式检查点、新版章节列表式检查点、非连续完成章节恢复和失败转成功状态
+- `scripts/smoke_check.py` 改为把后端启动输出写入 `.tmp/` 临时日志，避免 Windows 管道缓冲导致启动检查误判
+- 更新 `RUNTIME_CHECKS.md` 后端测试基线为 35 passed，并记录 Windows 临时目录权限问题的替代命令
 - 新增 `scripts/api_integration_check.py`，用于对运行中的后端执行手工 API 集成检查，默认只跑非 LLM 链路，显式 `--include-llm` 才调用真实 LLM
 - 删除会误导 pytest 收集的 `tests/test_all_endpoints.py`，保留 `tests/test_e2e_5chapters.py` 作为显式手工端到端脚本
 - 修复 `web/api/routes/characters.py` 中批量创建角色时对 Pydantic `CharacterCreate` 误用 `.get()` 的问题

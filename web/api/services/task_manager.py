@@ -46,7 +46,12 @@ class BackgroundTaskManager:
     
     async def start_full_novel_generation(
         self,
-        config: GenerationConfig
+        config: GenerationConfig,
+        *,
+        task_id: Optional[str] = None,
+        start_chapter: int = 1,
+        initial_completed_chapters: Optional[List[int]] = None,
+        initial_failed_chapters: Optional[List[int]] = None,
     ) -> str:
         """
         启动整部小说生成任务
@@ -57,7 +62,8 @@ class BackgroundTaskManager:
         Returns:
             任务ID
         """
-        task_id = generate_task_id()
+        task_id = task_id or generate_task_id()
+        start_chapter = max(1, start_chapter)
         
         logger.info(f"🚀 启动小说生成任务: {task_id}")
         logger.info(f"   小说ID: {config.novel_id}")
@@ -66,23 +72,27 @@ class BackgroundTaskManager:
         
         # 创建进度追踪
         await progress_tracker.create_progress(task_id, config.total_chapters)
+
+        completed = sorted(set(initial_completed_chapters or []))
+        failed = sorted(set(initial_failed_chapters or []))
+        seeded_current = max([start_chapter - 1, *completed, *failed], default=0)
+        for chapter_num in completed:
+            await progress_tracker.update_progress(
+                task_id,
+                current_chapter=seeded_current,
+                chapter_completed=chapter_num,
+            )
+        for chapter_num in failed:
+            if chapter_num in completed:
+                continue
+            await progress_tracker.update_progress(
+                task_id,
+                current_chapter=seeded_current,
+                chapter_failed=chapter_num,
+            )
         
         self._pause_events[task_id] = asyncio.Event()
         self._pause_events[task_id].set()
-        
-        # 检查是否有断点
-        checkpoint = self._checkpoint_manager.load_checkpoint(task_id)
-        start_chapter = 1
-        if checkpoint:
-            completed = checkpoint.get('completed_chapters', [])
-            if completed:
-                start_chapter = max(completed) + 1
-                logger.info(f"发现断点，从第{start_chapter}章恢复任务（已完成{len(completed)}章）")
-                await progress_tracker.update_progress(
-                    task_id,
-                    current_chapter=len(completed),
-                    completed_chapters=len(completed)
-                )
         
         # 创建后台任务
         task = asyncio.create_task(
@@ -109,7 +119,7 @@ class BackgroundTaskManager:
         try:
             await progress_tracker.update_progress(
                 task_id,
-                current_chapter=0,
+                current_chapter=max(start_chapter - 1, 0),
                 status=TaskStatus.RUNNING
             )
             
@@ -148,6 +158,8 @@ class BackgroundTaskManager:
         total_successful = 0
         total_failed = 0
         
+        completed_chapters = await self._get_completed_chapters(task_id)
+
         for volume in config.volumes:
             if not self._running:
                 break
@@ -161,6 +173,9 @@ class BackgroundTaskManager:
             await self._save_volumes_to_db(config.novel_id, [volume])
             
             for chapter_num in range(vol_start, volume.end_chapter + 1):
+                if chapter_num in completed_chapters:
+                    continue
+
                 if not self._running:
                     break
                 
@@ -181,6 +196,7 @@ class BackgroundTaskManager:
                     result = None
                 
                 if result:
+                    completed_chapters.add(chapter_num)
                     total_successful += 1
                     await progress_tracker.update_progress(
                         task_id,
@@ -228,7 +244,12 @@ class BackgroundTaskManager:
         total_successful = 0
         total_failed = 0
         
+        completed_chapters = await self._get_completed_chapters(task_id)
+
         for chapter_num in range(start_chapter, config.total_chapters + 1):
+            if chapter_num in completed_chapters:
+                continue
+
             if not self._running:
                 break
             
@@ -249,6 +270,7 @@ class BackgroundTaskManager:
                 result = None
             
             if result:
+                completed_chapters.add(chapter_num)
                 total_successful += 1
                 await progress_tracker.update_progress(
                     task_id,
@@ -288,9 +310,13 @@ class BackgroundTaskManager:
         """并发生成（适合短篇作品）"""
         engine = ChapterGenerationEngine(config)
         semaphore = asyncio.Semaphore(config.max_concurrent)
+        completed_chapters = await self._get_completed_chapters(task_id)
         
         async def generate_with_semaphore(chapter_num: int):
             async with semaphore:
+                if chapter_num in completed_chapters:
+                    return "skipped"
+
                 if not self._running:
                     return None
                 
@@ -303,6 +329,7 @@ class BackgroundTaskManager:
                 )
                 
                 if result:
+                    completed_chapters.add(chapter_num)
                     await progress_tracker.update_progress(
                         task_id,
                         current_chapter=chapter_num,
@@ -329,8 +356,8 @@ class BackgroundTaskManager:
         
         results = await asyncio.gather(*tasks, return_exceptions=True)
         
-        successful = sum(1 for r in results if r and not isinstance(r, Exception))
-        failed = config.total_chapters - successful
+        successful = sum(1 for r in results if r and not isinstance(r, Exception) and r != "skipped")
+        failed = sum(1 for r in results if not r or isinstance(r, Exception))
         
         stats = engine.get_statistics()
         await progress_tracker.complete_task(task_id)
@@ -344,6 +371,12 @@ class BackgroundTaskManager:
             "chapters_failed": failed,
             "statistics": stats
         })
+
+    async def _get_completed_chapters(self, task_id: str) -> set[int]:
+        progress = await progress_tracker.get_progress(task_id)
+        if not progress:
+            return set()
+        return set(progress.completed_chapters)
     
     async def _save_volumes_to_db(self, novel_id: str, volumes: list):
         """保存卷结构到数据库"""
@@ -379,6 +412,8 @@ class BackgroundTaskManager:
         
         if progress:
             context = {
+                "novel_id": engine.config.novel_id,
+                "config": _model_to_dict(engine.config),
                 "engine_stats": engine.get_statistics(),
                 "quality_results": {
                     k: _model_to_dict(v) for k, v in engine.quality_results.items()
