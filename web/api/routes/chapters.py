@@ -80,6 +80,10 @@ class LowScoreRevisionBatchCancelRequest(BaseModel):
     confirm_cancel: bool = False
 
 
+class LowScoreRevisionBatchResumeRequest(BaseModel):
+    confirm_resume: bool = False
+
+
 @router.get("/")
 async def list_chapters(novel_id: str):
     """获取章节列表"""
@@ -357,6 +361,31 @@ async def retry_failed_self_check_revision_batch_route(batch_id: str) -> Dict[st
     try:
         result = retry_failed_low_score_revision_batch(batch_id)
         asyncio.create_task(run_prepared_low_score_revision_batch(batch_id))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="revision batch not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
+
+
+@router.post("/revision-batches/{batch_id}/resume")
+async def resume_self_check_revision_batch_route(
+    batch_id: str,
+    request: LowScoreRevisionBatchResumeRequest,
+) -> Dict[str, Any]:
+    """Resume a stale interrupted low-score revision batch in the background."""
+    from web.api.services.chapter_self_check_plan import (
+        resume_interrupted_low_score_revision_batch,
+        run_prepared_low_score_revision_batch,
+    )
+
+    try:
+        result = resume_interrupted_low_score_revision_batch(
+            batch_id,
+            confirm_resume=request.confirm_resume,
+        )
+        if result.get("status") not in {"completed", "completed_with_issues", "failed", "cancelled"}:
+            asyncio.create_task(run_prepared_low_score_revision_batch(batch_id))
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="revision batch not found") from exc
     except ValueError as exc:

@@ -285,6 +285,19 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         )
         assert revision_batch_retry_missing.status_code == 404
 
+        revision_batch_resume_missing = client.post(
+            "/api/chapters/revision-batches/missing-batch/resume",
+            json={"confirm_resume": False},
+        )
+        assert revision_batch_resume_missing.status_code == 400
+        assert "confirm_resume" in revision_batch_resume_missing.json()["detail"]
+
+        revision_batch_resume_confirmed_missing = client.post(
+            "/api/chapters/revision-batches/missing-batch/resume",
+            json={"confirm_resume": True},
+        )
+        assert revision_batch_resume_confirmed_missing.status_code == 404
+
         delete_char_resp = client.delete(f"/api/characters/{character_id}")
         assert delete_char_resp.status_code == 200
 

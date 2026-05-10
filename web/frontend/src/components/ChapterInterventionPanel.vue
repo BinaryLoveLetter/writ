@@ -163,6 +163,16 @@
               >
                 {{ batchControlLoading ? '\u5904\u7406\u4e2d...' : '\u91cd\u8bd5\u5931\u8d25\u9879' }}
               </button>
+              <button
+                v-if="canResumeRevisionBatch"
+                type="button"
+                class="btn-gothic btn-small btn-primary"
+                data-testid="self-check-revision-batch-resume"
+                :disabled="batchControlLoading"
+                @click="resumeRevisionBatch"
+              >
+                {{ batchControlLoading ? '\u5904\u7406\u4e2d...' : '\u6062\u590d\u4efb\u52a1' }}
+              </button>
             </div>
             <div v-if="revisionBatchResult.results?.length" class="queue-result-items">
               <span v-for="item in revisionBatchResult.results" :key="`${item.execution_status}-${item.chapter_number}`">
@@ -376,6 +386,13 @@ const canRetryRevisionBatch = computed(() =>
     && (revisionBatchResult.value?.summary?.failed_count || 0) > 0
   )
 )
+const canResumeRevisionBatch = computed(() =>
+  Boolean(
+    revisionBatchResult.value?.batch_id
+    && revisionBatchResult.value?.recoverable
+    && ['pending', 'running'].includes(revisionBatchResult.value?.status)
+  )
+)
 
 function openQueueItem(item) {
   if (item?.chapter_number) {
@@ -560,6 +577,27 @@ async function retryRevisionBatch() {
   }
 }
 
+async function resumeRevisionBatch() {
+  const batchId = revisionBatchResult.value?.batch_id
+  if (!batchId) return
+  batchControlLoading.value = true
+  batchLoading.value = true
+  stopRevisionBatchPolling()
+  try {
+    const res = await axios.post(`/chapters/revision-batches/${batchId}/resume`, {
+      confirm_resume: true,
+    })
+    revisionBatchResult.value = res.data.data || res.data
+    showToast('\u5df2\u6062\u590d\u6279\u91cf\u4fee\u8ba2\u4efb\u52a1', 'success')
+    scheduleRevisionBatchPolling()
+  } catch (error) {
+    batchLoading.value = false
+    showToast('\u6062\u590d\u6279\u91cf\u4fee\u8ba2\u4efb\u52a1\u5931\u8d25', 'warning')
+  } finally {
+    batchControlLoading.value = false
+  }
+}
+
 function scheduleRevisionBatchPolling() {
   stopRevisionBatchPolling()
   if (!revisionBatchResult.value?.batch_id || isRevisionBatchTerminal(revisionBatchResult.value?.status)) {
@@ -630,6 +668,7 @@ async function loadInterventions() {
     summary.value = data.summary || {}
     chapters.value = data.chapters || []
     selfCheckPlan.value = selfCheckRes.data.data || selfCheckRes.data
+    restoreLatestRevisionBatch()
   } catch (error) {
     showToast('章节干预建议加载失败', 'warning')
   } finally {
@@ -648,8 +687,26 @@ async function refreshInterventionData() {
     summary.value = data.summary || {}
     chapters.value = data.chapters || []
     selfCheckPlan.value = selfCheckRes.data.data || selfCheckRes.data
+    restoreLatestRevisionBatch()
   } catch (error) {
     showToast('章节干预建议刷新失败', 'warning')
+  }
+}
+
+function restoreLatestRevisionBatch() {
+  if (revisionBatchResult.value?.batch_id || !selfCheckPlan.value?.latest_revision_batch?.batch_id) return
+  revisionBatchResult.value = selfCheckPlan.value.latest_revision_batch
+  queuePreview.value = queuePreview.value || {
+    action_type: 'revise_low_score_chapters',
+    summary: {
+      total_items: revisionBatchResult.value?.summary?.total_items || 0,
+      estimated_total_llm_calls: revisionBatchResult.value?.summary?.estimated_llm_calls || 0,
+    },
+    items: [],
+  }
+  if (!isRevisionBatchTerminal(revisionBatchResult.value?.status)) {
+    batchLoading.value = true
+    scheduleRevisionBatchPolling()
   }
 }
 

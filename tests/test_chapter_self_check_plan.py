@@ -920,3 +920,129 @@ async def test_retry_failed_revision_batch_items(tmp_path, monkeypatch):
     assert "retry batch revised content" not in payload
 
     _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_resume_interrupted_revision_batch_continues_pending_items_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    original_one = "resume batch original one"
+    original_two = "resume batch original two"
+    _insert_chapter(db, novel_id, 1, original_one)
+    _insert_chapter(db, novel_id, 2, original_two)
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+    _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 62}, ensure_ascii=False), "bad")
+
+    started = chapter_self_check_plan.prepare_low_score_revision_batch(
+        novel_id,
+        limit=2,
+        confirm_llm=True,
+        max_llm_calls=4,
+    )
+
+    with pytest.raises(ValueError) as fresh_exc:
+        chapter_self_check_plan.resume_interrupted_low_score_revision_batch(
+            started["batch_id"],
+            confirm_resume=True,
+        )
+    assert "stale" in str(fresh_exc.value)
+
+    items = db.fetch_all(
+        "SELECT id, chapter_number FROM chapter_revision_batch_items WHERE batch_id = ? ORDER BY chapter_number",
+        (started["batch_id"],),
+    )
+    old_timestamp = "2026-05-10T00:00:00Z"
+    db.execute_query(
+        """UPDATE chapter_revision_batches
+           SET status = 'running', completed_count = 1, llm_calls_performed = 2, updated_at = ?
+           WHERE id = ?""",
+        (old_timestamp, started["batch_id"]),
+    )
+    db.execute_query(
+        """UPDATE chapter_revision_batch_items
+           SET execution_status = 'completed', revision_id = 'resume-rev-1',
+               overall_score_after = 91, overall_rating_after = 'PASS', updated_at = ?
+           WHERE id = ?""",
+        (old_timestamp, items[0]["id"]),
+    )
+    db.execute_query(
+        """UPDATE chapter_revision_batch_items
+           SET execution_status = 'running', updated_at = ?
+           WHERE id = ?""",
+        (old_timestamp, items[1]["id"]),
+    )
+
+    plan = chapter_self_check_plan.build_self_check_plan(novel_id)
+    latest = plan["latest_revision_batch"]
+    assert latest["batch_id"] == started["batch_id"]
+    assert latest["recoverable"] is True
+    assert latest["summary"]["completed_count"] == 1
+
+    with pytest.raises(ValueError) as confirm_exc:
+        chapter_self_check_plan.resume_interrupted_low_score_revision_batch(
+            started["batch_id"],
+            confirm_resume=False,
+        )
+    assert "confirm_resume" in str(confirm_exc.value)
+
+    resumed = chapter_self_check_plan.resume_interrupted_low_score_revision_batch(
+        started["batch_id"],
+        confirm_resume=True,
+    )
+    resumed_by_number = {item["chapter_number"]: item for item in resumed["results"]}
+    assert resumed["status"] == "pending"
+    assert resumed["summary"]["completed_count"] == 1
+    assert resumed["summary"]["pending_count"] == 1
+    assert resumed_by_number[1]["execution_status"] == "completed"
+    assert resumed_by_number[2]["execution_status"] == "pending"
+
+    applied_chapters = []
+
+    async def fake_create_revision_draft(_novel_id, *, chapter_number, confirm_llm):
+        return {
+            "chapter_number": chapter_number,
+            "draft_content": f"resume batch revised content {chapter_number}",
+        }
+
+    async def fake_apply_revision_draft(
+        _novel_id,
+        *,
+        chapter_number,
+        draft_content,
+        confirm_apply,
+        rerun_self_check,
+        confirm_llm,
+    ):
+        applied_chapters.append(chapter_number)
+        return {
+            "chapter_id": f"chapter-{chapter_number}",
+            "chapter_number": chapter_number,
+            "title": f"Chapter {chapter_number}",
+            "revision_id": f"resume-rev-{chapter_number}",
+            "saved": True,
+            "snapshot_created": True,
+            "rollback_available": True,
+            "passed_after_apply": True,
+            "self_check_status": "completed",
+            "self_check": {
+                "overall_score": 92,
+                "overall_rating": "PASS",
+            },
+        }
+
+    monkeypatch.setattr(chapter_self_check_plan, "create_low_score_revision_draft", fake_create_revision_draft)
+    monkeypatch.setattr(chapter_self_check_plan, "apply_low_score_revision_draft", fake_apply_revision_draft)
+
+    completed = await chapter_self_check_plan.run_prepared_low_score_revision_batch(started["batch_id"])
+    payload = json.dumps(completed, ensure_ascii=False)
+
+    assert completed["status"] == "completed"
+    assert completed["summary"]["completed_count"] == 2
+    assert completed["summary"]["llm_calls_performed"] == 4
+    assert applied_chapters == [2]
+    assert original_one not in payload
+    assert original_two not in payload
+
+    _reset_db_connection(db)

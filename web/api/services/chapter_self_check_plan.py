@@ -26,6 +26,8 @@ MAX_REVISION_BATCH_LIMIT = 5
 DEFAULT_REVISION_BATCH_LIMIT = 3
 REVISION_BATCH_TERMINAL_STATUSES = {"completed", "completed_with_issues", "failed", "cancelled"}
 REVISION_BATCH_ACTIVE_STATUSES = {"pending", "running", "cancel_requested"}
+REVISION_BATCH_ACTIONABLE_STATUSES = REVISION_BATCH_ACTIVE_STATUSES | {"completed_with_issues", "failed"}
+REVISION_BATCH_STALE_AFTER_SECONDS = 300
 
 
 async def _llm_generate(llm_client: Any, **kwargs: Any) -> str:
@@ -95,6 +97,7 @@ def build_self_check_plan(novel_id: str) -> dict[str, Any]:
         },
         "chapters": items,
         "actions": _summary_actions(status_counts),
+        "latest_revision_batch": get_latest_low_score_revision_batch(novel_id),
     }
 
 
@@ -727,6 +730,23 @@ def get_low_score_revision_batch(batch_id: str) -> dict[str, Any]:
     return _revision_batch_status_response(batch_id)
 
 
+def get_latest_low_score_revision_batch(novel_id: str) -> dict[str, Any] | None:
+    """Return the latest actionable low-score revision batch for page recovery."""
+
+    batch = fetch_one(
+        f"""SELECT id
+            FROM chapter_revision_batches
+            WHERE novel_id = ?
+              AND status IN ({",".join("?" for _ in REVISION_BATCH_ACTIONABLE_STATUSES)})
+            ORDER BY updated_at DESC, created_at DESC
+            LIMIT 1""",
+        (novel_id, *REVISION_BATCH_ACTIONABLE_STATUSES),
+    )
+    if not batch:
+        return None
+    return _revision_batch_status_response(batch.get("id") or "")
+
+
 def cancel_low_score_revision_batch(
     batch_id: str,
     *,
@@ -760,7 +780,39 @@ def cancel_low_score_revision_batch(
             batch_id,
             int(batch.get("llm_calls_performed") or 0),
             status="cancelled",
-        )
+    )
+    return _revision_batch_status_response(batch_id)
+
+
+def resume_interrupted_low_score_revision_batch(
+    batch_id: str,
+    *,
+    confirm_resume: bool = False,
+) -> dict[str, Any]:
+    """Reset stale in-flight items so an interrupted batch can be restarted."""
+
+    if not confirm_resume:
+        raise ValueError("revision batch resume requires confirm_resume=true")
+
+    batch = fetch_one("SELECT * FROM chapter_revision_batches WHERE id = ?", (batch_id,))
+    if not batch:
+        raise LookupError("revision batch not found")
+    status = batch.get("status") or ""
+    if status in REVISION_BATCH_TERMINAL_STATUSES:
+        return _revision_batch_status_response(batch_id)
+    if status == "cancel_requested":
+        raise ValueError("revision batch has a pending cancel request")
+    if status not in {"pending", "running"}:
+        raise ValueError("revision batch is not resumable")
+    if not _is_revision_batch_recoverable(batch):
+        raise ValueError("revision batch is not stale enough to resume")
+
+    _reset_active_revision_batch_items(batch_id)
+    _refresh_revision_batch_counts(
+        batch_id,
+        int(batch.get("llm_calls_performed") or 0),
+        status="pending",
+    )
     return _revision_batch_status_response(batch_id)
 
 
@@ -1313,6 +1365,17 @@ def _reset_failed_revision_batch_items(batch_id: str) -> None:
     conn.commit()
 
 
+def _reset_active_revision_batch_items(batch_id: str) -> None:
+    conn = get_connection()
+    conn.execute(
+        """UPDATE chapter_revision_batch_items
+           SET execution_status = 'pending', error = '', updated_at = ?
+           WHERE batch_id = ? AND execution_status = 'running'""",
+        (_utc_now(), batch_id),
+    )
+    conn.commit()
+
+
 def _update_revision_batch_record(
     *,
     batch_id: str,
@@ -1483,6 +1546,7 @@ def _revision_batch_status_response(
     llm_calls_performed = int(batch.get("llm_calls_performed") or 0)
     if estimated_llm_calls is None:
         estimated_llm_calls = total_items * (2 if batch.get("rerun_self_check") else 1)
+    recoverable = _is_revision_batch_recoverable(batch)
 
     return {
         "batch_id": batch.get("id") or batch_id,
@@ -1495,6 +1559,7 @@ def _revision_batch_status_response(
         "check_result_included": False,
         "created_at": batch.get("created_at") or "",
         "updated_at": batch.get("updated_at") or "",
+        "recoverable": recoverable,
         "summary": {
             "total_items": total_items,
             "completed_count": completed_count,
@@ -1520,6 +1585,8 @@ def _revision_batch_status_response(
             "background_task": True,
             "cancel_supported": True,
             "failed_item_retry_supported": True,
+            "resume_supported": True,
+            "stale_after_seconds": REVISION_BATCH_STALE_AFTER_SECONDS,
         },
     }
 
@@ -1593,6 +1660,35 @@ def _safe_error_summary(error: Any) -> str:
         return message[:160]
     error_type = type(error).__name__ if not isinstance(error, str) else "Error"
     return f"{error_type}: details redacted"
+
+
+def _is_revision_batch_recoverable(batch: dict[str, Any]) -> bool:
+    status = batch.get("status") or ""
+    if status not in {"pending", "running"}:
+        return False
+    updated_at = _parse_timestamp(batch.get("updated_at") or batch.get("created_at") or "")
+    if not updated_at:
+        return False
+    elapsed = datetime.now(timezone.utc) - updated_at
+    return elapsed.total_seconds() >= REVISION_BATCH_STALE_AFTER_SECONDS
+
+
+def _parse_timestamp(value: str) -> datetime | None:
+    if not value:
+        return None
+    normalized = value.strip()
+    if normalized.endswith("Z"):
+        normalized = f"{normalized[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        try:
+            parsed = datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 def _utc_now() -> str:

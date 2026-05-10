@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M83: 低分修订后台任务页面恢复与 stale 重拉起 ✅
+- **日期**: 2026-05-11
+- **摘要**: 给低分章节后台批量修订补齐进程中断后的恢复入口：自检补齐计划现在返回最近一个可操作的低分修订批次，Web 页面刷新后可以重新显示批次进度；批次状态超过 300 秒未更新时会标记 `recoverable=true`，前端显示“恢复任务”按钮并调用 `POST /api/chapters/revision-batches/{batch_id}/resume` 重新拉起后台执行。恢复只跳过已完成项，继续处理 pending/running 项，仍沿用原有 `max_llm_calls`、metadata-only 响应和逐章回滚快照。
+- **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\api\\services\\chapter_self_check_plan.py web\\api\\routes\\chapters.py` 通过；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m83 -p no:cacheprovider` = 19 passed；`npm test -- src/tests/chapter-intervention-panel.test.js --run` = 12 passed；`npm run build` 通过；`npm run e2e:browser` 通过并刷新 `.tmp\\browser-e2e-self-check-plan.png` 与 `.tmp\\browser-e2e-next-actions.png`。
+- **发现与下一步**: 本轮只使用 mock LLM / mock browser API，未调用真实外部 API，未记录或提交任何真实 API Key。当前恢复是“stale 后显式重拉起”，适合本地个人开发；如果后续部署到多进程或云环境，仍应升级为独立持久 worker/队列表，避免同一 running item 在极端崩溃点被重复执行。
+- **提交**: 本轮提交
+
 ### M82: 低分章节批量修订取消与失败重试 ✅
 - **日期**: 2026-05-11
 - **摘要**: 给低分章节后台批量修订任务补齐人工控制闭环：新增取消 API 与失败项重试 API，前端批量结果面板可在 pending/running 状态取消任务，也可在终态存在失败项时只重试失败章节。后端取消采用协作式状态机，运行中的单章会先完成，随后在章间停止并跳过剩余 pending 项；失败重试只重置 failed item，不影响已完成修订和可回滚快照。API 响应继续保持 metadata-only，不返回原文章节、修订草稿或原始自检全文。
