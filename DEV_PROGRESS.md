@@ -153,6 +153,13 @@
 - **验证**: `py_compile` 通过；`tests/test_chapter_quality_thresholds.py tests/test_chapter_plot_repetition.py` = 10 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 93 passed
 - **提交**: 已提交
 
+### M30: 一键全流程 pipeline 终态同步 ✅
+- **日期**: 2026-05-10
+- **摘要**: `/api/generator/pipeline/{pipeline_id}` 查询时自动同步底层生成任务终态，将 pipeline 更新为 `completed`、`completed_with_issues`、`failed` 或 `cancelled`，并返回发布检查、导出、断点恢复等下一步动作建议；任务状态返回补充 `error_message`
+- **修改文件**: `web/api/routes/generator.py`, `web/api/services/task_manager.py`, `tests/test_pipeline_persistence.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile` 通过；`tests/test_pipeline_persistence.py tests/test_generation_resume.py` = 9 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 96 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -237,6 +244,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 一键全流程 pipeline 查询新增终态同步：底层任务完成、带失败章节完成、失败或取消时，pipeline 状态会持久化为对应终态并返回下一步动作建议
+- `task_manager.get_task_status()` 返回 `error_message`，便于 pipeline 和前端展示失败原因；`tests/test_pipeline_persistence.py` 新增终态同步与数据库恢复覆盖；更新后端稳定测试基线为 96 passed
 - 从 `chapter_engine.py` 拆出 `web/api/services/chapter_quality_thresholds.py`，承接小说质量阈值预设解析、fallback 保留和数据库异常回退；保留 `ChapterGenerationEngine._load_quality_threshold` 兼容入口
 - 新增 `tests/test_chapter_quality_thresholds.py`，覆盖标准/严格预设、缺失配置、未知预设、数据库异常和旧入口转发；更新后端稳定测试基线为 93 passed
 - 从 `chapter_engine.py` 拆出 `web/api/services/chapter_plot_repetition.py`，承接桥段复读 prompt 构造和 LLM JSON 结果解析；保留 `ChapterGenerationEngine._check_plot_repetition` 兼容入口

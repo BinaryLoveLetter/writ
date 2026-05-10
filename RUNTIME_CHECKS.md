@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-93 passed
+96 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -37,7 +37,9 @@ touching `data/novel_writer.db`.
 
 `tests/test_pipeline_persistence.py` is included in the stable run. It uses an
 isolated temporary SQLite database and verifies one-click generation pipeline
-status can be restored from SQLite after the in-memory cache is cleared.
+status can be restored from SQLite after the in-memory cache is cleared. It
+also verifies terminal generation task states are synced back to the persisted
+pipeline with follow-up action hints.
 
 `tests/test_generation_resume.py` verifies checkpoint resume behavior,
 checkpoint interval defaults, and checkpoint persistence when a generation task

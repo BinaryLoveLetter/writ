@@ -706,6 +706,94 @@ async def _append_pipeline_step(pipeline_id: str, step: dict) -> None:
     await _persist_pipeline(pipeline_id)
 
 
+def _pipeline_has_step(info: dict, step_name: str) -> bool:
+    return any(step.get("step") == step_name for step in info.get("steps", []))
+
+
+def _pipeline_next_actions(status: str, novel_id: str | None) -> list[dict]:
+    if status == "completed":
+        return [
+            {
+                "action": "publish_readiness",
+                "method": "CLI",
+                "target": f"scripts/publish_readiness_check.py --novel-id {novel_id}",
+                "description": "运行发布前硬性检查，确认完整度、质量门槛和规则审计结果。",
+            },
+            {
+                "action": "export",
+                "method": "GET",
+                "target": f"/api/chapters/export/{novel_id}?format=txt",
+                "description": "发布检查通过后导出 TXT；也可切换 json/markdown。",
+            },
+        ]
+    if status == "completed_with_issues":
+        return [
+            {
+                "action": "review_failed_chapters",
+                "method": "GET",
+                "target": f"/api/novels/health/{novel_id}",
+                "description": "查看缺失或失败章节，修复后再运行发布检查。",
+            },
+            {
+                "action": "resume_or_regenerate",
+                "method": "POST",
+                "target": "/api/generator/resume/{task_id}",
+                "description": "如存在检查点，恢复生成；否则针对失败章节重新生成。",
+            },
+        ]
+    if status in {"failed", "cancelled"}:
+        return [
+            {
+                "action": "inspect_checkpoint",
+                "method": "GET",
+                "target": "/api/generator/checkpoints",
+                "description": "检查是否有可恢复断点。",
+            }
+        ]
+    return []
+
+
+async def _sync_pipeline_with_generation_task(pipeline_id: str, info: dict, task_status: dict | None) -> dict | None:
+    if not task_status:
+        return None
+
+    task_state = task_status.get("status")
+    if task_state == "completed":
+        failed_count = int(task_status.get("failed_chapters") or 0)
+        status = "completed_with_issues" if failed_count else "completed"
+        step_status = "warning" if failed_count else "done"
+        if info.get("status") != status:
+            if not _pipeline_has_step(info, "generation_complete"):
+                await _append_pipeline_step(
+                    pipeline_id,
+                    {
+                        "step": "generation_complete",
+                        "status": step_status,
+                        "completed_chapters": task_status.get("completed_chapters", 0),
+                        "failed_chapters": failed_count,
+                    },
+                )
+            await _set_pipeline_fields(pipeline_id, status=status, error=None)
+    elif task_state in {"failed", "cancelled"} and info.get("status") != task_state:
+        if not _pipeline_has_step(info, "generation_complete"):
+            await _append_pipeline_step(
+                pipeline_id,
+                {
+                    "step": "generation_complete",
+                    "status": task_state,
+                    "completed_chapters": task_status.get("completed_chapters", 0),
+                    "failed_chapters": task_status.get("failed_chapters", 0),
+                },
+            )
+        await _set_pipeline_fields(
+            pipeline_id,
+            status=task_state,
+            error=task_status.get("error_message") or info.get("error"),
+        )
+
+    return await _load_pipeline(pipeline_id)
+
+
 def _cleanup_pipeline_store():
     import time
     now = time.time()
@@ -1002,18 +1090,24 @@ async def get_pipeline_status(pipeline_id: str):
     if not info:
         raise HTTPException(status_code=404, detail="流水线不存在")
 
+    task_status = None
+    if info.get("task_id"):
+        task_status = await task_manager.get_task_status(info["task_id"])
+        synced = await _sync_pipeline_with_generation_task(pipeline_id, info, task_status)
+        if synced:
+            info = synced
+
     result = {
         "pipeline_id": pipeline_id,
         "status": info["status"],
         "novel_id": info["novel_id"],
         "steps": info["steps"],
-        "error": info.get("error")
+        "error": info.get("error"),
+        "next_actions": _pipeline_next_actions(info["status"], info["novel_id"]),
     }
 
-    if info.get("task_id"):
-        task_status = await task_manager.get_task_status(info["task_id"])
-        if task_status:
-            result["generation_progress"] = task_status
+    if task_status:
+        result["generation_progress"] = task_status
 
     return {"success": True, "data": result}
 

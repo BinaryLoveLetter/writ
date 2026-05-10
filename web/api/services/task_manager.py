@@ -474,7 +474,8 @@ class BackgroundTaskManager:
             "failed_chapters": len(progress.failed_chapters),
             "estimated_time_remaining": progress.estimated_time_remaining,
             "started_at": progress.started_at.isoformat() if progress.started_at else None,
-            "completed_at": progress.completed_at.isoformat() if progress.completed_at else None
+            "completed_at": progress.completed_at.isoformat() if progress.completed_at else None,
+            "error_message": progress.error_message,
         }
     
     def get_all_tasks(self) -> list:
