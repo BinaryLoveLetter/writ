@@ -22,6 +22,7 @@
           <div class="task-title-line">
             <span class="task-title">任务 {{ shortTaskId(task.task_id) }}</span>
             <span class="task-status" :class="task.status">{{ statusText(task.status) }}</span>
+            <span v-if="task.is_stale" class="task-status stale" data-testid="task-stale-badge">心跳超时</span>
           </div>
           <div class="task-progress">
             <div class="task-progress-fill" :style="{ width: normalizedProgress(task) + '%' }"></div>
@@ -32,8 +33,11 @@
             <span v-if="task.failed_chapters > 0" class="task-error">失败 {{ task.failed_chapters }}</span>
             <span v-if="task.current_chapter">当前第 {{ task.current_chapter }} 章</span>
             <span v-if="task.estimated_time_remaining">剩余 {{ formatTime(task.estimated_time_remaining) }}</span>
+            <span v-if="task.seconds_since_update !== null && task.seconds_since_update !== undefined">更新 {{ formatTime(task.seconds_since_update) }}前</span>
+            <span v-if="task.has_checkpoint" class="task-checkpoint">断点 {{ task.checkpoint_completed_chapters || 0 }}/{{ task.checkpoint_total_chapters || task.total_chapters || 0 }} 章</span>
           </div>
           <div v-if="task.error_message" class="task-error-message">{{ task.error_message }}</div>
+          <div v-if="task.recovery_hint" class="task-recovery-hint" data-testid="task-recovery-hint">{{ task.recovery_hint }}</div>
           <div v-if="failedNumbers(task).length > 0" class="failed-chapters">
             <span class="failed-label">失败章节</span>
             <button
@@ -291,6 +295,7 @@ onMounted(() => {
 .task-status.failed,
 .task-status.cancelled { background: rgba(244, 67, 54, 0.2); color: #ef5350; }
 .task-status.completed { background: rgba(33, 150, 243, 0.2); color: #90caf9; }
+.task-status.stale { background: rgba(244, 67, 54, 0.22); color: #ff9b9b; }
 
 .task-progress {
   position: relative;
@@ -306,7 +311,18 @@ onMounted(() => {
 
 .task-meta { display: flex; flex-wrap: wrap; gap: 10px; color: var(--ink-light); font-size: 13px; }
 .task-error { color: #ff7777; }
+.task-checkpoint { color: var(--gold-light); }
 .task-error-message { margin-top: 8px; color: #ff7777; font-size: 13px; }
+.task-recovery-hint {
+  margin-top: 8px;
+  padding: 7px 9px;
+  color: var(--gold-light);
+  border: 1px solid rgba(212, 168, 67, 0.24);
+  border-radius: 6px;
+  background: rgba(212, 168, 67, 0.08);
+  font-size: 13px;
+  line-height: 1.5;
+}
 
 .failed-chapters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .failed-label { color: #ff7777; font-size: 12px; }

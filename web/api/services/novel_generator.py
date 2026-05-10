@@ -165,6 +165,7 @@ class TaskProgress(BaseModel):
     progress_percent: float = 0.0
     estimated_time_remaining: Optional[int] = None  # 秒
     started_at: Optional[datetime] = None
+    last_update_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     error_message: Optional[str] = None
 
@@ -196,7 +197,8 @@ class ProgressTracker:
             task_id=task_id,
             status=TaskStatus.PENDING,
             total_chapters=total_chapters,
-            started_at=datetime.now()
+            started_at=datetime.now(),
+            last_update_at=datetime.now()
         )
         async with self._lock:
             self._progresses[task_id] = progress
@@ -216,6 +218,7 @@ class ProgressTracker:
                 raise ValueError(f"Task {task_id} not found")
             
             progress = self._progresses[task_id]
+            progress.last_update_at = datetime.now()
             
             if current_chapter is not None:
                 progress.current_chapter = current_chapter

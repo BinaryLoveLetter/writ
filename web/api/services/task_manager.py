@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 CHAPTER_GENERATION_TIMEOUT = 600
+TASK_STALE_AFTER_SECONDS = 900
 
 
 class BackgroundTaskManager:
@@ -470,10 +471,11 @@ class BackgroundTaskManager:
         
         if not progress:
             return None
+        status = progress.status.value
         
         return {
             "task_id": task_id,
-            "status": progress.status.value,
+            "status": status,
             "progress_percent": progress.progress_percent,
             "current_chapter": progress.current_chapter,
             "total_chapters": progress.total_chapters,
@@ -483,6 +485,7 @@ class BackgroundTaskManager:
             "failed_chapter_numbers": progress.failed_chapters,
             "estimated_time_remaining": progress.estimated_time_remaining,
             "started_at": progress.started_at.isoformat() if progress.started_at else None,
+            **self._task_reliability_fields(task_id, progress, status),
             "completed_at": progress.completed_at.isoformat() if progress.completed_at else None,
             "error_message": progress.error_message,
         }
@@ -509,10 +512,78 @@ class BackgroundTaskManager:
                 "failed_chapter_numbers": progress.failed_chapters if progress else [],
                 "estimated_time_remaining": progress.estimated_time_remaining if progress else None,
                 "started_at": progress.started_at.isoformat() if progress and progress.started_at else None,
+                **self._task_reliability_fields(task_id, progress, status),
                 "completed_at": progress.completed_at.isoformat() if progress and progress.completed_at else None,
                 "error_message": progress.error_message if progress else None,
             })
         return tasks
+
+    def _task_reliability_fields(self, task_id: str, progress: Optional[TaskProgress], status: str) -> Dict:
+        now = datetime.now()
+        last_update = progress.last_update_at if progress and progress.last_update_at else None
+        started_at = progress.started_at if progress and progress.started_at else None
+        completed_at = progress.completed_at if progress and progress.completed_at else None
+        seconds_since_update = int((now - last_update).total_seconds()) if last_update else None
+        runtime_end = completed_at or now
+        runtime_seconds = int((runtime_end - started_at).total_seconds()) if started_at else None
+        is_stale = (
+            status in {TaskStatus.PENDING.value, TaskStatus.RUNNING.value}
+            and seconds_since_update is not None
+            and seconds_since_update > TASK_STALE_AFTER_SECONDS
+        )
+        checkpoint = self._checkpoint_manager.load_checkpoint(task_id)
+        checkpoint_summary = self._checkpoint_summary(checkpoint)
+        recovery_hint = self._recovery_hint(status, is_stale, checkpoint_summary["has_checkpoint"])
+        return {
+            "last_update_at": last_update.isoformat() if last_update else None,
+            "seconds_since_update": seconds_since_update,
+            "runtime_seconds": runtime_seconds,
+            "stale_after_seconds": TASK_STALE_AFTER_SECONDS,
+            "is_stale": is_stale,
+            "has_checkpoint": checkpoint_summary["has_checkpoint"],
+            "checkpoint_saved_at": checkpoint_summary["saved_at"],
+            "checkpoint_completed_chapters": checkpoint_summary["completed_chapters"],
+            "checkpoint_total_chapters": checkpoint_summary["total_chapters"],
+            "recovery_hint": recovery_hint,
+        }
+
+    @staticmethod
+    def _checkpoint_summary(checkpoint: Optional[Dict]) -> Dict:
+        if not checkpoint:
+            return {
+                "has_checkpoint": False,
+                "saved_at": None,
+                "completed_chapters": 0,
+                "total_chapters": 0,
+            }
+        progress = checkpoint.get("progress", {}) or {}
+        completed = progress.get("completed_chapters", [])
+        if isinstance(completed, int):
+            completed_count = max(completed, 0)
+        elif isinstance(completed, list):
+            completed_count = len(completed)
+        else:
+            completed_count = 0
+        return {
+            "has_checkpoint": True,
+            "saved_at": checkpoint.get("saved_at"),
+            "completed_chapters": completed_count,
+            "total_chapters": int(progress.get("total_chapters") or 0),
+        }
+
+    @staticmethod
+    def _recovery_hint(status: str, is_stale: bool, has_checkpoint: bool) -> str:
+        if is_stale and has_checkpoint:
+            return "任务心跳超时，可优先使用最近断点恢复。"
+        if is_stale:
+            return "任务心跳超时，建议检查服务日志后决定是否重新生成。"
+        if status == TaskStatus.PAUSED.value and has_checkpoint:
+            return "任务已暂停，可继续任务或从断点恢复。"
+        if status in {TaskStatus.FAILED.value, TaskStatus.CANCELLED.value} and has_checkpoint:
+            return "任务未完成但存在断点，可恢复后继续生成。"
+        if has_checkpoint:
+            return "存在断点，可作为恢复保险。"
+        return ""
     
     async def cancel_task(self, task_id: str) -> bool:
         """取消任务"""

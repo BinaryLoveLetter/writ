@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M56: 长任务心跳与断点恢复提示 ✅
+- **日期**: 2026-05-10
+- **摘要**: 为生成任务进度模型新增 `last_update_at`，任务状态 API 现在返回 `seconds_since_update`、`runtime_seconds`、`is_stale`、checkpoint 摘要和 `recovery_hint`；前端任务中心展示心跳超时、断点完成进度和恢复建议，便于识别长任务卡死或恢复路径
+- **修改文件**: `web/api/services/novel_generator.py`, `web/api/services/task_manager.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `tests/test_generation_resume.py`, `web/frontend/src/tests/task-center.test.js`, `PHASE8_WEB_PRODUCT_PLAN.md`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_generation_resume.py --basetemp=.tmp\\pytest_phase8_task_reliability -p no:cacheprovider` = 10 passed；`npm test -- src/tests/task-center.test.js --run` = 3 passed
+- **提交**: 待提交
+
 ### M55: Phase 8 Web 创作工作台收口 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增 `PHASE8_WEB_PRODUCT_PLAN.md` 六项 Web 主产品化计划；新增 `ProductWorkspace` 组件并接入首页，聚合最近作品、任务快照、断点数量、发布就绪分数和下一步动作入口，让 Web 首页成为作品/任务/发布检查的主工作台

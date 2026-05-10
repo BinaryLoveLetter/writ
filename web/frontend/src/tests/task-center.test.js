@@ -36,7 +36,13 @@ describe('GenerationTaskCenter', () => {
               completed_chapters: 3,
               failed_chapters: 1,
               failed_chapter_numbers: [4],
-              estimated_time_remaining: 120
+              estimated_time_remaining: 120,
+              seconds_since_update: 980,
+              is_stale: true,
+              has_checkpoint: true,
+              checkpoint_completed_chapters: 3,
+              checkpoint_total_chapters: 6,
+              recovery_hint: '任务心跳超时，可优先使用最近断点恢复。'
             }
           ]
         }
@@ -69,6 +75,9 @@ describe('GenerationTaskCenter', () => {
     expect(wrapper.text()).toContain('已暂停')
     expect(wrapper.text()).toContain('50.0%')
     expect(wrapper.text()).toContain('#4')
+    expect(wrapper.get('[data-testid="task-stale-badge"]').text()).toContain('心跳超时')
+    expect(wrapper.get('[data-testid="task-recovery-hint"]').text()).toContain('断点恢复')
+    expect(wrapper.text()).toContain('断点 3/6 章')
   })
 
   it('continues paused tasks and refreshes snapshots', async () => {

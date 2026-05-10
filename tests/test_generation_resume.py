@@ -259,6 +259,54 @@ async def test_task_list_reports_progress_status_snapshot():
 
 
 @pytest.mark.asyncio
+async def test_task_list_reports_stale_checkpoint_recovery_metadata(monkeypatch):
+    from datetime import datetime, timedelta
+
+    from web.api.services.novel_generator import GenerationConfig, TaskStatus, progress_tracker
+    from web.api.services.task_manager import BackgroundTaskManager, TASK_STALE_AFTER_SECONDS
+
+    manager = BackgroundTaskManager()
+    task_id = "task-stale-recovery-test"
+    await progress_tracker.create_progress(task_id, 6)
+    await progress_tracker.update_progress(task_id, 3, status=TaskStatus.RUNNING, chapter_completed=1)
+    progress = await progress_tracker.get_progress(task_id)
+    progress.last_update_at = datetime.now() - timedelta(seconds=TASK_STALE_AFTER_SECONDS + 10)
+
+    manager._tasks[task_id] = asyncio.create_task(asyncio.sleep(30))
+    manager._task_configs[task_id] = GenerationConfig(novel_id="novel-1", total_chapters=6)
+
+    def fake_load_checkpoint(checkpoint_task_id):
+        assert checkpoint_task_id == task_id
+        return {
+            "saved_at": "2026-05-10T23:40:00",
+            "progress": {
+                "completed_chapters": [1, 2, 3],
+                "total_chapters": 6,
+            },
+        }
+
+    monkeypatch.setattr(manager._checkpoint_manager, "load_checkpoint", fake_load_checkpoint)
+
+    try:
+        tasks = await manager.get_all_tasks()
+        task = next(item for item in tasks if item["task_id"] == task_id)
+
+        assert task["is_stale"] is True
+        assert task["seconds_since_update"] >= TASK_STALE_AFTER_SECONDS
+        assert task["has_checkpoint"] is True
+        assert task["checkpoint_saved_at"] == "2026-05-10T23:40:00"
+        assert task["checkpoint_completed_chapters"] == 3
+        assert task["checkpoint_total_chapters"] == 6
+        assert "断点恢复" in task["recovery_hint"]
+    finally:
+        manager._tasks[task_id].cancel()
+        try:
+            await manager._tasks[task_id]
+        except asyncio.CancelledError:
+            pass
+
+
+@pytest.mark.asyncio
 async def test_pause_and_continue_routes_delegate_to_task_manager(monkeypatch):
     from fastapi import HTTPException
     from web.api.routes import generator

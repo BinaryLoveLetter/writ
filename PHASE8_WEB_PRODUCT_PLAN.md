@@ -13,10 +13,10 @@ Make the Web/API product the primary daily workflow for full-process automated w
 
 ## 2. Long-Task Reliability
 
-- [ ] Add task heartbeat/staleness metadata to task snapshots.
-- [ ] Distinguish running, paused, completed, failed, cancelled, and stale states in API output.
-- [ ] Surface latest checkpoint and recovery guidance in the Web task center.
-- [ ] Add backend and frontend tests for stale/recovery metadata.
+- [x] Add task heartbeat/staleness metadata to task snapshots.
+- [x] Distinguish running, paused, completed, failed, cancelled, and stale states in API output.
+- [x] Surface latest checkpoint and recovery guidance in the Web task center.
+- [x] Add backend and frontend tests for stale/recovery metadata.
 
 ## 3. Chapter-Level Human Intervention
 
