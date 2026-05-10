@@ -117,7 +117,7 @@ npm run e2e:browser
 Expected result at the current baseline:
 
 ```text
-35 frontend tests passed
+37 frontend tests passed
 vite build completed
 browser E2E check completed
 ```
@@ -127,7 +127,8 @@ composable polls persisted pipeline status, exposes follow-up actions, and
 handles `completed_with_issues` without calling the backend. It also verifies
 the generation start -> pause -> continue control calls, local paused state,
 checkpoint listing, checkpoint resume calls, and paused/running state syncing
-from pipeline generation progress.
+from pipeline generation progress. It now also verifies follow-up action
+execution for publish-readiness checks and browser TXT export downloads.
 
 `web/frontend/src/tests/task-center.test.js` verifies the generation task
 center renders filtered task snapshots, exposes failed chapter numbers, calls
@@ -142,7 +143,10 @@ demand without calling the backend or any real LLM.
 `npm run e2e:browser` starts a temporary Vite server, launches local Chrome or
 Edge through `playwright-core`, and mocks every `/api` call. It covers the UI
 flow for create novel -> create chapter -> generate mock AI text -> save a
-manual revision -> export TXT without calling the backend or any real LLM.
+manual revision -> export TXT -> complete a mocked generation task -> run the
+post-generation publish-readiness and export actions without calling the
+backend or any real LLM. It writes a visual verification screenshot to
+`.tmp/browser-e2e-next-actions.png`.
 
 ## 3. Local Smoke Check
 

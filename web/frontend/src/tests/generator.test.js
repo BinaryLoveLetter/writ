@@ -31,11 +31,21 @@ describe('useGenerator pipeline flow', () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
     globalThis.WebSocket = MockWebSocket
+    Object.defineProperty(globalThis.URL, 'createObjectURL', {
+      value: vi.fn(() => 'blob:generator-export'),
+      configurable: true
+    })
+    Object.defineProperty(globalThis.URL, 'revokeObjectURL', {
+      value: vi.fn(),
+      configurable: true
+    })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   })
 
   afterEach(() => {
     vi.useRealTimers()
     globalThis.WebSocket = originalWebSocket
+    vi.restoreAllMocks()
   })
 
   it('starts generation and controls pause/continue state', async () => {
@@ -218,5 +228,58 @@ describe('useGenerator pipeline flow', () => {
     expect(generator.failedChapters.value).toBe(1)
     expect(generator.isGenerating.value).toBe(false)
     expect(generator.logs.value.some(log => log.message.includes('存在失败章节'))).toBe(true)
+  })
+
+  it('runs publish-readiness follow-up actions from normalized API targets', async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          passed: true,
+          score: 93,
+          summary: {
+            blockers: 0,
+            warnings: 1
+          }
+        }
+      }
+    })
+
+    const generator = useGenerator({ value: 'novel-1' })
+    const result = await generator.runPipelineAction({
+      action: 'publish_readiness',
+      method: 'GET',
+      target: '/api/novels/novel-1/publish-readiness',
+      description: '运行发布前硬性检查'
+    })
+
+    expect(axios.get).toHaveBeenCalledWith('/novels/novel-1/publish-readiness')
+    expect(result.score).toBe(93)
+    expect(generator.pipelineActionResult.value.action).toBe('publish_readiness')
+    expect(generator.logs.value.some(log => log.message.includes('发布检查通过'))).toBe(true)
+  })
+
+  it('runs export follow-up actions and triggers a browser download', async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          content: '导出正文',
+          format: 'txt'
+        }
+      }
+    })
+
+    const generator = useGenerator({ value: 'novel-1' })
+    const result = await generator.runPipelineAction({
+      action: 'export',
+      method: 'GET',
+      target: '/api/chapters/export/novel-1?format=txt',
+      description: '导出 TXT'
+    })
+
+    expect(axios.get).toHaveBeenCalledWith('/chapters/export/novel-1?format=txt')
+    expect(globalThis.URL.createObjectURL).toHaveBeenCalled()
+    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled()
+    expect(result).toEqual({ format: 'txt', downloaded: true })
+    expect(generator.logs.value.some(log => log.message.includes('TXT 导出'))).toBe(true)
   })
 })

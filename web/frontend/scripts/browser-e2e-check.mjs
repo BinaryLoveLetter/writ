@@ -16,6 +16,7 @@ const TEST_NOVEL_ID = 'browser-e2e-novel'
 const TEST_CHAPTER_ID = 'browser-e2e-chapter-1'
 const GENERATED_CONTENT = 'Generated browser E2E chapter content.'
 const REVISION_CONTENT = `${GENERATED_CONTENT}\n\nManual revision saved by browser E2E.`
+const ACTION_PANEL_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-next-actions.png')
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -129,6 +130,7 @@ async function setupApiMocks(page) {
     novels: [],
     chapters: [],
     exportFormats: [],
+    publishReadinessCalls: 0,
     saveCount: 0,
     requests: [],
   }
@@ -163,6 +165,29 @@ async function setupApiMocks(page) {
       }
       state.novels = [novel]
       return reply(success(novel))
+    }
+
+    if (method === 'GET' && endpoint.includes(`/novels/${TEST_NOVEL_ID}/publish-readiness`)) {
+      state.publishReadinessCalls += 1
+      return reply(success({
+        passed: true,
+        score: 94,
+        summary: {
+          progress_pct: 100,
+          written_chapters: 3,
+          target_chapters: 3,
+          overall_health: 92,
+          hook_rate: 80,
+          conflict_rate: 75,
+          character_count: 1,
+          outline_count: 3,
+          self_check_count: 3,
+          blockers: 0,
+          warnings: 0,
+          avg_slop_score: 12,
+        },
+        issues: [],
+      }))
     }
 
     if (method === 'GET' && endpoint === `/novels/${TEST_NOVEL_ID}`) {
@@ -219,6 +244,31 @@ async function setupApiMocks(page) {
       state.exportFormats.push(format)
       return reply(success({
         content: `${state.novels[0]?.title || 'Novel'}\n\n${state.chapters[0]?.content || ''}`,
+      }))
+    }
+
+    if (method === 'GET' && endpoint === '/generator/checkpoints') {
+      return reply(success([]))
+    }
+
+    if (method === 'POST' && endpoint === '/generator/start') {
+      return reply(success({
+        task_id: 'browser-e2e-generation',
+        message: 'Mock generation started',
+        generation_mode: 'sequential',
+      }))
+    }
+
+    if (method === 'GET' && endpoint === '/generator/status/browser-e2e-generation') {
+      return reply(success({
+        task_id: 'browser-e2e-generation',
+        status: 'completed',
+        progress_percent: 100,
+        completed_chapters: 3,
+        failed_chapters: 0,
+        total_chapters: 3,
+        current_chapter: 3,
+        estimated_time_remaining: 0,
       }))
     }
 
@@ -279,6 +329,46 @@ async function runBrowserFlow(baseUrl) {
   const context = await browser.newContext({ acceptDownloads: true, downloadsPath })
   await context.addInitScript(() => {
     window.localStorage.setItem('has_visited', 'true')
+    class BrowserE2EWebSocket {
+      constructor(url) {
+        this.url = url
+        this.readyState = 1
+        setTimeout(() => {
+          this.onopen?.({})
+          if (String(url).includes('/api/ws/generator/')) {
+            this.onmessage?.({
+              data: JSON.stringify({
+                type: 'progress_update',
+                data: {
+                  task_id: 'browser-e2e-generation',
+                  status: 'completed',
+                  progress_percent: 100,
+                  completed_chapters: 3,
+                  failed_chapters: 0,
+                  total_chapters: 3,
+                  current_chapter: 3,
+                  estimated_time_remaining: 0,
+                },
+              }),
+            })
+          }
+        }, 50)
+      }
+      send() {}
+      close() {
+        this.readyState = 3
+        this.onclose?.({})
+      }
+      addEventListener(type, handler) {
+        this[`on${type}`] = handler
+      }
+      removeEventListener() {}
+    }
+    BrowserE2EWebSocket.CONNECTING = 0
+    BrowserE2EWebSocket.OPEN = 1
+    BrowserE2EWebSocket.CLOSING = 2
+    BrowserE2EWebSocket.CLOSED = 3
+    window.WebSocket = BrowserE2EWebSocket
   })
   const page = await context.newPage()
   const pageErrors = []
@@ -340,12 +430,42 @@ async function runBrowserFlow(baseUrl) {
     assert(download.suggestedFilename().endsWith('.txt'), 'TXT export did not trigger a txt download')
     assert(state.exportFormats.includes('txt'), 'TXT export endpoint was not called')
 
+    await page.locator('[data-testid="open-full-generator"]').click()
+    await page.locator('[data-testid="start-full-generation"]').click()
+    await page.locator('[data-testid="pipeline-next-actions"]').waitFor({ state: 'visible', timeout: 10000 })
+    await page.screenshot({ path: ACTION_PANEL_SCREENSHOT, fullPage: false })
+    const publishReadinessBefore = state.publishReadinessCalls
+    const publishRequestPromise = page.waitForRequest(
+      request => request.url().includes(`/api/novels/${TEST_NOVEL_ID}/publish-readiness`),
+      { timeout: 10000 }
+    )
+    await page.locator('[data-testid="pipeline-action-publish_readiness"]').click()
+    await publishRequestPromise
+    const exportBefore = state.exportFormats.length
+    const actionExportPromise = page.waitForRequest(
+      request => request.url().includes(`/api/chapters/export/${TEST_NOVEL_ID}`),
+      { timeout: 10000 }
+    )
+    await page.locator('[data-testid="pipeline-action-export"]').click()
+    await actionExportPromise
+    await delay(300)
+    assert(
+      state.publishReadinessCalls === publishReadinessBefore + 1,
+      `publish-readiness follow-up action was not called; recent requests: ${state.requests.slice(-12).join(', ')}`
+    )
+    assert(
+      state.exportFormats.length === exportBefore + 1,
+      `follow-up TXT export was not called; recent requests: ${state.requests.slice(-12).join(', ')}`
+    )
+
     console.log('Browser E2E check passed:')
     console.log('- Created a novel through the UI')
     console.log('- Created and opened a chapter')
     console.log('- Generated mock AI content without real LLM calls')
     console.log('- Saved a manual revision')
     console.log('- Exported TXT through the browser download flow')
+    console.log('- Displayed and exercised generation follow-up actions')
+    console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)
   } finally {
     await context.close()
     await browser.close()

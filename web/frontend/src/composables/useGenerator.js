@@ -28,6 +28,52 @@ const VOLUME_PRESET_MAP = {
   epic: '超长篇(200章)'
 }
 
+function unwrapResponse(response) {
+  return response?.data?.data || response?.data || {}
+}
+
+function normalizeActionTarget(target = '') {
+  if (!target) return ''
+  let path = target
+  try {
+    const parsed = new URL(target, baseOrigin())
+    path = `${parsed.pathname}${parsed.search}`
+  } catch (e) {}
+  return path.startsWith('/api/') ? path.slice(4) : path
+}
+
+function baseOrigin() {
+  if (typeof window !== 'undefined' && window.location?.origin) return window.location.origin
+  return 'http://localhost'
+}
+
+function formatExportFilename(novelId, format) {
+  const extensionMap = {
+    markdown: 'md',
+    json: 'json',
+    txt: 'txt',
+  }
+  return `novel-${novelId || 'export'}.${extensionMap[format] || format || 'txt'}`
+}
+
+function downloadTextFile(content, filename, mimeType) {
+  if (
+    typeof document === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return false
+  }
+  const blob = new Blob([content], { type: `${mimeType};charset=utf-8` })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+  return true
+}
+
 export function useGenerator(novelId) {
   const selectedScale = ref('short_story')
   const volumeList = ref([])
@@ -157,6 +203,11 @@ export function useGenerator(novelId) {
     })
   }
 
+  function currentNovelId() {
+    if (typeof novelId === 'function') return novelId()
+    return novelId?.value || novelId || ''
+  }
+
   function syncTaskRunningState(status) {
     if (status === 'paused') {
       isGenerating.value = true
@@ -170,10 +221,12 @@ export function useGenerator(novelId) {
   async function startGeneration() {
     try {
       isGenerating.value = true
+      pipelineNextActions.value = []
+      pipelineActionResult.value = null
       addLog('正在启动生成任务...', 'info')
 
       const payload = {
-        novel_id: typeof novelId === 'function' ? novelId() : novelId.value,
+        novel_id: currentNovelId(),
         total_chapters: config.value.total_chapters,
         chapter_length: config.value.chapter_length,
         creativity: config.value.creativity,
@@ -225,6 +278,7 @@ export function useGenerator(novelId) {
           pollInterval = null
           isGenerating.value = false
           isPaused.value = false
+          setTerminalActions('completed', status.failed_chapters)
           addLog('🎉 生成完成！', 'success')
           showToast('小说生成完成！', 'success')
         } else if (status.status === 'failed') {
@@ -232,6 +286,7 @@ export function useGenerator(novelId) {
           pollInterval = null
           isGenerating.value = false
           isPaused.value = false
+          setTerminalActions('failed', status.failed_chapters)
           addLog('❌ 生成失败: ' + status.error_message, 'error')
           showToast('生成失败', 'error')
         } else if (status.status === 'cancelled') {
@@ -239,6 +294,7 @@ export function useGenerator(novelId) {
           pollInterval = null
           isGenerating.value = false
           isPaused.value = false
+          setTerminalActions('cancelled', status.failed_chapters)
           addLog('⚠️ 任务已取消', 'warning')
         }
       } catch (error) {
@@ -328,16 +384,19 @@ export function useGenerator(novelId) {
             showToast('小说生成完成！', 'success')
             isGenerating.value = false
             isPaused.value = false
+            setTerminalActions('completed', data.failed_chapters)
             cleanup()
           } else if (data.status === 'failed') {
             addLog('❌ 生成失败', 'error')
             showToast('生成失败', 'error')
             isGenerating.value = false
             isPaused.value = false
+            setTerminalActions('failed', data.failed_chapters)
           } else if (data.status === 'cancelled') {
             addLog('⚠️ 任务已取消', 'warning')
             isGenerating.value = false
             isPaused.value = false
+            setTerminalActions('cancelled', data.failed_chapters)
           }
         }
       } catch (error) {
@@ -377,6 +436,60 @@ export function useGenerator(novelId) {
   const pipelineId = ref(null)
   const pipelineStatus = ref(null)
   const pipelineNextActions = ref([])
+  const pipelineActionRunning = ref('')
+  const pipelineActionResult = ref(null)
+
+  function buildTerminalActions(status, failedCount = 0) {
+    const id = currentNovelId()
+    if (!id) return []
+    if (status === 'completed' && Number(failedCount || 0) > 0) {
+      return [
+        {
+          action: 'review_failed_chapters',
+          method: 'GET',
+          target: `/api/novels/health/${id}`,
+          description: '查看缺失或失败章节，修复后再运行发布检查。'
+        },
+        {
+          action: 'resume_or_regenerate',
+          method: 'GET',
+          target: '/api/generator/checkpoints',
+          description: '检查是否有可恢复断点；没有断点时回到章节列表处理失败章节。'
+        },
+      ]
+    }
+    if (status === 'completed') {
+      return [
+        {
+          action: 'publish_readiness',
+          method: 'GET',
+          target: `/api/novels/${id}/publish-readiness`,
+          description: '运行发布前硬性检查，确认完整度、质量门槛和规则审计结果。'
+        },
+        {
+          action: 'export',
+          method: 'GET',
+          target: `/api/chapters/export/${id}?format=txt`,
+          description: '发布检查通过后导出 TXT。'
+        },
+      ]
+    }
+    if (status === 'failed' || status === 'cancelled') {
+      return [
+        {
+          action: 'inspect_checkpoint',
+          method: 'GET',
+          target: '/api/generator/checkpoints',
+          description: '检查是否有可恢复断点。'
+        },
+      ]
+    }
+    return []
+  }
+
+  function setTerminalActions(status, failedCount = 0) {
+    pipelineNextActions.value = buildTerminalActions(status, failedCount)
+  }
 
   async function fetchCheckpoints() {
     try {
@@ -409,6 +522,76 @@ export function useGenerator(novelId) {
       if (!action?.description) return
       addLog(`下一步: ${action.description}`, action.action === 'publish_readiness' ? 'success' : 'info')
     })
+  }
+
+  async function runPipelineAction(action) {
+    if (!action?.action) return null
+    pipelineActionRunning.value = action.action
+    try {
+      const id = currentNovelId()
+      if (action.action === 'publish_readiness') {
+        const target = normalizeActionTarget(action.target || `/api/novels/${id}/publish-readiness`)
+        const readiness = unwrapResponse(await axios.get(target))
+        const summary = readiness.summary || {}
+        pipelineActionResult.value = { action: action.action, data: readiness }
+        const issueText = `${summary.blockers || 0} 阻断 / ${summary.warnings || 0} 警告`
+        addLog(`发布检查${readiness.passed ? '通过' : '未通过'}：${readiness.score ?? 0}/100，${issueText}`, readiness.passed ? 'success' : 'warning')
+        showToast(readiness.passed ? '发布检查通过' : '发布检查未通过，请查看阻断项', readiness.passed ? 'success' : 'warning')
+        return readiness
+      }
+
+      if (action.action === 'export') {
+        const target = normalizeActionTarget(action.target || `/api/chapters/export/${id}?format=txt`)
+        const exported = unwrapResponse(await axios.get(target))
+        const format = new URL(target, baseOrigin()).searchParams.get('format') || 'txt'
+        let content = exported.content || exported.export?.content || exported
+        if (typeof content !== 'string') {
+          content = JSON.stringify(exported.export || exported, null, 2)
+        }
+        const mimeType = format === 'markdown' ? 'text/markdown' : (format === 'json' ? 'application/json' : 'text/plain')
+        const downloaded = downloadTextFile(content, formatExportFilename(id, format), mimeType)
+        pipelineActionResult.value = { action: action.action, data: { format, downloaded } }
+        addLog(`已准备 ${format.toUpperCase()} 导出${downloaded ? '并触发下载' : ''}`, 'success')
+        showToast(`已导出 ${format.toUpperCase()}`, 'success')
+        return { format, downloaded }
+      }
+
+      if (action.action === 'inspect_checkpoint' || action.action === 'resume_or_regenerate') {
+        await fetchCheckpoints()
+        const available = checkpoints.value.filter(checkpoint =>
+          !checkpoint.novel_id || checkpoint.novel_id === id
+        )
+        pipelineActionResult.value = { action: action.action, data: available }
+        addLog(`断点检查完成：发现 ${available.length} 个当前小说可恢复断点`, available.length > 0 ? 'warning' : 'info')
+        showToast(available.length > 0 ? '发现可恢复断点' : '当前小说暂无可恢复断点', available.length > 0 ? 'warning' : 'info')
+        return available
+      }
+
+      if (action.action === 'review_failed_chapters') {
+        const target = normalizeActionTarget(action.target || `/api/novels/health/${id}`)
+        const health = unwrapResponse(await axios.get(target))
+        pipelineActionResult.value = { action: action.action, data: health }
+        addLog(`健康度复查完成：${health.overall_health ?? '--'}/100，请在任务中心或章节列表处理失败章节`, 'info')
+        showToast('已刷新健康度结果', 'info')
+        return health
+      }
+
+      const target = normalizeActionTarget(action.target)
+      if (!target) return null
+      const method = (action.method || 'GET').toLowerCase()
+      const response = method === 'post' ? await axios.post(target) : await axios.get(target)
+      const data = unwrapResponse(response)
+      pipelineActionResult.value = { action: action.action, data }
+      addLog(`已执行后续动作：${action.description || action.action}`, 'success')
+      return data
+    } catch (error) {
+      console.error('执行后续动作失败:', error)
+      addLog(`后续动作失败：${action.description || action.action}`, 'error')
+      showToast('后续动作执行失败', 'error')
+      return null
+    } finally {
+      pipelineActionRunning.value = ''
+    }
   }
 
   function applyPipelineStatus(data) {
@@ -484,6 +667,7 @@ export function useGenerator(novelId) {
     try {
       isGenerating.value = true
       isPaused.value = false
+      pipelineActionResult.value = null
       addLog('正在启动一键全流程生成...', 'info')
       const res = await axios.post('/generator/one-click', params)
       const d = res.data.data
@@ -506,6 +690,9 @@ export function useGenerator(novelId) {
     isGenerating.value = false
     isPaused.value = false
     logs.value = []
+    pipelineNextActions.value = []
+    pipelineActionResult.value = null
+    pipelineActionRunning.value = ''
   }
 
   function getThrillDensityPresets() {
@@ -549,10 +736,13 @@ export function useGenerator(novelId) {
     pipelineId,
     pipelineStatus,
     pipelineNextActions,
+    pipelineActionRunning,
+    pipelineActionResult,
     fetchCheckpoints,
     resumeFromCheckpoint,
     fetchPipelineStatus,
     oneClickGenerate,
+    runPipelineAction,
     getThrillDensityPresets
   }
 }

@@ -7,7 +7,7 @@
       </div>
 
       <GeneratorConfig
-        v-if="!isGenerating"
+        v-if="!showProgressPanel"
         :scale-presets="scalePresets"
         :selected-scale="selectedScale"
         :config="config"
@@ -22,7 +22,7 @@
         @update-volume="updateVolumeTitle"
       />
 
-      <div v-if="!isGenerating && currentCheckpoints.length > 0" class="checkpoint-panel">
+      <div v-if="!showProgressPanel && currentCheckpoints.length > 0" class="checkpoint-panel">
         <div class="checkpoint-header">
           <h3 class="cinnabar-text">可恢复断点</h3>
           <button class="btn-gothic btn-small" @click="fetchCheckpoints" aria-label="刷新断点">刷新</button>
@@ -44,7 +44,7 @@
       </div>
 
       <GeneratorProgress
-        v-else
+        v-if="showProgressPanel"
         :current-scale-label="currentScaleLabel"
         :cancelling="cancelling"
         :is-paused="isPaused"
@@ -55,23 +55,28 @@
         :chapter-length="config.chapter_length"
         :estimated-time-remaining="estimatedTimeRemaining"
         :logs="logs"
+        :next-actions="pipelineNextActions"
+        :action-running="pipelineActionRunning"
         :format-time="formatTime"
         @pause="pauseTask"
         @continue="continueTask"
         @cancel="cancelTask"
+        @run-action="runPipelineAction"
       />
 
       <div class="modal-footer">
-        <button class="btn-gothic" @click="close" v-if="!isGenerating" aria-label="取消">取消</button>
+        <button class="btn-gothic" @click="close" v-if="!showProgressPanel" aria-label="取消">取消</button>
         <button
           class="btn-gothic btn-primary"
+          data-testid="start-full-generation"
           @click="startGeneration"
           :disabled="isGenerating || !isValid"
-          v-if="!isGenerating"
+          v-if="!showProgressPanel"
           aria-label="开始生成"
         >
           🚀 开始生成
         </button>
+        <button class="btn-gothic" @click="close" v-if="showProgressPanel && !isGenerating" aria-label="关闭生成结果">关闭</button>
       </div>
     </div>
   </div>
@@ -103,6 +108,8 @@ const {
   failedChapters,
   estimatedTimeRemaining,
   logs,
+  pipelineNextActions,
+  pipelineActionRunning,
   checkpoints,
   volumeCount,
   estimatedWords,
@@ -120,12 +127,17 @@ const {
   reset,
   fetchCheckpoints,
   resumeFromCheckpoint,
+  runPipelineAction,
 } = useGenerator(() => props.novelId)
 
 const currentCheckpoints = computed(() =>
   checkpoints.value.filter(checkpoint =>
     !checkpoint.novel_id || checkpoint.novel_id === props.novelId
   )
+)
+
+const showProgressPanel = computed(() =>
+  isGenerating.value || pipelineNextActions.value.length > 0
 )
 
 function updateVolumeTitle({ index, title }) {

@@ -36,7 +36,7 @@
             {{ generatingChapter ? `⏳ 正在生成第${(chapters.length || 0) + 1}章...` : '🤖 生成下一章' }}
           </button>
           <div v-if="generatingChapter" class="generating-hint">AI写作中，预计需要30秒-2分钟，请耐心等待</div>
-          <button class="btn-gothic btn-accent" @click="showFullGenerator = true" aria-label="一键生成全书">
+          <button class="btn-gothic btn-accent" data-testid="open-full-generator" @click="showFullGenerator = true" aria-label="一键生成全书">
             🚀 一键生成全书
           </button>
           <button class="btn-gothic btn-small" @click="editNovel" aria-label="编辑小说">
