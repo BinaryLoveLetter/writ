@@ -122,6 +122,15 @@
       @task-changed="loadNovelDetail"
     />
 
+    <NextBestActionPanel
+      :novel-id="novelId"
+      @open-chapter="openChapterByNumber"
+      @open-readiness="scrollToSection('readiness')"
+      @open-generator="showFullGenerator = true"
+      @open-export="exportNovel('txt')"
+    />
+
+    <div id="section-readiness"></div>
     <PublishReadinessPanel
       :novel-id="novelId"
       @open-chapter-number="openChapterByNumber"
@@ -350,6 +359,7 @@ import GenerationTaskCenter from '../components/GenerationTaskCenter.vue'
 import PublishReadinessPanel from '../components/PublishReadinessPanel.vue'
 import ChapterInterventionPanel from '../components/ChapterInterventionPanel.vue'
 import LlmControlPanel from '../components/LlmControlPanel.vue'
+import NextBestActionPanel from '../components/NextBestActionPanel.vue'
 
 const route = useRoute()
 const router = useRouter()

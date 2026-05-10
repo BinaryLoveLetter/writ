@@ -41,9 +41,9 @@ Make the Web/API product the primary daily workflow for full-process automated w
 
 ## 6. Writing Product Experience
 
-- [ ] Improve story planning and review flow around outline, characters, foreshadowing, rhythm, and publish readiness.
-- [ ] Add a compact "next best action" panel so the user can decide what to do after generation or review.
-- [ ] Prefer offline deterministic checks for routine use, with live LLM checks as explicit actions.
+- [x] Improve story planning and review flow around outline, characters, foreshadowing, rhythm, and publish readiness.
+- [x] Add a compact "next best action" panel so the user can decide what to do after generation or review.
+- [x] Prefer offline deterministic checks for routine use, with live LLM checks as explicit actions.
 - [ ] Verify the primary Web flow manually with screenshots.
 
 ## Execution Rules

@@ -130,6 +130,16 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert llm_report["budget"]["written_chapters"] == 1
         assert llm_report["budget"]["remaining_chapters"] == 2
 
+        next_actions_resp = client.get(f"/api/novels/{novel_id}/next-actions")
+        assert next_actions_resp.status_code == 200
+        next_actions_data = next_actions_resp.json()["data"]
+        assert next_actions_data["llm_calls"] is False
+        assert next_actions_data["summary"]["written_chapters"] == 1
+        action_types = {action["type"] for action in next_actions_data["actions"]}
+        assert "publish_blockers" in action_types
+        assert "continue_generation" in action_types
+        assert "chapter_intervention" in action_types
+
         export_resp = client.get(f"/api/chapters/export/{novel_id}?format=json")
         assert export_resp.status_code == 200
         export_data = export_resp.json()["data"]["export"]

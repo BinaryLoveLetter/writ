@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M60: 下一步创作动作面板 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增单作品 `next-actions` 离线 API，按发布阻断、生成进度、短章节和校准状态给出下一步动作；作品详情页新增“下一步创作动作”面板，能直接打开发布检查、启动生成、导出或定位章节，让写作产品体验从状态展示推进到行动引导
+- **修改文件**: `web/api/routes/novels.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/NextBestActionPanel.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/tests/next-best-action-panel.test.js`, `PHASE8_WEB_PRODUCT_PLAN.md`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_api_smoke.py --basetemp=.tmp\\pytest_phase8_next_actions -p no:cacheprovider` = 1 passed；`npm test -- src/tests/next-best-action-panel.test.js --run` = 2 passed
+- **提交**: 待提交
+
 ### M59: Web/API 生产部署准备 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增 Web/API 部署运行手册和非密钥生产环境模板，明确认证、CORS、LLM、DB_DIR、构建、预检、烟雾检查、备份和 live provider 检查流程；生产预检新增部署手册与 env 模板存在性检查，仍不打印任何密钥值

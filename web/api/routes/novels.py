@@ -197,6 +197,115 @@ def get_novel_llm_control_report(novel_id: str) -> Dict[str, Any]:
     }
 
 
+@router.get("/{novel_id}/next-actions")
+def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
+    """Return deterministic next best actions for the Web writing workflow."""
+    novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+
+    from web.api.services.publish_readiness import evaluate_novel_publish_readiness
+
+    readiness = evaluate_novel_publish_readiness(novel_id)
+    chapters = fetch_all(
+        "SELECT id, chapter_number, word_count FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
+        (novel_id,),
+    )
+    target_chapters = int(novel.get("target_chapters") or DEFAULT_TARGET_CHAPTERS)
+    chapter_length = int(novel.get("chapter_length") or DEFAULT_CHAPTER_LENGTH)
+    written_chapters = len(chapters)
+    actions: list[Dict[str, Any]] = []
+
+    blockers = int(readiness.get("summary", {}).get("blockers") or 0)
+    warnings = int(readiness.get("summary", {}).get("warnings") or 0)
+    if blockers:
+        actions.append({
+            "type": "publish_blockers",
+            "priority": "high",
+            "label": "修复发布阻断项",
+            "description": f"发布检查仍有 {blockers} 个阻断项，先处理后再导出。",
+            "target": f"/api/novels/{novel_id}/publish-readiness",
+            "llm_calls": False,
+        })
+    elif warnings:
+        actions.append({
+            "type": "publish_warnings",
+            "priority": "medium",
+            "label": "复核发布警告",
+            "description": f"发布检查通过前还有 {warnings} 个警告，建议人工抽样确认。",
+            "target": f"/api/novels/{novel_id}/publish-readiness",
+            "llm_calls": False,
+        })
+    else:
+        actions.append({
+            "type": "publish_export",
+            "priority": "medium",
+            "label": "导出成稿",
+            "description": "离线发布检查没有阻断项，可进入发布导出。",
+            "target": f"/api/novels/{novel_id}/publish-export?format=txt",
+            "llm_calls": False,
+        })
+
+    if written_chapters < target_chapters:
+        remaining = target_chapters - written_chapters
+        actions.append({
+            "type": "continue_generation",
+            "priority": "high" if written_chapters == 0 else "medium",
+            "label": "继续生成章节",
+            "description": f"目标 {target_chapters} 章，已写 {written_chapters} 章，还剩 {remaining} 章。",
+            "target": "/api/generator/start",
+            "llm_calls": True,
+        })
+
+    short_chapters = [
+        chapter for chapter in chapters
+        if int(chapter.get("word_count") or 0) < chapter_length * 0.7
+    ]
+    if short_chapters:
+        first_short = short_chapters[0]
+        actions.append({
+            "type": "chapter_intervention",
+            "priority": "medium",
+            "label": "扩写短章节",
+            "description": f"第 {first_short.get('chapter_number')} 章低于目标字数 70%，建议进入章节干预。",
+            "target": f"/api/chapters/interventions/{novel_id}",
+            "chapter_number": first_short.get("chapter_number"),
+            "llm_calls": False,
+        })
+
+    calibration_count = fetch_one(
+        "SELECT COUNT(*) AS count FROM publish_calibrations WHERE novel_id = ?",
+        (novel_id,),
+    )
+    if readiness.get("passed") and int(calibration_count.get("count") or 0) == 0:
+        actions.append({
+            "type": "calibration",
+            "priority": "low",
+            "label": "记录人工校准",
+            "description": "发布前建议保存一次人工复核结论，便于后续阈值校准。",
+            "target": f"/api/novels/{novel_id}/publish-calibrations",
+            "llm_calls": False,
+        })
+
+    priority_rank = {"high": 0, "medium": 1, "low": 2}
+    actions.sort(key=lambda item: priority_rank.get(item.get("priority", "low"), 9))
+    return {
+        "success": True,
+        "data": {
+            "novel_id": novel_id,
+            "llm_calls": False,
+            "summary": {
+                "written_chapters": written_chapters,
+                "target_chapters": target_chapters,
+                "readiness_score": readiness.get("score", 0),
+                "readiness_passed": bool(readiness.get("passed")),
+                "action_count": len(actions),
+            },
+            "actions": actions,
+        },
+    }
+
+
 def _readiness_options_from_query(
     min_progress_pct: float = 100.0,
     min_overall_health: float = 70.0,
