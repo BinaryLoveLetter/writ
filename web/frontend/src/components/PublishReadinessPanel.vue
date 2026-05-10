@@ -9,6 +9,9 @@
         <button class="btn-gothic btn-small" data-testid="readiness-threshold-toggle" @click="showThresholds = !showThresholds" aria-label="查看发布门槛">
           {{ showThresholds ? '收起门槛' : '查看门槛' }}
         </button>
+        <button class="btn-gothic btn-small" data-testid="readiness-calibration-toggle" @click="showCalibration = !showCalibration" aria-label="记录校准">
+          {{ showCalibration ? '收起校准' : '记录校准' }}
+        </button>
         <button class="btn-gothic btn-small" @click="loadReadiness" :disabled="loading" aria-label="刷新发布就绪检查">
           {{ loading ? '检查中...' : '刷新' }}
         </button>
@@ -93,6 +96,46 @@
         </div>
       </div>
     </div>
+
+    <div v-if="showCalibration" class="calibration-block" data-testid="readiness-calibration-form">
+      <div class="threshold-head">
+        <h4>样本校准记录</h4>
+        <span>不保存正文或密钥</span>
+      </div>
+      <div class="calibration-grid">
+        <label>
+          <span>人工结论</span>
+          <select v-model="calibrationForm.manual_verdict" data-testid="calibration-verdict">
+            <option value="pass">可发布</option>
+            <option value="needs_edit">需修改</option>
+            <option value="reject">不可发布</option>
+          </select>
+        </label>
+        <label>
+          <span>复核人</span>
+          <input v-model="calibrationForm.reviewer" data-testid="calibration-reviewer" placeholder="可留空" />
+        </label>
+        <label class="wide">
+          <span>问题标签</span>
+          <input v-model="calibrationTagsText" data-testid="calibration-tags" placeholder="例如：节奏慢, 人设弱, 结尾钩子不足" />
+        </label>
+        <label class="wide">
+          <span>备注</span>
+          <textarea v-model="calibrationForm.notes" data-testid="calibration-notes" rows="3" placeholder="只记录校准结论，不粘贴正文片段"></textarea>
+        </label>
+      </div>
+      <div class="calibration-actions">
+        <button
+          class="btn-gothic btn-primary btn-small"
+          data-testid="calibration-submit"
+          :disabled="calibrationSaving || !readiness"
+          @click="saveCalibration"
+        >
+          {{ calibrationSaving ? '保存中...' : '保存校准' }}
+        </button>
+        <span v-if="calibrationSaved" class="calibration-saved" data-testid="calibration-saved">已保存校准记录</span>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -112,6 +155,15 @@ const thresholds = ref(null)
 const loading = ref(false)
 const thresholdLoading = ref(false)
 const showThresholds = ref(false)
+const showCalibration = ref(false)
+const calibrationSaving = ref(false)
+const calibrationSaved = ref(false)
+const calibrationTagsText = ref('')
+const calibrationForm = ref({
+  manual_verdict: 'needs_edit',
+  reviewer: '',
+  notes: '',
+})
 const errorMessage = ref('')
 
 const summary = computed(() => readiness.value?.summary || {})
@@ -176,12 +228,38 @@ async function loadThresholds() {
   }
 }
 
+async function saveCalibration() {
+  if (!props.novelId || !readiness.value) return
+  calibrationSaving.value = true
+  calibrationSaved.value = false
+  try {
+    const issue_tags = calibrationTagsText.value
+      .split(',')
+      .map(tag => tag.trim())
+      .filter(Boolean)
+    await axios.post(`/novels/${props.novelId}/publish-calibrations`, {
+      manual_verdict: calibrationForm.value.manual_verdict,
+      reviewer: calibrationForm.value.reviewer,
+      notes: calibrationForm.value.notes,
+      issue_tags,
+    })
+    calibrationSaved.value = true
+    showToast('校准记录已保存', 'success')
+  } catch (error) {
+    console.error('保存发布校准记录失败:', error)
+    showToast('校准记录保存失败', 'warning')
+  } finally {
+    calibrationSaving.value = false
+  }
+}
+
 watch(showThresholds, value => {
   if (value) loadThresholds()
 })
 
 watch(() => props.novelId, () => {
   readiness.value = null
+  calibrationSaved.value = false
   loadReadiness()
 })
 
@@ -301,6 +379,11 @@ onMounted(() => {
   padding-top: 16px;
   border-top: 1px solid var(--border-ink);
 }
+.calibration-block {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-ink);
+}
 .threshold-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 12px; }
 .threshold-head h4 { margin: 0; color: var(--gold-accent); font-size: 15px; }
 .threshold-head span { color: var(--ink-light); font-size: 12px; }
@@ -318,6 +401,31 @@ onMounted(() => {
 .threshold-row strong { color: var(--paper-white); }
 .threshold-row p { margin: 4px 0 0 0; color: var(--ink-light); font-size: 12px; line-height: 1.5; }
 .threshold-row span { color: var(--gold-light); font-size: 12px; white-space: nowrap; }
+.calibration-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.calibration-grid label {
+  display: grid;
+  gap: 6px;
+  color: var(--ink-light);
+  font-size: 12px;
+}
+.calibration-grid label.wide { grid-column: 1 / -1; }
+.calibration-grid input,
+.calibration-grid select,
+.calibration-grid textarea {
+  width: 100%;
+  padding: 9px 10px;
+  color: var(--paper-white);
+  border: 1px solid var(--border-ink);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.24);
+}
+.calibration-grid textarea { resize: vertical; min-height: 78px; }
+.calibration-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.calibration-saved { color: #8fe28f; font-size: 13px; }
 .btn-small { padding: 7px 12px; font-size: 13px; }
 .cinnabar-text { color: var(--cinnabar); letter-spacing: 1px; }
 
@@ -328,5 +436,6 @@ onMounted(() => {
   .readiness-header { align-items: flex-start; }
   .readiness-actions { justify-content: flex-start; }
   .summary-grid { grid-template-columns: 1fr; }
+  .calibration-grid { grid-template-columns: 1fr; }
 }
 </style>

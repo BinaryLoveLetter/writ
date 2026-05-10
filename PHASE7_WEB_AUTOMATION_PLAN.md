@@ -43,15 +43,17 @@
 目标：让完整成书样本的人工验收可沉淀，反向校准发布就绪阈值。
 
 执行步骤：
-- 新增样本校准记录结构，记录 novel_id、检查得分、人工结论、问题标签和备注。
-- 提供脚本导出校准报告，不记录正文或密钥。
-- Web 发布就绪面板增加校准记录入口。
-- 更新 `MANUAL_ACTIONS.md` 中真实完本样本校准流程。
+- [x] 新增样本校准记录结构，记录 novel_id、检查得分、人工结论、问题标签和备注。
+- [x] 提供脚本导出校准报告，不记录正文或密钥。
+- [x] Web 发布就绪面板增加校准记录入口。
+- [x] 更新 `MANUAL_ACTIONS.md` 中真实完本样本校准流程。
 
 验证：
-- 校准记录创建/读取测试。
-- CLI 报告测试。
-- 浏览器查看校准入口截图。
+- `pytest -q tests/test_publish_readiness.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_phase7_calibration -p no:cacheprovider`
+- `npm test -- src/tests/publish-readiness-panel.test.js --run`
+- `npm test -- --run`
+- `npm run build`
+- `npm run e2e:browser`
 
 ## 4. 长样本真实 MiniMax 演练
 

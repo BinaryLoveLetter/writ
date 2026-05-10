@@ -40,7 +40,9 @@ this file.
 - [ ] Calibrate publish-readiness thresholds with a complete real manuscript.
   - Why: the current gate is deterministic and useful, but final thresholds should be checked against a full target-quality sample.
   - Where: local database containing a complete generated manuscript.
-  - Verify: run `scripts\publish_readiness_check.py --novel-id <novel_id>` and compare the result with manual review notes.
+  - How: open the novel's Web detail page, review the manuscript manually, then use the publish-readiness panel's calibration form to save `manual_verdict`, issue tags, reviewer, and notes.
+  - Safety: do not paste manuscript excerpts, API keys, provider tokens, or private account data into calibration notes.
+  - Verify: run `scripts\publish_readiness_check.py --novel-id <novel_id>` and compare the result with manual review notes; export the metadata-only report with `scripts\publish_calibration_report.py --novel-id <novel_id>`.
 
 ## Product Direction
 

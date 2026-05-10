@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M51: 真实样本发布校准记录 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `publish_calibrations` 表、发布校准 Web API、发布就绪面板校准入口和 `scripts/publish_calibration_report.py`，用于保存完整样本人工复核结论、问题标签和发布检查快照；校准记录与报告只保存元数据，不保存章节正文或 API Key
+- **修改文件**: `web/database.py`, `web/api/services/publish_calibration.py`, `web/api/routes/novels.py`, `scripts/publish_calibration_report.py`, `web/frontend/src/components/PublishReadinessPanel.vue`, `web/frontend/src/tests/publish-readiness-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `tests/test_publish_readiness.py`, `tests/test_api_smoke.py`, `MANUAL_ACTIONS.md`, `PHASE7_WEB_AUTOMATION_PLAN.md`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_publish_readiness.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_phase7_calibration -p no:cacheprovider` = 10 passed；`npm test -- src/tests/publish-readiness-panel.test.js --run` = 4 passed；`npm test -- --run` = 39 passed；`npm run build` 通过；`npm run e2e:browser` 通过并刷新 `.tmp/browser-e2e-next-actions.png`
+- **提交**: 待提交
+
 ### M50: 发布检查通过才导出的 Web/API 收口 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增 `GET /api/novels/{novel_id}/publish-export`，先运行离线发布就绪门槛，只有通过才返回 TXT/Markdown/JSON 导出内容和元数据；前端生成后续动作的导出改走该收口接口，未通过时阻止下载半成品并记录阻断摘要
@@ -393,6 +400,7 @@
 - 新增 Phase 7 Web 自动化计划，明确后续 6 项：Web 终态后续动作入口、自动导出收口、真实样本校准记录、长样本 MiniMax 演练、生产配置安全收口、发布验证清单与回归基线
 - 生成完成后的 Web 弹窗现在会保留进度面板并显示“后续动作”，可直接运行发布检查、导出 TXT、复查失败章节或检查断点；浏览器 E2E 已覆盖该面板并输出 `.tmp/browser-e2e-next-actions.png`
 - 新增发布收口导出 API：`GET /api/novels/{novel_id}/publish-export` 会先运行发布就绪门槛，只有通过才返回导出内容；前端后续动作导出改走该接口，未通过时不下载半成品
+- 新增真实样本校准记录闭环：Web 发布就绪面板可保存人工结论、问题标签、复核人和备注；`scripts/publish_calibration_report.py` 可导出 metadata-only 校准报告，不包含正文或密钥
 - 新增 `web/frontend/src/tests/task-center.test.js` 覆盖任务中心渲染、继续任务和断点恢复；前端稳定测试基线更新为 32 passed
 - `/api/generator/tasks` 改为返回 `ProgressTracker` 任务快照，包含 paused/running 状态、进度百分比、章节计数和错误信息；后端稳定测试基线更新为 102 passed
 - 更新 `FULL_NOVEL_GENERATOR_GUIDE.md` 暂停/恢复说明：前端可从轮询、WebSocket 和 pipeline 进度同步 `paused/running`，独立任务中心仍作为未来优化

@@ -113,6 +113,24 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert gated_export_data["ready"] is False
         assert gated_export_data["export"] is None
 
+        calibration_resp = client.post(
+            f"/api/novels/{novel_id}/publish-calibrations",
+            json={
+                "manual_verdict": "needs_edit",
+                "issue_tags": ["smoke"],
+                "notes": "metadata only",
+                "reviewer": "api-smoke",
+            },
+        )
+        assert calibration_resp.status_code == 200
+        calibration_data = calibration_resp.json()["data"]
+        assert calibration_data["manual_verdict"] == "needs_edit"
+        assert calibration_data["issue_tags"] == ["smoke"]
+
+        calibration_list_resp = client.get(f"/api/novels/{novel_id}/publish-calibrations")
+        assert calibration_list_resp.status_code == 200
+        assert len(calibration_list_resp.json()["data"]) == 1
+
         delete_char_resp = client.delete(f"/api/characters/{character_id}")
         assert delete_char_resp.status_code == 200
 

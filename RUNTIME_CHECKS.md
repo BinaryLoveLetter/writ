@@ -59,7 +59,8 @@ engine against the real Jinja2 templates. It does not make LLM calls.
 `tests/test_publish_readiness.py` is included in the stable run. It verifies the
 deterministic publish-readiness gate, the `GET
 /api/novels/{novel_id}/publish-export` wrapper, and blocked export behavior
-without making LLM calls.
+without making LLM calls. It also verifies metadata-only manual calibration
+records and the calibration report CLI.
 
 `tests/test_production_config_check.py` is included in the stable run. It
 verifies the production preflight script reports missing blockers, redacts
@@ -118,7 +119,7 @@ npm run e2e:browser
 Expected result at the current baseline:
 
 ```text
-38 frontend tests passed
+39 frontend tests passed
 vite build completed
 browser E2E check completed
 ```
@@ -140,15 +141,17 @@ calling the backend.
 `web/frontend/src/tests/publish-readiness-panel.test.js` verifies the publish
 readiness panel loads deterministic gate results, renders blockers and
 warnings, opens chapter-linked issues, and fetches the threshold guide on
-demand without calling the backend or any real LLM.
+demand without calling the backend or any real LLM. It also verifies saving a
+manual calibration record without sending manuscript content.
 
 `npm run e2e:browser` starts a temporary Vite server, launches local Chrome or
 Edge through `playwright-core`, and mocks every `/api` call. It covers the UI
 flow for create novel -> create chapter -> generate mock AI text -> save a
-manual revision -> export TXT -> complete a mocked generation task -> run the
-post-generation publish-readiness and publish-gated export actions without
-calling the backend or any real LLM. It writes a visual verification screenshot
-to `.tmp/browser-e2e-next-actions.png`.
+manual revision -> save a metadata-only publish calibration record -> export
+TXT -> complete a mocked generation task -> run the post-generation
+publish-readiness and publish-gated export actions without calling the backend
+or any real LLM. It writes a visual verification screenshot to
+`.tmp/browser-e2e-next-actions.png`.
 
 ## 3. Local Smoke Check
 
@@ -272,3 +275,13 @@ Print the current gate thresholds without evaluating a novel:
 
 This threshold guide is offline and does not call real LLM providers. Use it as
 the baseline when calibrating the gate against a real complete-book sample.
+
+Export manual calibration records without manuscript content:
+
+```bash
+.venv\Scripts\python.exe scripts\publish_calibration_report.py --novel-id <novel_id>
+```
+
+Use `--json` or `--output <path>` for machine-readable review archives. The
+report includes scores, verdicts, tags, notes, and sanitized issue summaries
+only; it does not include chapter text or API keys.

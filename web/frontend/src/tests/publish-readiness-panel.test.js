@@ -5,6 +5,7 @@ import PublishReadinessPanel from '../components/PublishReadinessPanel.vue'
 vi.mock('../utils/axios', () => ({
   default: {
     get: vi.fn(),
+    post: vi.fn(),
   }
 }))
 
@@ -132,5 +133,38 @@ describe('PublishReadinessPanel', () => {
     expect(wrapper.get('[data-testid="readiness-thresholds"]').text()).toContain('不调用 LLM')
     expect(wrapper.text()).toContain('min_progress_pct')
     expect(wrapper.text()).toContain('chapters.none')
+  })
+
+  it('saves a manual calibration record without manuscript content', async () => {
+    mockReadiness()
+    axios.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          id: 'calibration-1',
+          manual_verdict: 'needs_edit'
+        }
+      }
+    })
+
+    const wrapper = mount(PublishReadinessPanel, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="readiness-calibration-toggle"]').trigger('click')
+    await wrapper.get('[data-testid="calibration-verdict"]').setValue('reject')
+    await wrapper.get('[data-testid="calibration-reviewer"]').setValue('tester')
+    await wrapper.get('[data-testid="calibration-tags"]').setValue('节奏慢, 人设弱')
+    await wrapper.get('[data-testid="calibration-notes"]').setValue('只保存结论，不粘贴正文')
+    await wrapper.get('[data-testid="calibration-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(axios.post).toHaveBeenCalledWith('/novels/novel-1/publish-calibrations', {
+      manual_verdict: 'reject',
+      reviewer: 'tester',
+      notes: '只保存结论，不粘贴正文',
+      issue_tags: ['节奏慢', '人设弱']
+    })
+    expect(wrapper.get('[data-testid="calibration-saved"]').text()).toContain('已保存')
   })
 })

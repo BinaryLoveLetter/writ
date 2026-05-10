@@ -131,6 +131,7 @@ async function setupApiMocks(page) {
     chapters: [],
     exportFormats: [],
     publishReadinessCalls: 0,
+    calibrationRecords: [],
     saveCount: 0,
     requests: [],
   }
@@ -187,6 +188,18 @@ async function setupApiMocks(page) {
           avg_slop_score: 12,
         },
         issues: [],
+      }))
+    }
+
+    if (method === 'POST' && endpoint === `/novels/${TEST_NOVEL_ID}/publish-calibrations`) {
+      const body = await postJson(request)
+      state.calibrationRecords.push(body)
+      return reply(success({
+        id: `calibration-${state.calibrationRecords.length}`,
+        novel_id: TEST_NOVEL_ID,
+        readiness_score: 94,
+        readiness_passed: true,
+        ...body,
       }))
     }
 
@@ -448,6 +461,12 @@ async function runBrowserFlow(baseUrl) {
 
     await page.goto(`${baseUrl}/novels/${TEST_NOVEL_ID}`)
     await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
+    await page.locator('[data-testid="readiness-calibration-toggle"]').click()
+    await page.locator('[data-testid="calibration-tags"]').fill('browser-e2e')
+    await page.locator('[data-testid="calibration-notes"]').fill('metadata-only calibration')
+    await page.locator('[data-testid="calibration-submit"]').click()
+    await page.locator('[data-testid="calibration-saved"]').waitFor({ state: 'visible', timeout: 10000 })
+    assert(state.calibrationRecords.length === 1, 'publish calibration record was not saved')
     const downloadPromise = page.waitForEvent('download', { timeout: 10000 })
     await page.locator('[data-testid="export-txt"]').click()
     const download = await downloadPromise
@@ -487,6 +506,7 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Created and opened a chapter')
     console.log('- Generated mock AI content without real LLM calls')
     console.log('- Saved a manual revision')
+    console.log('- Saved a metadata-only publish calibration record')
     console.log('- Exported TXT through the browser download flow')
     console.log('- Displayed and exercised generation follow-up actions')
     console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)

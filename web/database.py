@@ -281,6 +281,22 @@ def init_db():
             FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
         )
     """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS publish_calibrations (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            readiness_score REAL DEFAULT 0,
+            readiness_passed INTEGER DEFAULT 0,
+            manual_verdict TEXT NOT NULL,
+            issue_tags TEXT DEFAULT '[]',
+            notes TEXT DEFAULT '',
+            reviewer TEXT DEFAULT '',
+            readiness_snapshot TEXT DEFAULT '{}',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+        )
+    """)
     
     conn.commit()
     
@@ -322,6 +338,7 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_pipelines_novel ON generation_pipelines(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_pipelines_task ON generation_pipelines(task_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_pipelines_status ON generation_pipelines(status)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_publish_calibrations_novel ON publish_calibrations(novel_id, created_at)')
         conn.commit()
     except Exception as e:
         logger.warning(f"创建索引失败（可忽略）: {e}")
@@ -390,6 +407,21 @@ def _migrate_db():
                 "ALTER TABLE novel_memory ADD COLUMN chapter_end INTEGER DEFAULT 0",
                 "ALTER TABLE novel_memory ADD COLUMN priority INTEGER DEFAULT 0",
                 "ALTER TABLE novel_memory ADD COLUMN heat INTEGER DEFAULT 0",
+            ]),
+            (7, "publish_calibrations", [
+                """CREATE TABLE IF NOT EXISTS publish_calibrations (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    readiness_score REAL DEFAULT 0,
+                    readiness_passed INTEGER DEFAULT 0,
+                    manual_verdict TEXT NOT NULL,
+                    issue_tags TEXT DEFAULT '[]',
+                    notes TEXT DEFAULT '',
+                    reviewer TEXT DEFAULT '',
+                    readiness_snapshot TEXT DEFAULT '{}',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
             ]),
         ]
 

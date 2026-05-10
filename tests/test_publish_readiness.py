@@ -186,6 +186,54 @@ def test_publish_readiness_api_returns_gate_result(tmp_path, monkeypatch):
     _reset_db_connection(db)
 
 
+def test_publish_calibration_record_and_report_omit_manuscript_content(tmp_path, monkeypatch, capsys):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from scripts.publish_calibration_report import main as calibration_report_main
+    from web.api.routes import novels
+
+    novel_id = _insert_novel(db, target_chapters=2, chapter_length=100)
+    _insert_character(db, novel_id)
+    content = (
+        "林测试站在山门前，夜风把衣角吹得猎猎作响。\n"
+        "钟声响起后，石门裂开一道缝，里面露出被火光照亮的台阶。\n"
+        "林测试说：「我会去。」他没有退，手指按住剑柄，向前跨出一步。\n"
+        "然而台阶尽头传来陌生人的笑声，门后还有谁？"
+    )
+    _insert_chapter(db, novel_id, 1, content)
+    _insert_chapter(db, novel_id, 2, content)
+
+    response = novels.create_publish_calibration(
+        novel_id,
+        novels.PublishCalibrationCreate(
+            manual_verdict="needs_edit",
+            issue_tags=["节奏慢", "结尾钩子不足"],
+            notes="需要补强第二章冲突，不粘贴正文。",
+            reviewer="manual-check",
+        ),
+    )
+
+    assert response["success"] is True
+    assert response["data"]["manual_verdict"] == "needs_edit"
+    assert response["data"]["readiness_score"] > 0
+    assert all("evidence" not in issue for issue in response["data"]["readiness_snapshot"]["issues"])
+
+    list_response = novels.get_publish_calibrations(novel_id)
+    assert len(list_response["data"]) == 1
+    assert list_response["data"][0]["issue_tags"] == ["节奏慢", "结尾钩子不足"]
+
+    exit_code = calibration_report_main(["--novel-id", novel_id, "--json"])
+    output = capsys.readouterr().out
+    report = json.loads(output)
+
+    assert exit_code == 0
+    assert report["content_included"] is False
+    assert report["total_records"] == 1
+    assert "林测试站在山门前" not in output
+    assert "节奏慢" in output
+
+    _reset_db_connection(db)
+
+
 def test_publish_ready_export_returns_content_after_gate_passes(tmp_path, monkeypatch):
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.routes import novels

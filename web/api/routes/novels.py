@@ -2,7 +2,7 @@
 小说管理API路由
 """
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any
 from uuid import uuid4
 import json
@@ -76,6 +76,13 @@ class PublishReadinessOptions(BaseModel):
     max_avg_slop_score: float = 8.0
     max_chapter_slop_score: float = 15.0
     require_self_checks: bool = False
+
+
+class PublishCalibrationCreate(BaseModel):
+    manual_verdict: str
+    issue_tags: list[str] = Field(default_factory=list)
+    notes: Optional[str] = ""
+    reviewer: Optional[str] = ""
 
 
 PUBLISH_EXPORT_FORMATS = {"txt", "markdown", "json"}
@@ -338,6 +345,42 @@ def _build_publish_export_payload(novel: Dict[str, Any], chapters: list[Dict[str
         "content": "\n".join(lines),
         "metadata": metadata,
     }
+
+
+@router.get("/{novel_id}/publish-calibrations")
+def get_publish_calibrations(novel_id: str) -> Dict[str, Any]:
+    """List manual publish-readiness calibration records for a novel."""
+    from web.api.services.publish_calibration import list_calibration_records
+
+    if not fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,)):
+        raise HTTPException(status_code=404, detail="小说不存在")
+    return {"success": True, "data": list_calibration_records(novel_id)}
+
+
+@router.post("/{novel_id}/publish-calibrations")
+def create_publish_calibration(novel_id: str, payload: PublishCalibrationCreate) -> Dict[str, Any]:
+    """Save a manual calibration verdict without storing manuscript content."""
+    from web.api.services.publish_calibration import create_calibration_record
+    from web.api.services.publish_readiness import evaluate_novel_publish_readiness
+
+    readiness = evaluate_novel_publish_readiness(novel_id)
+    if any(issue.get("code") == "novel.not_found" for issue in readiness.get("issues", [])):
+        raise HTTPException(status_code=404, detail="小说不存在")
+
+    try:
+        record = create_calibration_record(
+            novel_id,
+            manual_verdict=payload.manual_verdict,
+            issue_tags=payload.issue_tags,
+            notes=payload.notes or "",
+            reviewer=payload.reviewer or "",
+            readiness=readiness,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="小说不存在") from exc
+    return {"success": True, "data": record}
 
 
 @router.get("/{novel_id}")
