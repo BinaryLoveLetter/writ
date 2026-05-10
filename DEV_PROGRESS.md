@@ -230,6 +230,13 @@
 - **验证**: 文档差异检查通过，未修改运行代码
 - **提交**: 已提交
 
+### M41: 任务列表进度快照 API ✅
+- **日期**: 2026-05-10
+- **摘要**: `/api/generator/tasks` 改为从 `ProgressTracker` 返回真实任务快照，包含 `paused/running` 状态、进度百分比、当前章节、总章节、完成/失败章节和错误信息，为后续独立任务中心提供基础数据
+- **修改文件**: `web/api/services/task_manager.py`, `web/api/routes/generator.py`, `tests/test_generation_resume.py`, `FULL_NOVEL_GENERATOR_GUIDE.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `tests/test_generation_resume.py` = 9 passed；`tests/test_api_smoke.py` = 1 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 102 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -314,6 +321,7 @@
 ## 变更日志
 
 ### 2026-05-10
+- `/api/generator/tasks` 改为返回 `ProgressTracker` 任务快照，包含 paused/running 状态、进度百分比、章节计数和错误信息；后端稳定测试基线更新为 102 passed
 - 更新 `FULL_NOVEL_GENERATOR_GUIDE.md` 暂停/恢复说明：前端可从轮询、WebSocket 和 pipeline 进度同步 `paused/running`，独立任务中心仍作为未来优化
 - 前端 `useGenerator` 统一识别远端 `paused/running/pending` 状态，轮询、WebSocket 与 pipeline 进度会同步暂停按钮状态；前端稳定测试基线更新为 29 passed
 - 更新 `AUTOMATION_READINESS_REVIEW.md` 自动化成熟度评估，同步暂停/继续控制、后端 paused/running 状态、断点恢复前端入口，以及 Python 101 passed / 前端 28 passed 验证基线

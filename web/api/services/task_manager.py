@@ -481,15 +481,24 @@ class BackgroundTaskManager:
             "error_message": progress.error_message,
         }
     
-    def get_all_tasks(self) -> list:
+    async def get_all_tasks(self) -> list:
         """获取所有任务列表"""
         tasks = []
         for task_id, task in self._tasks.items():
             task_done = task.done() if task else True
+            progress = await progress_tracker.get_progress(task_id)
+            status = progress.status.value if progress else ("completed" if task_done else "running")
             tasks.append({
                 "task_id": task_id,
-                "status": "completed" if task_done else "running",
-                "is_done": task_done
+                "status": status,
+                "is_done": task_done,
+                "progress_percent": progress.progress_percent if progress else 100.0 if task_done else 0.0,
+                "current_chapter": progress.current_chapter if progress else 0,
+                "total_chapters": progress.total_chapters if progress else 0,
+                "completed_chapters": len(progress.completed_chapters) if progress else 0,
+                "failed_chapters": len(progress.failed_chapters) if progress else 0,
+                "estimated_time_remaining": progress.estimated_time_remaining if progress else None,
+                "error_message": progress.error_message if progress else None,
             })
         return tasks
     

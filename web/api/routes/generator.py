@@ -254,7 +254,7 @@ async def continue_task(task_id: str):
 async def list_tasks():
     """列出所有任务"""
     try:
-        active_tasks = task_manager.get_all_tasks()
+        active_tasks = await task_manager.get_all_tasks()
         return {
             "success": True,
             "data": active_tasks

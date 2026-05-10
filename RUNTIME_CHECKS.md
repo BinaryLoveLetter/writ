@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-101 passed
+102 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -46,7 +46,8 @@ pipeline with follow-up action hints.
 checkpoint interval defaults, checkpoint persistence when a generation task is
 cancelled, pause/continue route wrappers, and reported paused/running task
 status after pause/resume operations. It also verifies checkpoint listings
-include the associated `novel_id` for frontend filtering.
+include the associated `novel_id` for frontend filtering and that task list
+snapshots expose progress and paused status.
 
 `tests/test_agents.py` verifies the Planner, Observer, Reader, Verifier,
 Critic, Editor, Normalizer, and Radar agents with fake LLM clients and rule

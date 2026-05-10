@@ -221,6 +221,37 @@ async def test_pause_and_resume_update_reported_task_status():
 
 
 @pytest.mark.asyncio
+async def test_task_list_reports_progress_status_snapshot():
+    from web.api.services.novel_generator import TaskStatus, progress_tracker
+    from web.api.services.task_manager import BackgroundTaskManager
+
+    manager = BackgroundTaskManager()
+    task_id = "task-list-status-test"
+    await progress_tracker.create_progress(task_id, 4)
+    await progress_tracker.update_progress(task_id, 2, status=TaskStatus.PAUSED, chapter_completed=1)
+    await progress_tracker.update_progress(task_id, 2, chapter_failed=2)
+    manager._tasks[task_id] = asyncio.create_task(asyncio.sleep(30))
+
+    try:
+        tasks = await manager.get_all_tasks()
+        task = next(item for item in tasks if item["task_id"] == task_id)
+
+        assert task["status"] == "paused"
+        assert task["is_done"] is False
+        assert task["progress_percent"] == 25.0
+        assert task["current_chapter"] == 2
+        assert task["total_chapters"] == 4
+        assert task["completed_chapters"] == 1
+        assert task["failed_chapters"] == 1
+    finally:
+        manager._tasks[task_id].cancel()
+        try:
+            await manager._tasks[task_id]
+        except asyncio.CancelledError:
+            pass
+
+
+@pytest.mark.asyncio
 async def test_pause_and_continue_routes_delegate_to_task_manager(monkeypatch):
     from fastapi import HTTPException
     from web.api.routes import generator
