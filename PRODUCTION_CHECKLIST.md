@@ -22,10 +22,12 @@ Run after generation and before export/manual publishing review:
 ```bash
 .venv\Scripts\python.exe scripts\publish_readiness_check.py --novel-id <novel_id>
 .venv\Scripts\python.exe scripts\publish_calibration_report.py --novel-id <novel_id>
+.venv\Scripts\python.exe scripts\phase10_delivery_report.py --novel-id <novel_id> --live-report .tmp\phase10_medium_live_report.json --json --output .tmp\phase10_delivery_report.json --no-fail
 ```
 
-Both commands are offline and do not call real LLM providers. The calibration
-report is metadata-only and must not contain manuscript text or provider keys.
+These commands are offline and do not call real LLM providers. The calibration
+and Phase 10 delivery reports are metadata-only and must not contain manuscript
+text or provider keys.
 
 ## Optional Live LLM Checks
 
