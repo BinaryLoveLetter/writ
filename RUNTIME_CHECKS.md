@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-74 passed
+77 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -69,6 +69,10 @@ LLM calls.
 `tests/test_chapter_quality_metrics.py` verifies deterministic chapter
 coherence and consistency metrics and their legacy `ChapterGenerationEngine`
 entrypoints without making LLM calls.
+
+`tests/test_chapter_memory_extractors.py` verifies fallback character state and
+foreshadowing memory extractors with an isolated temporary SQLite database. It
+does not touch `data/novel_writer.db` or make LLM calls.
 
 ## 2. Frontend Checks
 

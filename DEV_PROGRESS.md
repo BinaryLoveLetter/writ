@@ -118,6 +118,13 @@
 - **验证**: `py_compile` 通过；`tests/test_chapter_quality_metrics.py tests/test_rule_audit.py` = 14 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 74 passed
 - **提交**: 已提交
 
+### M25: 章节保存后记忆抽取拆分第五步 ✅
+- **日期**: 2026-05-10
+- **摘要**: 从 `chapter_engine.py` 中拆出保存章节后的旧版回退记忆抽取到 `chapter_memory_extractors.py`，承接角色状态变化和自动伏笔写入；保留 `ChapterGenerationEngine._extract_character_states` 与 `_extract_foreshadowing` 兼容入口
+- **修改文件**: `web/api/services/chapter_engine.py`, `web/api/services/chapter_memory_extractors.py`, `tests/test_chapter_memory_extractors.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile` 通过；`tests/test_chapter_memory_extractors.py tests/test_chapter_quality_metrics.py` = 8 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 77 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -194,7 +201,7 @@
 | 1 | `prompt_engine.py` web 不使用，但 CLI/GUI 旧业务链路仍依赖 | 🟢 | 已核实保留（M18 覆盖） |
 | 2 | 8 个 Agent 无单元测试 | 🟢 | 已处理（M17 覆盖） |
 | 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅） | 🟢 | 已接受 |
-| 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 已开始处理（M21-M24 拆出文本工具、上下文卫生管道、规则审计和质量指标，后续可继续小步拆分） |
+| 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 已开始处理（M21-M25 拆出文本工具、上下文卫生管道、规则审计、质量指标和记忆抽取，后续可继续小步拆分） |
 | 5 | 浏览器级创建、章节、生成、修订、导出流程缺少 E2E | 🟢 | 已处理（M19 覆盖） |
 
 ---
@@ -202,6 +209,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 从 `chapter_engine.py` 拆出 `web/api/services/chapter_memory_extractors.py`，承接保存章节后的角色状态和自动伏笔回退记忆写入；保留 `ChapterGenerationEngine._extract_character_states` / `_extract_foreshadowing` 兼容入口
+- 新增 `tests/test_chapter_memory_extractors.py`，使用临时 SQLite 验证角色状态合并、自动伏笔写入和旧入口兼容；更新后端稳定测试基线为 77 passed
 - 从 `chapter_engine.py` 拆出 `web/api/services/chapter_quality_metrics.py`，承接连贯性与一致性评分；保留 `ChapterGenerationEngine._calc_coherence` / `_calc_consistency` 兼容入口
 - 新增 `tests/test_chapter_quality_metrics.py` 覆盖连贯性和一致性评分分支；更新后端稳定测试基线为 74 passed
 - 从 `chapter_engine.py` 拆出 `web/api/services/chapter_rule_audit.py`，承接死亡角色行动、题材禁忌、主角名变体、句子均匀性、字数异常和元信息泄露等确定性审计；保留 `ChapterGenerationEngine._rule_based_audit` 兼容入口
