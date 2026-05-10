@@ -259,6 +259,36 @@ describe('ChapterInterventionPanel', () => {
     })
   }
 
+  function mockRevisionDraft(chapterNumber = 2) {
+    axios.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          novel_id: 'novel-1',
+          chapter_id: `chapter-${chapterNumber}`,
+          chapter_number: chapterNumber,
+          title: `Chapter ${chapterNumber}`,
+          status_before: 'low_score',
+          overall_score_before: 60,
+          overall_rating_before: 'bad',
+          llm_calls: true,
+          saved: false,
+          draft_only: true,
+          original_content_included: false,
+          check_result_included: false,
+          draft_content_included: true,
+          original_word_count: 1200,
+          draft_word_count: 18,
+          draft_content: '这是只供人工确认的修订草稿。',
+          safeguards: {
+            does_not_overwrite_chapter: true,
+            requires_manual_apply: true,
+            rerun_self_check_after_apply: true
+          }
+        }
+      }
+    })
+  }
+
   it('previews the queue before opening self-check plan action targets', async () => {
     mockInterventions()
     mockQueue('run_missing_self_checks', 1, 'missing')
@@ -355,6 +385,64 @@ describe('ChapterInterventionPanel', () => {
     expect(wrapper.get('[data-testid="self-check-queue"]').text()).toContain('预计 0 次 LLM')
     await wrapper.get('[data-testid="self-check-queue-item"]').trigger('click')
     expect(wrapper.emitted('open-chapter')).toEqual([[2]])
+  })
+
+  it('creates a draft-only revision for a low-score queue item', async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          summary: { total: 0, blocker: 0, warning: 0, ready: 0 },
+          chapters: []
+        }
+      }
+    })
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          llm_calls: false,
+          content_included: false,
+          summary: {
+            total_chapters: 1,
+            checked_count: 1,
+            coverage_pct: 100,
+            missing_count: 0,
+            invalid_count: 0,
+            low_score_count: 1,
+            ok_count: 0,
+            min_required_score: 75,
+            needs_action: true
+          },
+          actions: [
+            { type: 'revise_low_score_chapters', label: '修订低分章节', count: 1, requires_llm: false }
+          ],
+          chapters: [
+            { chapter_id: 'chapter-2', chapter_number: 2, title: '第二章', status: 'low_score', action: { label: '修订后重跑自检' } }
+          ]
+        }
+      }
+    })
+
+    const wrapper = mount(ChapterInterventionPanel, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    mockQueue('revise_low_score_chapters', 2, 'low_score')
+    mockRevisionDraft(2)
+    await wrapper.get('[data-testid="self-check-action-revise_low_score_chapters"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="self-check-revision-draft"]').trigger('click')
+    await flushPromises()
+
+    expect(axios.post).toHaveBeenCalledWith('/chapters/self-check-queue/novel-1/revision-draft', {
+      chapter_number: 2,
+      confirm_llm: true
+    })
+    expect(wrapper.get('[data-testid="self-check-revision-draft-result"]').text()).toContain('修订草稿')
+    expect(wrapper.get('[data-testid="self-check-revision-draft-result"]').text()).toContain('未保存')
+    expect(wrapper.get('[data-testid="self-check-revision-draft-result"]').text()).toContain('这是只供人工确认的修订草稿')
+    expect(wrapper.get('[data-testid="self-check-revision-draft-result"]').text()).not.toContain('低分章节原文')
   })
 
   it('emits chapter actions', async () => {

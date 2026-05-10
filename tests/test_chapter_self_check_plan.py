@@ -249,3 +249,83 @@ async def test_self_check_queue_execute_api_requires_confirmation(tmp_path, monk
     assert db.fetch_one("SELECT id FROM chapter_self_checks LIMIT 1") is None
 
     _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_low_score_revision_draft_is_draft_only_and_requires_confirmation(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    original_content = "低分章节原文不应该被接口返回，也不应该被覆盖。"
+    _insert_chapter(db, novel_id, 1, original_content)
+    _insert_self_check(
+        db,
+        novel_id,
+        1,
+        json.dumps({"overall_score": 60, "fail_count": 2}, ensure_ascii=False),
+        "bad",
+    )
+
+    async def fake_llm_generate(_llm_client, **_kwargs):
+        return "这是只供人工确认的修订草稿。"
+
+    class FakeLLMClient:
+        pass
+
+    monkeypatch.setattr(chapter_self_check_plan, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(chapter_self_check_plan, "_llm_generate", fake_llm_generate)
+
+    with pytest.raises(ValueError) as exc_info:
+        await chapter_self_check_plan.create_low_score_revision_draft(
+            novel_id,
+            chapter_number=1,
+            confirm_llm=False,
+        )
+    assert "confirm_llm" in str(exc_info.value)
+
+    result = await chapter_self_check_plan.create_low_score_revision_draft(
+        novel_id,
+        chapter_number=1,
+        confirm_llm=True,
+    )
+    payload = json.dumps(result, ensure_ascii=False)
+
+    assert result["llm_calls"] is True
+    assert result["saved"] is False
+    assert result["draft_only"] is True
+    assert result["original_content_included"] is False
+    assert result["check_result_included"] is False
+    assert result["draft_content_included"] is True
+    assert result["draft_content"] == "这是只供人工确认的修订草稿。"
+    assert original_content not in payload
+
+    stored_chapter = db.fetch_one(
+        "SELECT content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, 1),
+    )
+    assert stored_chapter["content"] == original_content
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_revision_draft_api_rejects_without_confirmation(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from fastapi import HTTPException
+    from web.api.routes import chapters
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "低分章节原文。")
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await chapters.create_self_check_revision_draft_route(
+            novel_id,
+            chapters.LowScoreRevisionDraftRequest(chapter_number=1, confirm_llm=False),
+        )
+
+    assert exc_info.value.status_code == 400
+    assert "confirm_llm" in str(exc_info.value.detail)
+
+    _reset_db_connection(db)

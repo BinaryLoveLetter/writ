@@ -51,6 +51,11 @@ class SelfCheckQueueExecuteRequest(BaseModel):
     max_llm_calls: int = Field(default=5, ge=1, le=10)
 
 
+class LowScoreRevisionDraftRequest(BaseModel):
+    chapter_number: Optional[int] = None
+    confirm_llm: bool = False
+
+
 @router.get("/")
 async def list_chapters(novel_id: str):
     """获取章节列表"""
@@ -183,6 +188,27 @@ async def execute_self_check_queue_route(
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="novel not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
+
+
+@router.post("/self-check-queue/{novel_id}/revision-draft")
+async def create_self_check_revision_draft_route(
+    novel_id: str,
+    request: LowScoreRevisionDraftRequest,
+) -> Dict[str, Any]:
+    """Generate a draft-only revision for one low-score self-check chapter."""
+    from web.api.services.chapter_self_check_plan import create_low_score_revision_draft
+
+    try:
+        result = await create_low_score_revision_draft(
+            novel_id,
+            chapter_number=request.chapter_number,
+            confirm_llm=request.confirm_llm,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="novel or chapter not found") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"success": True, "data": result}

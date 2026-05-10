@@ -84,6 +84,21 @@
             </div>
           </div>
           <button
+            v-if="canCreateRevisionDraft"
+            type="button"
+            class="btn-gothic btn-small btn-primary"
+            data-testid="self-check-revision-draft"
+            :disabled="draftLoading"
+            @click="createRevisionDraft"
+          >
+            {{ draftLoading ? '\u751f\u6210\u4e2d...' : '\u751f\u6210\u4fee\u8ba2\u8349\u7a3f' }}
+          </button>
+          <div v-if="revisionDraft" class="queue-result revision-draft" data-testid="self-check-revision-draft-result">
+            <strong>&#x4fee;&#x8ba2;&#x8349;&#x7a3f;</strong>
+            <span>#{{ revisionDraft.chapter_number }} · {{ revisionDraft.draft_word_count || 0 }} &#x5b57; · {{ revisionDraft.saved ? '&#x5df2;&#x4fdd;&#x5b58;' : '&#x672a;&#x4fdd;&#x5b58;' }}</span>
+            <p>{{ revisionDraftPreview }}</p>
+          </div>
+          <button
             v-if="queuePreview.summary?.first_chapter_number"
             type="button"
             class="btn-gothic btn-small"
@@ -158,11 +173,13 @@ const emit = defineEmits(['open-chapter', 'run-checklist', 'run-quality-check'])
 const loading = ref(false)
 const queueLoading = ref(false)
 const executeLoading = ref(false)
+const draftLoading = ref(false)
 const summary = ref({})
 const chapters = ref([])
 const selfCheckPlan = ref(null)
 const queuePreview = ref(null)
 const executionResult = ref(null)
+const revisionDraft = ref(null)
 
 const visibleChapters = computed(() =>
   [...chapters.value].sort((left, right) => priorityRank(left.priority) - priorityRank(right.priority)).slice(0, 8)
@@ -179,6 +196,16 @@ const canExecuteQueue = computed(() =>
     && queuePreview.value?.items?.some(item => item.llm_required_for_next_step)
   )
 )
+const canCreateRevisionDraft = computed(() =>
+  Boolean(
+    queuePreview.value?.action_type === 'revise_low_score_chapters'
+    && queuePreview.value?.items?.some(item => item.requires_revision)
+  )
+)
+const revisionDraftPreview = computed(() => {
+  const text = revisionDraft.value?.draft_content || ''
+  return text.length > 180 ? `${text.slice(0, 180)}...` : text
+})
 
 function priorityRank(priority) {
   return { blocker: 0, warning: 1, ready: 2 }[priority] ?? 3
@@ -215,6 +242,7 @@ async function loadSelfCheckQueue(actionType) {
   if (!props.novelId) return
   queueLoading.value = true
   executionResult.value = null
+  revisionDraft.value = null
   try {
     const res = await axios.get(`/chapters/self-check-queue/${props.novelId}`, {
       params: { action_type: actionType, limit: 8 }
@@ -224,6 +252,25 @@ async function loadSelfCheckQueue(actionType) {
     showToast('自检队列预览加载失败', 'warning')
   } finally {
     queueLoading.value = false
+  }
+}
+
+async function createRevisionDraft() {
+  if (!props.novelId || !queuePreview.value) return
+  const target = queuePreview.value.items?.find(item => item.requires_revision) || queuePreview.value.items?.[0]
+  if (!target?.chapter_number) return
+  draftLoading.value = true
+  try {
+    const res = await axios.post(`/chapters/self-check-queue/${props.novelId}/revision-draft`, {
+      chapter_number: target.chapter_number,
+      confirm_llm: true,
+    })
+    revisionDraft.value = res.data.data || res.data
+    showToast('\u4fee\u8ba2\u8349\u7a3f\u5df2\u751f\u6210\uff0c\u5c1a\u672a\u8986\u76d6\u6b63\u6587', 'success')
+  } catch (error) {
+    showToast('\u4fee\u8ba2\u8349\u7a3f\u751f\u6210\u5931\u8d25', 'warning')
+  } finally {
+    draftLoading.value = false
   }
 }
 
@@ -272,6 +319,7 @@ watch(() => props.novelId, () => {
   selfCheckPlan.value = null
   queuePreview.value = null
   executionResult.value = null
+  revisionDraft.value = null
   loadInterventions()
 })
 

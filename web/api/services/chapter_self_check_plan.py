@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
+from llm_client import LLMClient
 from web.api.services.quality_prompts import QUALITY_THRESHOLD_PRESETS
 from web.database import fetch_all, fetch_one
 
@@ -17,6 +19,14 @@ ACTION_STATUS_MAP = {
 
 EXECUTABLE_QUEUE_STATUSES = {"missing", "invalid"}
 MAX_EXECUTION_LIMIT = 10
+REVISION_DRAFT_MAX_CHARS = 24000
+
+
+async def _llm_generate(llm_client: Any, **kwargs: Any) -> str:
+    if hasattr(llm_client, "async_generate_text"):
+        return await llm_client.async_generate_text(**kwargs)
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, lambda: llm_client.generate_text(**kwargs))
 
 
 def build_self_check_plan(novel_id: str) -> dict[str, Any]:
@@ -185,6 +195,91 @@ async def execute_self_check_queue(
             "check_result_returned": False,
             "max_execution_limit": MAX_EXECUTION_LIMIT,
             "low_score_requires_revision": True,
+        },
+    }
+
+
+async def create_low_score_revision_draft(
+    novel_id: str,
+    *,
+    chapter_number: int | None = None,
+    confirm_llm: bool = False,
+) -> dict[str, Any]:
+    """Generate a revision draft for one low-score chapter without saving it."""
+
+    if not confirm_llm:
+        raise ValueError("revision draft generation requires confirm_llm=true")
+
+    queue = build_self_check_queue(novel_id, action_type="revise_low_score_chapters", limit=50)
+    candidates = [item for item in queue["items"] if item.get("requires_revision")]
+    if chapter_number is not None:
+        candidates = [
+            item for item in candidates
+            if int(item.get("chapter_number") or 0) == int(chapter_number)
+        ]
+    if not candidates:
+        raise ValueError("no low-score self-check chapter found")
+
+    item = candidates[0]
+    novel = fetch_one("SELECT id, title, genre FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise LookupError("novel not found")
+    chapter = fetch_one(
+        """SELECT id, chapter_number, title, content, word_count
+           FROM chapters
+           WHERE novel_id = ? AND chapter_number = ?""",
+        (novel_id, item.get("chapter_number")),
+    )
+    if not chapter:
+        raise LookupError("chapter not found")
+    content = chapter.get("content") or ""
+    if not content.strip():
+        raise ValueError("chapter content is empty")
+
+    check = fetch_one(
+        """SELECT check_result, overall_rating, checked_at
+           FROM chapter_self_checks
+           WHERE novel_id = ? AND chapter_number = ?
+           ORDER BY checked_at DESC
+           LIMIT 1""",
+        (novel_id, item.get("chapter_number")),
+    )
+    prompt = _revision_draft_prompt(novel, chapter, check)
+    draft_content = await _llm_generate(
+        LLMClient(),
+        prompt=prompt,
+        system_prompt=(
+            "You are a professional Chinese web-novel editor. "
+            "Return only the revised full chapter text, with no analysis or markdown."
+        ),
+        max_tokens=8000,
+        temperature=0.55,
+    )
+    draft_content = (draft_content or "").strip()
+    if not draft_content:
+        raise ValueError("revision draft is empty")
+
+    return {
+        "novel_id": novel_id,
+        "chapter_id": chapter.get("id") or "",
+        "chapter_number": int(chapter.get("chapter_number") or item.get("chapter_number") or 0),
+        "title": chapter.get("title") or item.get("title") or "",
+        "status_before": item.get("status") or "low_score",
+        "overall_score_before": item.get("overall_score"),
+        "overall_rating_before": check.get("overall_rating") if check else "",
+        "llm_calls": True,
+        "saved": False,
+        "draft_only": True,
+        "original_content_included": False,
+        "check_result_included": False,
+        "draft_content_included": True,
+        "original_word_count": int(chapter.get("word_count") or len(content)),
+        "draft_word_count": len(draft_content),
+        "draft_content": draft_content,
+        "safeguards": {
+            "does_not_overwrite_chapter": True,
+            "requires_manual_apply": True,
+            "rerun_self_check_after_apply": True,
         },
     }
 
@@ -368,6 +463,53 @@ def _failed_queue_result(item: dict[str, Any], error: str) -> dict[str, Any]:
         "llm_call_performed": False,
         "content_included": False,
         "check_result_included": False,
+    }
+
+
+def _revision_draft_prompt(
+    novel: dict[str, Any],
+    chapter: dict[str, Any],
+    check: dict[str, Any] | None,
+) -> str:
+    check_payload = _safe_check_summary(check)
+    content = (chapter.get("content") or "")[:REVISION_DRAFT_MAX_CHARS]
+    return f"""Revise the following Chinese web-novel chapter so it can pass the saved self-check.
+
+Rules:
+- Keep the same chapter events, continuity, character intent, and ending beat.
+- Improve weak motivation, scene clarity, conflict pressure, sensory specificity, and dialogue utility.
+- Remove generic AI-like filler and vague abstract phrasing.
+- Do not add analysis, headings, markdown fences, or explanations.
+- Return only the revised full chapter text.
+
+Novel title: {novel.get("title") or ""}
+Genre: {novel.get("genre") or ""}
+Chapter number: {chapter.get("chapter_number") or ""}
+Chapter title: {chapter.get("title") or ""}
+Previous self-check metadata: {json.dumps(check_payload, ensure_ascii=False)}
+
+Current chapter:
+{content}
+"""
+
+
+def _safe_check_summary(check: dict[str, Any] | None) -> dict[str, Any]:
+    if not check:
+        return {}
+    raw = check.get("check_result") or ""
+    parsed: dict[str, Any] = {}
+    if raw:
+        try:
+            loaded = json.loads(raw)
+            parsed = loaded if isinstance(loaded, dict) else {}
+        except json.JSONDecodeError:
+            parsed = {"parse_error": True}
+    return {
+        "overall_rating": check.get("overall_rating") or parsed.get("overall_rating") or "",
+        "overall_score": parsed.get("overall_score"),
+        "fail_count": parsed.get("fail_count"),
+        "partial_count": parsed.get("partial_count"),
+        "checked_at": check.get("checked_at") or parsed.get("checked_at") or "",
     }
 
 

@@ -136,6 +136,7 @@ async function setupApiMocks(page) {
     saveCount: 0,
     selfCheckRequests: [],
     selfCheckBatchExecutions: [],
+    revisionDraftRequests: [],
     requests: [],
   }
 
@@ -464,6 +465,34 @@ async function setupApiMocks(page) {
       }))
     }
 
+    if (method === 'POST' && endpoint === `/chapters/self-check-queue/${TEST_NOVEL_ID}/revision-draft`) {
+      const body = await postJson(request)
+      state.revisionDraftRequests.push(body)
+      return reply(success({
+        novel_id: TEST_NOVEL_ID,
+        chapter_id: TEST_CHAPTER_ID,
+        chapter_number: body.chapter_number || 1,
+        title: 'Chapter 1',
+        status_before: 'low_score',
+        overall_score_before: 62,
+        overall_rating_before: 'bad',
+        llm_calls: true,
+        saved: false,
+        draft_only: true,
+        original_content_included: false,
+        check_result_included: false,
+        draft_content_included: true,
+        original_word_count: 77,
+        draft_word_count: 48,
+        draft_content: '这是浏览器验收用的低分章节修订草稿，只展示给用户确认，不自动覆盖正文。',
+        safeguards: {
+          does_not_overwrite_chapter: true,
+          requires_manual_apply: true,
+          rerun_self_check_after_apply: true,
+        },
+      }))
+    }
+
     if (method === 'GET' && endpoint.startsWith('/presets/world-settings/')) {
       return reply(success({ template: 'Mock world setting', power_system: 'Mock rules' }))
     }
@@ -636,6 +665,11 @@ async function runBrowserFlow(baseUrl) {
     await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
     await page.locator('[data-testid="self-check-action-revise_low_score_chapters"]').click()
     await page.locator('[data-testid="self-check-queue"]').waitFor({ state: 'visible', timeout: 10000 })
+    await page.locator('[data-testid="self-check-revision-draft"]').click()
+    await page.locator('[data-testid="self-check-revision-draft-result"]').waitFor({ state: 'visible', timeout: 10000 })
+    assert(state.revisionDraftRequests.length === 1, 'revision draft was not requested through the UI')
+    assert(state.revisionDraftRequests[0]?.confirm_llm === true, 'revision draft did not include confirmation')
+    await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
     await page.locator('[data-testid="self-check-queue-open-first"]').click()
     await page.waitForURL(`**/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`, { timeout: 10000 })
     await page.goto(`${baseUrl}/novels/${TEST_NOVEL_ID}`)
@@ -690,6 +724,7 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Exported TXT through the browser download flow')
     console.log('- Displayed chapter self-check remediation plan')
     console.log('- Executed a mocked missing self-check queue from the browser')
+    console.log('- Generated a mocked low-score chapter revision draft without saving')
     console.log('- Previewed and opened an actionable low-score self-check queue target')
     console.log('- Displayed and exercised generation follow-up actions')
     console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)
