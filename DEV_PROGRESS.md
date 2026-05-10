@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M75: 自检批处理队列预览 ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增 `GET /api/chapters/self-check-queue/{novel_id}` 队列预览接口，按 `run_missing_self_checks`、`rerun_invalid_self_checks`、`revise_low_score_chapters` 或 `all` 生成待处理章节队列、预计 LLM 调用数、需修订数量和安全护栏；作品详情页点击自检计划动作后先展示 dry-run 队列预览，再由用户打开首个或指定章节处理。队列预览显式 `llm_calls=false`、`content_included=false`、`dry_run=true`，不返回正文、不调用真实 LLM、不写入真实 API Key
+- **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_self_check_queue -p no:cacheprovider` = 5 passed；`python -m py_compile web\\api\\services\\chapter_self_check_plan.py web\\api\\routes\\chapters.py` 通过；`npm test -- src/tests/chapter-intervention-panel.test.js --run` = 5 passed；`npm run build` 通过；`npm run e2e:browser` 通过并确认队列预览后可打开目标章节
+- **发现与下一步**: 队列预览已完成，下一步可在明确确认成本后接入真正的后台批量自检任务执行器。本轮未触发真实 LLM 或外部 API，未记录任何真实 API Key
+- **提交**: 本轮提交
+
 ### M74: 自检补齐计划动作入口 ✅
 - **日期**: 2026-05-11
 - **摘要**: 将作品详情页“自检补齐计划”的动作 chip 升级为可点击按钮：补齐缺失自检、重跑异常自检、修订低分章节会定位到首个对应状态章节并进入编辑器，复用 Editor 已完成的单章自检自动落库闭环。该入口不会在详情页直接批量调用真实 LLM，避免误触发大规模成本；用户进入目标章节后可显式执行自检或修订

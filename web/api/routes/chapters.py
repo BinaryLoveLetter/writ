@@ -146,6 +146,18 @@ def get_self_check_plan(novel_id: str) -> Dict[str, Any]:
     return {"success": True, "data": plan}
 
 
+@router.get("/self-check-queue/{novel_id}")
+def get_self_check_queue(novel_id: str, action_type: str = "all", limit: int = 20) -> Dict[str, Any]:
+    """Return a dry-run queue preview for self-check follow-up actions."""
+    from web.api.services.chapter_self_check_plan import build_self_check_queue
+
+    try:
+        queue = build_self_check_queue(novel_id, action_type=action_type, limit=limit)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="小说不存在") from exc
+    return {"success": True, "data": queue}
+
+
 @router.post("/")
 def create_chapter(chapter: ChapterCreate) -> Dict[str, Any]:
     """创建章节（支持大纲和正文）"""

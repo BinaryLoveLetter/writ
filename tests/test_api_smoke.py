@@ -195,6 +195,13 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert self_check_plan["summary"]["needs_action"] is True
         assert "actions" in self_check_plan
 
+        self_check_queue_resp = client.get(f"/api/chapters/self-check-queue/{novel_id}?action_type=all")
+        assert self_check_queue_resp.status_code == 200
+        self_check_queue = self_check_queue_resp.json()["data"]
+        assert self_check_queue["content_included"] is False
+        assert self_check_queue["dry_run"] is True
+        assert self_check_queue["summary"]["total_items"] >= 1
+
         delete_char_resp = client.delete(f"/api/characters/{character_id}")
         assert delete_char_resp.status_code == 200
 

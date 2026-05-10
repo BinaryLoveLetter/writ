@@ -110,3 +110,55 @@ def test_self_check_plan_api_is_metadata_only(tmp_path, monkeypatch):
     assert "章节正文不应出现在计划里" not in payload
 
     _reset_db_connection(db)
+
+
+def test_self_check_queue_is_dry_run_and_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services.chapter_self_check_plan import build_self_check_queue
+
+    novel_id = _insert_novel(db)
+    manuscript_text = "章节正文不应出现在队列预览里。"
+    _insert_chapter(db, novel_id, 1, manuscript_text)
+    _insert_chapter(db, novel_id, 2, manuscript_text)
+    _insert_chapter(db, novel_id, 3, manuscript_text)
+    _insert_self_check(db, novel_id, 1, "{bad json", "bad")
+    _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+
+    queue = build_self_check_queue(novel_id, action_type="all", limit=10)
+    payload = json.dumps(queue, ensure_ascii=False)
+    by_number = {item["chapter_number"]: item for item in queue["items"]}
+
+    assert queue["llm_calls"] is False
+    assert queue["content_included"] is False
+    assert queue["dry_run"] is True
+    assert queue["summary"]["total_items"] == 3
+    assert queue["summary"]["estimated_llm_calls"] == 2
+    assert queue["summary"]["revision_count"] == 1
+    assert by_number[1]["status"] == "invalid"
+    assert by_number[1]["llm_required_for_next_step"] is True
+    assert by_number[2]["status"] == "low_score"
+    assert by_number[2]["requires_revision"] is True
+    assert by_number[3]["status"] == "missing"
+    assert manuscript_text not in payload
+
+    _reset_db_connection(db)
+
+
+def test_self_check_queue_api_filters_by_action_type(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.routes import chapters
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "正文不返回。")
+    _insert_chapter(db, novel_id, 2, "正文不返回。")
+    _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+
+    response = chapters.get_self_check_queue(novel_id, action_type="revise_low_score_chapters")
+
+    assert response["success"] is True
+    assert response["data"]["action_type"] == "revise_low_score_chapters"
+    assert response["data"]["summary"]["total_items"] == 1
+    assert response["data"]["items"][0]["chapter_number"] == 2
+    assert response["data"]["summary"]["estimated_llm_calls"] == 0
+
+    _reset_db_connection(db)

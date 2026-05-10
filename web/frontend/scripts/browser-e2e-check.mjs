@@ -385,6 +385,43 @@ async function setupApiMocks(page) {
       }))
     }
 
+    if (method === 'GET' && endpoint === `/chapters/self-check-queue/${TEST_NOVEL_ID}`) {
+      const actionType = url.searchParams.get('action_type') || 'all'
+      const status = actionType === 'revise_low_score_chapters' ? 'low_score' : 'missing'
+      return reply(success({
+        novel_id: TEST_NOVEL_ID,
+        action_type: actionType,
+        llm_calls: false,
+        content_included: false,
+        dry_run: true,
+        summary: {
+          total_items: 1,
+          estimated_llm_calls: status === 'low_score' ? 0 : 1,
+          revision_count: status === 'low_score' ? 1 : 0,
+          requires_user_confirmation: status !== 'low_score',
+          first_chapter_number: 1,
+          first_status: status,
+        },
+        items: [
+          {
+            chapter_id: TEST_CHAPTER_ID,
+            chapter_number: 1,
+            title: 'Chapter 1',
+            status,
+            next_step_label: status === 'low_score' ? '修订后重跑自检' : '运行章节自检',
+            target: `/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`,
+            llm_required_for_next_step: status !== 'low_score',
+            requires_revision: status === 'low_score',
+          },
+        ],
+        safeguards: {
+          no_llm_calls: true,
+          no_content_returned: true,
+          requires_explicit_execution: true,
+        },
+      }))
+    }
+
     if (method === 'GET' && endpoint.startsWith('/presets/world-settings/')) {
       return reply(success({ template: 'Mock world setting', power_system: 'Mock rules' }))
     }
@@ -549,6 +586,8 @@ async function runBrowserFlow(baseUrl) {
     await page.locator('[data-testid="self-check-plan"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
     await page.locator('[data-testid="self-check-action-revise_low_score_chapters"]').click()
+    await page.locator('[data-testid="self-check-queue"]').waitFor({ state: 'visible', timeout: 10000 })
+    await page.locator('[data-testid="self-check-queue-open-first"]').click()
     await page.waitForURL(`**/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`, { timeout: 10000 })
     await page.goto(`${baseUrl}/novels/${TEST_NOVEL_ID}`)
     await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
@@ -601,7 +640,7 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Saved a metadata-only publish calibration record')
     console.log('- Exported TXT through the browser download flow')
     console.log('- Displayed chapter self-check remediation plan')
-    console.log('- Opened an actionable low-score self-check target from the plan')
+    console.log('- Previewed and opened an actionable low-score self-check queue target')
     console.log('- Displayed and exercised generation follow-up actions')
     console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)
     console.log(`- Screenshot: ${SELF_CHECK_PLAN_SCREENSHOT}`)

@@ -36,10 +36,42 @@
             type="button"
             class="self-check-action"
             :data-testid="`self-check-action-${action.type}`"
-            @click="handleSelfCheckAction(action.type)"
+            :disabled="queueLoading"
+            @click="loadSelfCheckQueue(action.type)"
           >
             {{ action.label }} {{ action.count || 0 }}
             <small v-if="action.requires_llm">需 LLM</small>
+          </button>
+        </div>
+        <div v-if="queuePreview" class="self-check-queue" data-testid="self-check-queue">
+          <div class="queue-head">
+            <strong>执行队列预览</strong>
+            <span>{{ queuePreview.summary?.total_items || 0 }} 项 · 预计 {{ queuePreview.summary?.estimated_llm_calls || 0 }} 次 LLM</span>
+          </div>
+          <div class="queue-safeguard">
+            当前仅预览队列，不会直接调用 LLM 或返回正文。
+          </div>
+          <div v-if="queuePreview.items?.length" class="queue-items">
+            <button
+              v-for="item in queuePreview.items"
+              :key="`${item.status}-${item.chapter_number}`"
+              type="button"
+              class="queue-item"
+              data-testid="self-check-queue-item"
+              @click="openQueueItem(item)"
+            >
+              <strong>#{{ item.chapter_number }} {{ item.title }}</strong>
+              <span>{{ selfCheckStatusText(item.status) }} · {{ item.next_step_label }}</span>
+            </button>
+          </div>
+          <button
+            v-if="queuePreview.summary?.first_chapter_number"
+            type="button"
+            class="btn-gothic btn-small"
+            data-testid="self-check-queue-open-first"
+            @click="openQueueItem(queuePreview.items[0])"
+          >
+            打开首个待处理章节
           </button>
         </div>
         <div v-if="selfCheckItems.length" class="self-check-items">
@@ -105,9 +137,11 @@ const props = defineProps({
 const emit = defineEmits(['open-chapter', 'run-checklist', 'run-quality-check'])
 
 const loading = ref(false)
+const queueLoading = ref(false)
 const summary = ref({})
 const chapters = ref([])
 const selfCheckPlan = ref(null)
+const queuePreview = ref(null)
 
 const visibleChapters = computed(() =>
   [...chapters.value].sort((left, right) => priorityRank(left.priority) - priorityRank(right.priority)).slice(0, 8)
@@ -136,19 +170,24 @@ function selfCheckStatusText(status) {
   }[status] || '待复核'
 }
 
-function targetStatusForAction(type) {
-  return {
-    run_missing_self_checks: 'missing',
-    rerun_invalid_self_checks: 'invalid',
-    revise_low_score_chapters: 'low_score',
-  }[type] || ''
+function openQueueItem(item) {
+  if (item?.chapter_number) {
+    emit('open-chapter', item.chapter_number)
+  }
 }
 
-function handleSelfCheckAction(type) {
-  const status = targetStatusForAction(type)
-  const item = (selfCheckPlan.value?.chapters || []).find(chapter => chapter.status === status)
-  if (item) {
-    emit('open-chapter', item.chapter_number)
+async function loadSelfCheckQueue(actionType) {
+  if (!props.novelId) return
+  queueLoading.value = true
+  try {
+    const res = await axios.get(`/chapters/self-check-queue/${props.novelId}`, {
+      params: { action_type: actionType, limit: 8 }
+    })
+    queuePreview.value = res.data.data || res.data
+  } catch (error) {
+    showToast('自检队列预览加载失败', 'warning')
+  } finally {
+    queueLoading.value = false
   }
 }
 
@@ -175,6 +214,7 @@ watch(() => props.novelId, () => {
   summary.value = {}
   chapters.value = []
   selfCheckPlan.value = null
+  queuePreview.value = null
   loadInterventions()
 })
 
@@ -246,7 +286,38 @@ onMounted(() => {
   cursor: pointer;
 }
 .self-check-action:hover { border-color: var(--border-gold); background: rgba(212, 168, 67, 0.12); }
+.self-check-action:disabled { opacity: 0.6; cursor: wait; }
 .self-check-action small { margin-left: 4px; color: #ffc107; }
+.self-check-queue {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px dashed var(--border-ink);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.12);
+}
+.queue-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--gold-light);
+  font-size: 13px;
+}
+.queue-head span,
+.queue-safeguard { color: var(--ink-light); font-size: 12px; }
+.queue-items { display: grid; gap: 6px; }
+.queue-item {
+  display: grid;
+  gap: 3px;
+  padding: 7px 9px;
+  text-align: left;
+  border: 1px solid var(--border-ink);
+  border-radius: 6px;
+  color: var(--paper-white);
+  background: rgba(0, 0, 0, 0.16);
+  cursor: pointer;
+}
+.queue-item span { color: var(--ink-light); font-size: 12px; }
 .self-check-item {
   display: grid;
   min-width: 190px;

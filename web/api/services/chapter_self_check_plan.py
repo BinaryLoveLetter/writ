@@ -8,6 +8,13 @@ from typing import Any
 from web.api.services.quality_prompts import QUALITY_THRESHOLD_PRESETS
 from web.database import fetch_all, fetch_one
 
+ACTION_STATUS_MAP = {
+    "run_missing_self_checks": {"missing"},
+    "rerun_invalid_self_checks": {"invalid"},
+    "revise_low_score_chapters": {"low_score"},
+    "all": {"missing", "invalid", "low_score"},
+}
+
 
 def build_self_check_plan(novel_id: str) -> dict[str, Any]:
     """Return a safe plan for missing or weak chapter self-check records."""
@@ -69,6 +76,44 @@ def build_self_check_plan(novel_id: str) -> dict[str, Any]:
         },
         "chapters": items,
         "actions": _summary_actions(status_counts),
+    }
+
+
+def build_self_check_queue(novel_id: str, action_type: str = "all", limit: int = 20) -> dict[str, Any]:
+    """Return a dry-run execution queue for chapter self-check follow-up actions."""
+
+    action_type = action_type if action_type in ACTION_STATUS_MAP else "all"
+    limit = max(1, min(int(limit or 20), 50))
+    plan = build_self_check_plan(novel_id)
+    target_statuses = ACTION_STATUS_MAP[action_type]
+    items = [
+        _queue_item(item)
+        for item in plan["chapters"]
+        if item.get("status") in target_statuses
+    ][:limit]
+    estimated_llm_calls = sum(1 for item in items if item["llm_required_for_next_step"])
+    revision_count = sum(1 for item in items if item["requires_revision"])
+    first = items[0] if items else None
+    return {
+        "novel_id": novel_id,
+        "action_type": action_type,
+        "llm_calls": False,
+        "content_included": False,
+        "dry_run": True,
+        "summary": {
+            "total_items": len(items),
+            "estimated_llm_calls": estimated_llm_calls,
+            "revision_count": revision_count,
+            "requires_user_confirmation": bool(estimated_llm_calls),
+            "first_chapter_number": first.get("chapter_number") if first else None,
+            "first_status": first.get("status") if first else "",
+        },
+        "items": items,
+        "safeguards": {
+            "no_llm_calls": True,
+            "no_content_returned": True,
+            "requires_explicit_execution": True,
+        },
     }
 
 
@@ -161,6 +206,24 @@ def _chapter_plan_item(
         }
     )
     return base
+
+
+def _queue_item(item: dict[str, Any]) -> dict[str, Any]:
+    status = item.get("status") or ""
+    action = item.get("action") or {}
+    return {
+        "chapter_id": item.get("chapter_id") or "",
+        "chapter_number": item.get("chapter_number"),
+        "title": item.get("title") or "",
+        "status": status,
+        "overall_score": item.get("overall_score"),
+        "checked_at": item.get("checked_at"),
+        "next_action": action.get("type") or "",
+        "next_step_label": action.get("label") or "",
+        "target": action.get("target") or "",
+        "llm_required_for_next_step": status in {"missing", "invalid"},
+        "requires_revision": status == "low_score",
+    }
 
 
 def _score_from_result(parsed: dict[str, Any], rating: Any) -> float | None:

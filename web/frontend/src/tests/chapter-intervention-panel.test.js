@@ -179,8 +179,46 @@ describe('ChapterInterventionPanel', () => {
     expect(wrapper.find('.intervention-list').exists()).toBe(false)
   })
 
-  it('opens the first target chapter from self-check plan actions', async () => {
+  function mockQueue(actionType = 'run_missing_self_checks', chapterNumber = 1, status = 'missing') {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          action_type: actionType,
+          llm_calls: false,
+          content_included: false,
+          dry_run: true,
+          summary: {
+            total_items: 1,
+            estimated_llm_calls: status === 'low_score' ? 0 : 1,
+            revision_count: status === 'low_score' ? 1 : 0,
+            requires_user_confirmation: status !== 'low_score',
+            first_chapter_number: chapterNumber,
+            first_status: status
+          },
+          items: [
+            {
+              chapter_id: `chapter-${chapterNumber}`,
+              chapter_number: chapterNumber,
+              title: chapterNumber === 1 ? '第一章' : '第二章',
+              status,
+              next_step_label: status === 'low_score' ? '修订后重跑自检' : '运行章节自检',
+              llm_required_for_next_step: status !== 'low_score',
+              requires_revision: status === 'low_score'
+            }
+          ],
+          safeguards: {
+            no_llm_calls: true,
+            no_content_returned: true,
+            requires_explicit_execution: true
+          }
+        }
+      }
+    })
+  }
+
+  it('previews the queue before opening self-check plan action targets', async () => {
     mockInterventions()
+    mockQueue('run_missing_self_checks', 1, 'missing')
 
     const wrapper = mount(ChapterInterventionPanel, {
       props: { novelId: 'novel-1' }
@@ -188,11 +226,17 @@ describe('ChapterInterventionPanel', () => {
     await flushPromises()
 
     await wrapper.get('[data-testid="self-check-action-run_missing_self_checks"]').trigger('click')
+    await flushPromises()
 
+    expect(axios.get).toHaveBeenCalledWith('/chapters/self-check-queue/novel-1', {
+      params: { action_type: 'run_missing_self_checks', limit: 8 }
+    })
+    expect(wrapper.get('[data-testid="self-check-queue"]').text()).toContain('预计 1 次 LLM')
+    await wrapper.get('[data-testid="self-check-queue-open-first"]').trigger('click')
     expect(wrapper.emitted('open-chapter')).toEqual([[1]])
   })
 
-  it('opens the first low-score chapter from the low-score action', async () => {
+  it('previews the first low-score chapter from the low-score action', async () => {
     axios.get.mockResolvedValueOnce({
       data: {
         data: {
@@ -233,8 +277,12 @@ describe('ChapterInterventionPanel', () => {
     })
     await flushPromises()
 
+    mockQueue('revise_low_score_chapters', 2, 'low_score')
     await wrapper.get('[data-testid="self-check-action-revise_low_score_chapters"]').trigger('click')
+    await flushPromises()
 
+    expect(wrapper.get('[data-testid="self-check-queue"]').text()).toContain('预计 0 次 LLM')
+    await wrapper.get('[data-testid="self-check-queue-item"]').trigger('click')
     expect(wrapper.emitted('open-chapter')).toEqual([[2]])
   })
 
