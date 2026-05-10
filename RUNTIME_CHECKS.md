@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-77 passed
+80 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -73,6 +73,10 @@ entrypoints without making LLM calls.
 `tests/test_chapter_memory_extractors.py` verifies fallback character state and
 foreshadowing memory extractors with an isolated temporary SQLite database. It
 does not touch `data/novel_writer.db` or make LLM calls.
+
+`tests/test_chapter_task_registry.py` verifies in-memory chapter task lifecycle
+tracking and the legacy `ChapterGenerationEngine` task helper entrypoints
+without making LLM calls.
 
 ## 2. Frontend Checks
 

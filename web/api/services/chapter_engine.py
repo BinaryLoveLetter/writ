@@ -31,6 +31,7 @@ from web.api.services.chapter_context_hygiene import ContextHygienePipeline
 from web.api.services.chapter_memory_extractors import extract_character_states, extract_foreshadowing
 from web.api.services.chapter_quality_metrics import calc_coherence, calc_consistency
 from web.api.services.chapter_rule_audit import rule_based_audit
+from web.api.services.chapter_task_registry import ChapterTaskRegistry
 from web.api.services.chapter_text_tools import (
     _check_timeline_consistency,
     _extract_evidence,
@@ -58,7 +59,7 @@ class ChapterGenerationEngine:
         self.rate_limiter = RateLimiter(rate_limit=effective_rate_limit)
         self.total_tokens_used = 0
         self.quality_results: Dict[int, ChapterQuality] = {}
-        self._active_tasks: Dict[str, Dict] = {}
+        self._task_registry = ChapterTaskRegistry()
         self._quality_threshold = 60
         self._quality_self_check_threshold = 80
         self._load_quality_threshold()
@@ -78,24 +79,16 @@ class ChapterGenerationEngine:
             logger.warning(f"操作失败: {e}")
 
     def _make_task_id(self, novel_id: str, chapter_number: int) -> str:
-        return f"{novel_id}_ch{chapter_number}"
+        return ChapterTaskRegistry.make_task_id(novel_id, chapter_number)
 
     def _register_task(self, task_id: str, chapter_number: int, novel_id: str):
-        self._active_tasks[task_id] = {
-            "chapter_number": chapter_number,
-            "novel_id": novel_id,
-            "status": "init",
-            "started_at": datetime.now().isoformat(),
-            "phase": "created"
-        }
+        self._task_registry.register(task_id, chapter_number, novel_id)
 
     def _update_task_phase(self, task_id: str, phase: str):
-        if task_id in self._active_tasks:
-            self._active_tasks[task_id]["phase"] = phase
-            self._active_tasks[task_id]["status"] = "running"
+        self._task_registry.update_phase(task_id, phase)
 
     def _cleanup_task(self, task_id: str):
-        self._active_tasks.pop(task_id, None)
+        self._task_registry.cleanup(task_id)
 
     @staticmethod
     def _format_character_info(ch: dict) -> str:
@@ -186,7 +179,7 @@ class ChapterGenerationEngine:
         return []
 
     def get_active_tasks(self) -> Dict:
-        return dict(self._active_tasks)
+        return self._task_registry.snapshot()
 
     async def generate_single_chapter(
         self,
