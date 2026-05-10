@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-80 passed
+83 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -76,6 +76,10 @@ does not touch `data/novel_writer.db` or make LLM calls.
 
 `tests/test_chapter_task_registry.py` verifies in-memory chapter task lifecycle
 tracking and the legacy `ChapterGenerationEngine` task helper entrypoints
+without making LLM calls.
+
+`tests/test_chapter_character_format.py` verifies character prompt formatting
+and the legacy `ChapterGenerationEngine._format_character_info` entrypoint
 without making LLM calls.
 
 ## 2. Frontend Checks

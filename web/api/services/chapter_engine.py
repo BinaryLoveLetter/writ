@@ -27,6 +27,7 @@ from web.api.services.quality_prompts import (
     PromptAssembler,
     detect_chapter_rhythm,
 )
+from web.api.services.chapter_character_format import format_character_info
 from web.api.services.chapter_context_hygiene import ContextHygienePipeline
 from web.api.services.chapter_memory_extractors import extract_character_states, extract_foreshadowing
 from web.api.services.chapter_quality_metrics import calc_coherence, calc_consistency
@@ -92,45 +93,7 @@ class ChapterGenerationEngine:
 
     @staticmethod
     def _format_character_info(ch: dict) -> str:
-        parts = [f"- {ch.get('name', '未知')}"]
-        
-        if ch.get('personality'):
-            parts.append(f"  性格：{ch['personality']}")
-        if ch.get('description'):
-            parts.append(f"  描述：{ch['description']}")
-        
-        goal_parts = []
-        if ch.get('surface_goal'):
-            goal_parts.append(f"表层目标：{ch['surface_goal']}")
-        if ch.get('stage_goal'):
-            goal_parts.append(f"阶段目标：{ch['stage_goal']}")
-        if ch.get('deep_obsession'):
-            goal_parts.append(f"深层执念：{ch['deep_obsession']}")
-        if goal_parts:
-            parts.append("  【目标层】" + " | ".join(goal_parts))
-        
-        if ch.get('arc_type'):
-            parts.append(f"  成长弧线：{ch['arc_type']}")
-        
-        speech_parts = []
-        if ch.get('speech_habits'):
-            speech_parts.append(f"口头禅/语癖：{ch['speech_habits']}")
-        if ch.get('speech_examples'):
-            speech_parts.append(f"示例台词：{ch['speech_examples']}")
-        if speech_parts:
-            parts.append("  【语言标记】" + " | ".join(speech_parts))
-        
-        power_parts = []
-        if ch.get('power_level'):
-            power_parts.append(f"当前实力：{ch['power_level']}")
-        if ch.get('power_ceiling'):
-            power_parts.append(f"天花板：{ch['power_ceiling']}")
-        if ch.get('power_cost'):
-            power_parts.append(f"代价：{ch['power_cost']}")
-        if power_parts:
-            parts.append("  【战力体系】" + " | ".join(power_parts))
-        
-        return "\n".join(parts)
+        return format_character_info(ch)
 
     @staticmethod
     def _rule_based_audit(content: str, context: Dict) -> List[Dict]:
