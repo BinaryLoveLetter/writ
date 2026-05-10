@@ -22,6 +22,8 @@ ACTION_STATUS_MAP = {
 EXECUTABLE_QUEUE_STATUSES = {"missing", "invalid"}
 MAX_EXECUTION_LIMIT = 10
 REVISION_DRAFT_MAX_CHARS = 24000
+MAX_REVISION_BATCH_LIMIT = 5
+DEFAULT_REVISION_BATCH_LIMIT = 3
 
 
 async def _llm_generate(llm_client: Any, **kwargs: Any) -> str:
@@ -482,6 +484,124 @@ def rollback_chapter_revision(
     }
 
 
+async def execute_low_score_revision_batch(
+    novel_id: str,
+    *,
+    limit: int = DEFAULT_REVISION_BATCH_LIMIT,
+    confirm_llm: bool = False,
+    max_llm_calls: int = DEFAULT_REVISION_BATCH_LIMIT * 2,
+    auto_apply: bool = True,
+    rerun_self_check: bool = True,
+) -> dict[str, Any]:
+    """Generate and optionally apply a bounded low-score revision batch."""
+
+    if not confirm_llm:
+        raise ValueError("revision batch execution requires confirm_llm=true")
+    if not auto_apply:
+        raise ValueError("revision batch currently requires auto_apply=true")
+
+    limit = max(1, min(int(limit or DEFAULT_REVISION_BATCH_LIMIT), MAX_REVISION_BATCH_LIMIT))
+    max_llm_calls = max(1, min(int(max_llm_calls or limit * 2), MAX_REVISION_BATCH_LIMIT * 2))
+    queue = build_self_check_queue(novel_id, action_type="revise_low_score_chapters", limit=limit)
+    items = [item for item in queue["items"] if item.get("requires_revision")][:limit]
+    if not items:
+        raise ValueError("no low-score self-check chapter found")
+
+    estimated_llm_calls = len(items) * (2 if rerun_self_check else 1)
+    if estimated_llm_calls > max_llm_calls:
+        raise ValueError("revision batch exceeds max_llm_calls guard")
+
+    if not fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,)):
+        raise LookupError("novel not found")
+
+    batch_id = f"rev_batch_{uuid4().hex}"
+    started_at = _utc_now()
+    _create_revision_batch_record(
+        batch_id=batch_id,
+        novel_id=novel_id,
+        total_items=len(items),
+        max_llm_calls=max_llm_calls,
+        auto_apply=auto_apply,
+        rerun_self_check=rerun_self_check,
+        created_at=started_at,
+    )
+
+    results: list[dict[str, Any]] = []
+    llm_calls_performed = 0
+    for item in items:
+        batch_item_id = f"rev_batch_item_{uuid4().hex}"
+        _create_revision_batch_item(batch_item_id, batch_id, novel_id, item)
+        try:
+            draft = await create_low_score_revision_draft(
+                novel_id,
+                chapter_number=int(item.get("chapter_number") or 0),
+                confirm_llm=True,
+            )
+            llm_calls_performed += 1
+            apply_result = await apply_low_score_revision_draft(
+                novel_id,
+                chapter_number=int(item.get("chapter_number") or 0),
+                draft_content=draft.get("draft_content") or "",
+                confirm_apply=True,
+                rerun_self_check=rerun_self_check,
+                confirm_llm=True,
+            )
+            llm_calls_performed += 1 if rerun_self_check else 0
+            result = _batch_completed_item(item, apply_result)
+            _update_revision_batch_item(batch_item_id, result)
+            results.append(result)
+        except Exception as exc:
+            result = _batch_failed_item(item, str(exc)[:160])
+            _update_revision_batch_item(batch_item_id, result)
+            results.append(result)
+
+    completed_count = sum(1 for item in results if item["execution_status"] == "completed")
+    failed_count = sum(1 for item in results if item["execution_status"] == "failed")
+    skipped_count = sum(1 for item in results if item["execution_status"] == "skipped")
+    batch_status = "completed" if failed_count == 0 else "completed_with_issues"
+    _update_revision_batch_record(
+        batch_id=batch_id,
+        status=batch_status,
+        completed_count=completed_count,
+        failed_count=failed_count,
+        skipped_count=skipped_count,
+        llm_calls_performed=llm_calls_performed,
+    )
+
+    return {
+        "batch_id": batch_id,
+        "novel_id": novel_id,
+        "status": batch_status,
+        "llm_calls": llm_calls_performed > 0,
+        "content_included": False,
+        "draft_content_included": False,
+        "original_content_included": False,
+        "check_result_included": False,
+        "summary": {
+            "total_items": len(results),
+            "completed_count": completed_count,
+            "failed_count": failed_count,
+            "skipped_count": skipped_count,
+            "estimated_llm_calls": estimated_llm_calls,
+            "llm_calls_performed": llm_calls_performed,
+            "max_llm_calls": max_llm_calls,
+            "auto_apply": auto_apply,
+            "rerun_self_check": rerun_self_check,
+            "rollback_available_count": sum(1 for item in results if item.get("rollback_available")),
+            "passed_count": sum(1 for item in results if item.get("passed_after_apply")),
+        },
+        "results": results,
+        "safeguards": {
+            "max_batch_limit": MAX_REVISION_BATCH_LIMIT,
+            "requires_confirm_llm": True,
+            "requires_max_llm_calls_guard": True,
+            "response_excludes_content": True,
+            "per_chapter_rollback_snapshot": True,
+            "failure_isolated_per_chapter": True,
+        },
+    }
+
+
 def _latest_checks_by_chapter(checks: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
     latest: dict[int, dict[str, Any]] = {}
     for check in checks:
@@ -834,6 +954,160 @@ def _latest_self_check(novel_id: str, chapter_number: int) -> dict[str, Any] | N
            LIMIT 1""",
         (novel_id, chapter_number),
     )
+
+
+def _create_revision_batch_record(
+    *,
+    batch_id: str,
+    novel_id: str,
+    total_items: int,
+    max_llm_calls: int,
+    auto_apply: bool,
+    rerun_self_check: bool,
+    created_at: str,
+) -> None:
+    conn = get_connection()
+    conn.execute(
+        """INSERT INTO chapter_revision_batches
+           (id, novel_id, status, total_items, max_llm_calls, auto_apply, rerun_self_check,
+            content_included, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            batch_id,
+            novel_id,
+            "running",
+            total_items,
+            max_llm_calls,
+            1 if auto_apply else 0,
+            1 if rerun_self_check else 0,
+            0,
+            created_at,
+            created_at,
+        ),
+    )
+    conn.commit()
+
+
+def _create_revision_batch_item(
+    batch_item_id: str,
+    batch_id: str,
+    novel_id: str,
+    item: dict[str, Any],
+) -> None:
+    conn = get_connection()
+    conn.execute(
+        """INSERT INTO chapter_revision_batch_items
+           (id, batch_id, novel_id, chapter_id, chapter_number, title,
+            status_before, execution_status, overall_score_before)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            batch_item_id,
+            batch_id,
+            novel_id,
+            item.get("chapter_id") or "",
+            int(item.get("chapter_number") or 0),
+            item.get("title") or "",
+            item.get("status") or "",
+            "running",
+            item.get("overall_score"),
+        ),
+    )
+    conn.commit()
+
+
+def _update_revision_batch_item(batch_item_id: str, result: dict[str, Any]) -> None:
+    conn = get_connection()
+    conn.execute(
+        """UPDATE chapter_revision_batch_items
+           SET execution_status = ?, revision_id = ?, overall_score_after = ?,
+               overall_rating_after = ?, error = ?, updated_at = ?
+           WHERE id = ?""",
+        (
+            result.get("execution_status") or "",
+            result.get("revision_id") or "",
+            result.get("overall_score_after"),
+            result.get("overall_rating_after") or "",
+            result.get("error") or "",
+            _utc_now(),
+            batch_item_id,
+        ),
+    )
+    conn.commit()
+
+
+def _update_revision_batch_record(
+    *,
+    batch_id: str,
+    status: str,
+    completed_count: int,
+    failed_count: int,
+    skipped_count: int,
+    llm_calls_performed: int,
+) -> None:
+    conn = get_connection()
+    conn.execute(
+        """UPDATE chapter_revision_batches
+           SET status = ?, completed_count = ?, failed_count = ?, skipped_count = ?,
+               llm_calls_performed = ?, updated_at = ?
+           WHERE id = ?""",
+        (
+            status,
+            completed_count,
+            failed_count,
+            skipped_count,
+            llm_calls_performed,
+            _utc_now(),
+            batch_id,
+        ),
+    )
+    conn.commit()
+
+
+def _batch_completed_item(item: dict[str, Any], apply_result: dict[str, Any]) -> dict[str, Any]:
+    self_check = apply_result.get("self_check") or {}
+    return {
+        "chapter_id": item.get("chapter_id") or apply_result.get("chapter_id") or "",
+        "chapter_number": item.get("chapter_number") or apply_result.get("chapter_number"),
+        "title": item.get("title") or apply_result.get("title") or "",
+        "status_before": item.get("status") or "",
+        "execution_status": "completed",
+        "revision_id": apply_result.get("revision_id") or "",
+        "saved": bool(apply_result.get("saved")),
+        "snapshot_created": bool(apply_result.get("snapshot_created")),
+        "rollback_available": bool(apply_result.get("rollback_available")),
+        "passed_after_apply": bool(apply_result.get("passed_after_apply")),
+        "overall_score_before": item.get("overall_score"),
+        "overall_score_after": self_check.get("overall_score"),
+        "overall_rating_after": self_check.get("overall_rating") or "",
+        "self_check_status": apply_result.get("self_check_status") or "",
+        "llm_call_performed": True,
+        "content_included": False,
+        "draft_content_included": False,
+        "check_result_included": False,
+    }
+
+
+def _batch_failed_item(item: dict[str, Any], error: str) -> dict[str, Any]:
+    return {
+        "chapter_id": item.get("chapter_id") or "",
+        "chapter_number": item.get("chapter_number"),
+        "title": item.get("title") or "",
+        "status_before": item.get("status") or "",
+        "execution_status": "failed",
+        "error": error,
+        "saved": False,
+        "snapshot_created": False,
+        "rollback_available": False,
+        "passed_after_apply": False,
+        "overall_score_before": item.get("overall_score"),
+        "overall_score_after": None,
+        "overall_rating_after": "",
+        "self_check_status": "not_run",
+        "llm_call_performed": False,
+        "content_included": False,
+        "draft_content_included": False,
+        "check_result_included": False,
+    }
 
 
 def _safe_check_summary(check: dict[str, Any] | None) -> dict[str, Any]:

@@ -357,6 +357,48 @@ def init_db():
             FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
         )
     """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS chapter_revision_batches (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            total_items INTEGER DEFAULT 0,
+            completed_count INTEGER DEFAULT 0,
+            failed_count INTEGER DEFAULT 0,
+            skipped_count INTEGER DEFAULT 0,
+            llm_calls_performed INTEGER DEFAULT 0,
+            max_llm_calls INTEGER DEFAULT 0,
+            auto_apply INTEGER DEFAULT 1,
+            rerun_self_check INTEGER DEFAULT 1,
+            content_included INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS chapter_revision_batch_items (
+            id TEXT PRIMARY KEY,
+            batch_id TEXT NOT NULL,
+            novel_id TEXT NOT NULL,
+            chapter_id TEXT DEFAULT '',
+            chapter_number INTEGER NOT NULL,
+            title TEXT DEFAULT '',
+            status_before TEXT DEFAULT '',
+            execution_status TEXT DEFAULT 'pending',
+            revision_id TEXT DEFAULT '',
+            overall_score_before REAL,
+            overall_score_after REAL,
+            overall_rating_after TEXT DEFAULT '',
+            error TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (batch_id) REFERENCES chapter_revision_batches(id) ON DELETE CASCADE,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+        )
+    """)
     
     conn.commit()
     
@@ -407,6 +449,9 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_publish_calibrations_novel ON publish_calibrations(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_novel ON chapter_revision_snapshots(novel_id, applied_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_chapter ON chapter_revision_snapshots(chapter_id, applied_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batches_novel ON chapter_revision_batches(novel_id, created_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batches_status ON chapter_revision_batches(status, updated_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batch_items_batch ON chapter_revision_batch_items(batch_id, chapter_number)')
         conn.commit()
     except Exception as e:
         logger.warning(f"创建索引失败（可忽略）: {e}")
@@ -546,6 +591,44 @@ def _migrate_db():
                     rolled_back_at TEXT,
                     FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
                     FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
+                )""",
+            ]),
+            (11, "chapter_revision_batches", [
+                """CREATE TABLE IF NOT EXISTS chapter_revision_batches (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    total_items INTEGER DEFAULT 0,
+                    completed_count INTEGER DEFAULT 0,
+                    failed_count INTEGER DEFAULT 0,
+                    skipped_count INTEGER DEFAULT 0,
+                    llm_calls_performed INTEGER DEFAULT 0,
+                    max_llm_calls INTEGER DEFAULT 0,
+                    auto_apply INTEGER DEFAULT 1,
+                    rerun_self_check INTEGER DEFAULT 1,
+                    content_included INTEGER DEFAULT 0,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
+                """CREATE TABLE IF NOT EXISTS chapter_revision_batch_items (
+                    id TEXT PRIMARY KEY,
+                    batch_id TEXT NOT NULL,
+                    novel_id TEXT NOT NULL,
+                    chapter_id TEXT DEFAULT '',
+                    chapter_number INTEGER NOT NULL,
+                    title TEXT DEFAULT '',
+                    status_before TEXT DEFAULT '',
+                    execution_status TEXT DEFAULT 'pending',
+                    revision_id TEXT DEFAULT '',
+                    overall_score_before REAL,
+                    overall_score_after REAL,
+                    overall_rating_after TEXT DEFAULT '',
+                    error TEXT DEFAULT '',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (batch_id) REFERENCES chapter_revision_batches(id) ON DELETE CASCADE,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
                 )""",
             ]),
         ]

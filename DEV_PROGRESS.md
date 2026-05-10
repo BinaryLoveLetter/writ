@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M79: 低分章节批量修订任务队列 ✅
+- **日期**: 2026-05-11
+- **摘要**: 将 M78 的单章低分修订闭环升级为可控批量修订：新增 `chapter_revision_batches` 与 `chapter_revision_batch_items` 本地任务表，后端新增 `POST /api/chapters/self-check-queue/{novel_id}/revision-batch`，默认最多 3 章、硬上限 5 章，必须 `confirm_llm=true` 且受 `max_llm_calls` 限制；每章独立生成草稿、应用、复检并创建回滚快照，失败章节不会中断其它章节。Web 自检队列新增“批量修订低分章节”入口、批量结果面板和逐章回滚按钮
+- **修改文件**: `web/database.py`, `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\database.py web\\api\\services\\chapter_self_check_plan.py web\\api\\routes\\chapters.py` 通过；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_revision_batch -p no:cacheprovider` = 14 passed；`npm test -- src/tests/chapter-intervention-panel.test.js --run` = 9 passed；`npm run build` 通过；`npm run e2e:browser` 通过并刷新 `.tmp\\browser-e2e-self-check-plan.png`，确认浏览器可 mock 批量修订低分章节并回滚单项
+- **发现与下一步**: 本轮全部验证使用 mock LLM，未触发真实外部 API，未记录任何真实 API Key。批量任务表只存元数据、分数、状态和 `revision_id`；API 响应排除原文、草稿正文和原始自检文本。下一步可做“批量修订后台异步化/可暂停取消”，把当前同步批量执行升级为长任务进度流
+- **提交**: 本轮提交
+
 ### M78: 修订草稿应用与回滚闭环 ✅
 - **日期**: 2026-05-11
 - **摘要**: 在 M77 的低分章节修订草稿基础上，补齐“应用草稿 → 保存本地快照 → 自动复检 → 可回滚”的闭环。新增 `chapter_revision_snapshots` 本地表保存应用前/后的正文快照和自检元数据；后端新增 `POST /api/chapters/self-check-queue/{novel_id}/revision-apply` 与 `POST /api/chapters/revisions/{revision_id}/rollback`，均需要显式确认字段。Web 自检队列新增“应用草稿并复检”和“回滚本次修订”，展示字数变化、复检评分和回滚结果

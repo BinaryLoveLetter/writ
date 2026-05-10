@@ -139,6 +139,8 @@ async function setupApiMocks(page) {
     revisionDraftRequests: [],
     revisionApplyRequests: [],
     revisionRollbackRequests: [],
+    revisionBatchRequests: [],
+    revisionBatchRollbackRequests: [],
     requests: [],
   }
 
@@ -392,6 +394,41 @@ async function setupApiMocks(page) {
     if (method === 'GET' && endpoint === `/chapters/self-check-queue/${TEST_NOVEL_ID}`) {
       const actionType = url.searchParams.get('action_type') || 'all'
       const status = actionType === 'revise_low_score_chapters' ? 'low_score' : 'missing'
+      const items = status === 'low_score'
+        ? [
+            {
+              chapter_id: TEST_CHAPTER_ID,
+              chapter_number: 1,
+              title: 'Chapter 1',
+              status,
+              next_step_label: '修订后重跑自检',
+              target: `/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`,
+              llm_required_for_next_step: false,
+              requires_revision: true,
+            },
+            {
+              chapter_id: 'browser-e2e-chapter-2',
+              chapter_number: 2,
+              title: 'Chapter 2',
+              status,
+              next_step_label: '修订后重跑自检',
+              target: `/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=browser-e2e-chapter-2`,
+              llm_required_for_next_step: false,
+              requires_revision: true,
+            },
+          ]
+        : [
+            {
+              chapter_id: TEST_CHAPTER_ID,
+              chapter_number: 1,
+              title: 'Chapter 1',
+              status,
+              next_step_label: '运行章节自检',
+              target: `/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`,
+              llm_required_for_next_step: true,
+              requires_revision: false,
+            },
+          ]
       return reply(success({
         novel_id: TEST_NOVEL_ID,
         action_type: actionType,
@@ -399,30 +436,80 @@ async function setupApiMocks(page) {
         content_included: false,
         dry_run: true,
         summary: {
-          total_items: 1,
+          total_items: items.length,
           estimated_llm_calls: status === 'low_score' ? 0 : 1,
-          revision_count: status === 'low_score' ? 1 : 0,
+          revision_count: status === 'low_score' ? items.length : 0,
           requires_user_confirmation: status !== 'low_score',
           first_chapter_number: 1,
           first_status: status,
         },
-        items: [
-          {
-            chapter_id: TEST_CHAPTER_ID,
-            chapter_number: 1,
-            title: 'Chapter 1',
-            status,
-            next_step_label: status === 'low_score' ? '修订后重跑自检' : '运行章节自检',
-            target: `/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`,
-            llm_required_for_next_step: status !== 'low_score',
-            requires_revision: status === 'low_score',
-          },
-        ],
+        items,
         safeguards: {
           no_llm_calls: true,
           no_content_returned: true,
           requires_explicit_execution: true,
         },
+      }))
+    }
+
+    if (method === 'POST' && endpoint === `/chapters/self-check-queue/${TEST_NOVEL_ID}/revision-batch`) {
+      const body = await postJson(request)
+      state.revisionBatchRequests.push(body)
+      return reply(success({
+        batch_id: 'browser-e2e-revision-batch-1',
+        novel_id: TEST_NOVEL_ID,
+        status: 'completed',
+        llm_calls: true,
+        content_included: false,
+        draft_content_included: false,
+        check_result_included: false,
+        summary: {
+          total_items: 2,
+          completed_count: 2,
+          failed_count: 0,
+          skipped_count: 0,
+          estimated_llm_calls: 4,
+          llm_calls_performed: 4,
+          max_llm_calls: body.max_llm_calls || 4,
+          auto_apply: true,
+          rerun_self_check: true,
+          rollback_available_count: 2,
+          passed_count: 2,
+        },
+        results: [
+          {
+            chapter_id: TEST_CHAPTER_ID,
+            chapter_number: 1,
+            title: 'Chapter 1',
+            status_before: 'low_score',
+            execution_status: 'completed',
+            revision_id: 'browser-e2e-batch-revision-1',
+            rollback_available: true,
+            passed_after_apply: true,
+            overall_score_before: 62,
+            overall_score_after: 92,
+            overall_rating_after: 'PASS',
+            content_included: false,
+            draft_content_included: false,
+            check_result_included: false,
+          },
+          {
+            chapter_id: 'browser-e2e-chapter-2',
+            chapter_number: 2,
+            title: 'Chapter 2',
+            status_before: 'low_score',
+            execution_status: 'completed',
+            revision_id: 'browser-e2e-batch-revision-2',
+            rollback_available: true,
+            passed_after_apply: true,
+            overall_score_before: 64,
+            overall_score_after: 90,
+            overall_rating_after: 'PASS',
+            content_included: false,
+            draft_content_included: false,
+            check_result_included: false,
+          },
+        ],
       }))
     }
 
@@ -562,6 +649,26 @@ async function setupApiMocks(page) {
         check_result_included: false,
         restored_word_count: REVISION_CONTENT.length,
         rolled_back_at: '2026-05-10T00:15:00Z',
+      }))
+    }
+
+    if (method === 'POST' && endpoint === '/chapters/revisions/browser-e2e-batch-revision-1/rollback') {
+      const body = await postJson(request)
+      state.revisionBatchRollbackRequests.push(body)
+      return reply(success({
+        revision_id: 'browser-e2e-batch-revision-1',
+        novel_id: TEST_NOVEL_ID,
+        chapter_id: TEST_CHAPTER_ID,
+        chapter_number: 1,
+        title: 'Chapter 1',
+        rolled_back: true,
+        status: 'rolled_back',
+        self_check_restored: true,
+        llm_calls: false,
+        content_included: false,
+        check_result_included: false,
+        restored_word_count: REVISION_CONTENT.length,
+        rolled_back_at: '2026-05-10T00:20:00Z',
       }))
     }
 
@@ -752,6 +859,15 @@ async function runBrowserFlow(baseUrl) {
     assert(state.revisionRollbackRequests.length === 1, 'revision rollback was not requested through the UI')
     assert(state.revisionRollbackRequests[0]?.confirm_rollback === true, 'revision rollback did not include confirmation')
     assert(state.chapters[0]?.content === REVISION_CONTENT, 'revision rollback did not restore previous chapter content')
+    await page.locator('[data-testid="self-check-revision-batch"]').click()
+    await page.locator('[data-testid="self-check-revision-batch-result"]').waitFor({ state: 'visible', timeout: 10000 })
+    assert(state.revisionBatchRequests.length === 1, 'revision batch was not requested through the UI')
+    assert(state.revisionBatchRequests[0]?.confirm_llm === true, 'revision batch did not include confirmation')
+    assert(state.revisionBatchRequests[0]?.max_llm_calls === 4, 'revision batch did not include bounded max_llm_calls')
+    await page.locator('[data-testid="self-check-revision-batch-rollback-1"]').click()
+    await page.locator('[data-testid="self-check-revision-batch-result"]').waitFor({ state: 'visible', timeout: 10000 })
+    assert(state.revisionBatchRollbackRequests.length === 1, 'revision batch rollback was not requested through the UI')
+    assert(state.revisionBatchRollbackRequests[0]?.confirm_rollback === true, 'revision batch rollback did not include confirmation')
     await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
     await page.locator('[data-testid="self-check-queue-open-first"]').click()
     await page.waitForURL(`**/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`, { timeout: 10000 })
@@ -809,6 +925,7 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Executed a mocked missing self-check queue from the browser')
     console.log('- Generated a mocked low-score chapter revision draft without saving')
     console.log('- Applied a mocked revision draft, reran self-check, and rolled it back')
+    console.log('- Executed a mocked low-score revision batch and rolled back one item')
     console.log('- Previewed and opened an actionable low-score self-check queue target')
     console.log('- Displayed and exercised generation follow-up actions')
     console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)

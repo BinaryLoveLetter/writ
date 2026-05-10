@@ -93,6 +93,16 @@
           >
             {{ draftLoading ? '\u751f\u6210\u4e2d...' : '\u751f\u6210\u4fee\u8ba2\u8349\u7a3f' }}
           </button>
+          <button
+            v-if="canExecuteRevisionBatch"
+            type="button"
+            class="btn-gothic btn-small btn-primary"
+            data-testid="self-check-revision-batch"
+            :disabled="batchLoading"
+            @click="executeRevisionBatch"
+          >
+            {{ batchLoading ? '\u6279\u91cf\u4fee\u8ba2\u4e2d...' : '\u6279\u91cf\u4fee\u8ba2\u4f4e\u5206\u7ae0\u8282' }}
+          </button>
           <div v-if="revisionDraft" class="queue-result revision-draft" data-testid="self-check-revision-draft-result">
             <strong>&#x4fee;&#x8ba2;&#x8349;&#x7a3f;</strong>
             <span>#{{ revisionDraft.chapter_number }} · {{ revisionDraft.draft_word_count || 0 }} &#x5b57; · {{ revisionDraft.saved ? '&#x5df2;&#x4fdd;&#x5b58;' : '&#x672a;&#x4fdd;&#x5b58;' }}</span>
@@ -128,6 +138,26 @@
           <div v-if="rollbackResult" class="queue-result revision-rollback" data-testid="self-check-revision-rollback-result">
             <strong>&#x56de;&#x6eda;&#x7ed3;&#x679c;</strong>
             <span>#{{ rollbackResult.chapter_number }} · {{ rollbackResult.rolled_back ? '&#x5df2;&#x56de;&#x6eda;' : '&#x672a;&#x56de;&#x6eda;' }} · {{ rollbackResult.self_check_restored ? '&#x5df2;&#x6062;&#x590d;&#x539f;&#x81ea;&#x68c0;' : '&#x672a;&#x6062;&#x590d;&#x81ea;&#x68c0;' }}</span>
+          </div>
+          <div v-if="revisionBatchResult" class="queue-result revision-batch" data-testid="self-check-revision-batch-result">
+            <strong>&#x6279;&#x91cf;&#x4fee;&#x8ba2;&#x7ed3;&#x679c;</strong>
+            <span>{{ revisionBatchResult.summary?.completed_count || 0 }} &#x5b8c;&#x6210; / {{ revisionBatchResult.summary?.failed_count || 0 }} &#x5931;&#x8d25; · {{ revisionBatchResult.summary?.llm_calls_performed || 0 }} LLM</span>
+            <div v-if="revisionBatchResult.results?.length" class="queue-result-items">
+              <span v-for="item in revisionBatchResult.results" :key="`${item.execution_status}-${item.chapter_number}`">
+                #{{ item.chapter_number }} {{ executionStatusText(item.execution_status) }} {{ item.overall_score_before ?? '-' }} → {{ item.overall_score_after ?? '-' }}
+                <button
+                  v-if="item.revision_id && item.rollback_available && !batchRollbackResults[item.revision_id]"
+                  type="button"
+                  class="inline-action"
+                  :data-testid="`self-check-revision-batch-rollback-${item.chapter_number}`"
+                  :disabled="rollbackLoading"
+                  @click.stop="rollbackBatchRevision(item)"
+                >
+                  &#x56de;&#x6eda;
+                </button>
+                <small v-else-if="item.revision_id && batchRollbackResults[item.revision_id]">&#x5df2;&#x56de;&#x6eda;</small>
+              </span>
+            </div>
           </div>
           <button
             v-if="queuePreview.summary?.first_chapter_number"
@@ -207,6 +237,7 @@ const executeLoading = ref(false)
 const draftLoading = ref(false)
 const applyLoading = ref(false)
 const rollbackLoading = ref(false)
+const batchLoading = ref(false)
 const summary = ref({})
 const chapters = ref([])
 const selfCheckPlan = ref(null)
@@ -215,6 +246,8 @@ const executionResult = ref(null)
 const revisionDraft = ref(null)
 const revisionApplyResult = ref(null)
 const rollbackResult = ref(null)
+const revisionBatchResult = ref(null)
+const batchRollbackResults = ref({})
 
 const visibleChapters = computed(() =>
   [...chapters.value].sort((left, right) => priorityRank(left.priority) - priorityRank(right.priority)).slice(0, 8)
@@ -235,6 +268,12 @@ const canCreateRevisionDraft = computed(() =>
   Boolean(
     queuePreview.value?.action_type === 'revise_low_score_chapters'
     && queuePreview.value?.items?.some(item => item.requires_revision)
+  )
+)
+const canExecuteRevisionBatch = computed(() =>
+  Boolean(
+    queuePreview.value?.action_type === 'revise_low_score_chapters'
+    && (queuePreview.value?.summary?.revision_count || 0) > 1
   )
 )
 const canApplyRevisionDraft = computed(() =>
@@ -292,6 +331,8 @@ async function loadSelfCheckQueue(actionType) {
   revisionDraft.value = null
   revisionApplyResult.value = null
   rollbackResult.value = null
+  revisionBatchResult.value = null
+  batchRollbackResults.value = {}
   try {
     const res = await axios.get(`/chapters/self-check-queue/${props.novelId}`, {
       params: { action_type: actionType, limit: 8 }
@@ -364,6 +405,49 @@ async function rollbackRevision() {
   }
 }
 
+async function executeRevisionBatch() {
+  if (!props.novelId || !queuePreview.value) return
+  const limit = Math.min(queuePreview.value.summary?.revision_count || queuePreview.value.items?.length || 1, 5)
+  batchLoading.value = true
+  try {
+    const res = await axios.post(`/chapters/self-check-queue/${props.novelId}/revision-batch`, {
+      limit,
+      confirm_llm: true,
+      max_llm_calls: limit * 2,
+      auto_apply: true,
+      rerun_self_check: true,
+    })
+    revisionBatchResult.value = res.data.data || res.data
+    batchRollbackResults.value = {}
+    await refreshInterventionData()
+    showToast('\u6279\u91cf\u4fee\u8ba2\u4f4e\u5206\u7ae0\u8282\u5df2\u5b8c\u6210', 'success')
+  } catch (error) {
+    showToast('\u6279\u91cf\u4fee\u8ba2\u4f4e\u5206\u7ae0\u8282\u5931\u8d25', 'warning')
+  } finally {
+    batchLoading.value = false
+  }
+}
+
+async function rollbackBatchRevision(item) {
+  if (!item?.revision_id) return
+  rollbackLoading.value = true
+  try {
+    const res = await axios.post(`/chapters/revisions/${item.revision_id}/rollback`, {
+      confirm_rollback: true,
+    })
+    batchRollbackResults.value = {
+      ...batchRollbackResults.value,
+      [item.revision_id]: res.data.data || res.data,
+    }
+    await refreshInterventionData()
+    showToast('\u6279\u91cf\u4fee\u8ba2\u9879\u5df2\u56de\u6eda', 'success')
+  } catch (error) {
+    showToast('\u6279\u91cf\u4fee\u8ba2\u9879\u56de\u6eda\u5931\u8d25', 'warning')
+  } finally {
+    rollbackLoading.value = false
+  }
+}
+
 async function executeSelfCheckQueue() {
   if (!props.novelId || !queuePreview.value) return
   executeLoading.value = true
@@ -428,6 +512,8 @@ watch(() => props.novelId, () => {
   revisionDraft.value = null
   revisionApplyResult.value = null
   rollbackResult.value = null
+  revisionBatchResult.value = null
+  batchRollbackResults.value = {}
   loadInterventions()
 })
 
@@ -531,6 +617,17 @@ onMounted(() => {
 }
 .queue-result span { color: var(--ink-light); }
 .queue-result-items { display: grid; gap: 3px; }
+.queue-result-items > span { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.inline-action {
+  padding: 2px 6px;
+  border: 1px solid var(--border-ink);
+  border-radius: 4px;
+  color: var(--gold-light);
+  background: rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+  font-size: 12px;
+}
+.inline-action:disabled { opacity: 0.6; cursor: wait; }
 .queue-item {
   display: grid;
   gap: 3px;

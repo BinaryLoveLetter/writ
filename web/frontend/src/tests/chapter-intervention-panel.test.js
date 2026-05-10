@@ -181,6 +181,38 @@ describe('ChapterInterventionPanel', () => {
   })
 
   function mockQueue(actionType = 'run_missing_self_checks', chapterNumber = 1, status = 'missing') {
+    const items = status === 'low_score' && chapterNumber === 0
+      ? [
+          {
+            chapter_id: 'chapter-1',
+            chapter_number: 1,
+            title: '第一章',
+            status,
+            next_step_label: '修订后重跑自检',
+            llm_required_for_next_step: false,
+            requires_revision: true
+          },
+          {
+            chapter_id: 'chapter-2',
+            chapter_number: 2,
+            title: '第二章',
+            status,
+            next_step_label: '修订后重跑自检',
+            llm_required_for_next_step: false,
+            requires_revision: true
+          }
+        ]
+      : [
+          {
+            chapter_id: `chapter-${chapterNumber}`,
+            chapter_number: chapterNumber,
+            title: chapterNumber === 1 ? '第一章' : '第二章',
+            status,
+            next_step_label: status === 'low_score' ? '修订后重跑自检' : '运行章节自检',
+            llm_required_for_next_step: status !== 'low_score',
+            requires_revision: status === 'low_score'
+          }
+        ]
     axios.get.mockResolvedValueOnce({
       data: {
         data: {
@@ -189,24 +221,14 @@ describe('ChapterInterventionPanel', () => {
           content_included: false,
           dry_run: true,
           summary: {
-            total_items: 1,
+            total_items: items.length,
             estimated_llm_calls: status === 'low_score' ? 0 : 1,
-            revision_count: status === 'low_score' ? 1 : 0,
+            revision_count: status === 'low_score' ? items.length : 0,
             requires_user_confirmation: status !== 'low_score',
-            first_chapter_number: chapterNumber,
+            first_chapter_number: items[0]?.chapter_number || chapterNumber,
             first_status: status
           },
-          items: [
-            {
-              chapter_id: `chapter-${chapterNumber}`,
-              chapter_number: chapterNumber,
-              title: chapterNumber === 1 ? '第一章' : '第二章',
-              status,
-              next_step_label: status === 'low_score' ? '修订后重跑自检' : '运行章节自检',
-              llm_required_for_next_step: status !== 'low_score',
-              requires_revision: status === 'low_score'
-            }
-          ],
+          items,
           safeguards: {
             no_llm_calls: true,
             no_content_returned: true,
@@ -343,6 +365,69 @@ describe('ChapterInterventionPanel', () => {
           check_result_included: false,
           restored_word_count: 1200,
           rolled_back_at: '2026-05-11T00:05:00Z'
+        }
+      }
+    })
+  }
+
+  function mockRevisionBatch() {
+    axios.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          batch_id: 'batch-1',
+          novel_id: 'novel-1',
+          status: 'completed',
+          llm_calls: true,
+          content_included: false,
+          draft_content_included: false,
+          check_result_included: false,
+          summary: {
+            total_items: 2,
+            completed_count: 2,
+            failed_count: 0,
+            skipped_count: 0,
+            estimated_llm_calls: 4,
+            llm_calls_performed: 4,
+            max_llm_calls: 4,
+            auto_apply: true,
+            rerun_self_check: true,
+            rollback_available_count: 2,
+            passed_count: 2
+          },
+          results: [
+            {
+              chapter_id: 'chapter-1',
+              chapter_number: 1,
+              title: '第一章',
+              status_before: 'low_score',
+              execution_status: 'completed',
+              revision_id: 'rev-batch-1',
+              rollback_available: true,
+              passed_after_apply: true,
+              overall_score_before: 60,
+              overall_score_after: 92,
+              overall_rating_after: 'PASS',
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false
+            },
+            {
+              chapter_id: 'chapter-2',
+              chapter_number: 2,
+              title: '第二章',
+              status_before: 'low_score',
+              execution_status: 'completed',
+              revision_id: 'rev-batch-2',
+              rollback_available: true,
+              passed_after_apply: true,
+              overall_score_before: 62,
+              overall_score_after: 90,
+              overall_rating_after: 'PASS',
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false
+            }
+          ]
         }
       }
     })
@@ -578,6 +663,79 @@ describe('ChapterInterventionPanel', () => {
     })
     expect(wrapper.get('[data-testid="self-check-revision-rollback-result"]').text()).toContain('回滚结果')
     expect(wrapper.get('[data-testid="self-check-revision-rollback-result"]').text()).toContain('已回滚')
+  })
+
+  it('executes a low-score revision batch and rolls back one batch item', async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          summary: { total: 0, blocker: 0, warning: 0, ready: 0 },
+          chapters: []
+        }
+      }
+    })
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          llm_calls: false,
+          content_included: false,
+          summary: {
+            total_chapters: 2,
+            checked_count: 2,
+            coverage_pct: 100,
+            missing_count: 0,
+            invalid_count: 0,
+            low_score_count: 2,
+            ok_count: 0,
+            min_required_score: 75,
+            needs_action: true
+          },
+          actions: [
+            { type: 'revise_low_score_chapters', label: '修订低分章节', count: 2, requires_llm: false }
+          ],
+          chapters: [
+            { chapter_id: 'chapter-1', chapter_number: 1, title: '第一章', status: 'low_score', action: { label: '修订后重跑自检' } },
+            { chapter_id: 'chapter-2', chapter_number: 2, title: '第二章', status: 'low_score', action: { label: '修订后重跑自检' } }
+          ]
+        }
+      }
+    })
+
+    const wrapper = mount(ChapterInterventionPanel, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    mockQueue('revise_low_score_chapters', 0, 'low_score')
+    mockRevisionBatch()
+    mockInterventions()
+    mockRevisionRollback(1)
+    mockInterventions()
+
+    await wrapper.get('[data-testid="self-check-action-revise_low_score_chapters"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="self-check-revision-batch"]').trigger('click')
+    await flushPromises()
+
+    expect(axios.post).toHaveBeenCalledWith('/chapters/self-check-queue/novel-1/revision-batch', {
+      limit: 2,
+      confirm_llm: true,
+      max_llm_calls: 4,
+      auto_apply: true,
+      rerun_self_check: true
+    })
+    expect(wrapper.get('[data-testid="self-check-revision-batch-result"]').text()).toContain('批量修订结果')
+    expect(wrapper.get('[data-testid="self-check-revision-batch-result"]').text()).toContain('2 完成')
+    expect(wrapper.get('[data-testid="self-check-revision-batch-result"]').text()).toContain('60 → 92')
+    expect(wrapper.get('[data-testid="self-check-revision-batch-result"]').text()).not.toContain('低分章节原文')
+
+    await wrapper.get('[data-testid="self-check-revision-batch-rollback-1"]').trigger('click')
+    await flushPromises()
+
+    expect(axios.post).toHaveBeenCalledWith('/chapters/revisions/rev-batch-1/rollback', {
+      confirm_rollback: true
+    })
+    expect(wrapper.get('[data-testid="self-check-revision-batch-result"]').text()).toContain('已回滚')
   })
 
   it('emits chapter actions', async () => {

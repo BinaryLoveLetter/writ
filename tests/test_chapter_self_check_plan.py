@@ -487,3 +487,165 @@ def test_rollback_revision_restores_previous_content_and_marks_snapshot(tmp_path
     assert json.loads(restored_check["check_result"])["source"] == "revision_rollback"
 
     _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_low_score_revision_batch_applies_multiple_chapters_with_metadata_only_results(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import ai_generation, chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    original_one = "第一章低分原文不应出现在批量响应里。"
+    original_two = "第二章低分原文不应出现在批量响应里。"
+    _insert_chapter(db, novel_id, 1, original_one)
+    _insert_chapter(db, novel_id, 2, original_two)
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60, "fail_count": 2}, ensure_ascii=False), "bad")
+    _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 62, "fail_count": 1}, ensure_ascii=False), "bad")
+
+    async def fake_revision_llm(_llm_client, **kwargs):
+        prompt = kwargs.get("prompt") or ""
+        if "Current chapter:" in prompt:
+            if "第一章" in prompt:
+                return "第一章批量修订正文。"
+            return "第二章批量修订正文。"
+        return "目标明确 PASS\n综合判定 PASS"
+
+    class FakeLLMClient:
+        pass
+
+    monkeypatch.setattr(chapter_self_check_plan, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(chapter_self_check_plan, "_llm_generate", fake_revision_llm)
+    monkeypatch.setattr(ai_generation, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(ai_generation, "_llm_generate", fake_revision_llm)
+
+    result = await chapter_self_check_plan.execute_low_score_revision_batch(
+        novel_id,
+        limit=2,
+        confirm_llm=True,
+        max_llm_calls=4,
+        auto_apply=True,
+        rerun_self_check=True,
+    )
+    payload = json.dumps(result, ensure_ascii=False)
+
+    assert result["status"] == "completed"
+    assert result["content_included"] is False
+    assert result["draft_content_included"] is False
+    assert result["check_result_included"] is False
+    assert result["summary"]["total_items"] == 2
+    assert result["summary"]["completed_count"] == 2
+    assert result["summary"]["llm_calls_performed"] == 4
+    assert result["summary"]["rollback_available_count"] == 2
+    assert result["summary"]["passed_count"] == 2
+    assert all(item["execution_status"] == "completed" for item in result["results"])
+    assert all(item["revision_id"] for item in result["results"])
+    assert original_one not in payload
+    assert original_two not in payload
+    assert "批量修订正文" not in payload
+    assert "目标明确 PASS" not in payload
+
+    snapshots = db.fetch_all(
+        "SELECT id, before_content, after_content, status FROM chapter_revision_snapshots WHERE novel_id = ? ORDER BY chapter_number",
+        (novel_id,),
+    )
+    assert len(snapshots) == 2
+    assert snapshots[0]["before_content"] == original_one
+    assert snapshots[0]["after_content"] == "第一章批量修订正文。"
+
+    batch = db.fetch_one("SELECT * FROM chapter_revision_batches WHERE id = ?", (result["batch_id"],))
+    assert batch["status"] == "completed"
+    assert batch["completed_count"] == 2
+    assert batch["llm_calls_performed"] == 4
+
+    batch_items = db.fetch_all(
+        "SELECT execution_status, revision_id FROM chapter_revision_batch_items WHERE batch_id = ? ORDER BY chapter_number",
+        (result["batch_id"],),
+    )
+    assert [item["execution_status"] for item in batch_items] == ["completed", "completed"]
+    assert all(item["revision_id"] for item in batch_items)
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_revision_batch_requires_confirmation_and_llm_call_guard(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "低分章节正文。")
+    _insert_chapter(db, novel_id, 2, "低分章节正文。")
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+    _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 61}, ensure_ascii=False), "bad")
+
+    with pytest.raises(ValueError) as exc_info:
+        await chapter_self_check_plan.execute_low_score_revision_batch(
+            novel_id,
+            limit=1,
+            confirm_llm=False,
+            max_llm_calls=2,
+        )
+    assert "confirm_llm" in str(exc_info.value)
+
+    with pytest.raises(ValueError) as exc_info:
+        await chapter_self_check_plan.execute_low_score_revision_batch(
+            novel_id,
+            limit=2,
+            confirm_llm=True,
+            max_llm_calls=2,
+            rerun_self_check=True,
+        )
+    assert "max_llm_calls" in str(exc_info.value)
+
+    assert db.fetch_one("SELECT id FROM chapter_revision_batches LIMIT 1") is None
+    assert db.fetch_one("SELECT id FROM chapter_revision_snapshots LIMIT 1") is None
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_revision_batch_isolates_failed_chapter(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import ai_generation, chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "第一章低分原文。")
+    _insert_chapter(db, novel_id, 2, "第二章低分原文。")
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+    _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 62}, ensure_ascii=False), "bad")
+
+    async def fake_revision_llm(_llm_client, **kwargs):
+        prompt = kwargs.get("prompt") or ""
+        if "Current chapter:" in prompt and "第二章" in prompt:
+            raise RuntimeError("mock chapter 2 failed")
+        if "Current chapter:" in prompt:
+            return "第一章成功修订正文。"
+        return "目标明确 PASS\n综合判定 PASS"
+
+    class FakeLLMClient:
+        pass
+
+    monkeypatch.setattr(chapter_self_check_plan, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(chapter_self_check_plan, "_llm_generate", fake_revision_llm)
+    monkeypatch.setattr(ai_generation, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(ai_generation, "_llm_generate", fake_revision_llm)
+
+    result = await chapter_self_check_plan.execute_low_score_revision_batch(
+        novel_id,
+        limit=2,
+        confirm_llm=True,
+        max_llm_calls=4,
+    )
+    by_number = {item["chapter_number"]: item for item in result["results"]}
+
+    assert result["status"] == "completed_with_issues"
+    assert result["summary"]["completed_count"] == 1
+    assert result["summary"]["failed_count"] == 1
+    assert by_number[1]["execution_status"] == "completed"
+    assert by_number[2]["execution_status"] == "failed"
+    assert "mock chapter 2 failed" in by_number[2]["error"]
+
+    snapshots = db.fetch_all("SELECT chapter_number FROM chapter_revision_snapshots WHERE novel_id = ?", (novel_id,))
+    assert [item["chapter_number"] for item in snapshots] == [1]
+
+    _reset_db_connection(db)

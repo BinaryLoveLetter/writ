@@ -64,6 +64,14 @@ class LowScoreRevisionApplyRequest(BaseModel):
     confirm_llm: bool = False
 
 
+class LowScoreRevisionBatchRequest(BaseModel):
+    limit: int = Field(default=3, ge=1, le=5)
+    confirm_llm: bool = False
+    max_llm_calls: int = Field(default=6, ge=1, le=10)
+    auto_apply: bool = True
+    rerun_self_check: bool = True
+
+
 class ChapterRevisionRollbackRequest(BaseModel):
     confirm_rollback: bool = False
 
@@ -245,6 +253,30 @@ async def apply_self_check_revision_draft_route(
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="novel or chapter not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
+
+
+@router.post("/self-check-queue/{novel_id}/revision-batch")
+async def execute_self_check_revision_batch_route(
+    novel_id: str,
+    request: LowScoreRevisionBatchRequest,
+) -> Dict[str, Any]:
+    """Execute a bounded low-score revision batch with per-chapter rollback snapshots."""
+    from web.api.services.chapter_self_check_plan import execute_low_score_revision_batch
+
+    try:
+        result = await execute_low_score_revision_batch(
+            novel_id,
+            limit=request.limit,
+            confirm_llm=request.confirm_llm,
+            max_llm_calls=request.max_llm_calls,
+            auto_apply=request.auto_apply,
+            rerun_self_check=request.rerun_self_check,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="novel not found") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"success": True, "data": result}
