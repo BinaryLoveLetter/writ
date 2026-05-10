@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M69: Phase 10 中等规模真实作品试运行 ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增 Phase 10 真实作品试运行与产品交付收口计划，并使用 MiniMax medium 档完成一次 8 章真实生成演练；流程覆盖建书、建角色、保存大纲、2 次断点取消与恢复、继续生成、JSON/TXT/Markdown 导出和离线发布就绪检查。试运行报告只保存章节数、导出统计、token 预算、断点次数、发布检查分数等元数据，不保存章节正文或真实 API Key
+- **修改文件**: `PHASE10_REAL_WORK_TRIAL_PLAN.md`, `DEV_PROGRESS.md`
+- **验证**: `python scripts\\live_minimax_e2e_check.py --dry-run --profile medium --export-formats json,txt,markdown --report-output .tmp\\phase10_medium_dry_report.json` 通过且 `llm_calls=false`；真实 medium 试运行 `python scripts\\live_minimax_e2e_check.py --root-url http://127.0.0.1:8816 --profile medium --export-formats json,txt,markdown --report-output .tmp\\phase10_medium_live_report.json --keep-data` 通过，生成 8/8 章、`resume_count=2`、失败章节 0、JSON 导出 8 章/18343 字、TXT 18802 chars、Markdown 18543 chars、发布就绪通过且分数 88；任务状态 API 返回 `persisted=true`、事件 21 条、error 0；报告密钥模式扫描无命中
+- **发现与下一步**: 发布检查仍有 3 个 warning，需要下一阶段做 Web 人工抽样复核与校准记录闭环
+- **提交**: 待提交
+
 ### M68: Phase 9 生产部署实操化 ✅
 - **日期**: 2026-05-11
 - **摘要**: 补齐 Web/API 生产部署实操链路，新增 Docker 生产镜像、`.dockerignore`、生产启动脚本、生产预检脚本和 Nginx/HTTPS 反代示例；`/health` 增强为返回数据库、备份、日志目录、前端构建产物和密钥暴露状态的运行时检查。修复 `scripts/start_production.py` 以脚本方式启动时仓库根目录不可导入的问题，确保 Docker 默认启动命令可用。部署文档继续只记录环境变量名和安全占位符，不记录真实 API Key
