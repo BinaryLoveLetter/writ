@@ -135,6 +135,9 @@ def test_self_check_queue_is_dry_run_and_metadata_only(tmp_path, monkeypatch):
     assert queue["dry_run"] is True
     assert queue["summary"]["total_items"] == 3
     assert queue["summary"]["estimated_llm_calls"] == 2
+    assert queue["summary"]["estimated_revision_llm_calls"] == 2
+    assert queue["summary"]["estimated_total_llm_calls"] == 4
+    assert queue["summary"]["requires_user_confirmation"] is True
     assert queue["summary"]["revision_count"] == 1
     assert by_number[1]["status"] == "invalid"
     assert by_number[1]["llm_required_for_next_step"] is True
@@ -643,7 +646,7 @@ async def test_revision_batch_isolates_failed_chapter(tmp_path, monkeypatch):
     assert result["summary"]["failed_count"] == 1
     assert by_number[1]["execution_status"] == "completed"
     assert by_number[2]["execution_status"] == "failed"
-    assert "mock chapter 2 failed" in by_number[2]["error"]
+    assert by_number[2]["error"] == "RuntimeError: details redacted"
 
     snapshots = db.fetch_all("SELECT chapter_number FROM chapter_revision_snapshots WHERE novel_id = ?", (novel_id,))
     assert [item["chapter_number"] for item in snapshots] == [1]

@@ -110,6 +110,7 @@ def build_self_check_queue(novel_id: str, action_type: str = "all", limit: int =
     ][:limit]
     estimated_llm_calls = sum(1 for item in items if item["llm_required_for_next_step"])
     revision_count = sum(1 for item in items if item["requires_revision"])
+    estimated_revision_llm_calls = revision_count * 2
     first = items[0] if items else None
     return {
         "novel_id": novel_id,
@@ -120,8 +121,10 @@ def build_self_check_queue(novel_id: str, action_type: str = "all", limit: int =
         "summary": {
             "total_items": len(items),
             "estimated_llm_calls": estimated_llm_calls,
+            "estimated_revision_llm_calls": estimated_revision_llm_calls,
+            "estimated_total_llm_calls": estimated_llm_calls + estimated_revision_llm_calls,
             "revision_count": revision_count,
-            "requires_user_confirmation": bool(estimated_llm_calls),
+            "requires_user_confirmation": bool(estimated_llm_calls or estimated_revision_llm_calls),
             "first_chapter_number": first.get("chapter_number") if first else None,
             "first_status": first.get("status") if first else "",
         },
@@ -170,7 +173,7 @@ async def execute_self_check_queue(
         try:
             results.append(await _execute_queue_item(novel, item))
         except Exception as exc:  # keep batch progress even if one chapter fails
-            results.append(_failed_queue_result(item, str(exc)[:160]))
+            results.append(_failed_queue_result(item, exc))
 
     completed_count = sum(1 for item in results if item["execution_status"] == "completed")
     failed_count = sum(1 for item in results if item["execution_status"] == "failed")
@@ -384,7 +387,7 @@ async def apply_low_score_revision_draft(
             _update_revision_after_self_check(revision_id, self_check_summary)
         except Exception as exc:  # keep the applied draft and rollback snapshot available
             self_check_status = "failed"
-            self_check_error = str(exc)[:160]
+            self_check_error = _safe_error_summary(exc)
 
     min_score = _min_required_score(novel)
     score_after = self_check_summary.get("overall_score")
@@ -551,7 +554,7 @@ async def execute_low_score_revision_batch(
             _update_revision_batch_item(batch_item_id, result)
             results.append(result)
         except Exception as exc:
-            result = _batch_failed_item(item, str(exc)[:160])
+            result = _batch_failed_item(item, exc)
             _update_revision_batch_item(batch_item_id, result)
             results.append(result)
 
@@ -769,14 +772,14 @@ def _skipped_queue_result(item: dict[str, Any], reason: str) -> dict[str, Any]:
     }
 
 
-def _failed_queue_result(item: dict[str, Any], error: str) -> dict[str, Any]:
+def _failed_queue_result(item: dict[str, Any], error: Any) -> dict[str, Any]:
     return {
         "chapter_id": item.get("chapter_id") or "",
         "chapter_number": item.get("chapter_number"),
         "title": item.get("title") or "",
         "status_before": item.get("status") or "",
         "execution_status": "failed",
-        "error": error,
+        "error": _safe_error_summary(error),
         "saved": False,
         "llm_call_performed": False,
         "content_included": False,
@@ -1087,14 +1090,14 @@ def _batch_completed_item(item: dict[str, Any], apply_result: dict[str, Any]) ->
     }
 
 
-def _batch_failed_item(item: dict[str, Any], error: str) -> dict[str, Any]:
+def _batch_failed_item(item: dict[str, Any], error: Any) -> dict[str, Any]:
     return {
         "chapter_id": item.get("chapter_id") or "",
         "chapter_number": item.get("chapter_number"),
         "title": item.get("title") or "",
         "status_before": item.get("status") or "",
         "execution_status": "failed",
-        "error": error,
+        "error": _safe_error_summary(error),
         "saved": False,
         "snapshot_created": False,
         "rollback_available": False,
@@ -1157,6 +1160,28 @@ def _load_json_dict(raw: Any) -> dict[str, Any]:
         return loaded if isinstance(loaded, dict) else {}
     except json.JSONDecodeError:
         return {}
+
+
+def _safe_error_summary(error: Any) -> str:
+    message = str(error or "")
+    safe_fragments = (
+        "confirm_llm",
+        "confirm_apply",
+        "confirm_rollback",
+        "max_llm_calls",
+        "no low-score self-check chapter found",
+        "chapter content is empty",
+        "draft_content is empty",
+        "revision draft is empty",
+        "revision draft exceeds",
+        "auto_apply=true",
+        "not found",
+        "not rollbackable",
+    )
+    if any(fragment in message for fragment in safe_fragments):
+        return message[:160]
+    error_type = type(error).__name__ if not isinstance(error, str) else "Error"
+    return f"{error_type}: details redacted"
 
 
 def _utc_now() -> str:

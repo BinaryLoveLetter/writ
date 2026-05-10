@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M80: M77-M79 遗留问题自审修复 ✅
+- **日期**: 2026-05-11
+- **摘要**: 对低分章节修订草稿、应用回滚和批量修订队列做回归自审，修复两个遗留问题：批量修订失败时不再把原始异常字符串直接返回给前端，改为安全错误摘要，避免第三方 LLM/网关异常携带 prompt 或正文片段；低分队列预览新增修订草稿与复检的预计 LLM 调用数，前端展示改为总预计调用数，避免“低分修订显示 0 次 LLM”造成成本误判
+- **修改文件**: `web/api/services/chapter_self_check_plan.py`, `tests/test_chapter_self_check_plan.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\database.py web\\api\\services\\chapter_self_check_plan.py web\\api\\routes\\chapters.py` 通过；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_review_fixes -p no:cacheprovider` = 14 passed；`npm test -- src/tests/chapter-intervention-panel.test.js --run` = 9 passed；`npm run build` 通过；`npm run e2e:browser` 通过并刷新自检计划截图
+- **发现与下一步**: 本轮未调用真实外部 API，未记录任何真实 API Key。当前仍保留一个产品语义限制：回滚会恢复自检摘要而不是原始自检全文；如后续需要审计级回滚，可新增完整自检快照表字段，但响应仍需保持 metadata-only
+- **提交**: 本轮提交
+
 ### M79: 低分章节批量修订任务队列 ✅
 - **日期**: 2026-05-11
 - **摘要**: 将 M78 的单章低分修订闭环升级为可控批量修订：新增 `chapter_revision_batches` 与 `chapter_revision_batch_items` 本地任务表，后端新增 `POST /api/chapters/self-check-queue/{novel_id}/revision-batch`，默认最多 3 章、硬上限 5 章，必须 `confirm_llm=true` 且受 `max_llm_calls` 限制；每章独立生成草稿、应用、复检并创建回滚快照，失败章节不会中断其它章节。Web 自检队列新增“批量修订低分章节”入口、批量结果面板和逐章回滚按钮

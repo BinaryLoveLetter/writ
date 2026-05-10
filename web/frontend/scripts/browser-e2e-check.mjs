@@ -438,8 +438,10 @@ async function setupApiMocks(page) {
         summary: {
           total_items: items.length,
           estimated_llm_calls: status === 'low_score' ? 0 : 1,
+          estimated_revision_llm_calls: status === 'low_score' ? items.length * 2 : 0,
+          estimated_total_llm_calls: status === 'low_score' ? items.length * 2 : 1,
           revision_count: status === 'low_score' ? items.length : 0,
-          requires_user_confirmation: status !== 'low_score',
+          requires_user_confirmation: true,
           first_chapter_number: 1,
           first_status: status,
         },

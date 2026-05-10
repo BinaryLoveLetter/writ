@@ -46,7 +46,7 @@
         <div v-if="queuePreview" class="self-check-queue" data-testid="self-check-queue">
           <div class="queue-head">
             <strong>执行队列预览</strong>
-            <span>{{ queuePreview.summary?.total_items || 0 }} 项 · 预计 {{ queuePreview.summary?.estimated_llm_calls || 0 }} 次 LLM</span>
+            <span>{{ queuePreview.summary?.total_items || 0 }} 项 · 预计 {{ queueEstimatedLlmCalls }} 次 LLM</span>
           </div>
           <div class="queue-safeguard">
             当前仅预览队列，不会直接调用 LLM 或返回正文。
@@ -292,6 +292,10 @@ const revisionApplyStatusText = computed(() => {
   if (revisionApplyResult.value.self_check_status === 'failed') return '\u590d\u68c0\u5931\u8d25'
   return '\u9700\u7ee7\u7eed\u590d\u6838'
 })
+const queueEstimatedLlmCalls = computed(() =>
+  queuePreview.value?.summary?.estimated_total_llm_calls
+    ?? ((queuePreview.value?.summary?.estimated_llm_calls || 0) + (queuePreview.value?.summary?.estimated_revision_llm_calls || 0))
+)
 
 function priorityRank(priority) {
   return { blocker: 0, warning: 1, ready: 2 }[priority] ?? 3

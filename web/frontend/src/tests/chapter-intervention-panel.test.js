@@ -223,8 +223,10 @@ describe('ChapterInterventionPanel', () => {
           summary: {
             total_items: items.length,
             estimated_llm_calls: status === 'low_score' ? 0 : 1,
+            estimated_revision_llm_calls: status === 'low_score' ? items.length * 2 : 0,
+            estimated_total_llm_calls: status === 'low_score' ? items.length * 2 : 1,
             revision_count: status === 'low_score' ? items.length : 0,
-            requires_user_confirmation: status !== 'low_score',
+            requires_user_confirmation: true,
             first_chapter_number: items[0]?.chapter_number || chapterNumber,
             first_status: status
           },
@@ -526,7 +528,7 @@ describe('ChapterInterventionPanel', () => {
     await wrapper.get('[data-testid="self-check-action-revise_low_score_chapters"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="self-check-queue"]').text()).toContain('预计 0 次 LLM')
+    expect(wrapper.get('[data-testid="self-check-queue"]').text()).toContain('预计 2 次 LLM')
     await wrapper.get('[data-testid="self-check-queue-item"]').trigger('click')
     expect(wrapper.emitted('open-chapter')).toEqual([[2]])
   })
