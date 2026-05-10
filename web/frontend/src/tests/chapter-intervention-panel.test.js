@@ -110,6 +110,43 @@ describe('ChapterInterventionPanel', () => {
     })
   }
 
+  function mockLowScoreInterventions() {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          summary: { total: 0, blocker: 0, warning: 0, ready: 0 },
+          chapters: []
+        }
+      }
+    })
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          llm_calls: false,
+          content_included: false,
+          summary: {
+            total_chapters: 2,
+            checked_count: 2,
+            coverage_pct: 100,
+            missing_count: 0,
+            invalid_count: 0,
+            low_score_count: 2,
+            ok_count: 0,
+            min_required_score: 75,
+            needs_action: true
+          },
+          actions: [
+            { type: 'revise_low_score_chapters', label: '淇浣庡垎绔犺妭', count: 2, requires_llm: false }
+          ],
+          chapters: [
+            { chapter_id: 'chapter-1', chapter_number: 1, title: 'Chapter 1', status: 'low_score', action: { label: '淇鍚庨噸璺戣嚜妫€' } },
+            { chapter_id: 'chapter-2', chapter_number: 2, title: 'Chapter 2', status: 'low_score', action: { label: '淇鍚庨噸璺戣嚜妫€' } }
+          ]
+        }
+      }
+    })
+  }
+
   it('loads and renders chapter intervention summaries', async () => {
     mockInterventions()
 
@@ -560,6 +597,191 @@ describe('ChapterInterventionPanel', () => {
     })
   }
 
+  function mockRevisionBatchCancel() {
+    axios.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          batch_id: 'batch-1',
+          novel_id: 'novel-1',
+          status: 'cancelled',
+          llm_calls: false,
+          content_included: false,
+          draft_content_included: false,
+          check_result_included: false,
+          summary: {
+            total_items: 2,
+            completed_count: 0,
+            failed_count: 0,
+            skipped_count: 2,
+            pending_count: 0,
+            estimated_llm_calls: 4,
+            llm_calls_performed: 0,
+            max_llm_calls: 4,
+            auto_apply: true,
+            rerun_self_check: true,
+            rollback_available_count: 0,
+            passed_count: 0
+          },
+          results: [
+            {
+              chapter_id: 'chapter-1',
+              chapter_number: 1,
+              title: 'Chapter 1',
+              status_before: 'low_score',
+              execution_status: 'skipped',
+              revision_id: '',
+              rollback_available: false,
+              overall_score_before: 60,
+              overall_score_after: null,
+              error: 'cancelled_by_user',
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false
+            },
+            {
+              chapter_id: 'chapter-2',
+              chapter_number: 2,
+              title: 'Chapter 2',
+              status_before: 'low_score',
+              execution_status: 'skipped',
+              revision_id: '',
+              rollback_available: false,
+              overall_score_before: 62,
+              overall_score_after: null,
+              error: 'cancelled_by_user',
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false
+            }
+          ]
+        }
+      }
+    })
+  }
+
+  function mockRevisionBatchStatusWithFailure() {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          batch_id: 'batch-1',
+          novel_id: 'novel-1',
+          status: 'completed_with_issues',
+          llm_calls: true,
+          content_included: false,
+          draft_content_included: false,
+          check_result_included: false,
+          summary: {
+            total_items: 2,
+            completed_count: 1,
+            failed_count: 1,
+            skipped_count: 0,
+            pending_count: 0,
+            estimated_llm_calls: 4,
+            llm_calls_performed: 2,
+            max_llm_calls: 4,
+            auto_apply: true,
+            rerun_self_check: true,
+            rollback_available_count: 1,
+            passed_count: 1
+          },
+          results: [
+            {
+              chapter_id: 'chapter-1',
+              chapter_number: 1,
+              title: 'Chapter 1',
+              status_before: 'low_score',
+              execution_status: 'completed',
+              revision_id: 'rev-batch-1',
+              rollback_available: true,
+              passed_after_apply: true,
+              overall_score_before: 60,
+              overall_score_after: 92,
+              overall_rating_after: 'PASS',
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false
+            },
+            {
+              chapter_id: 'chapter-2',
+              chapter_number: 2,
+              title: 'Chapter 2',
+              status_before: 'low_score',
+              execution_status: 'failed',
+              revision_id: '',
+              rollback_available: false,
+              overall_score_before: 62,
+              overall_score_after: null,
+              error: 'RuntimeError: details redacted',
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false
+            }
+          ]
+        }
+      }
+    })
+  }
+
+  function mockRevisionBatchRetryStart() {
+    axios.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          batch_id: 'batch-1',
+          novel_id: 'novel-1',
+          status: 'pending',
+          llm_calls: true,
+          content_included: false,
+          draft_content_included: false,
+          check_result_included: false,
+          summary: {
+            total_items: 2,
+            completed_count: 1,
+            failed_count: 0,
+            skipped_count: 0,
+            pending_count: 1,
+            estimated_llm_calls: 4,
+            llm_calls_performed: 2,
+            max_llm_calls: 4,
+            auto_apply: true,
+            rerun_self_check: true,
+            rollback_available_count: 1,
+            passed_count: 1
+          },
+          results: [
+            {
+              chapter_id: 'chapter-1',
+              chapter_number: 1,
+              title: 'Chapter 1',
+              status_before: 'low_score',
+              execution_status: 'completed',
+              revision_id: 'rev-batch-1',
+              rollback_available: true,
+              overall_score_before: 60,
+              overall_score_after: 92,
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false
+            },
+            {
+              chapter_id: 'chapter-2',
+              chapter_number: 2,
+              title: 'Chapter 2',
+              status_before: 'low_score',
+              execution_status: 'pending',
+              revision_id: '',
+              rollback_available: false,
+              overall_score_before: 62,
+              overall_score_after: null,
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false
+            }
+          ]
+        }
+      }
+    })
+  }
+
   it('previews the queue before opening self-check plan action targets', async () => {
     mockInterventions()
     mockQueue('run_missing_self_checks', 1, 'missing')
@@ -872,6 +1094,77 @@ describe('ChapterInterventionPanel', () => {
       confirm_rollback: true
     })
     expect(wrapper.get('[data-testid="self-check-revision-batch-result"]').text()).toContain('已回滚')
+  })
+
+  it('can cancel a pending low-score revision batch', async () => {
+    vi.useFakeTimers()
+    mockLowScoreInterventions()
+
+    const wrapper = mount(ChapterInterventionPanel, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    mockQueue('revise_low_score_chapters', 0, 'low_score')
+    mockRevisionBatchStart()
+    mockRevisionBatchCancel()
+    mockInterventions()
+
+    await wrapper.get('[data-testid="self-check-action-revise_low_score_chapters"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="self-check-revision-batch"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="self-check-revision-batch-cancel"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="self-check-revision-batch-cancel"]').trigger('click')
+    await flushPromises()
+
+    expect(axios.post).toHaveBeenCalledWith('/chapters/revision-batches/batch-1/cancel', {
+      confirm_cancel: true
+    })
+    expect(wrapper.get('[data-testid="self-check-revision-batch-result"]').text()).toContain('\u5df2\u53d6\u6d88')
+    expect(wrapper.get('[data-testid="self-check-revision-batch-result"]').text()).toContain('2 \u5df2\u8df3\u8fc7')
+    expect(wrapper.find('[data-testid="self-check-revision-batch-cancel"]').exists()).toBe(false)
+  })
+
+  it('can retry failed low-score revision batch items', async () => {
+    vi.useFakeTimers()
+    mockLowScoreInterventions()
+
+    const wrapper = mount(ChapterInterventionPanel, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    mockQueue('revise_low_score_chapters', 0, 'low_score')
+    mockRevisionBatchStart()
+    mockRevisionBatchStatusWithFailure()
+    mockInterventions()
+    mockRevisionBatchRetryStart()
+    mockRevisionBatchStatus()
+    mockInterventions()
+
+    await wrapper.get('[data-testid="self-check-action-revise_low_score_chapters"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="self-check-revision-batch"]').trigger('click')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1200)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="self-check-revision-batch-result"]').text()).toContain('1 \u5931\u8d25')
+    expect(wrapper.get('[data-testid="self-check-revision-batch-retry"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="self-check-revision-batch-retry"]').trigger('click')
+    await flushPromises()
+
+    expect(axios.post).toHaveBeenCalledWith('/chapters/revision-batches/batch-1/retry-failed')
+    expect(wrapper.get('[data-testid="self-check-revision-batch-result"]').text()).toContain('1 \u5f85\u6267\u884c')
+
+    await vi.advanceTimersByTimeAsync(1200)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="self-check-revision-batch-result"]').text()).toContain('2 \u5b8c\u6210')
+    expect(wrapper.find('[data-testid="self-check-revision-batch-retry"]').exists()).toBe(false)
   })
 
   it('emits chapter actions', async () => {

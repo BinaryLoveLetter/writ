@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 
@@ -718,5 +719,204 @@ async def test_prepared_revision_batch_runs_as_background_status_flow(tmp_path, 
     loaded = chapter_self_check_plan.get_low_score_revision_batch(started["batch_id"])
     assert loaded["status"] == "completed"
     assert loaded["summary"]["completed_count"] == 2
+
+    _reset_db_connection(db)
+
+
+def test_cancel_prepared_revision_batch_skips_pending_items_without_content(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    original_one = "cancel batch original one"
+    original_two = "cancel batch original two"
+    _insert_chapter(db, novel_id, 1, original_one)
+    _insert_chapter(db, novel_id, 2, original_two)
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+    _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 62}, ensure_ascii=False), "bad")
+
+    started = chapter_self_check_plan.prepare_low_score_revision_batch(
+        novel_id,
+        limit=2,
+        confirm_llm=True,
+        max_llm_calls=4,
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        chapter_self_check_plan.cancel_low_score_revision_batch(
+            started["batch_id"],
+            confirm_cancel=False,
+        )
+    assert "confirm_cancel" in str(exc_info.value)
+
+    cancelled = chapter_self_check_plan.cancel_low_score_revision_batch(
+        started["batch_id"],
+        confirm_cancel=True,
+    )
+    payload = json.dumps(cancelled, ensure_ascii=False)
+
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["summary"]["skipped_count"] == 2
+    assert cancelled["summary"]["pending_count"] == 0
+    assert all(item["execution_status"] == "skipped" for item in cancelled["results"])
+    assert original_one not in payload
+    assert original_two not in payload
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_cancel_running_revision_batch_stops_before_next_item(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "running cancel original one")
+    _insert_chapter(db, novel_id, 2, "running cancel original two")
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+    _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 62}, ensure_ascii=False), "bad")
+
+    draft_started = asyncio.Event()
+    release_draft = asyncio.Event()
+    applied_chapters = []
+
+    async def fake_create_revision_draft(_novel_id, *, chapter_number, confirm_llm):
+        if chapter_number == 1:
+            draft_started.set()
+            await release_draft.wait()
+        return {
+            "chapter_number": chapter_number,
+            "draft_content": f"running cancel revised content {chapter_number}",
+        }
+
+    async def fake_apply_revision_draft(
+        _novel_id,
+        *,
+        chapter_number,
+        draft_content,
+        confirm_apply,
+        rerun_self_check,
+        confirm_llm,
+    ):
+        applied_chapters.append(chapter_number)
+        return {
+            "chapter_id": f"chapter-{chapter_number}",
+            "chapter_number": chapter_number,
+            "title": f"Chapter {chapter_number}",
+            "revision_id": f"revision-{chapter_number}",
+            "saved": True,
+            "snapshot_created": True,
+            "rollback_available": True,
+            "passed_after_apply": True,
+            "self_check_status": "completed",
+            "self_check": {
+                "overall_score": 92,
+                "overall_rating": "PASS",
+            },
+        }
+
+    monkeypatch.setattr(chapter_self_check_plan, "create_low_score_revision_draft", fake_create_revision_draft)
+    monkeypatch.setattr(chapter_self_check_plan, "apply_low_score_revision_draft", fake_apply_revision_draft)
+
+    started = chapter_self_check_plan.prepare_low_score_revision_batch(
+        novel_id,
+        limit=2,
+        confirm_llm=True,
+        max_llm_calls=4,
+    )
+    runner = asyncio.create_task(
+        chapter_self_check_plan.run_prepared_low_score_revision_batch(started["batch_id"])
+    )
+
+    await asyncio.wait_for(draft_started.wait(), timeout=1)
+    cancel_requested = chapter_self_check_plan.cancel_low_score_revision_batch(
+        started["batch_id"],
+        confirm_cancel=True,
+    )
+    release_draft.set()
+    cancelled = await runner
+
+    assert cancel_requested["status"] == "cancel_requested"
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["summary"]["completed_count"] == 1
+    assert cancelled["summary"]["skipped_count"] == 1
+    assert cancelled["summary"]["pending_count"] == 0
+    assert applied_chapters == [1]
+
+    by_number = {item["chapter_number"]: item for item in cancelled["results"]}
+    assert by_number[1]["execution_status"] == "completed"
+    assert by_number[2]["execution_status"] == "skipped"
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_retry_failed_revision_batch_items(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import ai_generation, chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    original_one = "retry batch original one"
+    original_two = "retry batch original two"
+    _insert_chapter(db, novel_id, 1, original_one)
+    _insert_chapter(db, novel_id, 2, original_two)
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+    _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 62}, ensure_ascii=False), "bad")
+
+    draft_attempts = {"chapter_two": 0}
+
+    async def fake_revision_llm(_llm_client, **kwargs):
+        prompt = kwargs.get("prompt") or ""
+        if "Current chapter:" in prompt:
+            if "original two" in prompt:
+                draft_attempts["chapter_two"] += 1
+                if draft_attempts["chapter_two"] == 1:
+                    raise RuntimeError("mock retry chapter two failed")
+                return "retry batch revised content two"
+            return "retry batch revised content one"
+        return "target clear PASS\noverall PASS"
+
+    class FakeLLMClient:
+        pass
+
+    monkeypatch.setattr(chapter_self_check_plan, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(chapter_self_check_plan, "_llm_generate", fake_revision_llm)
+    monkeypatch.setattr(ai_generation, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(ai_generation, "_llm_generate", fake_revision_llm)
+
+    started = chapter_self_check_plan.prepare_low_score_revision_batch(
+        novel_id,
+        limit=2,
+        confirm_llm=True,
+        max_llm_calls=4,
+    )
+    first = await chapter_self_check_plan.run_prepared_low_score_revision_batch(started["batch_id"])
+    by_number = {item["chapter_number"]: item for item in first["results"]}
+
+    assert first["status"] == "completed_with_issues"
+    assert first["summary"]["completed_count"] == 1
+    assert first["summary"]["failed_count"] == 1
+    assert by_number[2]["execution_status"] == "failed"
+    assert by_number[2]["error"] == "RuntimeError: details redacted"
+
+    retried = chapter_self_check_plan.retry_failed_low_score_revision_batch(started["batch_id"])
+    retried_by_number = {item["chapter_number"]: item for item in retried["results"]}
+    assert retried["status"] == "pending"
+    assert retried["summary"]["completed_count"] == 1
+    assert retried["summary"]["failed_count"] == 0
+    assert retried["summary"]["pending_count"] == 1
+    assert retried_by_number[2]["execution_status"] == "pending"
+
+    second = await chapter_self_check_plan.run_prepared_low_score_revision_batch(started["batch_id"])
+    payload = json.dumps(second, ensure_ascii=False)
+
+    assert second["status"] == "completed"
+    assert second["summary"]["completed_count"] == 2
+    assert second["summary"]["failed_count"] == 0
+    assert second["summary"]["llm_calls_performed"] == 4
+    assert draft_attempts["chapter_two"] == 2
+    assert original_one not in payload
+    assert original_two not in payload
+    assert "retry batch revised content" not in payload
 
     _reset_db_connection(db)

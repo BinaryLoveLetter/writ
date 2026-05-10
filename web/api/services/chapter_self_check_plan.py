@@ -24,7 +24,8 @@ MAX_EXECUTION_LIMIT = 10
 REVISION_DRAFT_MAX_CHARS = 24000
 MAX_REVISION_BATCH_LIMIT = 5
 DEFAULT_REVISION_BATCH_LIMIT = 3
-REVISION_BATCH_TERMINAL_STATUSES = {"completed", "completed_with_issues", "failed"}
+REVISION_BATCH_TERMINAL_STATUSES = {"completed", "completed_with_issues", "failed", "cancelled"}
+REVISION_BATCH_ACTIVE_STATUSES = {"pending", "running", "cancel_requested"}
 
 
 async def _llm_generate(llm_client: Any, **kwargs: Any) -> str:
@@ -676,6 +677,11 @@ async def run_prepared_low_score_revision_batch(batch_id: str) -> dict[str, Any]
     results: list[dict[str, Any]] = []
     try:
         for item in items:
+            latest_batch = fetch_one("SELECT status FROM chapter_revision_batches WHERE id = ?", (batch_id,))
+            if latest_batch and latest_batch.get("status") == "cancel_requested":
+                _skip_pending_revision_batch_items(batch_id, "cancelled_by_user")
+                _refresh_revision_batch_counts(batch_id, llm_calls_performed, status="cancelled")
+                return _revision_batch_status_response(batch_id)
             if item.get("execution_status") not in {"pending", "running"}:
                 results.append(_batch_item_response(item))
                 continue
@@ -718,6 +724,70 @@ async def run_prepared_low_score_revision_batch(batch_id: str) -> dict[str, Any]
 def get_low_score_revision_batch(batch_id: str) -> dict[str, Any]:
     """Return metadata-only status for a low-score revision batch."""
 
+    return _revision_batch_status_response(batch_id)
+
+
+def cancel_low_score_revision_batch(
+    batch_id: str,
+    *,
+    confirm_cancel: bool = False,
+) -> dict[str, Any]:
+    """Cancel pending work in a low-score revision batch."""
+
+    if not confirm_cancel:
+        raise ValueError("revision batch cancel requires confirm_cancel=true")
+
+    batch = fetch_one("SELECT * FROM chapter_revision_batches WHERE id = ?", (batch_id,))
+    if not batch:
+        raise LookupError("revision batch not found")
+    status = batch.get("status") or ""
+    if status in REVISION_BATCH_TERMINAL_STATUSES:
+        return _revision_batch_status_response(batch_id)
+    if status not in REVISION_BATCH_ACTIVE_STATUSES:
+        raise ValueError("revision batch is not cancellable")
+
+    running_items = fetch_all(
+        """SELECT id
+           FROM chapter_revision_batch_items
+           WHERE batch_id = ? AND execution_status = 'running'""",
+        (batch_id,),
+    )
+    if running_items:
+        _set_revision_batch_status(batch_id, "cancel_requested")
+    else:
+        _skip_pending_revision_batch_items(batch_id, "cancelled_by_user")
+        _refresh_revision_batch_counts(
+            batch_id,
+            int(batch.get("llm_calls_performed") or 0),
+            status="cancelled",
+        )
+    return _revision_batch_status_response(batch_id)
+
+
+def retry_failed_low_score_revision_batch(batch_id: str) -> dict[str, Any]:
+    """Reset failed items in a revision batch so the background runner can retry them."""
+
+    batch = fetch_one("SELECT * FROM chapter_revision_batches WHERE id = ?", (batch_id,))
+    if not batch:
+        raise LookupError("revision batch not found")
+    if batch.get("status") in {"pending", "running", "cancel_requested"}:
+        raise ValueError("revision batch is still active")
+
+    failed_items = fetch_all(
+        """SELECT id
+           FROM chapter_revision_batch_items
+           WHERE batch_id = ? AND execution_status = 'failed'""",
+        (batch_id,),
+    )
+    if not failed_items:
+        raise ValueError("revision batch has no failed items to retry")
+
+    _reset_failed_revision_batch_items(batch_id)
+    _refresh_revision_batch_counts(
+        batch_id,
+        int(batch.get("llm_calls_performed") or 0),
+        status="pending",
+    )
     return _revision_batch_status_response(batch_id)
 
 
@@ -1209,6 +1279,40 @@ def _mark_revision_batch_item_running(batch_item_id: str) -> None:
     conn.commit()
 
 
+def _set_revision_batch_status(batch_id: str, status: str) -> None:
+    conn = get_connection()
+    conn.execute(
+        """UPDATE chapter_revision_batches
+           SET status = ?, updated_at = ?
+           WHERE id = ?""",
+        (status, _utc_now(), batch_id),
+    )
+    conn.commit()
+
+
+def _skip_pending_revision_batch_items(batch_id: str, reason: str) -> None:
+    conn = get_connection()
+    conn.execute(
+        """UPDATE chapter_revision_batch_items
+           SET execution_status = 'skipped', error = ?, updated_at = ?
+           WHERE batch_id = ? AND execution_status IN ('pending', 'running')""",
+        (reason, _utc_now(), batch_id),
+    )
+    conn.commit()
+
+
+def _reset_failed_revision_batch_items(batch_id: str) -> None:
+    conn = get_connection()
+    conn.execute(
+        """UPDATE chapter_revision_batch_items
+           SET execution_status = 'pending', revision_id = '', overall_score_after = NULL,
+               overall_rating_after = '', error = '', updated_at = ?
+           WHERE batch_id = ? AND execution_status = 'failed'""",
+        (_utc_now(), batch_id),
+    )
+    conn.commit()
+
+
 def _update_revision_batch_record(
     *,
     batch_id: str,
@@ -1253,7 +1357,8 @@ def _refresh_revision_batch_counts(
     failed_count = sum(1 for item in rows if item.get("execution_status") == "failed")
     skipped_count = sum(1 for item in rows if item.get("execution_status") == "skipped")
     if status is None:
-        status = "running"
+        batch = fetch_one("SELECT status FROM chapter_revision_batches WHERE id = ?", (batch_id,))
+        status = "cancel_requested" if batch and batch.get("status") == "cancel_requested" else "running"
     _update_revision_batch_record(
         batch_id=batch_id,
         status=status,
@@ -1348,6 +1453,7 @@ def _batch_item_response(item: dict[str, Any]) -> dict[str, Any]:
         "content_included": False,
         "draft_content_included": False,
         "check_result_included": False,
+        "retryable": execution_status == "failed",
     }
 
 
@@ -1412,6 +1518,8 @@ def _revision_batch_status_response(
             "per_chapter_rollback_snapshot": True,
             "failure_isolated_per_chapter": True,
             "background_task": True,
+            "cancel_supported": True,
+            "failed_item_retry_supported": True,
         },
     }
 

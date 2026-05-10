@@ -76,6 +76,10 @@ class ChapterRevisionRollbackRequest(BaseModel):
     confirm_rollback: bool = False
 
 
+class LowScoreRevisionBatchCancelRequest(BaseModel):
+    confirm_cancel: bool = False
+
+
 @router.get("/")
 async def list_chapters(novel_id: str):
     """获取章节列表"""
@@ -319,6 +323,44 @@ def get_self_check_revision_batch_route(batch_id: str) -> Dict[str, Any]:
         result = get_low_score_revision_batch(batch_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="revision batch not found") from exc
+    return {"success": True, "data": result}
+
+
+@router.post("/revision-batches/{batch_id}/cancel")
+def cancel_self_check_revision_batch_route(
+    batch_id: str,
+    request: LowScoreRevisionBatchCancelRequest,
+) -> Dict[str, Any]:
+    """Cancel pending work in a low-score revision batch."""
+    from web.api.services.chapter_self_check_plan import cancel_low_score_revision_batch
+
+    try:
+        result = cancel_low_score_revision_batch(
+            batch_id,
+            confirm_cancel=request.confirm_cancel,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="revision batch not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
+
+
+@router.post("/revision-batches/{batch_id}/retry-failed")
+async def retry_failed_self_check_revision_batch_route(batch_id: str) -> Dict[str, Any]:
+    """Retry failed items in a low-score revision batch in the background."""
+    from web.api.services.chapter_self_check_plan import (
+        retry_failed_low_score_revision_batch,
+        run_prepared_low_score_revision_batch,
+    )
+
+    try:
+        result = retry_failed_low_score_revision_batch(batch_id)
+        asyncio.create_task(run_prepared_low_score_revision_batch(batch_id))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="revision batch not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"success": True, "data": result}
 
 

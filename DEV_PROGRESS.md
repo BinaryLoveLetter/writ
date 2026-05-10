@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M82: 低分章节批量修订取消与失败重试 ✅
+- **日期**: 2026-05-11
+- **摘要**: 给低分章节后台批量修订任务补齐人工控制闭环：新增取消 API 与失败项重试 API，前端批量结果面板可在 pending/running 状态取消任务，也可在终态存在失败项时只重试失败章节。后端取消采用协作式状态机，运行中的单章会先完成，随后在章间停止并跳过剩余 pending 项；失败重试只重置 failed item，不影响已完成修订和可回滚快照。API 响应继续保持 metadata-only，不返回原文章节、修订草稿或原始自检全文。
+- **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\api\\services\\chapter_self_check_plan.py web\\api\\routes\\chapters.py` 通过；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m82 -p no:cacheprovider` = 18 passed；`npm test -- src/tests/chapter-intervention-panel.test.js --run` = 11 passed；`npm run build` 通过；`npm run e2e:browser` 通过并刷新 `.tmp\\browser-e2e-self-check-plan.png` 与 `.tmp\\browser-e2e-next-actions.png`。
+- **发现与下一步**: 本轮只使用 mock LLM / mock browser API，未调用真实外部 API，未记录或提交任何真实 API Key。当前后台任务仍是进程内 `asyncio.create_task` 协作式取消，适合本地个人开发；如果后续进入多进程或云部署，应升级为持久 worker/队列表并支持跨进程取消、恢复和重试。
+- **提交**: 本轮提交
+
 ### M81: 低分章节批量修订后台任务化 ✅
 - **日期**: 2026-05-11
 - **摘要**: 将低分章节批量修订从前端同步等待升级为后台任务流：新增 `POST /api/chapters/self-check-queue/{novel_id}/revision-batch/start` 启动任务，立即返回 `batch_id`、pending 条目和 metadata-only 汇总；新增 `GET /api/chapters/revision-batches/{batch_id}` 查询任务状态、进度计数和逐章结果。后端复用既有草稿生成、应用、复检和回滚快照闭环，任务执行期间按章节更新 `chapter_revision_batches` 与 `chapter_revision_batch_items`，失败章节隔离并继续使用安全错误摘要。Web 自检队列改为启动后台批量任务并轮询状态，显示 pending/running/completed 进度，完成后刷新章节干预数据；旧同步 `revision-batch` 接口保留兼容。

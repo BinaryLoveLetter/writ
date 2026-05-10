@@ -141,6 +141,8 @@ async function setupApiMocks(page) {
     revisionRollbackRequests: [],
     revisionBatchRequests: [],
     revisionBatchStatusRequests: [],
+    revisionBatchCancelRequests: [],
+    revisionBatchRetryRequests: [],
     revisionBatchRollbackRequests: [],
     requests: [],
   }
@@ -519,6 +521,126 @@ async function setupApiMocks(page) {
 
     if (method === 'GET' && endpoint === '/chapters/revision-batches/browser-e2e-revision-batch-1') {
       state.revisionBatchStatusRequests.push(endpoint)
+      const statusCall = state.revisionBatchStatusRequests.length
+      if (state.revisionBatchRetryRequests.length && statusCall >= 3) {
+        return reply(success({
+          batch_id: 'browser-e2e-revision-batch-1',
+          novel_id: TEST_NOVEL_ID,
+          status: 'completed',
+          llm_calls: true,
+          content_included: false,
+          draft_content_included: false,
+          check_result_included: false,
+          summary: {
+            total_items: 2,
+            completed_count: 2,
+            failed_count: 0,
+            skipped_count: 0,
+            pending_count: 0,
+            estimated_llm_calls: 4,
+            llm_calls_performed: 4,
+            max_llm_calls: 4,
+            auto_apply: true,
+            rerun_self_check: true,
+            rollback_available_count: 2,
+            passed_count: 2,
+          },
+          results: [
+            {
+              chapter_id: TEST_CHAPTER_ID,
+              chapter_number: 1,
+              title: 'Chapter 1',
+              status_before: 'low_score',
+              execution_status: 'completed',
+              revision_id: 'browser-e2e-batch-revision-1',
+              rollback_available: true,
+              passed_after_apply: true,
+              overall_score_before: 62,
+              overall_score_after: 92,
+              overall_rating_after: 'PASS',
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false,
+            },
+            {
+              chapter_id: 'browser-e2e-chapter-2',
+              chapter_number: 2,
+              title: 'Chapter 2',
+              status_before: 'low_score',
+              execution_status: 'completed',
+              revision_id: 'browser-e2e-batch-revision-2',
+              rollback_available: true,
+              passed_after_apply: true,
+              overall_score_before: 64,
+              overall_score_after: 90,
+              overall_rating_after: 'PASS',
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false,
+            },
+          ],
+        }))
+      }
+      if (statusCall === 1) {
+        return reply(success({
+          batch_id: 'browser-e2e-revision-batch-1',
+          novel_id: TEST_NOVEL_ID,
+          status: 'completed_with_issues',
+          llm_calls: true,
+          content_included: false,
+          draft_content_included: false,
+          check_result_included: false,
+          summary: {
+            total_items: 2,
+            completed_count: 1,
+            failed_count: 1,
+            skipped_count: 0,
+            pending_count: 0,
+            estimated_llm_calls: 4,
+            llm_calls_performed: 2,
+            max_llm_calls: 4,
+            auto_apply: true,
+            rerun_self_check: true,
+            rollback_available_count: 1,
+            passed_count: 1,
+          },
+          results: [
+            {
+              chapter_id: TEST_CHAPTER_ID,
+              chapter_number: 1,
+              title: 'Chapter 1',
+              status_before: 'low_score',
+              execution_status: 'completed',
+              revision_id: 'browser-e2e-batch-revision-1',
+              rollback_available: true,
+              passed_after_apply: true,
+              overall_score_before: 62,
+              overall_score_after: 92,
+              overall_rating_after: 'PASS',
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false,
+            },
+            {
+              chapter_id: 'browser-e2e-chapter-2',
+              chapter_number: 2,
+              title: 'Chapter 2',
+              status_before: 'low_score',
+              execution_status: 'failed',
+              revision_id: '',
+              rollback_available: false,
+              passed_after_apply: false,
+              overall_score_before: 64,
+              overall_score_after: null,
+              overall_rating_after: '',
+              error: 'RuntimeError: details redacted',
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false,
+            },
+          ],
+        }))
+      }
       return reply(success({
         batch_id: 'browser-e2e-revision-batch-1',
         novel_id: TEST_NOVEL_ID,
@@ -570,6 +692,131 @@ async function setupApiMocks(page) {
             overall_score_before: 64,
             overall_score_after: 90,
             overall_rating_after: 'PASS',
+            content_included: false,
+            draft_content_included: false,
+            check_result_included: false,
+          },
+        ],
+      }))
+    }
+
+    if (method === 'POST' && endpoint === '/chapters/revision-batches/browser-e2e-revision-batch-1/retry-failed') {
+      state.revisionBatchRetryRequests.push({})
+      return reply(success({
+        batch_id: 'browser-e2e-revision-batch-1',
+        novel_id: TEST_NOVEL_ID,
+        status: 'pending',
+        llm_calls: true,
+        content_included: false,
+        draft_content_included: false,
+        check_result_included: false,
+        summary: {
+          total_items: 2,
+          completed_count: 1,
+          failed_count: 0,
+          skipped_count: 0,
+          pending_count: 1,
+          estimated_llm_calls: 4,
+          llm_calls_performed: 2,
+          max_llm_calls: 4,
+          auto_apply: true,
+          rerun_self_check: true,
+          rollback_available_count: 1,
+          passed_count: 1,
+        },
+        results: [
+          {
+            chapter_id: TEST_CHAPTER_ID,
+            chapter_number: 1,
+            title: 'Chapter 1',
+            status_before: 'low_score',
+            execution_status: 'completed',
+            revision_id: 'browser-e2e-batch-revision-1',
+            rollback_available: true,
+            passed_after_apply: true,
+            overall_score_before: 62,
+            overall_score_after: 92,
+            overall_rating_after: 'PASS',
+            content_included: false,
+            draft_content_included: false,
+            check_result_included: false,
+          },
+          {
+            chapter_id: 'browser-e2e-chapter-2',
+            chapter_number: 2,
+            title: 'Chapter 2',
+            status_before: 'low_score',
+            execution_status: 'pending',
+            revision_id: '',
+            rollback_available: false,
+            passed_after_apply: false,
+            overall_score_before: 64,
+            overall_score_after: null,
+            overall_rating_after: '',
+            content_included: false,
+            draft_content_included: false,
+            check_result_included: false,
+          },
+        ],
+      }))
+    }
+
+    if (method === 'POST' && endpoint === '/chapters/revision-batches/browser-e2e-revision-batch-1/cancel') {
+      const body = await postJson(request)
+      state.revisionBatchCancelRequests.push(body)
+      return reply(success({
+        batch_id: 'browser-e2e-revision-batch-1',
+        novel_id: TEST_NOVEL_ID,
+        status: 'cancelled',
+        llm_calls: false,
+        content_included: false,
+        draft_content_included: false,
+        check_result_included: false,
+        summary: {
+          total_items: 2,
+          completed_count: 0,
+          failed_count: 0,
+          skipped_count: 2,
+          pending_count: 0,
+          estimated_llm_calls: 4,
+          llm_calls_performed: 0,
+          max_llm_calls: 4,
+          auto_apply: true,
+          rerun_self_check: true,
+          rollback_available_count: 0,
+          passed_count: 0,
+        },
+        results: [
+          {
+            chapter_id: TEST_CHAPTER_ID,
+            chapter_number: 1,
+            title: 'Chapter 1',
+            status_before: 'low_score',
+            execution_status: 'skipped',
+            revision_id: '',
+            rollback_available: false,
+            passed_after_apply: false,
+            overall_score_before: 62,
+            overall_score_after: null,
+            overall_rating_after: '',
+            error: 'cancelled_by_user',
+            content_included: false,
+            draft_content_included: false,
+            check_result_included: false,
+          },
+          {
+            chapter_id: 'browser-e2e-chapter-2',
+            chapter_number: 2,
+            title: 'Chapter 2',
+            status_before: 'low_score',
+            execution_status: 'skipped',
+            revision_id: '',
+            rollback_available: false,
+            passed_after_apply: false,
+            overall_score_before: 64,
+            overall_score_after: null,
+            overall_rating_after: '',
+            error: 'cancelled_by_user',
             content_included: false,
             draft_content_included: false,
             check_result_included: false,
@@ -931,10 +1178,18 @@ async function runBrowserFlow(baseUrl) {
     assert(state.revisionBatchRequests[0]?.max_llm_calls === 4, 'revision batch did not include bounded max_llm_calls')
     await delay(1500)
     assert(state.revisionBatchStatusRequests.length >= 1, 'revision batch status was not polled through the UI')
+    await page.locator('[data-testid="self-check-revision-batch-retry"]').click()
+    await delay(1500)
+    assert(state.revisionBatchRetryRequests.length === 1, 'revision batch failed-item retry was not requested through the UI')
     await page.locator('[data-testid="self-check-revision-batch-rollback-1"]').click()
     await page.locator('[data-testid="self-check-revision-batch-result"]').waitFor({ state: 'visible', timeout: 10000 })
     assert(state.revisionBatchRollbackRequests.length === 1, 'revision batch rollback was not requested through the UI')
     assert(state.revisionBatchRollbackRequests[0]?.confirm_rollback === true, 'revision batch rollback did not include confirmation')
+    await page.locator('[data-testid="self-check-revision-batch"]').click()
+    await page.locator('[data-testid="self-check-revision-batch-result"]').waitFor({ state: 'visible', timeout: 10000 })
+    await page.locator('[data-testid="self-check-revision-batch-cancel"]').click()
+    assert(state.revisionBatchCancelRequests.length === 1, 'revision batch cancel was not requested through the UI')
+    assert(state.revisionBatchCancelRequests[0]?.confirm_cancel === true, 'revision batch cancel did not include confirmation')
     await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
     await page.locator('[data-testid="self-check-queue-open-first"]').click()
     await page.waitForURL(`**/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`, { timeout: 10000 })

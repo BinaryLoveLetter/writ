@@ -142,6 +142,28 @@
           <div v-if="revisionBatchResult" class="queue-result revision-batch" data-testid="self-check-revision-batch-result">
             <strong>&#x6279;&#x91cf;&#x4fee;&#x8ba2;&#x7ed3;&#x679c;</strong>
             <span>{{ executionStatusText(revisionBatchResult.status) }} &#xb7; {{ revisionBatchResult.summary?.completed_count || 0 }} &#x5b8c;&#x6210; / {{ revisionBatchResult.summary?.failed_count || 0 }} &#x5931;&#x8d25; / {{ revisionBatchResult.summary?.pending_count || 0 }} &#x5f85;&#x6267;&#x884c; &#xb7; {{ revisionBatchResult.summary?.llm_calls_performed || 0 }} LLM</span>
+            <div class="queue-result-actions">
+              <button
+                v-if="canCancelRevisionBatch"
+                type="button"
+                class="btn-gothic btn-small"
+                data-testid="self-check-revision-batch-cancel"
+                :disabled="batchControlLoading"
+                @click="cancelRevisionBatch"
+              >
+                {{ batchControlLoading ? '\u5904\u7406\u4e2d...' : '\u53d6\u6d88\u4efb\u52a1' }}
+              </button>
+              <button
+                v-if="canRetryRevisionBatch"
+                type="button"
+                class="btn-gothic btn-small btn-primary"
+                data-testid="self-check-revision-batch-retry"
+                :disabled="batchControlLoading"
+                @click="retryRevisionBatch"
+              >
+                {{ batchControlLoading ? '\u5904\u7406\u4e2d...' : '\u91cd\u8bd5\u5931\u8d25\u9879' }}
+              </button>
+            </div>
             <div v-if="revisionBatchResult.results?.length" class="queue-result-items">
               <span v-for="item in revisionBatchResult.results" :key="`${item.execution_status}-${item.chapter_number}`">
                 #{{ item.chapter_number }} {{ executionStatusText(item.execution_status) }} {{ item.overall_score_before ?? '-' }} → {{ item.overall_score_after ?? '-' }}
@@ -238,6 +260,7 @@ const draftLoading = ref(false)
 const applyLoading = ref(false)
 const rollbackLoading = ref(false)
 const batchLoading = ref(false)
+const batchControlLoading = ref(false)
 const summary = ref({})
 const chapters = ref([])
 const selfCheckPlan = ref(null)
@@ -319,6 +342,8 @@ function executionStatusText(status) {
   return {
     pending: '\u6392\u961f\u4e2d',
     running: '\u6267\u884c\u4e2d',
+    cancel_requested: '\u6b63\u5728\u53d6\u6d88',
+    cancelled: '\u5df2\u53d6\u6d88',
     completed: '\u5df2\u5b8c\u6210',
     completed_with_issues: '\u5df2\u5b8c\u6210\uff0c\u6709\u5f02\u5e38',
     failed: '\u5931\u8d25',
@@ -327,8 +352,30 @@ function executionStatusText(status) {
 }
 
 function isRevisionBatchTerminal(status) {
-  return ['completed', 'completed_with_issues', 'failed'].includes(status)
+  return ['completed', 'completed_with_issues', 'failed', 'cancelled'].includes(status)
 }
+
+function revisionBatchTerminalToast(status) {
+  if (status === 'cancelled') return '\u6279\u91cf\u4fee\u8ba2\u4efb\u52a1\u5df2\u53d6\u6d88'
+  if (status === 'failed') return '\u6279\u91cf\u4fee\u8ba2\u4efb\u52a1\u5931\u8d25'
+  if (status === 'completed_with_issues') return '\u6279\u91cf\u4fee\u8ba2\u5df2\u5b8c\u6210\uff0c\u4f46\u6709\u5f02\u5e38\u9879'
+  return '\u6279\u91cf\u4fee\u8ba2\u4f4e\u5206\u7ae0\u8282\u5df2\u5b8c\u6210'
+}
+
+const canCancelRevisionBatch = computed(() =>
+  Boolean(
+    revisionBatchResult.value?.batch_id
+    && ['pending', 'running', 'cancel_requested'].includes(revisionBatchResult.value?.status)
+    && revisionBatchResult.value?.status !== 'cancel_requested'
+  )
+)
+const canRetryRevisionBatch = computed(() =>
+  Boolean(
+    revisionBatchResult.value?.batch_id
+    && isRevisionBatchTerminal(revisionBatchResult.value?.status)
+    && (revisionBatchResult.value?.summary?.failed_count || 0) > 0
+  )
+)
 
 function openQueueItem(item) {
   if (item?.chapter_number) {
@@ -437,7 +484,7 @@ async function executeRevisionBatch() {
     if (isRevisionBatchTerminal(revisionBatchResult.value?.status)) {
       batchLoading.value = false
       await refreshInterventionData()
-      showToast('\u6279\u91cf\u4fee\u8ba2\u4f4e\u5206\u7ae0\u8282\u5df2\u5b8c\u6210', 'success')
+      showToast(revisionBatchTerminalToast(revisionBatchResult.value?.status), 'success')
     } else {
       scheduleRevisionBatchPolling()
     }
@@ -457,7 +504,7 @@ async function loadRevisionBatchStatus() {
       stopRevisionBatchPolling()
       batchLoading.value = false
       await refreshInterventionData()
-      showToast('\u6279\u91cf\u4fee\u8ba2\u4f4e\u5206\u7ae0\u8282\u5df2\u5b8c\u6210', 'success')
+      showToast(revisionBatchTerminalToast(revisionBatchResult.value?.status), 'success')
       return
     }
     scheduleRevisionBatchPolling()
@@ -465,6 +512,51 @@ async function loadRevisionBatchStatus() {
     stopRevisionBatchPolling()
     batchLoading.value = false
     showToast('\u6279\u91cf\u4fee\u8ba2\u72b6\u6001\u5237\u65b0\u5931\u8d25', 'warning')
+  }
+}
+
+async function cancelRevisionBatch() {
+  const batchId = revisionBatchResult.value?.batch_id
+  if (!batchId) return
+  batchControlLoading.value = true
+  stopRevisionBatchPolling()
+  try {
+    const res = await axios.post(`/chapters/revision-batches/${batchId}/cancel`, {
+      confirm_cancel: true,
+    })
+    revisionBatchResult.value = res.data.data || res.data
+    if (isRevisionBatchTerminal(revisionBatchResult.value?.status)) {
+      batchLoading.value = false
+      await refreshInterventionData()
+      showToast(revisionBatchTerminalToast(revisionBatchResult.value?.status), 'success')
+    } else {
+      batchLoading.value = true
+      scheduleRevisionBatchPolling()
+      showToast('\u5df2\u8bf7\u6c42\u53d6\u6d88\u6279\u91cf\u4fee\u8ba2\u4efb\u52a1', 'success')
+    }
+  } catch (error) {
+    showToast('\u53d6\u6d88\u6279\u91cf\u4fee\u8ba2\u4efb\u52a1\u5931\u8d25', 'warning')
+  } finally {
+    batchControlLoading.value = false
+  }
+}
+
+async function retryRevisionBatch() {
+  const batchId = revisionBatchResult.value?.batch_id
+  if (!batchId) return
+  batchControlLoading.value = true
+  batchLoading.value = true
+  stopRevisionBatchPolling()
+  try {
+    const res = await axios.post(`/chapters/revision-batches/${batchId}/retry-failed`)
+    revisionBatchResult.value = res.data.data || res.data
+    showToast('\u5df2\u91cd\u8bd5\u6279\u91cf\u4fee\u8ba2\u5931\u8d25\u9879', 'success')
+    scheduleRevisionBatchPolling()
+  } catch (error) {
+    batchLoading.value = false
+    showToast('\u91cd\u8bd5\u6279\u91cf\u4fee\u8ba2\u5931\u8d25\u9879\u5931\u8d25', 'warning')
+  } finally {
+    batchControlLoading.value = false
   }
 }
 
@@ -679,6 +771,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 .queue-result span { color: var(--ink-light); }
+.queue-result-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .queue-result-items { display: grid; gap: 3px; }
 .queue-result-items > span { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .inline-action {
