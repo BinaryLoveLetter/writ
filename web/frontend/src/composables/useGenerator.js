@@ -157,6 +157,16 @@ export function useGenerator(novelId) {
     })
   }
 
+  function syncTaskRunningState(status) {
+    if (status === 'paused') {
+      isGenerating.value = true
+      isPaused.value = true
+    } else if (status === 'running' || status === 'pending') {
+      isGenerating.value = true
+      isPaused.value = false
+    }
+  }
+
   async function startGeneration() {
     try {
       isGenerating.value = true
@@ -208,7 +218,9 @@ export function useGenerator(novelId) {
         failedChapters.value = status.failed_chapters
         estimatedTimeRemaining.value = status.estimated_time_remaining
         if (status.current_chapter > 0) addLog(`正在生成第 ${status.current_chapter} 章...`, 'info')
-        if (status.status === 'completed') {
+        if (status.status === 'paused' || status.status === 'running' || status.status === 'pending') {
+          syncTaskRunningState(status.status)
+        } else if (status.status === 'completed') {
           clearInterval(pollInterval)
           pollInterval = null
           isGenerating.value = false
@@ -309,7 +321,9 @@ export function useGenerator(novelId) {
           failedChapters.value = data.failed_chapters
           estimatedTimeRemaining.value = data.estimated_time_remaining
           if (data.current_chapter > 0) addLog(`正在生成第 ${data.current_chapter} 章...`, 'info')
-          if (data.status === 'completed') {
+          if (data.status === 'paused' || data.status === 'running' || data.status === 'pending') {
+            syncTaskRunningState(data.status)
+          } else if (data.status === 'completed') {
             addLog('🎉 生成完成！', 'success')
             showToast('小说生成完成！', 'success')
             isGenerating.value = false
@@ -408,6 +422,7 @@ export function useGenerator(novelId) {
       completedChapters.value = progress.completed_chapters || 0
       failedChapters.value = progress.failed_chapters || 0
       estimatedTimeRemaining.value = progress.estimated_time_remaining || null
+      syncTaskRunningState(progress.status)
     }
 
     if (data.status === 'completed') {
