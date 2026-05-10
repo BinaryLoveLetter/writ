@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-53 passed
+55 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -159,3 +159,12 @@ The gate reads the local SQLite database and does not call real LLM providers.
 It checks manuscript progress, chapter numbering, health score, outlines,
 characters, self-check coverage, anti-slop score, and rule-based audit findings.
 Use `--json` for automation-friendly output.
+
+Print the current gate thresholds without evaluating a novel:
+
+```bash
+.venv\Scripts\python.exe scripts\publish_readiness_check.py --explain-thresholds
+```
+
+This threshold guide is offline and does not call real LLM providers. Use it as
+the baseline when calibrating the gate against a real complete-book sample.

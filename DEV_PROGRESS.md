@@ -83,6 +83,13 @@
 - **验证**: `npm run e2e:browser` 通过；`npm test` = 25 passed；`npm run build` 通过；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 53 passed
 - **提交**: 已提交
 
+### M20: 发布就绪阈值说明与校准入口 ✅
+- **日期**: 2026-05-10
+- **摘要**: 为离线发布就绪门槛新增阈值说明结构和 CLI `--explain-thresholds`，可在不选择小说、不调用 LLM 的情况下输出当前阈值、固定检查项、扣分规则和校准建议，便于后续用真实完本样本校准
+- **修改文件**: `web/api/services/publish_readiness.py`, `scripts/publish_readiness_check.py`, `tests/test_publish_readiness.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile` 通过；`tests/test_publish_readiness.py` = 4 passed；`scripts/publish_readiness_check.py --explain-thresholds --min-progress 90` 通过；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 55 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -167,6 +174,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 新增发布就绪阈值说明：`scripts/publish_readiness_check.py --explain-thresholds` 可离线输出当前阈值、固定检查项、扣分规则和校准建议，不需要小说 ID，也不调用真实 LLM
+- 新增 `tests/test_publish_readiness.py` 阈值说明与 CLI 说明模式覆盖；更新后端稳定测试基线为 55 passed
 - 新增 `web/frontend/scripts/browser-e2e-check.mjs` 与 `npm run e2e:browser`，用本机 Chrome/Edge + mock API 覆盖创建小说、创建章节、mock AI 生成、手动修订保存与 TXT 导出
 - 修复 `NovelDetail.vue` 多根节点导致路由 transition 告警/切换不稳定的问题；前端单测 25 passed、构建通过、浏览器 E2E 通过
 - 核实 `prompt_engine.py` 仍被 `business.py` 与打包脚本引用，不作为死代码删除；新增 `tests/test_prompt_engine.py` 覆盖真实模板渲染

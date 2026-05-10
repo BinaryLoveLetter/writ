@@ -32,6 +32,95 @@ class ReadinessOptions:
     require_self_checks: bool = False
 
 
+def describe_readiness_thresholds(options: ReadinessOptions | None = None) -> dict[str, Any]:
+    """Describe the deterministic publish gate thresholds for calibration."""
+
+    options = options or ReadinessOptions()
+    defaults = ReadinessOptions()
+    return {
+        "llm_calls": False,
+        "thresholds": [
+            _threshold(
+                "min_progress_pct",
+                options.min_progress_pct,
+                defaults.min_progress_pct,
+                "percent",
+                BLOCKER,
+                "progress.incomplete",
+                "Minimum manuscript completion percentage required for the gate.",
+            ),
+            _threshold(
+                "min_overall_health",
+                options.min_overall_health,
+                defaults.min_overall_health,
+                "score",
+                BLOCKER,
+                "health.low_overall",
+                "Minimum project health score from the local health dashboard.",
+            ),
+            _threshold(
+                "min_chapter_word_ratio",
+                options.min_chapter_word_ratio,
+                defaults.min_chapter_word_ratio,
+                "ratio",
+                BLOCKER,
+                "chapter.low_word_count",
+                "Minimum chapter length as a ratio of the novel's target chapter length.",
+            ),
+            _threshold(
+                "max_avg_slop_score",
+                options.max_avg_slop_score,
+                defaults.max_avg_slop_score,
+                "score",
+                BLOCKER,
+                "novel.high_avg_slop_score",
+                "Maximum average anti-slop score across written chapters.",
+            ),
+            _threshold(
+                "max_chapter_slop_score",
+                options.max_chapter_slop_score,
+                defaults.max_chapter_slop_score,
+                "score",
+                BLOCKER,
+                "chapter.high_slop_score",
+                "Maximum anti-slop score allowed for a single chapter.",
+            ),
+            _threshold(
+                "require_self_checks",
+                options.require_self_checks,
+                defaults.require_self_checks,
+                "boolean",
+                BLOCKER if options.require_self_checks else WARNING,
+                "self_checks.incomplete",
+                "Whether every written chapter must have saved self-check results.",
+            ),
+        ],
+        "fixed_checks": [
+            _fixed_check("novel.not_found", BLOCKER, "Selected novel id must exist."),
+            _fixed_check("chapters.none", BLOCKER, "At least one written chapter must exist."),
+            _fixed_check("characters.none", BLOCKER, "Character records must exist for consistency checks."),
+            _fixed_check("chapters.missing_numbers", BLOCKER, "Required chapter numbers cannot be missing."),
+            _fixed_check("chapters.duplicate_numbers", BLOCKER, "Chapter numbers cannot be duplicated."),
+            _fixed_check("rhythm.low_hook_rate", WARNING, "Hook rate below 60% should be reviewed."),
+            _fixed_check("rhythm.low_conflict_rate", WARNING, "Conflict rate below 40% should be reviewed."),
+            _fixed_check("outlines.missing_for_written", WARNING, "Written chapters should have outline records."),
+            _fixed_check("self_checks.low_score", BLOCKER, "Saved self-check score must meet the novel quality preset."),
+            _fixed_check("chapter.audit.*", "mixed", "Rule-based chapter audit findings may block or warn."),
+        ],
+        "scoring": {
+            "base_score": 100,
+            "blocker_penalty": 18,
+            "warning_penalty": 4,
+            "pass_condition": "zero blockers",
+        },
+        "calibration_notes": [
+            "Keep min_progress_pct at 100 for final publish gates; lower it only for partial reviews.",
+            "Calibrate thresholds with complete manuscripts and record any changes with the acceptance notes.",
+            "Treat this gate as deterministic preflight; final prose quality still needs sample-based review.",
+        ],
+    }
+
+
 def evaluate_novel_publish_readiness(
     novel_id: str,
     options: ReadinessOptions | None = None,
@@ -311,6 +400,45 @@ def format_readiness_report(result: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def format_threshold_report(description: dict[str, Any]) -> str:
+    """Return a readable threshold guide for the publish-readiness gate."""
+
+    lines = [
+        "Publish readiness threshold guide",
+        f"LLM calls: {'yes' if description.get('llm_calls') else 'no'}",
+        "",
+        "Thresholds:",
+    ]
+    for item in description.get("thresholds", []):
+        lines.append(
+            f"- {item['name']}: {item['value']} {item['unit']} "
+            f"(default {item['default']}, {item['severity']}, {item['issue_code']})"
+        )
+        lines.append(f"  meaning: {item['meaning']}")
+
+    lines.append("")
+    lines.append("Fixed checks:")
+    for item in description.get("fixed_checks", []):
+        lines.append(f"- [{item['severity']}] {item['issue_code']}: {item['meaning']}")
+
+    scoring = description.get("scoring", {})
+    lines.extend(
+        [
+            "",
+            "Scoring:",
+            f"- base_score: {scoring.get('base_score')}",
+            f"- blocker_penalty: {scoring.get('blocker_penalty')}",
+            f"- warning_penalty: {scoring.get('warning_penalty')}",
+            f"- pass_condition: {scoring.get('pass_condition')}",
+            "",
+            "Calibration notes:",
+        ]
+    )
+    for note in description.get("calibration_notes", []):
+        lines.append(f"- {note}")
+    return "\n".join(lines)
+
+
 def _add_self_check_issues(
     issues: list[dict[str, Any]],
     self_checks: list[dict[str, Any]],
@@ -453,4 +581,32 @@ def _issue(
         "suggestion": suggestion,
         "chapter_number": chapter_number,
         "evidence": evidence,
+    }
+
+
+def _threshold(
+    name: str,
+    value: Any,
+    default: Any,
+    unit: str,
+    severity: str,
+    issue_code: str,
+    meaning: str,
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "value": value,
+        "default": default,
+        "unit": unit,
+        "severity": severity,
+        "issue_code": issue_code,
+        "meaning": meaning,
+    }
+
+
+def _fixed_check(issue_code: str, severity: str, meaning: str) -> dict[str, str]:
+    return {
+        "issue_code": issue_code,
+        "severity": severity,
+        "meaning": meaning,
     }

@@ -123,3 +123,40 @@ def test_publish_readiness_blocks_incomplete_and_leaky_novel(tmp_path, monkeypat
     assert "chapter.audit.meta_info_leak" in blocker_codes
 
     _reset_db_connection(db)
+
+
+def test_publish_readiness_threshold_description_reflects_options():
+    from web.api.services.publish_readiness import ReadinessOptions, describe_readiness_thresholds
+
+    description = describe_readiness_thresholds(
+        ReadinessOptions(
+            min_progress_pct=80,
+            min_overall_health=75,
+            min_chapter_word_ratio=0.8,
+            max_avg_slop_score=6,
+            max_chapter_slop_score=12,
+            require_self_checks=True,
+        )
+    )
+    thresholds = {item["name"]: item for item in description["thresholds"]}
+
+    assert description["llm_calls"] is False
+    assert thresholds["min_progress_pct"]["value"] == 80
+    assert thresholds["min_overall_health"]["value"] == 75
+    assert thresholds["min_chapter_word_ratio"]["value"] == 0.8
+    assert thresholds["max_avg_slop_score"]["value"] == 6
+    assert thresholds["max_chapter_slop_score"]["value"] == 12
+    assert thresholds["require_self_checks"]["value"] is True
+    assert thresholds["require_self_checks"]["severity"] == "blocker"
+    assert description["scoring"]["pass_condition"] == "zero blockers"
+
+
+def test_publish_readiness_cli_explains_thresholds_without_novel(capsys):
+    from scripts.publish_readiness_check import main
+
+    exit_code = main(["--explain-thresholds", "--min-progress", "90"])
+    output = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "Publish readiness threshold guide" in output
+    assert "min_progress_pct: 90.0" in output
