@@ -16,14 +16,57 @@ vi.mock('../utils/toast', () => ({
 
 import axios from '../utils/axios'
 
+class MockWebSocket {
+  constructor(url) {
+    this.url = url
+  }
+
+  close() {}
+}
+
 describe('useGenerator pipeline flow', () => {
+  const originalWebSocket = globalThis.WebSocket
+
   beforeEach(() => {
     vi.useFakeTimers()
     vi.clearAllMocks()
+    globalThis.WebSocket = MockWebSocket
   })
 
   afterEach(() => {
     vi.useRealTimers()
+    globalThis.WebSocket = originalWebSocket
+  })
+
+  it('starts generation and controls pause/continue state', async () => {
+    axios.post
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            task_id: 'task-1',
+            message: '任务已启动',
+            generation_mode: 'sequential'
+          }
+        }
+      })
+      .mockResolvedValueOnce({ data: { data: { message: '任务已暂停' } } })
+      .mockResolvedValueOnce({ data: { data: { message: '任务已继续' } } })
+
+    const generator = useGenerator({ value: 'novel-1' })
+
+    await generator.startGeneration()
+    await generator.pauseTask()
+    await generator.continueTask()
+
+    expect(axios.post).toHaveBeenNthCalledWith(1, '/generator/start', expect.objectContaining({
+      novel_id: 'novel-1'
+    }))
+    expect(axios.post).toHaveBeenNthCalledWith(2, '/generator/pause/task-1')
+    expect(axios.post).toHaveBeenNthCalledWith(3, '/generator/continue/task-1')
+    expect(generator.isGenerating.value).toBe(true)
+    expect(generator.isPaused.value).toBe(false)
+    expect(generator.logs.value.some(log => log.message.includes('任务已暂停'))).toBe(true)
+    expect(generator.logs.value.some(log => log.message.includes('任务已继续'))).toBe(true)
   })
 
   it('polls one-click pipeline status and exposes follow-up actions', async () => {

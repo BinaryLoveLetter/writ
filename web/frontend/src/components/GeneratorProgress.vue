@@ -2,9 +2,29 @@
   <div class="progress-section">
     <div class="progress-header">
       <h3 class="cinnabar-text">生成进度 - {{ currentScaleLabel }}</h3>
-      <button class="btn-cancel" @click="$emit('cancel')" :disabled="cancelling" aria-label="取消生成">
-        {{ cancelling ? '取消中...' : '❌ 取消' }}
-      </button>
+      <div class="progress-actions">
+        <button
+          v-if="isPaused"
+          class="btn-control btn-continue"
+          @click="$emit('continue')"
+          :disabled="cancelling"
+          aria-label="继续生成"
+        >
+          ▶️ 继续
+        </button>
+        <button
+          v-else
+          class="btn-control"
+          @click="$emit('pause')"
+          :disabled="cancelling"
+          aria-label="暂停生成"
+        >
+          ⏸️ 暂停
+        </button>
+        <button class="btn-control btn-cancel" @click="$emit('cancel')" :disabled="cancelling" aria-label="取消生成">
+          {{ cancelling ? '取消中...' : '❌ 取消' }}
+        </button>
+      </div>
     </div>
 
     <div class="progress-bar-container">
@@ -40,6 +60,7 @@ import { ref, watch, nextTick } from 'vue'
 const props = defineProps({
   currentScaleLabel: { type: String, default: '' },
   cancelling: { type: Boolean, default: false },
+  isPaused: { type: Boolean, default: false },
   progressPercent: { type: Number, default: 0 },
   completedChapters: { type: Number, default: 0 },
   failedChapters: { type: Number, default: 0 },
@@ -50,7 +71,7 @@ const props = defineProps({
   formatTime: { type: Function, required: true },
 })
 
-defineEmits(['cancel'])
+defineEmits(['pause', 'continue', 'cancel'])
 
 const logContainer = ref(null)
 
@@ -65,12 +86,15 @@ watch(() => props.logs.length, () => {
 
 <style scoped>
 .progress-section { margin-top: 20px; }
-.progress-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+.progress-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
 .progress-header h3 { margin: 0; font-size: 16px; letter-spacing: 1px; }
 
-.btn-cancel { padding: 8px 16px; background: var(--bg-dark); border: 1px solid var(--border-gold); border-radius: 4px; color: var(--paper-white); cursor: pointer; transition: all 0.3s; font-family: var(--font-primary); }
+.progress-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.btn-control { min-width: 86px; padding: 8px 14px; background: var(--bg-dark); border: 1px solid var(--border-gold); border-radius: 4px; color: var(--paper-white); cursor: pointer; transition: all 0.3s; font-family: var(--font-primary); }
+.btn-control:hover:not(:disabled) { border-color: var(--gold-accent); color: var(--gold-light); background: rgba(212, 168, 67, 0.08); }
+.btn-continue:hover:not(:disabled) { background: rgba(76, 175, 80, 0.12); border-color: #4caf50; color: #8fe28f; }
 .btn-cancel:hover:not(:disabled) { background: var(--cinnabar); color: white; border-color: var(--cinnabar); }
-.btn-cancel:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-control:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .progress-bar-container { position: relative; height: 32px; background: var(--bg-dark); border: 1px solid var(--border-gold); border-radius: 4px; overflow: hidden; margin-bottom: 16px; }
 .progress-bar { height: 100%; background: linear-gradient(90deg, var(--cinnabar-dark), var(--cinnabar), var(--cinnabar-light)); transition: width 0.3s ease; }

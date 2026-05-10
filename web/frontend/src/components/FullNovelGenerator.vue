@@ -26,6 +26,7 @@
         v-else
         :current-scale-label="currentScaleLabel"
         :cancelling="cancelling"
+        :is-paused="isPaused"
         :progress-percent="progressPercent"
         :completed-chapters="completedChapters"
         :failed-chapters="failedChapters"
@@ -34,6 +35,8 @@
         :estimated-time-remaining="estimatedTimeRemaining"
         :logs="logs"
         :format-time="formatTime"
+        @pause="pauseTask"
+        @continue="continueTask"
         @cancel="cancelTask"
       />
 
@@ -73,6 +76,7 @@ const {
   config,
   isGenerating,
   cancelling,
+  isPaused,
   progressPercent,
   completedChapters,
   failedChapters,
@@ -87,6 +91,8 @@ const {
   applyPreset,
   startGeneration,
   cancelTask,
+  pauseTask,
+  continueTask,
   formatTime,
   cleanup,
   reset,

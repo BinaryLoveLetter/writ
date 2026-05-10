@@ -133,6 +133,8 @@ GET  /api/generator/tasks          # 任务列表
 
 3. 控制按钮
    - 开始生成
+   - 暂停任务
+   - 继续任务
    - 取消任务
 
 **技术特点**：
@@ -319,10 +321,10 @@ MiniMax价格：0.005元/1000 tokens
    - 改进：集成朱雀检测API
    - 优先级：P2
 
-4. **暂停/恢复前端按钮**
-   - 现状：Web API 已提供 `/api/generator/pause/{task_id}` 和 `/api/generator/continue/{task_id}`
-   - 改进：在前端任务面板中补充暂停/继续按钮
-   - 优先级：P2
+4. **暂停/恢复已接入前端**
+   - 现状：前端任务面板已提供暂停/继续按钮，并调用 `/api/generator/pause/{task_id}` 与 `/api/generator/continue/{task_id}`
+   - 改进：后续可在任务列表中补充跨页面的暂停状态展示
+   - 优先级：P3
 
 ### 未来优化
 

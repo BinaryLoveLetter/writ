@@ -188,6 +188,13 @@
 - **验证**: `py_compile` 通过；`tests/test_generation_resume.py tests/test_pipeline_persistence.py` = 10 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 99 passed
 - **提交**: 已提交
 
+### M35: 生成任务暂停/继续前端控制 ✅
+- **日期**: 2026-05-10
+- **摘要**: 前端一键生成进度面板新增暂停/继续按钮，`useGenerator` 暴露 `isPaused`、`pauseTask()`、`continueTask()`，并在任务完成、失败、取消、断点恢复和一键 pipeline 终态时同步清理暂停状态
+- **修改文件**: `web/frontend/src/composables/useGenerator.js`, `web/frontend/src/components/FullNovelGenerator.vue`, `web/frontend/src/components/GeneratorProgress.vue`, `web/frontend/src/tests/generator.test.js`, `FULL_NOVEL_GENERATOR_GUIDE.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `npm test -- src/tests/generator.test.js --run` = 2 passed；`npm test -- --run` = 27 passed；`npm run build` 通过
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -272,6 +279,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 前端一键生成进度面板新增暂停/继续按钮，接入 `/api/generator/pause/{task_id}` 与 `/api/generator/continue/{task_id}`；`useGenerator` 同步维护暂停状态并在终态/重置/恢复时清理
+- 新增 `web/frontend/src/tests/generator.test.js` 暂停/继续控制用例；前端稳定测试基线更新为 27 passed，前端构建通过
 - 新增生成任务暂停/继续 Web API：`POST /api/generator/pause/{task_id}` 和 `POST /api/generator/continue/{task_id}`，复用任务管理器已有暂停/恢复能力；更新后端稳定测试基线为 99 passed
 - 更新 `FULL_NOVEL_GENERATOR_GUIDE.md`：移除“断点恢复未完成/TODO”等过时描述，改为当前检查点查询、断点恢复 API、WebSocket 推送和剩余 UI 改进说明
 - 新增发布就绪 Web API：`GET /api/novels/{novel_id}/publish-readiness` 返回离线发布门槛结果，`GET /api/novels/publish-readiness/thresholds` 返回阈值说明；不调用真实 LLM

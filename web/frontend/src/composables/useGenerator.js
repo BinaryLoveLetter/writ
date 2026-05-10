@@ -48,6 +48,7 @@ export function useGenerator(novelId) {
   const isGenerating = ref(false)
   const taskId = ref(null)
   const cancelling = ref(false)
+  const isPaused = ref(false)
   const progressPercent = ref(0)
   const completedChapters = ref(0)
   const failedChapters = ref(0)
@@ -182,6 +183,7 @@ export function useGenerator(novelId) {
       const response = await axios.post('/generator/start', payload)
       const d = response.data.data
       taskId.value = d.task_id
+      isPaused.value = false
       addLog(`✅ 任务已启动: ${taskId.value}`, 'success')
       addLog(d.message, 'info')
       addLog(`生成模式: ${d.generation_mode}`, 'info')
@@ -190,6 +192,7 @@ export function useGenerator(novelId) {
       console.error('启动生成失败:', error)
       showToast('启动失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
       isGenerating.value = false
+      isPaused.value = false
     }
   }
 
@@ -209,18 +212,21 @@ export function useGenerator(novelId) {
           clearInterval(pollInterval)
           pollInterval = null
           isGenerating.value = false
+          isPaused.value = false
           addLog('🎉 生成完成！', 'success')
           showToast('小说生成完成！', 'success')
         } else if (status.status === 'failed') {
           clearInterval(pollInterval)
           pollInterval = null
           isGenerating.value = false
+          isPaused.value = false
           addLog('❌ 生成失败: ' + status.error_message, 'error')
           showToast('生成失败', 'error')
         } else if (status.status === 'cancelled') {
           clearInterval(pollInterval)
           pollInterval = null
           isGenerating.value = false
+          isPaused.value = false
           addLog('⚠️ 任务已取消', 'warning')
         }
       } catch (error) {
@@ -230,6 +236,7 @@ export function useGenerator(novelId) {
           clearInterval(pollInterval)
           pollInterval = null
           isGenerating.value = false
+          isPaused.value = false
           addLog('❌ 连续获取进度失败，生成任务可能已中断', 'error')
           showToast('服务器连接中断，请检查网络后重试', 'error')
         }
@@ -241,12 +248,45 @@ export function useGenerator(novelId) {
     cancelling.value = true
     try {
       await axios.post(`/generator/cancel/${taskId.value}`)
+      isPaused.value = false
       addLog('正在取消任务...', 'warning')
     } catch (error) {
       console.error('取消失败:', error)
       showToast('取消失败', 'error')
     } finally {
       cancelling.value = false
+    }
+  }
+
+  async function pauseTask() {
+    if (!taskId.value) {
+      showToast('暂无可暂停的生成任务', 'warning')
+      return
+    }
+
+    try {
+      await axios.post(`/generator/pause/${taskId.value}`)
+      isPaused.value = true
+      addLog('⏸️ 任务已暂停', 'warning')
+    } catch (error) {
+      console.error('暂停失败:', error)
+      showToast('暂停失败', 'error')
+    }
+  }
+
+  async function continueTask() {
+    if (!taskId.value) {
+      showToast('暂无可继续的生成任务', 'warning')
+      return
+    }
+
+    try {
+      await axios.post(`/generator/continue/${taskId.value}`)
+      isPaused.value = false
+      addLog('▶️ 任务已继续', 'success')
+    } catch (error) {
+      console.error('继续失败:', error)
+      showToast('继续失败', 'error')
     }
   }
 
@@ -273,14 +313,17 @@ export function useGenerator(novelId) {
             addLog('🎉 生成完成！', 'success')
             showToast('小说生成完成！', 'success')
             isGenerating.value = false
+            isPaused.value = false
             cleanup()
           } else if (data.status === 'failed') {
             addLog('❌ 生成失败', 'error')
             showToast('生成失败', 'error')
             isGenerating.value = false
+            isPaused.value = false
           } else if (data.status === 'cancelled') {
             addLog('⚠️ 任务已取消', 'warning')
             isGenerating.value = false
+            isPaused.value = false
           }
         }
       } catch (error) {
@@ -330,13 +373,14 @@ export function useGenerator(novelId) {
     }
   }
 
-  async function resumeFromCheckpoint(taskId) {
+  async function resumeFromCheckpoint(checkpointTaskId) {
     try {
       addLog('正在从断点恢复...', 'info')
-      const res = await axios.post(`/generator/resume/${taskId}`)
+      const res = await axios.post(`/generator/resume/${checkpointTaskId}`)
       const d = res.data.data
       taskId.value = d.new_task_id || d.task_id
       isGenerating.value = true
+      isPaused.value = false
       addLog(`✅ 已从第 ${d.resumed_from_chapter} 章恢复`, 'success')
       connectWebSocket()
     } catch (error) {
@@ -366,21 +410,25 @@ export function useGenerator(novelId) {
 
     if (data.status === 'completed') {
       isGenerating.value = false
+      isPaused.value = false
       if (pipelinePollInterval) { clearInterval(pipelinePollInterval); pipelinePollInterval = null }
       addLog('🎉 一键全流程生成完成', 'success')
       logPipelineNextActions(pipelineNextActions.value)
     } else if (data.status === 'completed_with_issues') {
       isGenerating.value = false
+      isPaused.value = false
       if (pipelinePollInterval) { clearInterval(pipelinePollInterval); pipelinePollInterval = null }
       addLog('⚠️ 一键全流程完成，但存在失败章节或待处理事项', 'warning')
       logPipelineNextActions(pipelineNextActions.value)
     } else if (data.status === 'failed') {
       isGenerating.value = false
+      isPaused.value = false
       if (pipelinePollInterval) { clearInterval(pipelinePollInterval); pipelinePollInterval = null }
       addLog('❌ 一键全流程失败: ' + (data.error || '未知错误'), 'error')
       logPipelineNextActions(pipelineNextActions.value)
     } else if (data.status === 'cancelled') {
       isGenerating.value = false
+      isPaused.value = false
       if (pipelinePollInterval) { clearInterval(pipelinePollInterval); pipelinePollInterval = null }
       addLog('⚠️ 一键全流程已取消', 'warning')
       logPipelineNextActions(pipelineNextActions.value)
@@ -418,6 +466,7 @@ export function useGenerator(novelId) {
   async function oneClickGenerate(params) {
     try {
       isGenerating.value = true
+      isPaused.value = false
       addLog('正在启动一键全流程生成...', 'info')
       const res = await axios.post('/generator/one-click', params)
       const d = res.data.data
@@ -431,12 +480,14 @@ export function useGenerator(novelId) {
     } catch (error) {
       showToast('一键生成失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
       isGenerating.value = false
+      isPaused.value = false
     }
   }
 
   function reset() {
     cleanup()
     isGenerating.value = false
+    isPaused.value = false
     logs.value = []
   }
 
@@ -456,6 +507,7 @@ export function useGenerator(novelId) {
     config,
     isGenerating,
     cancelling,
+    isPaused,
     progressPercent,
     completedChapters,
     failedChapters,
@@ -470,6 +522,8 @@ export function useGenerator(novelId) {
     applyPreset,
     startGeneration,
     cancelTask,
+    pauseTask,
+    continueTask,
     formatTime,
     addLog,
     cleanup,

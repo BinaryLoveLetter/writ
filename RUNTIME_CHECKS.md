@@ -109,14 +109,15 @@ npm run e2e:browser
 Expected result at the current baseline:
 
 ```text
-26 frontend tests passed
+27 frontend tests passed
 vite build completed
 browser E2E check completed
 ```
 
 `web/frontend/src/tests/generator.test.js` verifies the one-click generation
 composable polls persisted pipeline status, exposes follow-up actions, and
-handles `completed_with_issues` without calling the backend.
+handles `completed_with_issues` without calling the backend. It also verifies
+the generation start -> pause -> continue control calls and local paused state.
 
 `npm run e2e:browser` starts a temporary Vite server, launches local Chrome or
 Edge through `playwright-core`, and mocks every `/api` call. It covers the UI
