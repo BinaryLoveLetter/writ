@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-67 passed
+69 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -61,6 +61,10 @@ import path without making LLM calls.
 micro-compaction, collapse summaries, rule fallback autocompaction, and the
 legacy `chapter_engine.ContextHygienePipeline` import path without making LLM
 calls.
+
+`tests/test_rule_audit.py` verifies deterministic chapter rule audits and the
+legacy `ChapterGenerationEngine._rule_based_audit` entrypoint without making
+LLM calls.
 
 ## 2. Frontend Checks
 

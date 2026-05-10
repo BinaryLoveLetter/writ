@@ -1,4 +1,5 @@
 from web.api.services.chapter_engine import ChapterGenerationEngine
+from web.api.services.chapter_rule_audit import rule_based_audit
 
 
 class TestRuleBasedAudit:
@@ -73,3 +74,22 @@ class TestRuleBasedAudit:
         issues = ChapterGenerationEngine._rule_based_audit(content, context)
         critical_issues = [i for i in issues if i["severity"] == "critical"]
         assert len(critical_issues) == 0, "干净内容不应有critical问题"
+
+    def test_rule_audit_module_matches_legacy_engine_entrypoint(self):
+        context = self._make_context(
+            characters=[{"name": "张三", "status": "死亡"}],
+            genre_profile={"taboo": ["灵气"]},
+        )
+        content = "张三说道：'灵气正在复苏。'以下是生成的内容。"
+
+        assert rule_based_audit(content, context) == ChapterGenerationEngine._rule_based_audit(content, context)
+
+    def test_sentence_uniformity_warning(self):
+        context = self._make_context()
+        content = "。".join(["林轩站在山门之前凝神等待"] * 12)
+
+        issues = rule_based_audit(content, context)
+        uniformity = [i for i in issues if i["type"] == "sentence_uniformity"]
+
+        assert len(uniformity) == 1
+        assert uniformity[0]["severity"] == "warning"
