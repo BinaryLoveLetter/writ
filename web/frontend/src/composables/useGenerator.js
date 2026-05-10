@@ -469,8 +469,8 @@ export function useGenerator(novelId) {
         {
           action: 'export',
           method: 'GET',
-          target: `/api/chapters/export/${id}?format=txt`,
-          description: '发布检查通过后导出 TXT。'
+          target: `/api/novels/${id}/publish-export?format=txt`,
+          description: '发布检查通过后导出 TXT；未通过时不会下载半成品。'
         },
       ]
     }
@@ -541,19 +541,29 @@ export function useGenerator(novelId) {
       }
 
       if (action.action === 'export') {
-        const target = normalizeActionTarget(action.target || `/api/chapters/export/${id}?format=txt`)
+        const target = normalizeActionTarget(action.target || `/api/novels/${id}/publish-export?format=txt`)
         const exported = unwrapResponse(await axios.get(target))
-        const format = new URL(target, baseOrigin()).searchParams.get('format') || 'txt'
-        let content = exported.content || exported.export?.content || exported
-        if (typeof content !== 'string') {
-          content = JSON.stringify(exported.export || exported, null, 2)
+        if (exported.ready === false) {
+          const readiness = exported.readiness || {}
+          const summary = readiness.summary || {}
+          pipelineActionResult.value = { action: action.action, data: exported }
+          addLog(`发布检查未通过，已阻止导出：${summary.blockers || 0} 阻断 / ${summary.warnings || 0} 警告`, 'warning')
+          showToast('发布检查未通过，未导出半成品', 'warning')
+          return { ready: false, readiness }
         }
-        const mimeType = format === 'markdown' ? 'text/markdown' : (format === 'json' ? 'application/json' : 'text/plain')
-        const downloaded = downloadTextFile(content, formatExportFilename(id, format), mimeType)
-        pipelineActionResult.value = { action: action.action, data: { format, downloaded } }
+
+        const exportPayload = exported.export || exported
+        const format = new URL(target, baseOrigin()).searchParams.get('format') || 'txt'
+        let content = exportPayload.content || exportPayload.export?.content || exportPayload
+        if (typeof content !== 'string') {
+          content = JSON.stringify(exportPayload.export || exportPayload, null, 2)
+        }
+        const mimeType = exportPayload.mime_type || (format === 'markdown' ? 'text/markdown' : (format === 'json' ? 'application/json' : 'text/plain'))
+        const downloaded = downloadTextFile(content, exportPayload.filename || formatExportFilename(id, format), mimeType)
+        pipelineActionResult.value = { action: action.action, data: { ready: true, format, downloaded } }
         addLog(`已准备 ${format.toUpperCase()} 导出${downloaded ? '并触发下载' : ''}`, 'success')
         showToast(`已导出 ${format.toUpperCase()}`, 'success')
-        return { format, downloaded }
+        return { ready: true, format, downloaded }
       }
 
       if (action.action === 'inspect_checkpoint' || action.action === 'resume_or_regenerate') {

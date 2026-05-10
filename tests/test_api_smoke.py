@@ -107,6 +107,12 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert export_data["total_chapters"] == 1
         assert export_data["total_words"] > 0
 
+        gated_export_resp = client.get(f"/api/novels/{novel_id}/publish-export?format=txt")
+        assert gated_export_resp.status_code == 200
+        gated_export_data = gated_export_resp.json()["data"]
+        assert gated_export_data["ready"] is False
+        assert gated_export_data["export"] is None
+
         delete_char_resp = client.delete(f"/api/characters/{character_id}")
         assert delete_char_resp.status_code == 200
 

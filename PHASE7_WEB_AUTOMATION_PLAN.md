@@ -26,15 +26,17 @@
 目标：发布检查通过后，把“导出”从独立手动动作推进为可自动触发的收口动作。
 
 执行步骤：
-- 后端提供一个确定性 API：运行发布检查，满足门槛后返回可导出的 TXT/Markdown 元数据。
-- 前端在动作面板展示导出格式、章节数、总字数和检查得分。
-- 导出失败时保留阻断原因，不下载半成品。
-- 补 API 与前端单测。
+- [x] 后端提供一个确定性 API：运行发布检查，满足门槛后返回可导出的 TXT/Markdown/JSON 内容和元数据。
+- [x] 前端后续动作里的导出改走发布收口 API。
+- [x] 导出失败时保留阻断原因，不下载半成品。
+- [x] 补 API 与前端单测。
 
 验证：
-- 发布检查通过/失败两类 API 测试。
-- 前端导出动作测试。
-- 浏览器手动下载验证。
+- `pytest -q tests/test_publish_readiness.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_phase7_export -p no:cacheprovider`
+- `npm test -- src/tests/generator.test.js --run`
+- `npm test -- --run`
+- `npm run build`
+- `npm run e2e:browser`
 
 ## 3. 真实样本校准记录
 

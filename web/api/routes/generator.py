@@ -751,8 +751,8 @@ def _pipeline_next_actions(status: str, novel_id: str | None) -> list[dict]:
             {
                 "action": "export",
                 "method": "GET",
-                "target": f"/api/chapters/export/{novel_id}?format=txt",
-                "description": "发布检查通过后导出 TXT；也可切换 json/markdown。",
+                "target": f"/api/novels/{novel_id}/publish-export?format=txt",
+                "description": "发布检查通过后导出 TXT；未通过时不会下载半成品。",
             },
         ]
     if status == "completed_with_issues":

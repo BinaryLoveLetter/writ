@@ -33,8 +33,8 @@ it should be run intentionally.
 
 `tests/test_api_smoke.py` is included in the stable run. It uses an isolated
 temporary SQLite database and exercises the core non-LLM API CRUD path without
-touching `data/novel_writer.db`. It also covers the publish-readiness HTTP
-endpoints without making LLM calls.
+touching `data/novel_writer.db`. It also covers the publish-readiness and
+publish-gated export HTTP endpoints without making LLM calls.
 
 `tests/test_pipeline_persistence.py` is included in the stable run. It uses an
 isolated temporary SQLite database and verifies one-click generation pipeline
@@ -57,8 +57,9 @@ fallbacks. It does not make real API calls.
 engine against the real Jinja2 templates. It does not make LLM calls.
 
 `tests/test_publish_readiness.py` is included in the stable run. It verifies the
-deterministic publish-readiness gate and its Web API wrappers without making
-LLM calls.
+deterministic publish-readiness gate, the `GET
+/api/novels/{novel_id}/publish-export` wrapper, and blocked export behavior
+without making LLM calls.
 
 `tests/test_production_config_check.py` is included in the stable run. It
 verifies the production preflight script reports missing blockers, redacts
@@ -117,7 +118,7 @@ npm run e2e:browser
 Expected result at the current baseline:
 
 ```text
-37 frontend tests passed
+38 frontend tests passed
 vite build completed
 browser E2E check completed
 ```
@@ -128,7 +129,8 @@ handles `completed_with_issues` without calling the backend. It also verifies
 the generation start -> pause -> continue control calls, local paused state,
 checkpoint listing, checkpoint resume calls, and paused/running state syncing
 from pipeline generation progress. It now also verifies follow-up action
-execution for publish-readiness checks and browser TXT export downloads.
+execution for publish-readiness checks, publish-gated TXT export downloads, and
+blocked downloads when the publish gate fails.
 
 `web/frontend/src/tests/task-center.test.js` verifies the generation task
 center renders filtered task snapshots, exposes failed chapter numbers, calls
@@ -144,9 +146,9 @@ demand without calling the backend or any real LLM.
 Edge through `playwright-core`, and mocks every `/api` call. It covers the UI
 flow for create novel -> create chapter -> generate mock AI text -> save a
 manual revision -> export TXT -> complete a mocked generation task -> run the
-post-generation publish-readiness and export actions without calling the
-backend or any real LLM. It writes a visual verification screenshot to
-`.tmp/browser-e2e-next-actions.png`.
+post-generation publish-readiness and publish-gated export actions without
+calling the backend or any real LLM. It writes a visual verification screenshot
+to `.tmp/browser-e2e-next-actions.png`.
 
 ## 3. Local Smoke Check
 

@@ -262,8 +262,13 @@ describe('useGenerator pipeline flow', () => {
     axios.get.mockResolvedValueOnce({
       data: {
         data: {
-          content: '导出正文',
-          format: 'txt'
+          ready: true,
+          export: {
+            content: '导出正文',
+            format: 'txt',
+            filename: '测试小说.txt',
+            mime_type: 'text/plain'
+          }
         }
       }
     })
@@ -272,14 +277,46 @@ describe('useGenerator pipeline flow', () => {
     const result = await generator.runPipelineAction({
       action: 'export',
       method: 'GET',
-      target: '/api/chapters/export/novel-1?format=txt',
+      target: '/api/novels/novel-1/publish-export?format=txt',
       description: '导出 TXT'
     })
 
-    expect(axios.get).toHaveBeenCalledWith('/chapters/export/novel-1?format=txt')
+    expect(axios.get).toHaveBeenCalledWith('/novels/novel-1/publish-export?format=txt')
     expect(globalThis.URL.createObjectURL).toHaveBeenCalled()
     expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled()
-    expect(result).toEqual({ format: 'txt', downloaded: true })
+    expect(result).toEqual({ ready: true, format: 'txt', downloaded: true })
     expect(generator.logs.value.some(log => log.message.includes('TXT 导出'))).toBe(true)
+  })
+
+  it('blocks export follow-up downloads when publish gate fails', async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          ready: false,
+          export: null,
+          readiness: {
+            passed: false,
+            summary: {
+              blockers: 1,
+              warnings: 2
+            }
+          }
+        }
+      }
+    })
+
+    const generator = useGenerator({ value: 'novel-1' })
+    const result = await generator.runPipelineAction({
+      action: 'export',
+      method: 'GET',
+      target: '/api/novels/novel-1/publish-export?format=txt',
+      description: '导出 TXT'
+    })
+
+    expect(axios.get).toHaveBeenCalledWith('/novels/novel-1/publish-export?format=txt')
+    expect(globalThis.URL.createObjectURL).not.toHaveBeenCalled()
+    expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled()
+    expect(result.ready).toBe(false)
+    expect(generator.logs.value.some(log => log.message.includes('已阻止导出'))).toBe(true)
   })
 })

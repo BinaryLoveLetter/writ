@@ -78,6 +78,9 @@ class PublishReadinessOptions(BaseModel):
     require_self_checks: bool = False
 
 
+PUBLISH_EXPORT_FORMATS = {"txt", "markdown", "json"}
+
+
 @router.get("/")
 async def list_novels():
     """获取小说列表"""
@@ -187,6 +190,154 @@ def get_publish_readiness(
     if any(issue.get("code") == "novel.not_found" for issue in result.get("issues", [])):
         raise HTTPException(status_code=404, detail="小说不存在")
     return {"success": True, "data": result}
+
+
+@router.get("/{novel_id}/publish-export")
+def get_publish_ready_export(
+    novel_id: str,
+    format: str = "txt",
+    min_progress_pct: float = 100.0,
+    min_overall_health: float = 70.0,
+    min_chapter_word_ratio: float = 0.7,
+    max_avg_slop_score: float = 8.0,
+    max_chapter_slop_score: float = 15.0,
+    require_self_checks: bool = False,
+) -> Dict[str, Any]:
+    """Run publish-readiness first and return export content only if it passes."""
+    if format not in PUBLISH_EXPORT_FORMATS:
+        raise HTTPException(status_code=400, detail="format 必须是 txt/markdown/json")
+
+    from web.api.services.publish_readiness import evaluate_novel_publish_readiness
+
+    options = _readiness_options_from_query(
+        min_progress_pct=min_progress_pct,
+        min_overall_health=min_overall_health,
+        min_chapter_word_ratio=min_chapter_word_ratio,
+        max_avg_slop_score=max_avg_slop_score,
+        max_chapter_slop_score=max_chapter_slop_score,
+        require_self_checks=require_self_checks,
+    )
+    readiness = evaluate_novel_publish_readiness(novel_id, options)
+    if any(issue.get("code") == "novel.not_found" for issue in readiness.get("issues", [])):
+        raise HTTPException(status_code=404, detail="小说不存在")
+
+    if not readiness.get("passed"):
+        return {
+            "success": True,
+            "data": {
+                "ready": False,
+                "readiness": readiness,
+                "export": None,
+            },
+        }
+
+    novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+    chapters = fetch_all(
+        "SELECT * FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
+        (novel_id,),
+    )
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+    if not chapters:
+        return {
+            "success": True,
+            "data": {
+                "ready": False,
+                "readiness": {
+                    **readiness,
+                    "passed": False,
+                    "issues": [
+                        *readiness.get("issues", []),
+                        {
+                            "code": "chapters.none",
+                            "severity": "blocker",
+                            "message": "No chapters are available for export.",
+                            "suggestion": "Generate chapters before exporting.",
+                            "chapter_number": None,
+                            "evidence": "",
+                        },
+                    ],
+                },
+                "export": None,
+            },
+        }
+
+    return {
+        "success": True,
+        "data": {
+            "ready": True,
+            "readiness": readiness,
+            "export": _build_publish_export_payload(novel, chapters, format),
+        },
+    }
+
+
+def _build_publish_export_payload(novel: Dict[str, Any], chapters: list[Dict[str, Any]], format: str) -> Dict[str, Any]:
+    title = novel.get("title") or "未命名小说"
+    total_words = sum(int(ch.get("word_count") or len(ch.get("content") or "")) for ch in chapters)
+    metadata = {
+        "novel_id": novel.get("id"),
+        "title": title,
+        "author": novel.get("author") or "",
+        "genre": novel.get("genre") or "",
+        "total_chapters": len(chapters),
+        "total_words": total_words,
+    }
+
+    if format == "json":
+        export_data = {
+            "novel": {k: v for k, v in dict(novel).items()},
+            "chapters": [
+                {
+                    "chapter_number": ch.get("chapter_number", 0),
+                    "title": ch.get("title", ""),
+                    "content": ch.get("content", ""),
+                    "word_count": ch.get("word_count", 0),
+                }
+                for ch in chapters
+            ],
+            **metadata,
+        }
+        return {
+            "format": "json",
+            "filename": f"{title}.json",
+            "mime_type": "application/json",
+            "content": json.dumps(export_data, ensure_ascii=False, indent=2),
+            "metadata": metadata,
+        }
+
+    if format == "markdown":
+        lines = [f"# {title}\n"]
+        if novel.get("author"):
+            lines.append(f"作者：{novel['author']}\n")
+        lines.append(f"题材：{novel.get('genre', '未设定')}\n")
+        lines.append(f"总字数：{total_words}\n\n---\n")
+        for ch in chapters:
+            lines.append(f"\n## 第{ch['chapter_number']}章 {ch.get('title', '')}\n\n")
+            lines.append((ch.get("content") or "") + "\n")
+        return {
+            "format": "markdown",
+            "filename": f"{title}.md",
+            "mime_type": "text/markdown",
+            "content": "\n".join(lines),
+            "metadata": metadata,
+        }
+
+    lines = [f"{title}\n{'=' * 40}\n"]
+    if novel.get("author"):
+        lines.append(f"作者：{novel['author']}\n")
+    lines.append(f"题材：{novel.get('genre', '未设定')}\n")
+    lines.append(f"总字数：{total_words}\n\n")
+    for ch in chapters:
+        lines.append(f"\n第{ch['chapter_number']}章 {ch.get('title', '')}\n{'-' * 30}\n\n")
+        lines.append((ch.get("content") or "") + "\n")
+    return {
+        "format": "txt",
+        "filename": f"{title}.txt",
+        "mime_type": "text/plain",
+        "content": "\n".join(lines),
+        "metadata": metadata,
+    }
 
 
 @router.get("/{novel_id}")

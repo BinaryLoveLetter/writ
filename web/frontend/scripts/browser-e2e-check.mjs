@@ -247,6 +247,30 @@ async function setupApiMocks(page) {
       }))
     }
 
+    if (method === 'GET' && endpoint === `/novels/${TEST_NOVEL_ID}/publish-export`) {
+      const format = url.searchParams.get('format') || 'txt'
+      state.exportFormats.push(`publish-${format}`)
+      return reply(success({
+        ready: true,
+        readiness: {
+          passed: true,
+          score: 94,
+          summary: { blockers: 0, warnings: 0 },
+          issues: [],
+        },
+        export: {
+          format,
+          filename: `Browser E2E Novel.${format === 'markdown' ? 'md' : format}`,
+          mime_type: format === 'json' ? 'application/json' : 'text/plain',
+          content: `${state.novels[0]?.title || 'Novel'}\n\n${state.chapters[0]?.content || ''}`,
+          metadata: {
+            total_chapters: state.chapters.length,
+            total_words: state.chapters.reduce((sum, chapter) => sum + (chapter.word_count || 0), 0),
+          },
+        },
+      }))
+    }
+
     if (method === 'GET' && endpoint === '/generator/checkpoints') {
       return reply(success([]))
     }
@@ -443,7 +467,7 @@ async function runBrowserFlow(baseUrl) {
     await publishRequestPromise
     const exportBefore = state.exportFormats.length
     const actionExportPromise = page.waitForRequest(
-      request => request.url().includes(`/api/chapters/export/${TEST_NOVEL_ID}`),
+      request => request.url().includes(`/api/novels/${TEST_NOVEL_ID}/publish-export`),
       { timeout: 10000 }
     )
     await page.locator('[data-testid="pipeline-action-export"]').click()

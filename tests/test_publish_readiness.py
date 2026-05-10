@@ -186,6 +186,52 @@ def test_publish_readiness_api_returns_gate_result(tmp_path, monkeypatch):
     _reset_db_connection(db)
 
 
+def test_publish_ready_export_returns_content_after_gate_passes(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.routes import novels
+
+    novel_id = _insert_novel(db, target_chapters=2, chapter_length=100)
+    _insert_character(db, novel_id)
+    content = (
+        "林测试站在山门前，夜风把衣角吹得猎猎作响。\n"
+        "钟声响起后，石门裂开一道缝，里面露出被火光照亮的台阶。\n"
+        "林测试说：「我会去。」他没有退，手指按住剑柄，向前跨出一步。\n"
+        "然而台阶尽头传来陌生人的笑声，门后还有谁？"
+    )
+    _insert_chapter(db, novel_id, 1, content)
+    _insert_chapter(db, novel_id, 2, content)
+
+    response = novels.get_publish_ready_export(novel_id, format="txt", require_self_checks=True)
+
+    assert response["success"] is True
+    assert response["data"]["ready"] is True
+    assert response["data"]["readiness"]["passed"] is True
+    assert response["data"]["export"]["format"] == "txt"
+    assert response["data"]["export"]["filename"].endswith(".txt")
+    assert "发布门槛测试" in response["data"]["export"]["content"]
+    assert response["data"]["export"]["metadata"]["total_chapters"] == 2
+
+    _reset_db_connection(db)
+
+
+def test_publish_ready_export_blocks_content_when_gate_fails(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.routes import novels
+
+    novel_id = _insert_novel(db, target_chapters=2, chapter_length=100)
+    _insert_chapter(db, novel_id, 1, "以下是生成的内容：```json\n{\"chapter\": 1}\n```")
+
+    response = novels.get_publish_ready_export(novel_id, format="txt")
+
+    assert response["success"] is True
+    assert response["data"]["ready"] is False
+    assert response["data"]["export"] is None
+    assert response["data"]["readiness"]["passed"] is False
+    assert any(issue["severity"] == "blocker" for issue in response["data"]["readiness"]["issues"])
+
+    _reset_db_connection(db)
+
+
 def test_publish_readiness_threshold_api_uses_query_options():
     from web.api.routes import novels
 
