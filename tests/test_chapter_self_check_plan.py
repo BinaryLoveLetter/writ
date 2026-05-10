@@ -851,6 +851,63 @@ async def test_cancel_running_revision_batch_stops_before_next_item(tmp_path, mo
 
 
 @pytest.mark.asyncio
+async def test_run_prepared_revision_batch_honors_persisted_cancel_request(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "persisted cancel original one")
+    _insert_chapter(db, novel_id, 2, "persisted cancel original two")
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+    _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 62}, ensure_ascii=False), "bad")
+
+    llm_calls = []
+
+    async def fake_create_revision_draft(_novel_id, *, chapter_number, confirm_llm):
+        llm_calls.append(chapter_number)
+        return {
+            "chapter_number": chapter_number,
+            "draft_content": f"should not be generated {chapter_number}",
+        }
+
+    monkeypatch.setattr(chapter_self_check_plan, "create_low_score_revision_draft", fake_create_revision_draft)
+
+    started = chapter_self_check_plan.prepare_low_score_revision_batch(
+        novel_id,
+        limit=2,
+        confirm_llm=True,
+        max_llm_calls=4,
+    )
+    items = db.fetch_all(
+        "SELECT id FROM chapter_revision_batch_items WHERE batch_id = ? ORDER BY chapter_number",
+        (started["batch_id"],),
+    )
+    db.execute_query(
+        """UPDATE chapter_revision_batches
+           SET status = 'cancel_requested', updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?""",
+        (started["batch_id"],),
+    )
+    db.execute_query(
+        """UPDATE chapter_revision_batch_items
+           SET execution_status = 'running', updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?""",
+        (items[0]["id"],),
+    )
+
+    cancelled = await chapter_self_check_plan.run_prepared_low_score_revision_batch(started["batch_id"])
+
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["summary"]["completed_count"] == 0
+    assert cancelled["summary"]["skipped_count"] == 2
+    assert cancelled["summary"]["pending_count"] == 0
+    assert llm_calls == []
+    assert {item["execution_status"] for item in cancelled["results"]} == {"skipped"}
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
 async def test_retry_failed_revision_batch_items(tmp_path, monkeypatch):
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.services import ai_generation, chapter_self_check_plan

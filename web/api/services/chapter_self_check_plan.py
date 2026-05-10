@@ -664,6 +664,11 @@ async def run_prepared_low_score_revision_batch(batch_id: str) -> dict[str, Any]
         raise LookupError("revision batch not found")
     if batch.get("status") in REVISION_BATCH_TERMINAL_STATUSES:
         return _revision_batch_status_response(batch_id)
+    if batch.get("status") == "cancel_requested":
+        llm_calls_performed = int(batch.get("llm_calls_performed") or 0)
+        _skip_pending_revision_batch_items(batch_id, "cancelled_by_user")
+        _refresh_revision_batch_counts(batch_id, llm_calls_performed, status="cancelled")
+        return _revision_batch_status_response(batch_id)
 
     _mark_revision_batch_running(batch_id)
     novel_id = batch.get("novel_id") or ""

@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M85: 批量修订取消状态机自审修复 ✅
+- **日期**: 2026-05-11
+- **摘要**: 自审低分章节后台批量修订状态机时，修复一个边界：如果持久化批次已经是 `cancel_requested`，但后台 runner 因误触发或进程恢复再次执行，过去会先把批次改回 `running`，从而可能继续消耗 LLM 调用。现在 runner 会优先识别 `cancel_requested`，直接跳过 pending/running 条目并收敛为 `cancelled`，不重新进入修订链路。
+- **修改文件**: `web/api/services/chapter_self_check_plan.py`, `tests/test_chapter_self_check_plan.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\api\\services\\chapter_self_check_plan.py` 通过；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m85 -p no:cacheprovider` = 20 passed；`pytest -q --basetemp=.tmp\\pytest_m85_full -p no:cacheprovider` = 148 passed。
+- **发现与下一步**: 本轮只使用本地 mock/单测路径，未调用真实外部 API，未记录或提交任何真实 API Key。低分批量修订的取消、重试、恢复状态机已补一个持久化取消边界；后续仍可规划持久 worker/队列表以支持多进程部署。
+- **提交**: 本轮提交
+
 ### M84: stale 批量修订恢复浏览器验收 ✅
 - **日期**: 2026-05-11
 - **摘要**: 扩展浏览器 E2E，覆盖低分章节批量修订任务在页面离开/重新进入后的 stale 恢复路径：mock 自检计划现在可暴露 `latest_revision_batch.recoverable=true` 的运行中批次，页面会恢复显示批量修订结果并点击“恢复任务”，断言前端向 `POST /api/chapters/revision-batches/{batch_id}/resume` 发送 `confirm_resume=true`，恢复后继续轮询批次状态。该场景只使用浏览器 mock API，不调用真实 LLM。
