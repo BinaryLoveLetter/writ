@@ -31,6 +31,7 @@ from web.api.services.chapter_character_format import format_character_info
 from web.api.services.chapter_context_hygiene import ContextHygienePipeline
 from web.api.services.chapter_memory_extractors import extract_character_states, extract_foreshadowing
 from web.api.services.chapter_plot_repetition import check_plot_repetition
+from web.api.services.chapter_quality_thresholds import resolve_quality_thresholds
 from web.api.services.chapter_quality_metrics import calc_coherence, calc_consistency
 from web.api.services.chapter_rule_audit import rule_based_audit
 from web.api.services.chapter_task_registry import ChapterTaskRegistry
@@ -68,17 +69,10 @@ class ChapterGenerationEngine:
     
     def _load_quality_threshold(self):
         """从小说配置加载质量阈值"""
-        try:
-            from web.database import fetch_one
-            novel = fetch_one("SELECT quality_threshold FROM novels WHERE id = ?", (self.config.novel_id,))
-            if novel and novel.get('quality_threshold'):
-                from web.api.services.quality_prompts import QUALITY_THRESHOLD_PRESETS
-                preset = QUALITY_THRESHOLD_PRESETS.get(novel['quality_threshold'])
-                if preset:
-                    self._quality_threshold = preset['min_overall_score']
-                    self._quality_self_check_threshold = preset.get('auto_retry_threshold', 80)
-        except Exception as e:
-            logger.warning(f"操作失败: {e}")
+        self._quality_threshold, self._quality_self_check_threshold = resolve_quality_thresholds(
+            self.config.novel_id,
+            fallback=(self._quality_threshold, self._quality_self_check_threshold),
+        )
 
     def _make_task_id(self, novel_id: str, chapter_number: int) -> str:
         return ChapterTaskRegistry.make_task_id(novel_id, chapter_number)

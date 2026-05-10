@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-87 passed
+93 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -86,6 +86,11 @@ without making LLM calls.
 building, fake-LLM result parsing, skip paths, and the legacy
 `ChapterGenerationEngine._check_plot_repetition` entrypoint without making
 real LLM calls.
+
+`tests/test_chapter_quality_thresholds.py` verifies quality-threshold preset
+resolution, fallback behavior, database error handling, and the legacy
+`ChapterGenerationEngine._load_quality_threshold` entrypoint without making
+LLM calls.
 
 ## 2. Frontend Checks
 
