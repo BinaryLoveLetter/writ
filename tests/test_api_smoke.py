@@ -101,6 +101,21 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert readiness_data["passed"] is False
         assert any(issue["code"] == "progress.incomplete" for issue in readiness_data["issues"])
 
+        intervention_resp = client.get(f"/api/chapters/interventions/{novel_id}")
+        assert intervention_resp.status_code == 200
+        intervention_data = intervention_resp.json()["data"]
+        assert intervention_data["summary"]["llm_calls"] is False
+        assert intervention_data["summary"]["total"] == 1
+        assert intervention_data["chapters"][0]["chapter_id"] == chapter_id
+        assert intervention_data["chapters"][0]["priority"] in {"blocker", "warning", "ready"}
+        assert {action["type"] for action in intervention_data["chapters"][0]["actions"]} >= {
+            "edit",
+            "checklist",
+            "anti_slop",
+            "rule_audit",
+            "continue",
+        }
+
         export_resp = client.get(f"/api/chapters/export/{novel_id}?format=json")
         assert export_resp.status_code == 200
         export_data = export_resp.json()["data"]["export"]

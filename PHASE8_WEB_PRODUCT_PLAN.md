@@ -20,10 +20,10 @@ Make the Web/API product the primary daily workflow for full-process automated w
 
 ## 3. Chapter-Level Human Intervention
 
-- [ ] Add a chapter intervention API that summarizes each chapter's edit state, quality checks, and available manual actions.
-- [ ] Add Web controls for rewrite/continue/checklist/anti-slop/rule-audit entry points without forcing the user into CLI.
-- [ ] Ensure intervention records do not store provider keys or hidden prompts.
-- [ ] Add API and component tests for chapter action summaries.
+- [x] Add a chapter intervention API that summarizes each chapter's edit state, quality checks, and available manual actions.
+- [x] Add Web controls for rewrite/continue/checklist/anti-slop/rule-audit entry points without forcing the user into CLI.
+- [x] Ensure intervention records do not store provider keys or hidden prompts.
+- [x] Add API and component tests for chapter action summaries.
 
 ## 4. LLM Cost And Quality Control
 

@@ -127,6 +127,13 @@
       @open-chapter-number="openChapterByNumber"
     />
 
+    <ChapterInterventionPanel
+      :novel-id="novelId"
+      @open-chapter="openChapterByNumber"
+      @run-checklist="openChapterByNumber"
+      @run-quality-check="openChapterByNumber"
+    />
+
     <div id="section-chapters" class="section gothic-card">
       <div class="section-header">
         <div class="tab-group">
@@ -339,6 +346,7 @@ import { useConfirm } from '../composables/useConfirm'
 import FullNovelGenerator from '../components/FullNovelGenerator.vue'
 import GenerationTaskCenter from '../components/GenerationTaskCenter.vue'
 import PublishReadinessPanel from '../components/PublishReadinessPanel.vue'
+import ChapterInterventionPanel from '../components/ChapterInterventionPanel.vue'
 
 const route = useRoute()
 const router = useRouter()

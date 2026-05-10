@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M57: 章节级人工干预面板 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增离线章节干预 API，汇总每章字数、自检状态、发布检查问题、优先级和可执行动作；作品详情页新增章节人工干预面板，可直接进入编辑、清单检查和质量审计入口，不调用真实 LLM、不记录密钥或隐藏提示
+- **修改文件**: `web/api/routes/chapters.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `PHASE8_WEB_PRODUCT_PLAN.md`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_api_smoke.py --basetemp=.tmp\\pytest_phase8_interventions -p no:cacheprovider` = 1 passed；`npm test -- src/tests/chapter-intervention-panel.test.js --run` = 2 passed
+- **提交**: 待提交
+
 ### M56: 长任务心跳与断点恢复提示 ✅
 - **日期**: 2026-05-10
 - **摘要**: 为生成任务进度模型新增 `last_update_at`，任务状态 API 现在返回 `seconds_since_update`、`runtime_seconds`、`is_stale`、checkpoint 摘要和 `recovery_hint`；前端任务中心展示心跳超时、断点完成进度和恢复建议，便于识别长任务卡死或恢复路径

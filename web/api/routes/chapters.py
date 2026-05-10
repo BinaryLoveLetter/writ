@@ -54,6 +54,86 @@ async def list_chapters(novel_id: str):
     return {"success": True, "data": chapters}
 
 
+@router.get("/interventions/{novel_id}")
+def list_chapter_interventions(novel_id: str) -> Dict[str, Any]:
+    """Return offline chapter-level intervention actions for the Web product."""
+    novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+
+    chapters = fetch_all(
+        "SELECT id, novel_id, chapter_number, title, content, word_count, updated_at FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
+        (novel_id,),
+    )
+    self_checks = fetch_all(
+        "SELECT chapter_number, overall_rating, checked_at FROM chapter_self_checks WHERE novel_id = ?",
+        (novel_id,),
+    )
+    checks_by_chapter = {item.get("chapter_number"): item for item in self_checks}
+
+    from web.api.services.publish_readiness import evaluate_novel_publish_readiness
+
+    readiness = evaluate_novel_publish_readiness(novel_id)
+    issues_by_chapter: Dict[int, list[Dict[str, Any]]] = {}
+    for issue in readiness.get("issues", []):
+        chapter_number = issue.get("chapter_number")
+        if chapter_number is None:
+            continue
+        issues_by_chapter.setdefault(int(chapter_number), []).append(issue)
+
+    target_words = int(novel.get("chapter_length") or 3000)
+    interventions = []
+    for chapter in chapters:
+        chapter_number = int(chapter.get("chapter_number") or 0)
+        word_count = int(chapter.get("word_count") or len(chapter.get("content") or ""))
+        word_ratio = round(word_count / max(target_words, 1), 2)
+        issues = issues_by_chapter.get(chapter_number, [])
+        blockers = sum(1 for issue in issues if issue.get("severity") == "blocker")
+        warnings = sum(1 for issue in issues if issue.get("severity") == "warning")
+        check = checks_by_chapter.get(chapter_number)
+        priority = "blocker" if blockers else "warning" if warnings or word_ratio < 0.7 or not check else "ready"
+        interventions.append({
+            "chapter_id": chapter.get("id"),
+            "chapter_number": chapter_number,
+            "title": chapter.get("title") or f"第{chapter_number}章",
+            "word_count": word_count,
+            "target_words": target_words,
+            "word_ratio": word_ratio,
+            "has_self_check": bool(check),
+            "self_check_rating": check.get("overall_rating") if check else "",
+            "checked_at": check.get("checked_at") if check else None,
+            "issue_count": len(issues),
+            "blockers": blockers,
+            "warnings": warnings,
+            "priority": priority,
+            "issues": [
+                {
+                    "code": issue.get("code", ""),
+                    "severity": issue.get("severity", ""),
+                    "message": issue.get("message", ""),
+                    "suggestion": issue.get("suggestion", ""),
+                }
+                for issue in issues
+            ],
+            "actions": [
+                {"type": "edit", "label": "编辑章节", "target": f"/editor?novel_id={novel_id}&chapter_id={chapter.get('id')}"},
+                {"type": "checklist", "label": "清单检查", "target": "/api/generator/checklist/check"},
+                {"type": "anti_slop", "label": "反套路检查", "target": f"/api/novels/{novel_id}/anti-slop/{chapter_number}"},
+                {"type": "rule_audit", "label": "规则审计", "target": f"/api/novels/{novel_id}/rule-audit/{chapter_number}"},
+                {"type": "continue", "label": "局部续写", "target": "/api/chapters/ai-continue"},
+            ],
+        })
+
+    summary = {
+        "total": len(interventions),
+        "blocker": sum(1 for item in interventions if item["priority"] == "blocker"),
+        "warning": sum(1 for item in interventions if item["priority"] == "warning"),
+        "ready": sum(1 for item in interventions if item["priority"] == "ready"),
+        "llm_calls": False,
+    }
+    return {"success": True, "data": {"novel_id": novel_id, "summary": summary, "chapters": interventions}}
+
+
 @router.post("/")
 def create_chapter(chapter: ChapterCreate) -> Dict[str, Any]:
     """创建章节（支持大纲和正文）"""
