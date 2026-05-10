@@ -265,6 +265,13 @@
 - **验证**: `py_compile scripts/production_config_check.py` 通过；`tests/test_production_config_check.py` = 3 passed；`pytest -q --basetemp=.tmp\\pytest_final_p5 -p no:cacheprovider` = 105 passed；`npm test -- --run` = 35 passed；`npm run build` 通过；`scripts/production_config_check.py --format json` 在当前开发环境输出 1 blocker（AUTH_TOKEN 未配置）、3 warnings、9 passed
 - **提交**: 已提交
 
+### M46: 遗漏项复核与记录清理 ✅
+- **日期**: 2026-05-10
+- **摘要**: 复核当前工作区、生产预检、TODO/待提交标记、后端/前端回归、前端构建和 tracked 文件密钥模式；修正历史 M1-M3 进度记录中过时的“待提交”状态
+- **修改文件**: `DEV_PROGRESS.md`
+- **验证**: `git status --short --branch` 干净；`pytest -q --basetemp=.tmp\\pytest_gap_check -p no:cacheprovider` = 105 passed；`npm test -- --run` = 35 passed；`npm run build` 通过；tracked 文件密钥模式扫描无命中；生产预检仍报告部署前 `AUTH_TOKEN` blocker
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -299,19 +306,19 @@
 - **日期**: 2026-05-09
 - **摘要**: 修复所有导致项目无法启动的问题——数据库路径、环境变量加载、Pydantic v2 迁移、前端静态文件挂载
 - **修改文件**: `web/database.py`, `config.py`, `models.py`, `web/main.py`, `.env.local`
-- **提交**: 待提交
+- **提交**: 已提交
 
 ### M2: 异步事件循环阻塞修复 ✅
 - **日期**: 2026-05-09
 - **摘要**: 消除同步 sqlite3 和 litellm 调用对 async 事件循环的阻塞——数据库异步包装、LLM 异步接口、Agent 超时保护
 - **修改文件**: `web/database.py`, `llm_client.py`, 6个routes文件, 7个services文件, 7个Agent文件
-- **提交**: 待提交
+- **提交**: 已提交
 
 ### M3: 代码健壮性与配置体系完善 ✅
 - **日期**: 2026-05-09
 - **摘要**: 配置校验增强、死变量清理、端到端超时控制、config 懒加载优化、Pydantic v1 残留清理
 - **修改文件**: `config.py`, `.env.local`, `task_manager.py`, `llm_client.py`, `novel_generator.py`, `storage.py`, `business.py`, `db_management.py`
-- **提交**: 待提交
+- **提交**: 已提交
 
 ---
 
@@ -345,6 +352,7 @@
 | 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅） | 🟢 | 已接受 |
 | 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 已开始处理（M21-M29 拆出文本工具、上下文卫生管道、规则审计、质量指标、记忆抽取、任务 registry、角色格式化、桥段复读检测和质量阈值加载，后续可继续小步拆分） |
 | 5 | 浏览器级创建、章节、生成、修订、导出流程缺少 E2E | 🟢 | 已处理（M19 覆盖） |
+| 6 | 旧 CLI `python main.py revise title` 仍提示“标题修订功能待实现” | 🟡 | 不影响 Web 主链路；如继续维护 CLI，需要接入 `business._generate_title` 并补 CLI 回归测试 |
 
 ---
 
