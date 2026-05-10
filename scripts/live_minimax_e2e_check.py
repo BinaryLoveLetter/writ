@@ -13,6 +13,7 @@ import json
 import sys
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -29,18 +30,71 @@ FAST_TIMEOUT = 20
 SLOW_TIMEOUT = 900
 
 
+ALLOWED_EXPORT_FORMATS = {"json", "txt", "markdown"}
+
+
+def parse_int_csv(value: str | None) -> list[int]:
+    if not value:
+        return []
+    numbers: list[int] = []
+    for item in value.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        numbers.append(int(item))
+    return numbers
+
+
+def parse_export_formats(value: str | None) -> list[str]:
+    formats = [item.strip() for item in (value or "json").split(",") if item.strip()]
+    invalid = [item for item in formats if item not in ALLOWED_EXPORT_FORMATS]
+    if invalid:
+        raise ValueError(f"Unsupported export format(s): {', '.join(invalid)}")
+    return formats or ["json"]
+
+
+def resolve_breakpoints(chapters: int, breakpoint_count: int, explicit: list[int] | None = None) -> list[int]:
+    if chapters < 1:
+        raise ValueError("--chapters must be at least 1")
+    candidates = explicit if explicit else list(range(1, breakpoint_count + 1))
+    resolved: list[int] = []
+    seen: set[int] = set()
+    for chapter in candidates:
+        if chapter < 1 or chapter >= chapters or chapter in seen:
+            continue
+        seen.add(chapter)
+        resolved.append(chapter)
+    return resolved
+
+
 class LiveE2E:
-    def __init__(self, root_url: str, chapters: int, chapter_length: int, keep_data: bool = False):
+    def __init__(
+        self,
+        root_url: str,
+        chapters: int,
+        chapter_length: int,
+        *,
+        keep_data: bool = False,
+        breakpoint_count: int = 1,
+        breakpoint_chapters: list[int] | None = None,
+        export_formats: list[str] | None = None,
+        report_output: str | None = None,
+        dry_run: bool = False,
+    ):
         self.root_url = root_url.rstrip("/")
         self.api_url = f"{self.root_url}/api"
         self.chapters = chapters
         self.chapter_length = chapter_length
         self.keep_data = keep_data
+        self.breakpoint_chapters = resolve_breakpoints(chapters, breakpoint_count, breakpoint_chapters)
+        self.export_formats = export_formats or ["json"]
+        self.report_output = Path(report_output) if report_output else None
+        self.dry_run = dry_run
         self.session = requests.Session()
         self.session.trust_env = False
         self.novel_id = ""
         self.task_id = ""
-        self.resumed = False
+        self.resume_count = 0
 
     def _reset_session(self) -> None:
         self.session.close()
@@ -81,25 +135,39 @@ class LiveE2E:
         return body
 
     def run(self) -> dict[str, Any]:
+        if self.dry_run:
+            result = self._dry_run_result()
+            self._write_report(result)
+            return result
+
         self._check_provider()
         self.call("GET", "/health", api=False)
         self._create_novel()
         self._create_characters()
         self._save_outlines()
         self._start_generation()
-        self._cancel_after_first_chapter()
-        self._resume_generation()
-        export = self._export_json()
+        for chapter_number in self.breakpoint_chapters:
+            self._cancel_after_chapter(chapter_number)
+            self._resume_generation()
+        self._wait_for_status({"completed"})
+        exports = self._export_formats()
         readiness = self._run_publish_readiness()
-        return {
+        result = {
+            "dry_run": False,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "novel_id": self.novel_id,
             "task_id": self.task_id,
-            "resumed": self.resumed,
-            "exported_chapters": export["total_chapters"],
-            "exported_words": export["total_words"],
+            "chapters": self.chapters,
+            "chapter_length": self.chapter_length,
+            "breakpoint_chapters": self.breakpoint_chapters,
+            "resume_count": self.resume_count,
+            "export_formats": self.export_formats,
+            "exports": exports,
             "readiness_passed": readiness["passed"],
             "readiness_score": readiness["score"],
         }
+        self._write_report(result)
+        return result
 
     def cleanup(self) -> None:
         if self.keep_data or not self.novel_id:
@@ -203,7 +271,7 @@ class LiveE2E:
         self.task_id = body["data"]["task_id"]
         print(f"Task started: {self.task_id}")
 
-    def _cancel_after_first_chapter(self) -> None:
+    def _cancel_after_chapter(self, chapter_number: int) -> None:
         deadline = time.monotonic() + SLOW_TIMEOUT
         while time.monotonic() < deadline:
             status = self.call("GET", f"/generator/status/{self.task_id}")["data"]
@@ -212,22 +280,21 @@ class LiveE2E:
                 f"{status['completed_chapters']}/{status['total_chapters']} "
                 f"{status['progress_percent']:.1f}%"
             )
-            if status["completed_chapters"] >= 1 and status["status"] == "running":
+            if status["completed_chapters"] >= chapter_number and status["status"] == "running":
                 self.call("POST", f"/generator/cancel/{self.task_id}")
-                print("Task cancelled after first chapter")
+                print(f"Task cancelled after chapter {chapter_number}")
                 self._wait_for_status({"cancelled", "completed", "failed"})
                 self._require_checkpoint()
                 return
             if status["status"] in {"completed", "failed", "cancelled"}:
                 raise RuntimeError(f"Task finished before cancellation target: {status}")
             time.sleep(5)
-        raise TimeoutError("Timed out waiting for first chapter before cancellation.")
+        raise TimeoutError(f"Timed out waiting for chapter {chapter_number} before cancellation.")
 
     def _resume_generation(self) -> None:
         body = self.call("POST", f"/generator/resume/{self.task_id}")
-        self.resumed = True
+        self.resume_count += 1
         print(f"Resumed from chapter {body['data']['resumed_from_chapter']}")
-        self._wait_for_status({"completed"})
 
     def _wait_for_status(self, terminal_statuses: set[str]) -> dict[str, Any]:
         deadline = time.monotonic() + SLOW_TIMEOUT
@@ -257,12 +324,26 @@ class LiveE2E:
                 return
         raise RuntimeError(f"Checkpoint not found for {self.task_id}")
 
-    def _export_json(self) -> dict[str, Any]:
-        export = self.call("GET", f"/chapters/export/{self.novel_id}?format=json")["data"]["export"]
-        if export["total_chapters"] < self.chapters:
-            raise RuntimeError(f"Exported chapter count too low: {export['total_chapters']}")
-        print(f"Export JSON: {export['total_chapters']} chapters, {export['total_words']} chars")
-        return export
+    def _export_formats(self) -> dict[str, dict[str, Any]]:
+        exports: dict[str, dict[str, Any]] = {}
+        for format_name in self.export_formats:
+            data = self.call("GET", f"/chapters/export/{self.novel_id}?format={format_name}")["data"]
+            if format_name == "json":
+                export = data["export"]
+                if export["total_chapters"] < self.chapters:
+                    raise RuntimeError(f"Exported chapter count too low: {export['total_chapters']}")
+                exports[format_name] = {
+                    "total_chapters": export["total_chapters"],
+                    "total_words": export["total_words"],
+                }
+            else:
+                content = data.get("content", "")
+                exports[format_name] = {
+                    "content_chars": len(content),
+                    "format": data.get("format", format_name),
+                }
+            print(f"Export {format_name}: {exports[format_name]}")
+        return exports
 
     def _run_publish_readiness(self) -> dict[str, Any]:
         from web.api.services.publish_readiness import ReadinessOptions, evaluate_novel_publish_readiness
@@ -285,16 +366,51 @@ class LiveE2E:
                 print(f"  blocker: {issue['code']} {issue['message']}")
         return result
 
+    def _dry_run_result(self) -> dict[str, Any]:
+        return {
+            "dry_run": True,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "root_url": self.root_url,
+            "chapters": self.chapters,
+            "chapter_length": self.chapter_length,
+            "breakpoint_chapters": self.breakpoint_chapters,
+            "export_formats": self.export_formats,
+            "report_output": str(self.report_output) if self.report_output else "",
+            "llm_calls": False,
+        }
+
+    def _write_report(self, result: dict[str, Any]) -> None:
+        if not self.report_output:
+            return
+        self.report_output.parent.mkdir(parents=True, exist_ok=True)
+        self.report_output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"Report written: {self.report_output}")
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run a small live MiniMax E2E exercise.")
     parser.add_argument("--root-url", default="http://127.0.0.1:8000")
     parser.add_argument("--chapters", type=int, default=2)
     parser.add_argument("--chapter-length", type=int, default=1000)
+    parser.add_argument("--breakpoint-count", type=int, default=1)
+    parser.add_argument("--breakpoint-chapters", default="", help="Comma-separated completed chapter numbers to cancel after.")
+    parser.add_argument("--export-formats", default="json", help="Comma-separated list: json,txt,markdown.")
+    parser.add_argument("--report-output", help="Optional JSON report path. The report contains stats only.")
+    parser.add_argument("--dry-run", action="store_true", help="Validate the drill plan without calling the backend or LLM.")
     parser.add_argument("--keep-data", action="store_true")
     args = parser.parse_args(argv)
 
-    runner = LiveE2E(args.root_url, args.chapters, args.chapter_length, args.keep_data)
+    runner = LiveE2E(
+        args.root_url,
+        args.chapters,
+        args.chapter_length,
+        keep_data=args.keep_data,
+        breakpoint_count=args.breakpoint_count,
+        breakpoint_chapters=parse_int_csv(args.breakpoint_chapters),
+        export_formats=parse_export_formats(args.export_formats),
+        report_output=args.report_output,
+        dry_run=args.dry_run,
+    )
     try:
         result = runner.run()
         print("\nLive E2E result:")

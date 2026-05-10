@@ -67,6 +67,10 @@ verifies the production preflight script reports missing blockers, redacts
 secret values, and warns on local-only or shared-token settings without making
 LLM calls.
 
+`tests/test_live_minimax_e2e_check.py` verifies live MiniMax drill option
+parsing and dry-run report output. It does not call the backend or any real
+LLM provider.
+
 `tests/test_chapter_text_tools.py` verifies chapter text patching, evidence
 extraction, timeline checks, and the legacy `chapter_engine.apply_patches`
 import path without making LLM calls.
@@ -250,9 +254,23 @@ For a longer live sample, run the same script with explicit chapter settings:
 ```
 
 The script has built-in outline seeds for at least 10 chapters and can fall
-back to generated outline stubs for larger counts. The latest 5-chapter
-MiniMax drill completed checkpoint resume, exported 5 chapters, and produced a
-relaxed publish-readiness score of 92.
+back to generated outline stubs for larger counts. It supports configurable
+breakpoints, export formats, and JSON stats reports:
+
+```bash
+.venv\Scripts\python.exe scripts\live_minimax_e2e_check.py --root-url http://127.0.0.1:8000 --chapters 8 --chapter-length 1000 --breakpoint-count 2 --export-formats json,txt,markdown --report-output .tmp\live_minimax_report.json --keep-data
+```
+
+Validate a drill plan without touching the backend or spending provider quota:
+
+```bash
+.venv\Scripts\python.exe scripts\live_minimax_e2e_check.py --dry-run --chapters 8 --chapter-length 1000 --breakpoint-count 2 --export-formats json,txt,markdown --report-output .tmp\live_minimax_dry_report.json
+```
+
+The latest Phase 7 MiniMax drill generated 6 chapters, cancelled and resumed
+twice after chapters 1 and 2, exported JSON/TXT/Markdown, and produced a
+relaxed publish-readiness score of 92. Its local report path was
+`.tmp\live_minimax_phase7_report.json`; do not commit that runtime report.
 
 ## Publish Readiness Gate
 

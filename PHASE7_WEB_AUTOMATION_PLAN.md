@@ -60,15 +60,17 @@
 目标：在已有 5 章演练基础上，固化更接近真实生产的长样本验收流程。
 
 执行步骤：
-- 扩展 live 演练脚本，支持可配置章节数、断点次数、导出格式和报告输出。
-- 报告只记录统计信息、状态和文件位置，不记录 API Key。
-- 运行小成本 live 检查时使用本地 `.env.local`，不提交密钥。
-- 把结果写入进度记录。
+- [x] 扩展 live 演练脚本，支持可配置章节数、断点次数、导出格式和报告输出。
+- [x] 报告只记录统计信息、状态和文件位置，不记录 API Key。
+- [x] dry run 验证不连接后端、不调用 LLM。
+- [x] 运行小成本 live 检查时使用本地 `.env.local`，不提交密钥。
+- [x] 把结果写入进度记录。
 
 验证：
-- dry run 测试。
-- 用户允许成本时执行 live MiniMax 演练。
-- secret scan 确认无密钥入库。
+- `py_compile scripts/live_minimax_e2e_check.py`
+- `pytest -q tests/test_live_minimax_e2e_check.py --basetemp=.tmp\\pytest_phase7_live_dry -p no:cacheprovider`
+- `scripts/live_minimax_e2e_check.py --dry-run --chapters 8 --chapter-length 1000 --breakpoint-count 2 --export-formats json,txt,markdown --report-output .tmp\\live_minimax_dry_report.json`
+- `scripts/live_minimax_e2e_check.py --root-url http://127.0.0.1:8794 --chapters 6 --chapter-length 1000 --breakpoint-count 2 --export-formats json,txt,markdown --report-output .tmp\\live_minimax_phase7_report.json --keep-data`
 
 ## 5. 生产配置与安全收口
 
