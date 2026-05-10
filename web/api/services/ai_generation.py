@@ -4,6 +4,9 @@ AI生成服务 - 统一规则体系版 v2.0
 """
 import asyncio
 import logging
+import json
+from datetime import datetime, timezone
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -62,6 +65,9 @@ class SelfCheckRequest(BaseModel):
     content: str
     chapter_num: int
     genre: str = "玄幻"
+    novel_id: Optional[str] = None
+    chapter_id: Optional[str] = None
+    auto_save: bool = True
 
 
 async def _llm_generate(llm_client, **kwargs):
@@ -72,6 +78,69 @@ async def _llm_generate(llm_client, **kwargs):
         None,
         lambda: llm_client.generate_text(**kwargs)
     )
+
+
+def _self_check_score(overall: str, fail_count: int, partial_count: int, pass_count: int) -> float:
+    if overall == "PASS":
+        return 85.0 if partial_count else 92.0
+    if overall == "PARTIAL":
+        return max(60.0, 76.0 - fail_count * 6 - partial_count * 2)
+    if overall == "FAIL":
+        return max(20.0, 55.0 - fail_count * 5 - partial_count * 2 + min(pass_count, 3))
+    return 0.0
+
+
+async def _save_self_check_if_requested(request: SelfCheckRequest, payload: dict) -> bool:
+    if not request.auto_save or not request.novel_id:
+        return False
+
+    from web.database import async_execute_query, async_fetch_one
+
+    chapter = await async_fetch_one(
+        "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (request.novel_id, request.chapter_num),
+    )
+    if not chapter:
+        return False
+
+    checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    record_payload = {
+        "overall_score": payload["overall_score"],
+        "overall_rating": payload["overall_rating"],
+        "fail_count": payload["fail_count"],
+        "partial_count": payload["partial_count"],
+        "pass_count": payload["pass_count"],
+        "checked_at": checked_at,
+        "source": "editor_self_check",
+        "raw_result": payload["check_result"],
+    }
+    check_result = json.dumps(record_payload, ensure_ascii=False)
+    existing = await async_fetch_one(
+        "SELECT id FROM chapter_self_checks WHERE novel_id = ? AND chapter_number = ?",
+        (request.novel_id, request.chapter_num),
+    )
+    if existing:
+        await async_execute_query(
+            """UPDATE chapter_self_checks
+               SET check_result = ?, overall_rating = ?, checked_at = ?
+               WHERE novel_id = ? AND chapter_number = ?""",
+            (check_result, payload["overall_rating"], checked_at, request.novel_id, request.chapter_num),
+        )
+    else:
+        await async_execute_query(
+            """INSERT INTO chapter_self_checks
+               (id, novel_id, chapter_number, check_result, overall_rating, checked_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                f"check_{request.novel_id}_ch{request.chapter_num}_{uuid4().hex[:8]}",
+                request.novel_id,
+                request.chapter_num,
+                check_result,
+                payload["overall_rating"],
+                checked_at,
+            ),
+        )
+    return True
 
 
 @router.post("/generate-chapter")
@@ -410,16 +479,21 @@ async def self_check_chapter(request: SelfCheckRequest):
             else:
                 overall = "PASS"
 
+        payload = {
+            "check_result": response,
+            "overall_rating": overall,
+            "overall_score": _self_check_score(overall, fail_count, partial_count, pass_count),
+            "fail_count": fail_count,
+            "partial_count": partial_count,
+            "pass_count": pass_count,
+            "saved": False,
+            "message": "章节自检完成"
+        }
+        payload["saved"] = await _save_self_check_if_requested(request, payload)
+
         return {
             "success": True,
-            "data": {
-                "check_result": response,
-                "overall_rating": overall,
-                "fail_count": fail_count,
-                "partial_count": partial_count,
-                "pass_count": pass_count,
-                "message": "章节自检完成"
-            }
+            "data": payload
         }
 
     except Exception as e:

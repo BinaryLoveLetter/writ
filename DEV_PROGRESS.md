@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M73: Editor 章节自检自动落库闭环 ✅
+- **日期**: 2026-05-11
+- **摘要**: 将 Editor 里的“章节自检”从只返回临时结果升级为可自动保存的闭环：前端请求携带 `novel_id`、`chapter_id` 和 `auto_save=true`；后端 `/api/ai/self-check` 在章节存在时把结构化 JSON 自检结果写入 `chapter_self_checks`，包含评分、判定、计数、时间和原始自检文本。这样发布就绪检查和章节自检补齐计划能识别已完成自检，不再出现“用户已自检但系统仍显示缺失”的断层。测试和浏览器 E2E 均使用 mock LLM，不调用真实外部模型
+- **修改文件**: `web/api/services/ai_generation.py`, `web/frontend/src/views/Editor.vue`, `web/frontend/scripts/browser-e2e-check.mjs`, `tests/test_ai_self_check_persistence.py`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_ai_self_check_persistence.py tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_self_check_save -p no:cacheprovider` = 5 passed；`python -m py_compile web\\api\\services\\ai_generation.py web\\api\\services\\chapter_self_check_plan.py web\\api\\routes\\chapters.py` 通过；`npm run build` 通过；`npm run e2e:browser` 通过并确认 UI 点击自检会发送自动保存参数，截图刷新于 `.tmp\\browser-e2e-self-check-plan.png` 与 `.tmp\\browser-e2e-next-actions.png`
+- **发现与下一步**: 单章自检保存闭环已完成；后续可继续做批量补齐缺失自检、异常自检重跑和低分章节修订入口。本轮未触发真实 LLM 或外部 API，未记录任何真实 API Key
+- **提交**: 本轮提交
+
 ### M72: 章节自检补齐计划闭环 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增章节自检补齐计划 API 与作品详情页展示闭环，基于章节和最新自检记录离线生成缺失自检、异常自检、低分章节和已通过章节的元数据计划；前端“章节人工干预”面板展示覆盖率、缺失/低分计数、可执行动作和待处理章节，即使当前干预列表为空也能独立展示自检补齐计划。该计划显式标记 `llm_calls=false`、`content_included=false`，不调用真实 LLM、不返回章节正文、不写入真实 API Key

@@ -96,7 +96,7 @@
           <button class="btn-gothic btn-small" @click="expandSelection('detail')" :disabled="aiLoading" aria-label="细节扩写">🎨 细节扩写</button>
           <button class="btn-gothic btn-small" @click="expandSelection('emotion')" :disabled="aiLoading" aria-label="情感扩写">💕 情感扩写</button>
           <button class="btn-gothic btn-small" @click="expandSelection('action')" :disabled="aiLoading" aria-label="动作扩写">⚔️ 动作扩写</button>
-          <button class="btn-gothic btn-small" @click="selfCheckChapter" :disabled="aiLoading" aria-label="章节自检">🩺 章节自检</button>
+          <button class="btn-gothic btn-small" data-testid="ai-self-check-chapter" @click="selfCheckChapter" :disabled="aiLoading" aria-label="章节自检">🩺 章节自检</button>
           <button class="btn-gothic btn-small" @click="antiSlopCheck" :disabled="aiLoading" aria-label="AI痕迹检测">🧹 AI痕迹检测</button>
           <button class="btn-gothic btn-small" @click="aiDetectChapter" :disabled="aiLoading" aria-label="AI检测评分">🎯 AI检测评分</button>
           <button class="btn-gothic btn-small" @click="ruleAuditCheck" :disabled="aiLoading" aria-label="规则审查">📏 规则审查</button>
@@ -1510,7 +1510,10 @@ async function selfCheckChapter() {
     const res = await axios.post('/ai/self-check', {
       content: content.value,
       chapter_num: currentChapter.value?.chapter_number || 1,
-      genre: novelStore.currentNovel?.genre || ''
+      genre: novelStore.currentNovel?.genre || '',
+      novel_id: novelId.value,
+      chapter_id: currentChapterId.value,
+      auto_save: true
     })
     const data = res.data.data || res.data
     const checkResult = data.check_result || ''
@@ -1523,7 +1526,7 @@ async function selfCheckChapter() {
     resultText += checkResult
 
     aiResult.value = resultText
-    showToast('自检完成', 'success')
+    showToast(data.saved ? '自检完成并已保存' : '自检完成', 'success')
   } catch (error) {
     showToast('自检失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
   } finally {

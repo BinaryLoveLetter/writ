@@ -134,6 +134,7 @@ async function setupApiMocks(page) {
     publishReadinessCalls: 0,
     calibrationRecords: [],
     saveCount: 0,
+    selfCheckRequests: [],
     requests: [],
   }
 
@@ -392,6 +393,20 @@ async function setupApiMocks(page) {
       return reply(success({ content: GENERATED_CONTENT }))
     }
 
+    if (method === 'POST' && endpoint === '/ai/self-check') {
+      const body = await postJson(request)
+      state.selfCheckRequests.push(body)
+      return reply(success({
+        check_result: '目标明确 PASS\n综合判定 PASS',
+        overall_rating: 'PASS',
+        overall_score: 92,
+        fail_count: 0,
+        partial_count: 0,
+        pass_count: 2,
+        saved: Boolean(body.novel_id && body.auto_save),
+      }))
+    }
+
     if (method === 'POST' && endpoint === `/novels/${TEST_NOVEL_ID}/export-epub`) {
       state.exportFormats.push('epub')
       return reply(success({ file_path: 'output/browser-e2e.epub' }))
@@ -522,6 +537,13 @@ async function runBrowserFlow(baseUrl) {
     assert(state.saveCount >= 1, 'chapter save was not called')
     assert(state.chapters[0]?.content === REVISION_CONTENT, 'saved chapter content did not include revision')
 
+    await page.locator('[data-testid="ai-self-check-chapter"]').click()
+    await delay(300)
+    assert(state.selfCheckRequests.length === 1, 'chapter self-check was not requested through the UI')
+    assert(state.selfCheckRequests[0]?.novel_id === TEST_NOVEL_ID, 'self-check request did not include novel_id')
+    assert(state.selfCheckRequests[0]?.chapter_id === TEST_CHAPTER_ID, 'self-check request did not include chapter_id')
+    assert(state.selfCheckRequests[0]?.auto_save === true, 'self-check request did not request auto_save')
+
     await page.goto(`${baseUrl}/novels/${TEST_NOVEL_ID}`)
     await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.locator('[data-testid="self-check-plan"]').waitFor({ state: 'visible', timeout: 10000 })
@@ -571,6 +593,7 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Created and opened a chapter')
     console.log('- Generated mock AI content without real LLM calls')
     console.log('- Saved a manual revision')
+    console.log('- Ran and auto-saved a mocked chapter self-check')
     console.log('- Saved a metadata-only publish calibration record')
     console.log('- Exported TXT through the browser download flow')
     console.log('- Displayed chapter self-check remediation plan')
