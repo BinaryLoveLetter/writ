@@ -578,6 +578,22 @@ def get_publish_calibration_report(novel_id: str) -> Dict[str, Any]:
     return {"success": True, "data": build_calibration_report(novel_id)}
 
 
+@router.get("/{novel_id}/publish-manual-review-plan")
+def get_publish_manual_review_plan(novel_id: str) -> Dict[str, Any]:
+    """Return a metadata-only manual sampling plan for publish calibration."""
+    from web.api.services.publish_calibration import build_manual_review_plan
+    from web.api.services.publish_readiness import evaluate_novel_publish_readiness
+
+    readiness = evaluate_novel_publish_readiness(novel_id)
+    if any(issue.get("code") == "novel.not_found" for issue in readiness.get("issues", [])):
+        raise HTTPException(status_code=404, detail="小说不存在")
+    try:
+        plan = build_manual_review_plan(novel_id, readiness)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="小说不存在") from exc
+    return {"success": True, "data": plan}
+
+
 @router.post("/{novel_id}/publish-calibrations")
 def create_publish_calibration(novel_id: str, payload: PublishCalibrationCreate) -> Dict[str, Any]:
     """Save a manual calibration verdict without storing manuscript content."""

@@ -241,6 +241,37 @@ def test_publish_calibration_record_and_report_omit_manuscript_content(tmp_path,
     _reset_db_connection(db)
 
 
+def test_publish_manual_review_plan_recommends_samples_and_tags(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.routes import novels
+
+    novel_id = _insert_novel(db, target_chapters=3, chapter_length=120)
+    _insert_character(db, novel_id)
+    content = (
+        "林测试站在山门前，夜风把衣角吹得猎猎作响。\n"
+        "钟声响起后，石门裂开一道缝，里面露出被火光照亮的台阶。\n"
+        "林测试说：「我会去。」他没有退，手指按住剑柄，向前跨出一步。\n"
+        "然而台阶尽头传来陌生人的笑声，门后还有谁？"
+    )
+    _insert_chapter(db, novel_id, 1, content)
+    _insert_chapter(db, novel_id, 2, content)
+    _insert_chapter(db, novel_id, 3, "短章。")
+
+    response = novels.get_publish_manual_review_plan(novel_id)
+    data = response["data"]
+    report_text = json.dumps(data, ensure_ascii=False)
+
+    assert response["success"] is True
+    assert data["llm_calls"] is False
+    assert data["content_included"] is False
+    assert data["summary"]["sample_count"] >= 3
+    assert any(item["chapter_number"] == 3 for item in data["sample_chapters"])
+    assert "章节偏短" in data["recommended_tags"]
+    assert "林测试站在山门前" not in report_text
+
+    _reset_db_connection(db)
+
+
 def test_publish_ready_export_returns_content_after_gate_passes(tmp_path, monkeypatch):
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.routes import novels

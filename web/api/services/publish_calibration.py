@@ -17,6 +17,47 @@ from web.database import execute_query, fetch_all, fetch_one
 ALLOWED_VERDICTS = {"pass", "needs_edit", "reject"}
 
 
+def build_manual_review_plan(novel_id: str, readiness: dict[str, Any]) -> dict[str, Any]:
+    """Build a metadata-only manual sampling plan for publish review."""
+    novel = fetch_one("SELECT id, title FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise LookupError("novel not found")
+
+    chapters = fetch_all(
+        "SELECT chapter_number, title, word_count FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
+        (novel_id,),
+    )
+    issues = readiness.get("issues") or []
+    summary = readiness.get("summary") or {}
+    sampled = _select_review_chapters(chapters, issues)
+    recommended_tags = _recommended_tags(issues)
+    recommended_verdict = _recommended_verdict(readiness)
+    blockers = int(summary.get("blockers") or 0)
+    warnings = int(summary.get("warnings") or 0)
+    return {
+        "novel_id": novel_id,
+        "novel_title": novel.get("title") or "",
+        "llm_calls": False,
+        "content_included": False,
+        "recommended_verdict": recommended_verdict,
+        "recommended_tags": recommended_tags,
+        "sample_chapters": sampled,
+        "checklist": [
+            "抽看建议章节的开头、中段和结尾钩子，只记录结论，不复制正文。",
+            "确认主角目标、冲突压力、章节承诺和下一章悬念是否连续。",
+            "若发布门槛已通过但仍有 warning，至少保存一次人工校准记录。",
+        ],
+        "summary": {
+            "readiness_passed": bool(readiness.get("passed")),
+            "readiness_score": readiness.get("score", 0),
+            "blockers": blockers,
+            "warnings": warnings,
+            "sample_count": len(sampled),
+            "calibration_required": blockers > 0 or warnings > 0,
+        },
+    }
+
+
 def create_calibration_record(
     novel_id: str,
     *,
@@ -259,6 +300,82 @@ def _sanitize_readiness_snapshot(readiness: dict[str, Any]) -> dict[str, Any]:
         "summary": readiness.get("summary") or {},
         "issues": issues,
     }
+
+
+def _select_review_chapters(chapters: list[dict[str, Any]], issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by_number = {int(ch.get("chapter_number") or 0): ch for ch in chapters}
+    selected: list[int] = []
+    reasons: dict[int, list[str]] = {}
+
+    for issue in issues:
+        number = issue.get("chapter_number")
+        if not number:
+            continue
+        chapter_number = int(number)
+        if chapter_number not in by_number:
+            continue
+        reasons.setdefault(chapter_number, []).append(issue.get("code", "review"))
+        if chapter_number not in selected:
+            selected.append(chapter_number)
+
+    if chapters:
+        ordered = sorted(by_number)
+        fallback_numbers = [ordered[0], ordered[len(ordered) // 2], ordered[-1]]
+        for chapter_number in fallback_numbers:
+            if chapter_number not in selected:
+                selected.append(chapter_number)
+                reasons.setdefault(chapter_number, []).append("sample.baseline")
+            if len(selected) >= 5:
+                break
+
+    sampled = []
+    for chapter_number in selected[:5]:
+        chapter = by_number.get(chapter_number)
+        if not chapter:
+            continue
+        sampled.append({
+            "chapter_number": chapter_number,
+            "title": chapter.get("title") or f"第{chapter_number}章",
+            "word_count": int(chapter.get("word_count") or 0),
+            "reasons": reasons.get(chapter_number, []),
+        })
+    return sampled
+
+
+def _recommended_tags(issues: list[dict[str, Any]]) -> list[str]:
+    tag_map = {
+        "progress.incomplete": "进度未完成",
+        "chapter.low_word_count": "章节偏短",
+        "rhythm.low_hook_rate": "结尾钩子不足",
+        "rhythm.low_conflict_rate": "冲突不足",
+        "outlines.missing_for_written": "大纲缺失",
+        "self_checks.incomplete": "自检缺失",
+        "novel.high_avg_slop_score": "套路感偏高",
+        "chapter.high_slop_score": "章节套路感偏高",
+        "health.low_overall": "健康分偏低",
+    }
+    tags: list[str] = []
+    for issue in issues:
+        code = issue.get("code", "")
+        tag = tag_map.get(code)
+        if not tag and code.startswith("chapter.audit."):
+            tag = "规则审计风险"
+        if tag and tag not in tags:
+            tags.append(tag)
+    if not tags:
+        tags.append("人工抽样通过")
+    return tags[:8]
+
+
+def _recommended_verdict(readiness: dict[str, Any]) -> str:
+    summary = readiness.get("summary") or {}
+    blockers = int(summary.get("blockers") or 0)
+    warnings = int(summary.get("warnings") or 0)
+    if blockers:
+        return "needs_edit"
+    if warnings:
+        return "pass"
+    return "pass"
 
 
 def _row_to_record(row: dict[str, Any]) -> dict[str, Any]:

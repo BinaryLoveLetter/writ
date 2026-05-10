@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M70: Phase 10 人工抽样复核与校准记录闭环 ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增发布前人工抽样复核计划 API 与 Web 面板闭环，基于发布就绪结果生成最多 5 个建议抽样章节、建议结论、问题标签和复核清单；前端支持一键把建议填入发布校准表单，并保存只含元数据的人工校准记录。该闭环明确 `llm_calls=false`、`content_included=false`，不保存章节正文、不写入真实 API Key、不把截图或临时试运行数据纳入提交
+- **修改文件**: `web/api/services/publish_calibration.py`, `web/api/routes/novels.py`, `tests/test_publish_readiness.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/PublishReadinessPanel.vue`, `web/frontend/src/tests/publish-readiness-panel.test.js`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_publish_readiness.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_phase10_manual_review -p no:cacheprovider` = 11 passed；`npm test -- src/tests/publish-readiness-panel.test.js --run` = 5 passed；`npm test -- --run` = 48 passed；`npm run build` 通过；`python -m py_compile web\\api\\services\\publish_calibration.py web\\api\\routes\\novels.py` 通过；真实试运行作品 `6e1531fd-caa6-409e-8c03-b397a61ed759` 的 `/publish-manual-review-plan` 返回 `recommended_verdict=pass`、抽样章节 `4/1/5/8`、`content_included=false`；headless Chrome 手工验证一键填入校准并保存 metadata-only 记录，截图位于 `.tmp\\phase10_manual_review_screenshots\\`（不提交）
+- **发现与下一步**: 真实样本发布就绪分数 88，仍有 3 个 warning；本轮已补齐 Web 人工复核与校准记录入口，后续可进入 Phase 10 最终交付清单和生产发布前复核
+- **提交**: 本轮提交
+
 ### M69: Phase 10 中等规模真实作品试运行 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增 Phase 10 真实作品试运行与产品交付收口计划，并使用 MiniMax medium 档完成一次 8 章真实生成演练；流程覆盖建书、建角色、保存大纲、2 次断点取消与恢复、继续生成、JSON/TXT/Markdown 导出和离线发布就绪检查。试运行报告只保存章节数、导出统计、token 预算、断点次数、发布检查分数等元数据，不保存章节正文或真实 API Key

@@ -80,6 +80,41 @@
       </div>
     </template>
 
+    <div v-if="manualReviewPlan" class="manual-review-block" data-testid="manual-review-plan">
+      <div class="threshold-head">
+        <h4>人工抽样复核</h4>
+        <span>{{ manualReviewPlan.content_included ? '包含正文' : '不保存正文' }}</span>
+      </div>
+      <div class="manual-review-summary">
+        <span>建议结论：{{ verdictText(manualReviewPlan.recommended_verdict) }}</span>
+        <span>抽样 {{ manualReviewPlan.summary?.sample_count || 0 }} 章</span>
+        <span>{{ manualReviewPlan.summary?.warnings || 0 }} 警告</span>
+      </div>
+      <div v-if="sampleChapters.length" class="sample-list">
+        <button
+          v-for="chapter in sampleChapters"
+          :key="chapter.chapter_number"
+          class="sample-row"
+          data-testid="manual-review-sample"
+          @click="$emit('open-chapter-number', chapter.chapter_number)"
+          :aria-label="`抽看第${chapter.chapter_number}章`"
+        >
+          <strong>#{{ chapter.chapter_number }} {{ chapter.title }}</strong>
+          <span>{{ chapter.word_count || 0 }} 字</span>
+          <small>{{ chapter.reasons?.map(reasonText).join('、') }}</small>
+        </button>
+      </div>
+      <div class="manual-checklist">
+        <div v-for="item in manualReviewPlan.checklist" :key="item">{{ item }}</div>
+      </div>
+      <div class="recommended-tags">
+        <span v-for="tag in manualReviewPlan.recommended_tags" :key="tag">{{ tag }}</span>
+      </div>
+      <button class="btn-gothic btn-primary btn-small" data-testid="manual-review-apply" @click="applyManualReviewPlan">
+        使用建议填入校准
+      </button>
+    </div>
+
     <div v-if="showThresholds" class="threshold-block" data-testid="readiness-thresholds">
       <div class="threshold-head">
         <h4>门槛说明</h4>
@@ -179,11 +214,13 @@ const readiness = ref(null)
 const thresholds = ref(null)
 const loading = ref(false)
 const thresholdLoading = ref(false)
+const manualReviewLoading = ref(false)
 const showThresholds = ref(false)
 const showCalibration = ref(false)
 const calibrationSaving = ref(false)
 const calibrationSaved = ref(false)
 const calibrationReport = ref(null)
+const manualReviewPlan = ref(null)
 const calibrationTagsText = ref('')
 const calibrationForm = ref({
   manual_verdict: 'needs_edit',
@@ -194,6 +231,7 @@ const errorMessage = ref('')
 
 const summary = computed(() => readiness.value?.summary || {})
 const issues = computed(() => readiness.value?.issues || [])
+const sampleChapters = computed(() => manualReviewPlan.value?.sample_chapters || [])
 const thresholdItems = computed(() => [
   ...(thresholds.value?.thresholds || []),
   ...(thresholds.value?.fixed_checks || []),
@@ -232,6 +270,18 @@ function verdictText(verdict) {
   }[verdict] || verdict || '未知'
 }
 
+function reasonText(reason) {
+  const labels = {
+    'sample.baseline': '基线抽样',
+    'chapter.low_word_count': '章节偏短',
+    'rhythm.low_hook_rate': '结尾钩子',
+    'rhythm.low_conflict_rate': '冲突不足',
+    'self_checks.incomplete': '自检缺失',
+    'outlines.missing_for_written': '大纲缺失',
+  }
+  return labels[reason] || reason
+}
+
 async function loadReadiness() {
   if (!props.novelId) return
   loading.value = true
@@ -239,12 +289,26 @@ async function loadReadiness() {
   try {
     const res = await axios.get(`/novels/${props.novelId}/publish-readiness`)
     readiness.value = res.data.data || res.data
+    await loadManualReviewPlan()
   } catch (error) {
     console.error('加载发布就绪检查失败:', error)
     errorMessage.value = '发布就绪检查加载失败'
     showToast('发布就绪检查加载失败', 'warning')
   } finally {
     loading.value = false
+  }
+}
+
+async function loadManualReviewPlan() {
+  if (!props.novelId || manualReviewLoading.value) return
+  manualReviewLoading.value = true
+  try {
+    const res = await axios.get(`/novels/${props.novelId}/publish-manual-review-plan`)
+    manualReviewPlan.value = res.data.data || res.data
+  } catch (error) {
+    console.error('加载人工抽样复核计划失败:', error)
+  } finally {
+    manualReviewLoading.value = false
   }
 }
 
@@ -288,6 +352,20 @@ async function saveCalibration() {
   }
 }
 
+function applyManualReviewPlan() {
+  if (!manualReviewPlan.value) return
+  const plan = manualReviewPlan.value
+  calibrationForm.value.manual_verdict = plan.recommended_verdict || 'needs_edit'
+  calibrationTagsText.value = (plan.recommended_tags || []).join(', ')
+  const chapters = (plan.sample_chapters || [])
+    .map(chapter => `#${chapter.chapter_number}`)
+    .join('、')
+  calibrationForm.value.notes = chapters
+    ? `按抽样复核建议检查 ${chapters}，只记录结论，不粘贴正文。`
+    : '按抽样复核建议检查，只记录结论，不粘贴正文。'
+  showCalibration.value = true
+}
+
 async function loadCalibrationReport() {
   if (!props.novelId) return
   try {
@@ -310,6 +388,7 @@ watch(() => props.novelId, () => {
   readiness.value = null
   calibrationSaved.value = false
   calibrationReport.value = null
+  manualReviewPlan.value = null
   loadReadiness()
 })
 
@@ -429,6 +508,56 @@ onMounted(() => {
   padding-top: 16px;
   border-top: 1px solid var(--border-ink);
 }
+.manual-review-block {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-ink);
+}
+.manual-review-summary,
+.recommended-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.manual-review-summary span,
+.recommended-tags span {
+  padding: 5px 9px;
+  border: 1px solid var(--border-ink);
+  border-radius: 12px;
+  color: var(--gold-light);
+  background: rgba(212, 168, 67, 0.12);
+  font-size: 12px;
+}
+.sample-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.sample-row {
+  display: grid;
+  gap: 4px;
+  min-height: 88px;
+  padding: 10px 12px;
+  text-align: left;
+  border: 1px solid var(--border-ink);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.16);
+  cursor: pointer;
+}
+.sample-row:hover { border-color: rgba(212, 168, 67, 0.55); background: rgba(212, 168, 67, 0.1); }
+.sample-row strong { color: var(--paper-white); font-size: 13px; line-height: 1.4; }
+.sample-row span,
+.sample-row small { color: var(--ink-light); font-size: 12px; line-height: 1.4; }
+.manual-checklist {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+  color: var(--ink-light);
+  font-size: 13px;
+  line-height: 1.5;
+}
 .calibration-block {
   margin-top: 16px;
   padding-top: 16px;
@@ -513,5 +642,6 @@ onMounted(() => {
   .readiness-actions { justify-content: flex-start; }
   .summary-grid { grid-template-columns: 1fr; }
   .calibration-grid { grid-template-columns: 1fr; }
+  .sample-list { grid-template-columns: 1fr; }
 }
 </style>

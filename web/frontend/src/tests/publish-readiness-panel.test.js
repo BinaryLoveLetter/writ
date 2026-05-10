@@ -63,6 +63,33 @@ describe('PublishReadinessPanel', () => {
         }
       }
     })
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          llm_calls: false,
+          content_included: false,
+          recommended_verdict: 'needs_edit',
+          recommended_tags: ['章节偏短', '结尾钩子不足'],
+          summary: {
+            readiness_passed: false,
+            readiness_score: 42,
+            blockers: 1,
+            warnings: 1,
+            sample_count: 3,
+            calibration_required: true
+          },
+          sample_chapters: [
+            { chapter_number: 2, title: '第2章', word_count: 900, reasons: ['chapter.low_word_count'] },
+            { chapter_number: 1, title: '第1章', word_count: 1200, reasons: ['sample.baseline'] },
+            { chapter_number: 3, title: '第3章', word_count: 1100, reasons: ['sample.baseline'] }
+          ],
+          checklist: [
+            '抽看建议章节的开头、中段和结尾钩子，只记录结论，不复制正文。',
+            '确认主角目标、冲突压力、章节承诺和下一章悬念是否连续。'
+          ]
+        }
+      }
+    })
   }
 
   it('loads and renders readiness summary and issues', async () => {
@@ -74,11 +101,14 @@ describe('PublishReadinessPanel', () => {
     await flushPromises()
 
     expect(axios.get).toHaveBeenCalledWith('/novels/novel-1/publish-readiness')
+    expect(axios.get).toHaveBeenCalledWith('/novels/novel-1/publish-manual-review-plan')
     expect(wrapper.get('[data-testid="readiness-status"]').text()).toContain('42')
     expect(wrapper.text()).toContain('未通过')
     expect(wrapper.text()).toContain('progress.incomplete')
     expect(wrapper.text()).toContain('chapter.low_word_count')
     expect(wrapper.text()).toContain('#2')
+    expect(wrapper.get('[data-testid="manual-review-plan"]').text()).toContain('人工抽样复核')
+    expect(wrapper.get('[data-testid="manual-review-plan"]').text()).toContain('章节偏短')
   })
 
   it('emits a chapter number from issue chapter links', async () => {
@@ -129,10 +159,36 @@ describe('PublishReadinessPanel', () => {
     await wrapper.get('[data-testid="readiness-threshold-toggle"]').trigger('click')
     await flushPromises()
 
-    expect(axios.get).toHaveBeenNthCalledWith(2, '/novels/publish-readiness/thresholds')
+    expect(axios.get).toHaveBeenNthCalledWith(3, '/novels/publish-readiness/thresholds')
     expect(wrapper.get('[data-testid="readiness-thresholds"]').text()).toContain('不调用 LLM')
     expect(wrapper.text()).toContain('min_progress_pct')
     expect(wrapper.text()).toContain('chapters.none')
+  })
+
+  it('applies manual review recommendations into the calibration form', async () => {
+    mockReadiness()
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          total_records: 0,
+          verdict_counts: { pass: 0, needs_edit: 0, reject: 0 },
+          records: []
+        }
+      }
+    })
+
+    const wrapper = mount(PublishReadinessPanel, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="manual-review-apply"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="readiness-calibration-form"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="calibration-verdict"]').element.value).toBe('needs_edit')
+    expect(wrapper.get('[data-testid="calibration-tags"]').element.value).toBe('章节偏短, 结尾钩子不足')
+    expect(wrapper.get('[data-testid="calibration-notes"]').element.value).toContain('#2')
   })
 
   it('saves a manual calibration record without manuscript content', async () => {

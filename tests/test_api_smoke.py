@@ -180,6 +180,14 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert calibration_report["total_records"] == 1
         assert "threshold_advice" in calibration_report
 
+        review_plan_resp = client.get(f"/api/novels/{novel_id}/publish-manual-review-plan")
+        assert review_plan_resp.status_code == 200
+        review_plan = review_plan_resp.json()["data"]
+        assert review_plan["content_included"] is False
+        assert review_plan["summary"]["sample_count"] >= 1
+        assert review_plan["recommended_verdict"] in {"pass", "needs_edit"}
+        assert "checklist" in review_plan
+
         delete_char_resp = client.delete(f"/api/characters/{character_id}")
         assert delete_char_resp.status_code == 200
 
