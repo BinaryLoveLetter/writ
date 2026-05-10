@@ -210,6 +210,17 @@ checkpoint, resumes from chapter 2, exports JSON, and runs the offline publish
 readiness gate. Use `--keep-data` if you want to inspect the generated local
 database records afterward.
 
+For a longer live sample, run the same script with explicit chapter settings:
+
+```bash
+.venv\Scripts\python.exe scripts\live_minimax_e2e_check.py --root-url http://127.0.0.1:8000 --chapters 5 --chapter-length 1000
+```
+
+The script has built-in outline seeds for at least 10 chapters and can fall
+back to generated outline stubs for larger counts. The latest 5-chapter
+MiniMax drill completed checkpoint resume, exported 5 chapters, and produced a
+relaxed publish-readiness score of 92.
+
 ## Publish Readiness Gate
 
 Run this after generation and before export/manual publishing review:

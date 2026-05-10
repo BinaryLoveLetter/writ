@@ -249,6 +249,13 @@
 - **摘要**: 新增 `PublishReadinessPanel.vue` 并接入小说详情页，展示发布前离线门槛结果、得分、完成进度、健康度、素材覆盖、阻断/警告列表、章节定位入口和门槛说明；该面板只调用已有确定性 Web API，不调用真实 LLM
 - **修改文件**: `web/frontend/src/components/PublishReadinessPanel.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/tests/publish-readiness-panel.test.js`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
 - **验证**: `npm test -- src/tests/publish-readiness-panel.test.js --run` = 3 passed；`npm test -- --run` = 35 passed；`npm run build` 通过
+- **提交**: 已提交
+
+### M44: MiniMax 5 章真实断点恢复演练 ✅
+- **日期**: 2026-05-10
+- **摘要**: 增强 `scripts/live_minimax_e2e_check.py`，支持 3 章以上 live drill 自动生成大纲；使用本地 `.env.local` 中已配置的 MiniMax 连接完成 5 章真实生成、第一章后取消、断点恢复、JSON 导出和离线发布就绪检查
+- **修改文件**: `scripts/live_minimax_e2e_check.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile scripts/live_minimax_e2e_check.py` 通过；`scripts/live_minimax_e2e_check.py --root-url http://127.0.0.1:8782 --chapters 5 --chapter-length 1000 --keep-data` 通过，结果为 resumed=true、exported_chapters=5、exported_words=11221、readiness_score=92
 - **提交**: 待提交
 
 ### M8: 非 LLM API 回归烟雾测试 ✅
