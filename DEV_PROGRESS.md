@@ -272,6 +272,13 @@
 - **验证**: `git status --short --branch` 干净；`pytest -q --basetemp=.tmp\\pytest_gap_check -p no:cacheprovider` = 105 passed；`npm test -- --run` = 35 passed；`npm run build` 通过；tracked 文件密钥模式扫描无命中；生产预检仍报告部署前 `AUTH_TOKEN` blocker
 - **提交**: 已提交
 
+### M47: 手动操作事项文档 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `MANUAL_ACTIONS.md`，集中记录 AI 无法代替用户完成的生产环境变量、MiniMax 账户状态、发布阈值校准和可选 CLI 后续事项；文档只写变量名和验证方式，不记录真实密钥
+- **修改文件**: `MANUAL_ACTIONS.md`, `DEV_PROGRESS.md`
+- **验证**: 文档差异检查通过；staged diff 密钥模式扫描通过
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -333,6 +340,7 @@
 
 ## 需手动操作事项
 > AI 无法执行、需要用户手动操作的事项。
+> 详细执行清单见 `MANUAL_ACTIONS.md`。
 
 - [ ] 生产环境设置 `AUTH_TOKEN` 环境变量（当前本地开发模式无认证保护）
 - [ ] 生产环境设置 `ADMIN_TOKEN` 环境变量（数据库管理端点需要）
