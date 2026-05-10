@@ -335,6 +335,28 @@ def init_db():
             FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
         )
     """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS chapter_revision_snapshots (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            chapter_id TEXT NOT NULL,
+            chapter_number INTEGER NOT NULL,
+            title TEXT DEFAULT '',
+            source TEXT DEFAULT 'low_score_revision_draft',
+            before_content TEXT NOT NULL,
+            after_content TEXT NOT NULL,
+            before_word_count INTEGER DEFAULT 0,
+            after_word_count INTEGER DEFAULT 0,
+            before_self_check TEXT DEFAULT '{}',
+            after_self_check TEXT DEFAULT '{}',
+            status TEXT DEFAULT 'applied',
+            applied_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            rolled_back_at TEXT,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
+        )
+    """)
     
     conn.commit()
     
@@ -383,6 +405,8 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_novel ON generation_task_events(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_type ON generation_task_events(event_type)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_publish_calibrations_novel ON publish_calibrations(novel_id, created_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_novel ON chapter_revision_snapshots(novel_id, applied_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_chapter ON chapter_revision_snapshots(chapter_id, applied_at)')
         conn.commit()
     except Exception as e:
         logger.warning(f"创建索引失败（可忽略）: {e}")
@@ -501,6 +525,27 @@ def _migrate_db():
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (task_id) REFERENCES generation_tasks(id) ON DELETE CASCADE,
                     FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
+                )""",
+            ]),
+            (10, "chapter_revision_snapshots", [
+                """CREATE TABLE IF NOT EXISTS chapter_revision_snapshots (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    chapter_id TEXT NOT NULL,
+                    chapter_number INTEGER NOT NULL,
+                    title TEXT DEFAULT '',
+                    source TEXT DEFAULT 'low_score_revision_draft',
+                    before_content TEXT NOT NULL,
+                    after_content TEXT NOT NULL,
+                    before_word_count INTEGER DEFAULT 0,
+                    after_word_count INTEGER DEFAULT 0,
+                    before_self_check TEXT DEFAULT '{}',
+                    after_self_check TEXT DEFAULT '{}',
+                    status TEXT DEFAULT 'applied',
+                    applied_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    rolled_back_at TEXT,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
                 )""",
             ]),
         ]

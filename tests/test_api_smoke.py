@@ -224,6 +224,26 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert revision_draft_rejected.status_code == 400
         assert "confirm_llm" in revision_draft_rejected.json()["detail"]
 
+        revision_apply_rejected = client.post(
+            f"/api/chapters/self-check-queue/{novel_id}/revision-apply",
+            json={
+                "chapter_number": 1,
+                "draft_content": "未经确认不应应用的草稿。",
+                "confirm_apply": False,
+                "rerun_self_check": False,
+                "confirm_llm": False,
+            },
+        )
+        assert revision_apply_rejected.status_code == 400
+        assert "confirm_apply" in revision_apply_rejected.json()["detail"]
+
+        rollback_rejected = client.post(
+            "/api/chapters/revisions/rev-smoke/rollback",
+            json={"confirm_rollback": False},
+        )
+        assert rollback_rejected.status_code == 400
+        assert "confirm_rollback" in rollback_rejected.json()["detail"]
+
         delete_char_resp = client.delete(f"/api/characters/{character_id}")
         assert delete_char_resp.status_code == 200
 

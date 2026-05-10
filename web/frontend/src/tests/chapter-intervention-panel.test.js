@@ -289,6 +289,65 @@ describe('ChapterInterventionPanel', () => {
     })
   }
 
+  function mockRevisionApply(chapterNumber = 2) {
+    axios.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          revision_id: 'rev-1',
+          novel_id: 'novel-1',
+          chapter_id: `chapter-${chapterNumber}`,
+          chapter_number: chapterNumber,
+          title: `Chapter ${chapterNumber}`,
+          status_before: 'low_score',
+          status_after_apply: 'ok',
+          saved: true,
+          draft_applied: true,
+          snapshot_created: true,
+          rollback_available: true,
+          rerun_self_check: true,
+          self_check_status: 'completed',
+          self_check: {
+            overall_rating: 'PASS',
+            overall_score: 92,
+            saved: true
+          },
+          passed_after_apply: true,
+          min_required_score: 75,
+          llm_calls: true,
+          content_included: false,
+          original_content_included: false,
+          draft_content_included: false,
+          check_result_included: false,
+          word_count_before: 1200,
+          word_count_after: 1320,
+          applied_at: '2026-05-11T00:00:00Z'
+        }
+      }
+    })
+  }
+
+  function mockRevisionRollback(chapterNumber = 2) {
+    axios.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          revision_id: 'rev-1',
+          novel_id: 'novel-1',
+          chapter_id: `chapter-${chapterNumber}`,
+          chapter_number: chapterNumber,
+          title: `Chapter ${chapterNumber}`,
+          rolled_back: true,
+          status: 'rolled_back',
+          self_check_restored: true,
+          llm_calls: false,
+          content_included: false,
+          check_result_included: false,
+          restored_word_count: 1200,
+          rolled_back_at: '2026-05-11T00:05:00Z'
+        }
+      }
+    })
+  }
+
   it('previews the queue before opening self-check plan action targets', async () => {
     mockInterventions()
     mockQueue('run_missing_self_checks', 1, 'missing')
@@ -443,6 +502,82 @@ describe('ChapterInterventionPanel', () => {
     expect(wrapper.get('[data-testid="self-check-revision-draft-result"]').text()).toContain('未保存')
     expect(wrapper.get('[data-testid="self-check-revision-draft-result"]').text()).toContain('这是只供人工确认的修订草稿')
     expect(wrapper.get('[data-testid="self-check-revision-draft-result"]').text()).not.toContain('低分章节原文')
+  })
+
+  it('applies a revision draft, reruns self-check, and rolls back by revision id', async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          summary: { total: 0, blocker: 0, warning: 0, ready: 0 },
+          chapters: []
+        }
+      }
+    })
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          llm_calls: false,
+          content_included: false,
+          summary: {
+            total_chapters: 1,
+            checked_count: 1,
+            coverage_pct: 100,
+            missing_count: 0,
+            invalid_count: 0,
+            low_score_count: 1,
+            ok_count: 0,
+            min_required_score: 75,
+            needs_action: true
+          },
+          actions: [
+            { type: 'revise_low_score_chapters', label: '修订低分章节', count: 1, requires_llm: false }
+          ],
+          chapters: [
+            { chapter_id: 'chapter-2', chapter_number: 2, title: '第二章', status: 'low_score', action: { label: '修订后重跑自检' } }
+          ]
+        }
+      }
+    })
+
+    const wrapper = mount(ChapterInterventionPanel, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    mockQueue('revise_low_score_chapters', 2, 'low_score')
+    mockRevisionDraft(2)
+    mockRevisionApply(2)
+    mockInterventions()
+    mockRevisionRollback(2)
+    mockInterventions()
+
+    await wrapper.get('[data-testid="self-check-action-revise_low_score_chapters"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="self-check-revision-draft"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="self-check-revision-apply"]').trigger('click')
+    await flushPromises()
+
+    expect(axios.post).toHaveBeenCalledWith('/chapters/self-check-queue/novel-1/revision-apply', {
+      chapter_number: 2,
+      draft_content: '这是只供人工确认的修订草稿。',
+      confirm_apply: true,
+      rerun_self_check: true,
+      confirm_llm: true
+    })
+    expect(wrapper.get('[data-testid="self-check-revision-apply-result"]').text()).toContain('修订结果')
+    expect(wrapper.get('[data-testid="self-check-revision-apply-result"]').text()).toContain('复检通过')
+    expect(wrapper.get('[data-testid="self-check-revision-apply-result"]').text()).toContain('PASS')
+    expect(wrapper.get('[data-testid="self-check-revision-apply-result"]').text()).not.toContain('低分章节原文')
+
+    await wrapper.get('[data-testid="self-check-revision-rollback"]').trigger('click')
+    await flushPromises()
+
+    expect(axios.post).toHaveBeenCalledWith('/chapters/revisions/rev-1/rollback', {
+      confirm_rollback: true
+    })
+    expect(wrapper.get('[data-testid="self-check-revision-rollback-result"]').text()).toContain('回滚结果')
+    expect(wrapper.get('[data-testid="self-check-revision-rollback-result"]').text()).toContain('已回滚')
   })
 
   it('emits chapter actions', async () => {

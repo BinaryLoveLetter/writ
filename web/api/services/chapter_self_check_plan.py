@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
 
 from llm_client import LLMClient
 from web.api.services.quality_prompts import QUALITY_THRESHOLD_PRESETS
-from web.database import fetch_all, fetch_one
+from web.database import fetch_all, fetch_one, get_connection
 
 ACTION_STATUS_MAP = {
     "run_missing_self_checks": {"missing"},
@@ -284,6 +286,202 @@ async def create_low_score_revision_draft(
     }
 
 
+async def apply_low_score_revision_draft(
+    novel_id: str,
+    *,
+    draft_content: str,
+    chapter_number: int | None = None,
+    confirm_apply: bool = False,
+    rerun_self_check: bool = True,
+    confirm_llm: bool = False,
+) -> dict[str, Any]:
+    """Apply a confirmed revision draft, save a rollback snapshot, and optionally rerun self-check."""
+
+    if not confirm_apply:
+        raise ValueError("revision draft apply requires confirm_apply=true")
+    if rerun_self_check and not confirm_llm:
+        raise ValueError("revision draft apply self-check requires confirm_llm=true")
+
+    draft_content = (draft_content or "").strip()
+    if not draft_content:
+        raise ValueError("draft_content is empty")
+    if len(draft_content) > REVISION_DRAFT_MAX_CHARS:
+        raise ValueError("draft_content exceeds revision draft limit")
+
+    queue = build_self_check_queue(novel_id, action_type="revise_low_score_chapters", limit=50)
+    candidates = [item for item in queue["items"] if item.get("requires_revision")]
+    if chapter_number is not None:
+        candidates = [
+            item for item in candidates
+            if int(item.get("chapter_number") or 0) == int(chapter_number)
+        ]
+    if not candidates:
+        raise ValueError("no low-score self-check chapter found")
+
+    item = candidates[0]
+    novel = fetch_one(
+        "SELECT id, title, genre, quality_threshold FROM novels WHERE id = ?",
+        (novel_id,),
+    )
+    if not novel:
+        raise LookupError("novel not found")
+    chapter = fetch_one(
+        """SELECT id, chapter_number, title, content, word_count
+           FROM chapters
+           WHERE novel_id = ? AND chapter_number = ?""",
+        (novel_id, item.get("chapter_number")),
+    )
+    if not chapter:
+        raise LookupError("chapter not found")
+
+    before_content = chapter.get("content") or ""
+    if not before_content.strip():
+        raise ValueError("chapter content is empty")
+
+    before_check = _latest_self_check(novel_id, int(chapter.get("chapter_number") or 0))
+    before_summary = _safe_check_summary(before_check)
+    revision_id = f"rev_{uuid4().hex}"
+    applied_at = _utc_now()
+    word_count_before = int(chapter.get("word_count") or len(before_content))
+    word_count_after = len(draft_content)
+
+    _save_revision_snapshot_and_apply(
+        revision_id=revision_id,
+        novel_id=novel_id,
+        chapter=chapter,
+        before_content=before_content,
+        after_content=draft_content,
+        before_word_count=word_count_before,
+        after_word_count=word_count_after,
+        before_summary=before_summary,
+        applied_at=applied_at,
+    )
+
+    llm_call_performed = False
+    self_check_status = "skipped"
+    self_check_summary: dict[str, Any] = {}
+    self_check_error = ""
+    if rerun_self_check:
+        llm_call_performed = True
+        try:
+            from web.api.services import ai_generation
+
+            response = await ai_generation.self_check_chapter(
+                ai_generation.SelfCheckRequest(
+                    content=draft_content,
+                    chapter_num=int(chapter.get("chapter_number") or item.get("chapter_number") or 0),
+                    genre=novel.get("genre") or "",
+                    novel_id=novel_id,
+                    chapter_id=chapter.get("id"),
+                    auto_save=True,
+                )
+            )
+            data = response.get("data") or {}
+            self_check_summary = _self_check_payload_summary(data)
+            self_check_status = "completed" if data.get("saved") else "completed_not_saved"
+            _update_revision_after_self_check(revision_id, self_check_summary)
+        except Exception as exc:  # keep the applied draft and rollback snapshot available
+            self_check_status = "failed"
+            self_check_error = str(exc)[:160]
+
+    min_score = _min_required_score(novel)
+    score_after = self_check_summary.get("overall_score")
+    passed_after_apply = (
+        score_after is not None and float(score_after) >= min_score
+    ) if self_check_summary else False
+    status_after_apply = (
+        "ok" if passed_after_apply
+        else "self_check_failed" if self_check_status == "failed"
+        else "low_score" if self_check_summary
+        else "not_checked"
+    )
+
+    return {
+        "revision_id": revision_id,
+        "novel_id": novel_id,
+        "chapter_id": chapter.get("id") or "",
+        "chapter_number": int(chapter.get("chapter_number") or item.get("chapter_number") or 0),
+        "title": chapter.get("title") or item.get("title") or "",
+        "status_before": item.get("status") or "low_score",
+        "status_after_apply": status_after_apply,
+        "saved": True,
+        "draft_applied": True,
+        "snapshot_created": True,
+        "rollback_available": True,
+        "rerun_self_check": rerun_self_check,
+        "self_check_status": self_check_status,
+        "self_check_error": self_check_error,
+        "self_check": self_check_summary,
+        "passed_after_apply": passed_after_apply,
+        "min_required_score": min_score,
+        "llm_calls": llm_call_performed,
+        "content_included": False,
+        "original_content_included": False,
+        "draft_content_included": False,
+        "check_result_included": False,
+        "word_count_before": word_count_before,
+        "word_count_after": word_count_after,
+        "applied_at": applied_at,
+        "safeguards": {
+            "before_content_snapshot_saved": True,
+            "after_content_snapshot_saved": True,
+            "rollback_requires_confirmation": True,
+            "response_excludes_content": True,
+            "response_excludes_raw_self_check": True,
+        },
+    }
+
+
+def rollback_chapter_revision(
+    revision_id: str,
+    *,
+    confirm_rollback: bool = False,
+) -> dict[str, Any]:
+    """Rollback an applied chapter revision snapshot without returning stored content."""
+
+    if not confirm_rollback:
+        raise ValueError("chapter revision rollback requires confirm_rollback=true")
+
+    snapshot = fetch_one(
+        """SELECT *
+           FROM chapter_revision_snapshots
+           WHERE id = ?""",
+        (revision_id,),
+    )
+    if not snapshot:
+        raise LookupError("revision snapshot not found")
+    if snapshot.get("status") != "applied":
+        raise ValueError("revision snapshot is not rollbackable")
+
+    rolled_back_at = _utc_now()
+    before_summary = _load_json_dict(snapshot.get("before_self_check"))
+    self_check_restored = _rollback_revision_snapshot(snapshot, before_summary, rolled_back_at)
+
+    return {
+        "revision_id": revision_id,
+        "novel_id": snapshot.get("novel_id") or "",
+        "chapter_id": snapshot.get("chapter_id") or "",
+        "chapter_number": int(snapshot.get("chapter_number") or 0),
+        "title": snapshot.get("title") or "",
+        "rolled_back": True,
+        "status": "rolled_back",
+        "self_check_restored": self_check_restored,
+        "llm_calls": False,
+        "content_included": False,
+        "original_content_included": False,
+        "restored_content_included": False,
+        "draft_content_included": False,
+        "check_result_included": False,
+        "restored_word_count": int(snapshot.get("before_word_count") or 0),
+        "rolled_back_at": rolled_back_at,
+        "safeguards": {
+            "response_excludes_content": True,
+            "response_excludes_raw_self_check": True,
+            "rollback_requires_confirmation": True,
+        },
+    }
+
+
 def _latest_checks_by_chapter(checks: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
     latest: dict[int, dict[str, Any]] = {}
     for check in checks:
@@ -493,6 +691,151 @@ Current chapter:
 """
 
 
+def _save_revision_snapshot_and_apply(
+    *,
+    revision_id: str,
+    novel_id: str,
+    chapter: dict[str, Any],
+    before_content: str,
+    after_content: str,
+    before_word_count: int,
+    after_word_count: int,
+    before_summary: dict[str, Any],
+    applied_at: str,
+) -> None:
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN")
+        conn.execute(
+            """INSERT INTO chapter_revision_snapshots
+               (id, novel_id, chapter_id, chapter_number, title, source,
+                before_content, after_content, before_word_count, after_word_count,
+                before_self_check, after_self_check, status, applied_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                revision_id,
+                novel_id,
+                chapter.get("id") or "",
+                int(chapter.get("chapter_number") or 0),
+                chapter.get("title") or "",
+                "low_score_revision_draft",
+                before_content,
+                after_content,
+                before_word_count,
+                after_word_count,
+                json.dumps(before_summary, ensure_ascii=False),
+                "{}",
+                "applied",
+                applied_at,
+            ),
+        )
+        conn.execute(
+            """UPDATE chapters
+               SET content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP
+               WHERE id = ?""",
+            (after_content, after_word_count, chapter.get("id")),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def _update_revision_after_self_check(revision_id: str, self_check_summary: dict[str, Any]) -> None:
+    conn = get_connection()
+    conn.execute(
+        """UPDATE chapter_revision_snapshots
+           SET after_self_check = ?
+           WHERE id = ?""",
+        (json.dumps(self_check_summary, ensure_ascii=False), revision_id),
+    )
+    conn.commit()
+
+
+def _rollback_revision_snapshot(
+    snapshot: dict[str, Any],
+    before_summary: dict[str, Any],
+    rolled_back_at: str,
+) -> bool:
+    conn = get_connection()
+    self_check_restored = bool(before_summary)
+    try:
+        conn.execute("BEGIN")
+        conn.execute(
+            """UPDATE chapters
+               SET content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP
+               WHERE id = ?""",
+            (
+                snapshot.get("before_content") or "",
+                int(snapshot.get("before_word_count") or len(snapshot.get("before_content") or "")),
+                snapshot.get("chapter_id"),
+            ),
+        )
+        if self_check_restored:
+            checked_at = before_summary.get("checked_at") or rolled_back_at
+            existing = conn.execute(
+                """SELECT id
+                   FROM chapter_self_checks
+                   WHERE novel_id = ? AND chapter_number = ?""",
+                (snapshot.get("novel_id"), snapshot.get("chapter_number")),
+            ).fetchone()
+            restored_payload = {
+                **before_summary,
+                "source": "revision_rollback",
+                "restored_from_revision_id": snapshot.get("id"),
+                "checked_at": checked_at,
+            }
+            if existing:
+                conn.execute(
+                    """UPDATE chapter_self_checks
+                       SET check_result = ?, overall_rating = ?, checked_at = ?
+                       WHERE novel_id = ? AND chapter_number = ?""",
+                    (
+                        json.dumps(restored_payload, ensure_ascii=False),
+                        restored_payload.get("overall_rating") or "",
+                        checked_at,
+                        snapshot.get("novel_id"),
+                        snapshot.get("chapter_number"),
+                    ),
+                )
+            else:
+                conn.execute(
+                    """INSERT INTO chapter_self_checks
+                       (id, novel_id, chapter_number, check_result, overall_rating, checked_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (
+                        f"check_{snapshot.get('novel_id')}_ch{snapshot.get('chapter_number')}_{uuid4().hex[:8]}",
+                        snapshot.get("novel_id"),
+                        snapshot.get("chapter_number"),
+                        json.dumps(restored_payload, ensure_ascii=False),
+                        restored_payload.get("overall_rating") or "",
+                        checked_at,
+                    ),
+                )
+        conn.execute(
+            """UPDATE chapter_revision_snapshots
+               SET status = 'rolled_back', rolled_back_at = ?
+               WHERE id = ?""",
+            (rolled_back_at, snapshot.get("id")),
+        )
+        conn.commit()
+        return self_check_restored
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def _latest_self_check(novel_id: str, chapter_number: int) -> dict[str, Any] | None:
+    return fetch_one(
+        """SELECT check_result, overall_rating, checked_at
+           FROM chapter_self_checks
+           WHERE novel_id = ? AND chapter_number = ?
+           ORDER BY checked_at DESC
+           LIMIT 1""",
+        (novel_id, chapter_number),
+    )
+
+
 def _safe_check_summary(check: dict[str, Any] | None) -> dict[str, Any]:
     if not check:
         return {}
@@ -511,6 +854,39 @@ def _safe_check_summary(check: dict[str, Any] | None) -> dict[str, Any]:
         "partial_count": parsed.get("partial_count"),
         "checked_at": check.get("checked_at") or parsed.get("checked_at") or "",
     }
+
+
+def _self_check_payload_summary(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "overall_rating": payload.get("overall_rating") or "",
+        "overall_score": payload.get("overall_score"),
+        "fail_count": payload.get("fail_count"),
+        "partial_count": payload.get("partial_count"),
+        "pass_count": payload.get("pass_count"),
+        "saved": bool(payload.get("saved")),
+    }
+
+
+def _min_required_score(novel: dict[str, Any]) -> float:
+    threshold_name = novel.get("quality_threshold") or "标准模式"
+    preset = QUALITY_THRESHOLD_PRESETS.get(threshold_name, QUALITY_THRESHOLD_PRESETS["标准模式"])
+    return float(preset["min_overall_score"])
+
+
+def _load_json_dict(raw: Any) -> dict[str, Any]:
+    if not raw:
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    try:
+        loaded = json.loads(str(raw))
+        return loaded if isinstance(loaded, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def _score_from_result(parsed: dict[str, Any], rating: Any) -> float | None:

@@ -329,3 +329,161 @@ async def test_revision_draft_api_rejects_without_confirmation(tmp_path, monkeyp
     assert "confirm_llm" in str(exc_info.value.detail)
 
     _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_apply_revision_draft_saves_snapshot_reruns_check_and_excludes_content(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import ai_generation, chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    original_content = "低分章节原文只应保存到本地快照，不应被应用接口返回。"
+    draft_content = "这是确认后的修订正文，应该覆盖章节并触发复检。"
+    _insert_chapter(db, novel_id, 1, original_content)
+    _insert_self_check(
+        db,
+        novel_id,
+        1,
+        json.dumps({"overall_score": 60, "fail_count": 2}, ensure_ascii=False),
+        "bad",
+    )
+
+    async def fake_self_check_llm(_llm_client, **_kwargs):
+        return "目标明确 PASS\n综合判定 PASS"
+
+    class FakeLLMClient:
+        pass
+
+    monkeypatch.setattr(ai_generation, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(ai_generation, "_llm_generate", fake_self_check_llm)
+
+    with pytest.raises(ValueError) as exc_info:
+        await chapter_self_check_plan.apply_low_score_revision_draft(
+            novel_id,
+            chapter_number=1,
+            draft_content=draft_content,
+            confirm_apply=False,
+            rerun_self_check=True,
+            confirm_llm=True,
+        )
+    assert "confirm_apply" in str(exc_info.value)
+
+    result = await chapter_self_check_plan.apply_low_score_revision_draft(
+        novel_id,
+        chapter_number=1,
+        draft_content=draft_content,
+        confirm_apply=True,
+        rerun_self_check=True,
+        confirm_llm=True,
+    )
+    payload = json.dumps(result, ensure_ascii=False)
+
+    assert result["saved"] is True
+    assert result["draft_applied"] is True
+    assert result["snapshot_created"] is True
+    assert result["rollback_available"] is True
+    assert result["self_check_status"] == "completed"
+    assert result["self_check"]["overall_rating"] == "PASS"
+    assert result["passed_after_apply"] is True
+    assert result["content_included"] is False
+    assert result["original_content_included"] is False
+    assert result["draft_content_included"] is False
+    assert result["check_result_included"] is False
+    assert original_content not in payload
+    assert draft_content not in payload
+    assert "目标明确 PASS" not in payload
+
+    stored_chapter = db.fetch_one(
+        "SELECT content, word_count FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, 1),
+    )
+    assert stored_chapter["content"] == draft_content
+    assert stored_chapter["word_count"] == len(draft_content)
+
+    snapshot = db.fetch_one(
+        "SELECT * FROM chapter_revision_snapshots WHERE id = ?",
+        (result["revision_id"],),
+    )
+    assert snapshot["before_content"] == original_content
+    assert snapshot["after_content"] == draft_content
+    assert snapshot["status"] == "applied"
+    assert json.loads(snapshot["after_self_check"])["overall_rating"] == "PASS"
+
+    _reset_db_connection(db)
+
+
+def test_rollback_revision_restores_previous_content_and_marks_snapshot(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    original_content = "回滚后应该恢复的正文。"
+    applied_content = "已经应用但需要回滚的修订正文。"
+    _insert_chapter(db, novel_id, 1, applied_content)
+    before_summary = {
+        "overall_rating": "bad",
+        "overall_score": 60,
+        "fail_count": 2,
+        "partial_count": 1,
+        "checked_at": "2026-05-11T00:00:00Z",
+    }
+    chapter = db.fetch_one(
+        "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, 1),
+    )
+    revision_id = "rev_test_rollback"
+    db.execute_query(
+        """INSERT INTO chapter_revision_snapshots
+           (id, novel_id, chapter_id, chapter_number, title, before_content, after_content,
+            before_word_count, after_word_count, before_self_check, after_self_check, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            revision_id,
+            novel_id,
+            chapter["id"],
+            1,
+            "第一章",
+            original_content,
+            applied_content,
+            len(original_content),
+            len(applied_content),
+            json.dumps(before_summary, ensure_ascii=False),
+            json.dumps({"overall_rating": "PASS", "overall_score": 92}, ensure_ascii=False),
+            "applied",
+        ),
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        chapter_self_check_plan.rollback_chapter_revision(revision_id, confirm_rollback=False)
+    assert "confirm_rollback" in str(exc_info.value)
+
+    result = chapter_self_check_plan.rollback_chapter_revision(revision_id, confirm_rollback=True)
+    payload = json.dumps(result, ensure_ascii=False)
+
+    assert result["rolled_back"] is True
+    assert result["self_check_restored"] is True
+    assert result["llm_calls"] is False
+    assert result["content_included"] is False
+    assert result["check_result_included"] is False
+    assert original_content not in payload
+    assert applied_content not in payload
+
+    restored = db.fetch_one(
+        "SELECT content, word_count FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, 1),
+    )
+    assert restored["content"] == original_content
+    assert restored["word_count"] == len(original_content)
+
+    snapshot = db.fetch_one("SELECT status, rolled_back_at FROM chapter_revision_snapshots WHERE id = ?", (revision_id,))
+    assert snapshot["status"] == "rolled_back"
+    assert snapshot["rolled_back_at"]
+
+    restored_check = db.fetch_one(
+        "SELECT check_result, overall_rating FROM chapter_self_checks WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, 1),
+    )
+    assert restored_check["overall_rating"] == "bad"
+    assert json.loads(restored_check["check_result"])["source"] == "revision_rollback"
+
+    _reset_db_connection(db)

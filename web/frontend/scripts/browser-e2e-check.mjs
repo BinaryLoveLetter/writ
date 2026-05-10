@@ -137,6 +137,8 @@ async function setupApiMocks(page) {
     selfCheckRequests: [],
     selfCheckBatchExecutions: [],
     revisionDraftRequests: [],
+    revisionApplyRequests: [],
+    revisionRollbackRequests: [],
     requests: [],
   }
 
@@ -493,6 +495,76 @@ async function setupApiMocks(page) {
       }))
     }
 
+    if (method === 'POST' && endpoint === `/chapters/self-check-queue/${TEST_NOVEL_ID}/revision-apply`) {
+      const body = await postJson(request)
+      state.revisionApplyRequests.push(body)
+      state.chapters[0] = {
+        ...state.chapters[0],
+        content: body.draft_content,
+        word_count: body.draft_content?.length || 0,
+        updated_at: '2026-05-10T00:10:00Z',
+      }
+      return reply(success({
+        revision_id: 'browser-e2e-revision-1',
+        novel_id: TEST_NOVEL_ID,
+        chapter_id: TEST_CHAPTER_ID,
+        chapter_number: body.chapter_number || 1,
+        title: 'Chapter 1',
+        status_before: 'low_score',
+        status_after_apply: 'ok',
+        saved: true,
+        draft_applied: true,
+        snapshot_created: true,
+        rollback_available: true,
+        rerun_self_check: true,
+        self_check_status: 'completed',
+        self_check: {
+          overall_rating: 'PASS',
+          overall_score: 92,
+          saved: true,
+        },
+        passed_after_apply: true,
+        min_required_score: 75,
+        llm_calls: true,
+        content_included: false,
+        original_content_included: false,
+        draft_content_included: false,
+        check_result_included: false,
+        word_count_before: REVISION_CONTENT.length,
+        word_count_after: body.draft_content?.length || 0,
+        applied_at: '2026-05-10T00:10:00Z',
+      }))
+    }
+
+    if (method === 'POST' && endpoint === '/chapters/revisions/browser-e2e-revision-1/rollback') {
+      const body = await postJson(request)
+      state.revisionRollbackRequests.push(body)
+      state.chapters[0] = {
+        ...state.chapters[0],
+        content: REVISION_CONTENT,
+        word_count: REVISION_CONTENT.length,
+        updated_at: '2026-05-10T00:15:00Z',
+      }
+      return reply(success({
+        revision_id: 'browser-e2e-revision-1',
+        novel_id: TEST_NOVEL_ID,
+        chapter_id: TEST_CHAPTER_ID,
+        chapter_number: 1,
+        title: 'Chapter 1',
+        rolled_back: true,
+        status: 'rolled_back',
+        self_check_restored: true,
+        llm_calls: false,
+        content_included: false,
+        original_content_included: false,
+        restored_content_included: false,
+        draft_content_included: false,
+        check_result_included: false,
+        restored_word_count: REVISION_CONTENT.length,
+        rolled_back_at: '2026-05-10T00:15:00Z',
+      }))
+    }
+
     if (method === 'GET' && endpoint.startsWith('/presets/world-settings/')) {
       return reply(success({ template: 'Mock world setting', power_system: 'Mock rules' }))
     }
@@ -669,6 +741,17 @@ async function runBrowserFlow(baseUrl) {
     await page.locator('[data-testid="self-check-revision-draft-result"]').waitFor({ state: 'visible', timeout: 10000 })
     assert(state.revisionDraftRequests.length === 1, 'revision draft was not requested through the UI')
     assert(state.revisionDraftRequests[0]?.confirm_llm === true, 'revision draft did not include confirmation')
+    await page.locator('[data-testid="self-check-revision-apply"]').click()
+    await page.locator('[data-testid="self-check-revision-apply-result"]').waitFor({ state: 'visible', timeout: 10000 })
+    assert(state.revisionApplyRequests.length === 1, 'revision draft apply was not requested through the UI')
+    assert(state.revisionApplyRequests[0]?.confirm_apply === true, 'revision draft apply did not include confirmation')
+    assert(state.revisionApplyRequests[0]?.confirm_llm === true, 'revision draft apply did not confirm self-check LLM')
+    assert(state.chapters[0]?.content === state.revisionApplyRequests[0]?.draft_content, 'revision draft was not applied to chapter content')
+    await page.locator('[data-testid="self-check-revision-rollback"]').click()
+    await page.locator('[data-testid="self-check-revision-rollback-result"]').waitFor({ state: 'visible', timeout: 10000 })
+    assert(state.revisionRollbackRequests.length === 1, 'revision rollback was not requested through the UI')
+    assert(state.revisionRollbackRequests[0]?.confirm_rollback === true, 'revision rollback did not include confirmation')
+    assert(state.chapters[0]?.content === REVISION_CONTENT, 'revision rollback did not restore previous chapter content')
     await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
     await page.locator('[data-testid="self-check-queue-open-first"]').click()
     await page.waitForURL(`**/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`, { timeout: 10000 })
@@ -725,6 +808,7 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Displayed chapter self-check remediation plan')
     console.log('- Executed a mocked missing self-check queue from the browser')
     console.log('- Generated a mocked low-score chapter revision draft without saving')
+    console.log('- Applied a mocked revision draft, reran self-check, and rolled it back')
     console.log('- Previewed and opened an actionable low-score self-check queue target')
     console.log('- Displayed and exercised generation follow-up actions')
     console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)

@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M78: 修订草稿应用与回滚闭环 ✅
+- **日期**: 2026-05-11
+- **摘要**: 在 M77 的低分章节修订草稿基础上，补齐“应用草稿 → 保存本地快照 → 自动复检 → 可回滚”的闭环。新增 `chapter_revision_snapshots` 本地表保存应用前/后的正文快照和自检元数据；后端新增 `POST /api/chapters/self-check-queue/{novel_id}/revision-apply` 与 `POST /api/chapters/revisions/{revision_id}/rollback`，均需要显式确认字段。Web 自检队列新增“应用草稿并复检”和“回滚本次修订”，展示字数变化、复检评分和回滚结果
+- **修改文件**: `web/database.py`, `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\database.py web\\api\\services\\chapter_self_check_plan.py web\\api\\routes\\chapters.py` 通过；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_revision_apply -p no:cacheprovider` = 11 passed；`npm test -- src/tests/chapter-intervention-panel.test.js --run` = 8 passed；`npm run build` 通过；`npm run e2e:browser` 通过并刷新 `.tmp\\browser-e2e-self-check-plan.png`，确认浏览器可 mock 生成修订草稿、应用并复检、再回滚
+- **发现与下一步**: 本轮测试和浏览器 E2E 均使用 mock LLM，未触发真实外部 API，未记录任何真实 API Key。正文快照只存本地数据库，不写入仓库；API 响应明确排除原文、草稿正文和原始自检文本。下一步可继续做“多低分章节批量修订任务队列/后台任务化”，把当前单章确认闭环升级为可控批处理
+- **提交**: 本轮提交
+
 ### M77: 低分章节修订草稿闭环 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增低分章节 draft-only 修订草稿能力：后端提供 `POST /api/chapters/self-check-queue/{novel_id}/revision-draft`，只允许在 `confirm_llm=true` 时对低分自检队列中的单章生成完整修订草稿；响应明确 `saved=false`、`draft_only=true`、`original_content_included=false`、`check_result_included=false`，不自动覆盖章节正文，不返回原章节正文或原始自检文本。Web 自检队列新增“生成修订草稿”按钮和未保存草稿预览，方便人工确认后再进入正文编辑流程

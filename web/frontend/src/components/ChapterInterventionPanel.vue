@@ -97,6 +97,37 @@
             <strong>&#x4fee;&#x8ba2;&#x8349;&#x7a3f;</strong>
             <span>#{{ revisionDraft.chapter_number }} · {{ revisionDraft.draft_word_count || 0 }} &#x5b57; · {{ revisionDraft.saved ? '&#x5df2;&#x4fdd;&#x5b58;' : '&#x672a;&#x4fdd;&#x5b58;' }}</span>
             <p>{{ revisionDraftPreview }}</p>
+            <button
+              v-if="canApplyRevisionDraft"
+              type="button"
+              class="btn-gothic btn-small btn-primary"
+              data-testid="self-check-revision-apply"
+              :disabled="applyLoading"
+              @click="applyRevisionDraft"
+            >
+              {{ applyLoading ? '\u5e94\u7528\u4e2d...' : '\u5e94\u7528\u8349\u7a3f\u5e76\u590d\u68c0' }}
+            </button>
+          </div>
+          <div v-if="revisionApplyResult" class="queue-result revision-apply" data-testid="self-check-revision-apply-result">
+            <strong>&#x4fee;&#x8ba2;&#x7ed3;&#x679c;</strong>
+            <span>#{{ revisionApplyResult.chapter_number }} · {{ revisionApplyResult.word_count_before || 0 }} → {{ revisionApplyResult.word_count_after || 0 }} &#x5b57; · {{ revisionApplyStatusText }}</span>
+            <span v-if="revisionApplyResult.self_check?.overall_rating">
+              &#x590d;&#x68c0; {{ revisionApplyResult.self_check.overall_rating }} · {{ revisionApplyResult.self_check.overall_score ?? '-' }} / {{ revisionApplyResult.min_required_score ?? '-' }}
+            </span>
+            <button
+              v-if="canRollbackRevision"
+              type="button"
+              class="btn-gothic btn-small"
+              data-testid="self-check-revision-rollback"
+              :disabled="rollbackLoading"
+              @click="rollbackRevision"
+            >
+              {{ rollbackLoading ? '\u56de\u6eda\u4e2d...' : '\u56de\u6eda\u672c\u6b21\u4fee\u8ba2' }}
+            </button>
+          </div>
+          <div v-if="rollbackResult" class="queue-result revision-rollback" data-testid="self-check-revision-rollback-result">
+            <strong>&#x56de;&#x6eda;&#x7ed3;&#x679c;</strong>
+            <span>#{{ rollbackResult.chapter_number }} · {{ rollbackResult.rolled_back ? '&#x5df2;&#x56de;&#x6eda;' : '&#x672a;&#x56de;&#x6eda;' }} · {{ rollbackResult.self_check_restored ? '&#x5df2;&#x6062;&#x590d;&#x539f;&#x81ea;&#x68c0;' : '&#x672a;&#x6062;&#x590d;&#x81ea;&#x68c0;' }}</span>
           </div>
           <button
             v-if="queuePreview.summary?.first_chapter_number"
@@ -174,12 +205,16 @@ const loading = ref(false)
 const queueLoading = ref(false)
 const executeLoading = ref(false)
 const draftLoading = ref(false)
+const applyLoading = ref(false)
+const rollbackLoading = ref(false)
 const summary = ref({})
 const chapters = ref([])
 const selfCheckPlan = ref(null)
 const queuePreview = ref(null)
 const executionResult = ref(null)
 const revisionDraft = ref(null)
+const revisionApplyResult = ref(null)
+const rollbackResult = ref(null)
 
 const visibleChapters = computed(() =>
   [...chapters.value].sort((left, right) => priorityRank(left.priority) - priorityRank(right.priority)).slice(0, 8)
@@ -202,9 +237,21 @@ const canCreateRevisionDraft = computed(() =>
     && queuePreview.value?.items?.some(item => item.requires_revision)
   )
 )
+const canApplyRevisionDraft = computed(() =>
+  Boolean(revisionDraft.value?.draft_content && revisionDraft.value?.chapter_number && !revisionApplyResult.value)
+)
+const canRollbackRevision = computed(() =>
+  Boolean(revisionApplyResult.value?.revision_id && revisionApplyResult.value?.rollback_available && !rollbackResult.value)
+)
 const revisionDraftPreview = computed(() => {
   const text = revisionDraft.value?.draft_content || ''
   return text.length > 180 ? `${text.slice(0, 180)}...` : text
+})
+const revisionApplyStatusText = computed(() => {
+  if (!revisionApplyResult.value) return ''
+  if (revisionApplyResult.value.passed_after_apply) return '\u590d\u68c0\u901a\u8fc7'
+  if (revisionApplyResult.value.self_check_status === 'failed') return '\u590d\u68c0\u5931\u8d25'
+  return '\u9700\u7ee7\u7eed\u590d\u6838'
 })
 
 function priorityRank(priority) {
@@ -243,6 +290,8 @@ async function loadSelfCheckQueue(actionType) {
   queueLoading.value = true
   executionResult.value = null
   revisionDraft.value = null
+  revisionApplyResult.value = null
+  rollbackResult.value = null
   try {
     const res = await axios.get(`/chapters/self-check-queue/${props.novelId}`, {
       params: { action_type: actionType, limit: 8 }
@@ -266,11 +315,52 @@ async function createRevisionDraft() {
       confirm_llm: true,
     })
     revisionDraft.value = res.data.data || res.data
+    revisionApplyResult.value = null
+    rollbackResult.value = null
     showToast('\u4fee\u8ba2\u8349\u7a3f\u5df2\u751f\u6210\uff0c\u5c1a\u672a\u8986\u76d6\u6b63\u6587', 'success')
   } catch (error) {
     showToast('\u4fee\u8ba2\u8349\u7a3f\u751f\u6210\u5931\u8d25', 'warning')
   } finally {
     draftLoading.value = false
+  }
+}
+
+async function applyRevisionDraft() {
+  if (!props.novelId || !revisionDraft.value?.draft_content) return
+  applyLoading.value = true
+  try {
+    const res = await axios.post(`/chapters/self-check-queue/${props.novelId}/revision-apply`, {
+      chapter_number: revisionDraft.value.chapter_number,
+      draft_content: revisionDraft.value.draft_content,
+      confirm_apply: true,
+      rerun_self_check: true,
+      confirm_llm: true,
+    })
+    revisionApplyResult.value = res.data.data || res.data
+    rollbackResult.value = null
+    await refreshInterventionData()
+    showToast('\u4fee\u8ba2\u8349\u7a3f\u5df2\u5e94\u7528\uff0c\u5df2\u4fdd\u7559\u56de\u6eda\u5feb\u7167', 'success')
+  } catch (error) {
+    showToast('\u4fee\u8ba2\u8349\u7a3f\u5e94\u7528\u5931\u8d25', 'warning')
+  } finally {
+    applyLoading.value = false
+  }
+}
+
+async function rollbackRevision() {
+  if (!revisionApplyResult.value?.revision_id) return
+  rollbackLoading.value = true
+  try {
+    const res = await axios.post(`/chapters/revisions/${revisionApplyResult.value.revision_id}/rollback`, {
+      confirm_rollback: true,
+    })
+    rollbackResult.value = res.data.data || res.data
+    await refreshInterventionData()
+    showToast('\u672c\u6b21\u4fee\u8ba2\u5df2\u56de\u6eda', 'success')
+  } catch (error) {
+    showToast('\u4fee\u8ba2\u56de\u6eda\u5931\u8d25', 'warning')
+  } finally {
+    rollbackLoading.value = false
   }
 }
 
@@ -313,6 +403,22 @@ async function loadInterventions() {
   }
 }
 
+async function refreshInterventionData() {
+  if (!props.novelId) return
+  try {
+    const [interventionRes, selfCheckRes] = await Promise.all([
+      axios.get(`/chapters/interventions/${props.novelId}`),
+      axios.get(`/chapters/self-check-plan/${props.novelId}`),
+    ])
+    const data = interventionRes.data.data || interventionRes.data
+    summary.value = data.summary || {}
+    chapters.value = data.chapters || []
+    selfCheckPlan.value = selfCheckRes.data.data || selfCheckRes.data
+  } catch (error) {
+    showToast('章节干预建议刷新失败', 'warning')
+  }
+}
+
 watch(() => props.novelId, () => {
   summary.value = {}
   chapters.value = []
@@ -320,6 +426,8 @@ watch(() => props.novelId, () => {
   queuePreview.value = null
   executionResult.value = null
   revisionDraft.value = null
+  revisionApplyResult.value = null
+  rollbackResult.value = null
   loadInterventions()
 })
 

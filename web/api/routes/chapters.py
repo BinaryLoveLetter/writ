@@ -56,6 +56,18 @@ class LowScoreRevisionDraftRequest(BaseModel):
     confirm_llm: bool = False
 
 
+class LowScoreRevisionApplyRequest(BaseModel):
+    chapter_number: Optional[int] = None
+    draft_content: str = Field(min_length=1)
+    confirm_apply: bool = False
+    rerun_self_check: bool = True
+    confirm_llm: bool = False
+
+
+class ChapterRevisionRollbackRequest(BaseModel):
+    confirm_rollback: bool = False
+
+
 @router.get("/")
 async def list_chapters(novel_id: str):
     """获取章节列表"""
@@ -209,6 +221,50 @@ async def create_self_check_revision_draft_route(
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="novel or chapter not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
+
+
+@router.post("/self-check-queue/{novel_id}/revision-apply")
+async def apply_self_check_revision_draft_route(
+    novel_id: str,
+    request: LowScoreRevisionApplyRequest,
+) -> Dict[str, Any]:
+    """Apply a confirmed low-score revision draft and keep a rollback snapshot."""
+    from web.api.services.chapter_self_check_plan import apply_low_score_revision_draft
+
+    try:
+        result = await apply_low_score_revision_draft(
+            novel_id,
+            chapter_number=request.chapter_number,
+            draft_content=request.draft_content,
+            confirm_apply=request.confirm_apply,
+            rerun_self_check=request.rerun_self_check,
+            confirm_llm=request.confirm_llm,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="novel or chapter not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
+
+
+@router.post("/revisions/{revision_id}/rollback")
+def rollback_chapter_revision_route(
+    revision_id: str,
+    request: ChapterRevisionRollbackRequest,
+) -> Dict[str, Any]:
+    """Rollback an applied chapter revision without returning snapshot content."""
+    from web.api.services.chapter_self_check_plan import rollback_chapter_revision
+
+    try:
+        result = rollback_chapter_revision(
+            revision_id,
+            confirm_rollback=request.confirm_rollback,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="revision snapshot not found") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"success": True, "data": result}
