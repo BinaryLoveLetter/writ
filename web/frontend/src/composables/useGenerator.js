@@ -55,8 +55,10 @@ export function useGenerator(novelId) {
   const logs = ref([])
 
   let pollInterval = null
+  let pipelinePollInterval = null
   let ws = null
   let pollFailures = 0
+  let pipelinePollFailures = 0
   const MAX_POLL_FAILURES = 5
 
   const estimatedWords = computed(() =>
@@ -310,11 +312,14 @@ export function useGenerator(novelId) {
 
   function cleanup() {
     if (pollInterval) { clearInterval(pollInterval); pollInterval = null }
+    if (pipelinePollInterval) { clearInterval(pipelinePollInterval); pipelinePollInterval = null }
     if (ws) { ws.close(); ws = null }
   }
 
   const checkpoints = ref([])
   const pipelineId = ref(null)
+  const pipelineStatus = ref(null)
+  const pipelineNextActions = ref([])
 
   async function fetchCheckpoints() {
     try {
@@ -339,6 +344,77 @@ export function useGenerator(novelId) {
     }
   }
 
+  function logPipelineNextActions(actions = []) {
+    actions.slice(0, 3).forEach(action => {
+      if (!action?.description) return
+      addLog(`下一步: ${action.description}`, action.action === 'publish_readiness' ? 'success' : 'info')
+    })
+  }
+
+  function applyPipelineStatus(data) {
+    pipelineStatus.value = data
+    pipelineNextActions.value = data.next_actions || []
+
+    const progress = data.generation_progress
+    if (progress) {
+      taskId.value = progress.task_id || taskId.value
+      progressPercent.value = progress.progress_percent || 0
+      completedChapters.value = progress.completed_chapters || 0
+      failedChapters.value = progress.failed_chapters || 0
+      estimatedTimeRemaining.value = progress.estimated_time_remaining || null
+    }
+
+    if (data.status === 'completed') {
+      isGenerating.value = false
+      if (pipelinePollInterval) { clearInterval(pipelinePollInterval); pipelinePollInterval = null }
+      addLog('🎉 一键全流程生成完成', 'success')
+      logPipelineNextActions(pipelineNextActions.value)
+    } else if (data.status === 'completed_with_issues') {
+      isGenerating.value = false
+      if (pipelinePollInterval) { clearInterval(pipelinePollInterval); pipelinePollInterval = null }
+      addLog('⚠️ 一键全流程完成，但存在失败章节或待处理事项', 'warning')
+      logPipelineNextActions(pipelineNextActions.value)
+    } else if (data.status === 'failed') {
+      isGenerating.value = false
+      if (pipelinePollInterval) { clearInterval(pipelinePollInterval); pipelinePollInterval = null }
+      addLog('❌ 一键全流程失败: ' + (data.error || '未知错误'), 'error')
+      logPipelineNextActions(pipelineNextActions.value)
+    } else if (data.status === 'cancelled') {
+      isGenerating.value = false
+      if (pipelinePollInterval) { clearInterval(pipelinePollInterval); pipelinePollInterval = null }
+      addLog('⚠️ 一键全流程已取消', 'warning')
+      logPipelineNextActions(pipelineNextActions.value)
+    }
+  }
+
+  async function fetchPipelineStatus(id = pipelineId.value) {
+    if (!id) return null
+    const res = await axios.get(`/generator/pipeline/${id}`)
+    const data = res.data.data
+    applyPipelineStatus(data)
+    return data
+  }
+
+  function pollPipelineStatus() {
+    if (!pipelineId.value) return
+    pipelinePollFailures = 0
+    if (pipelinePollInterval) clearInterval(pipelinePollInterval)
+    pipelinePollInterval = setInterval(async () => {
+      try {
+        await fetchPipelineStatus()
+        pipelinePollFailures = 0
+      } catch (error) {
+        pipelinePollFailures++
+        console.error('获取全流程状态失败:', error)
+        if (pipelinePollFailures >= MAX_POLL_FAILURES) {
+          clearInterval(pipelinePollInterval)
+          pipelinePollInterval = null
+          addLog('❌ 连续获取全流程状态失败，请稍后手动刷新', 'error')
+        }
+      }
+    }, 3000)
+  }
+
   async function oneClickGenerate(params) {
     try {
       isGenerating.value = true
@@ -346,8 +422,11 @@ export function useGenerator(novelId) {
       const res = await axios.post('/generator/one-click', params)
       const d = res.data.data
       pipelineId.value = d.pipeline_id
+      pipelineStatus.value = null
+      pipelineNextActions.value = []
       addLog(`✅ 全流程已启动: ${d.pipeline_id}`, 'success')
       addLog(`小说ID: ${d.novel_id}`, 'info')
+      pollPipelineStatus()
       return d
     } catch (error) {
       showToast('一键生成失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
@@ -397,8 +476,11 @@ export function useGenerator(novelId) {
     reset,
     checkpoints,
     pipelineId,
+    pipelineStatus,
+    pipelineNextActions,
     fetchCheckpoints,
     resumeFromCheckpoint,
+    fetchPipelineStatus,
     oneClickGenerate,
     getThrillDensityPresets
   }

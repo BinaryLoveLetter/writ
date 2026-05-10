@@ -160,6 +160,13 @@
 - **验证**: `py_compile` 通过；`tests/test_pipeline_persistence.py tests/test_generation_resume.py` = 9 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 96 passed
 - **提交**: 已提交
 
+### M31: 前端一键全流程终态提示 ✅
+- **日期**: 2026-05-10
+- **摘要**: 前端 `useGenerator` 在一键生成启动后轮询 `/generator/pipeline/{pipeline_id}`，同步 `pipelineStatus`、`pipelineNextActions`、章节进度和终态日志；对完成、带问题完成、失败、取消分别提示发布检查、导出或断点恢复等下一步
+- **修改文件**: `web/frontend/src/composables/useGenerator.js`, `web/frontend/src/tests/generator.test.js`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
+- **验证**: `npm test -- src/tests/generator.test.js --run` = 1 passed；`npm test -- --run` = 26 passed；`npm run build` 通过
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -244,6 +251,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 前端 `useGenerator` 新增一键全流程 pipeline 轮询，暴露 `pipelineStatus` 与 `pipelineNextActions`，并在终态日志中提示发布检查、导出、失败章节复查或断点恢复建议
+- 新增 `web/frontend/src/tests/generator.test.js` 覆盖 one-click 启动、pipeline 轮询、`completed_with_issues` 终态和下一步动作；更新前端稳定测试基线为 26 passed
 - 一键全流程 pipeline 查询新增终态同步：底层任务完成、带失败章节完成、失败或取消时，pipeline 状态会持久化为对应终态并返回下一步动作建议
 - `task_manager.get_task_status()` 返回 `error_message`，便于 pipeline 和前端展示失败原因；`tests/test_pipeline_persistence.py` 新增终态同步与数据库恢复覆盖；更新后端稳定测试基线为 96 passed
 - 从 `chapter_engine.py` 拆出 `web/api/services/chapter_quality_thresholds.py`，承接小说质量阈值预设解析、fallback 保留和数据库异常回退；保留 `ChapterGenerationEngine._load_quality_threshold` 兼容入口
