@@ -44,6 +44,7 @@ class BackgroundTaskManager:
         self._running = True
         self._pause_events: Dict[str, asyncio.Event] = {}
         self._task_engines: Dict[str, ChapterGenerationEngine] = {}
+        self._task_configs: Dict[str, GenerationConfig] = {}
     
     async def start_full_novel_generation(
         self,
@@ -94,6 +95,7 @@ class BackgroundTaskManager:
         
         self._pause_events[task_id] = asyncio.Event()
         self._pause_events[task_id].set()
+        self._task_configs[task_id] = config
         
         # 创建后台任务
         task = asyncio.create_task(
@@ -449,6 +451,8 @@ class BackgroundTaskManager:
             "total_chapters": progress.total_chapters,
             "completed_chapters": len(progress.completed_chapters),
             "failed_chapters": len(progress.failed_chapters),
+            "completed_chapter_numbers": progress.completed_chapters,
+            "failed_chapter_numbers": progress.failed_chapters,
             "estimated_time_remaining": progress.estimated_time_remaining,
         }
         
@@ -475,6 +479,8 @@ class BackgroundTaskManager:
             "total_chapters": progress.total_chapters,
             "completed_chapters": len(progress.completed_chapters),
             "failed_chapters": len(progress.failed_chapters),
+            "completed_chapter_numbers": progress.completed_chapters,
+            "failed_chapter_numbers": progress.failed_chapters,
             "estimated_time_remaining": progress.estimated_time_remaining,
             "started_at": progress.started_at.isoformat() if progress.started_at else None,
             "completed_at": progress.completed_at.isoformat() if progress.completed_at else None,
@@ -488,8 +494,10 @@ class BackgroundTaskManager:
             task_done = task.done() if task else True
             progress = await progress_tracker.get_progress(task_id)
             status = progress.status.value if progress else ("completed" if task_done else "running")
+            task_config = self._task_configs.get(task_id)
             tasks.append({
                 "task_id": task_id,
+                "novel_id": task_config.novel_id if task_config else None,
                 "status": status,
                 "is_done": task_done,
                 "progress_percent": progress.progress_percent if progress else 100.0 if task_done else 0.0,
@@ -497,7 +505,11 @@ class BackgroundTaskManager:
                 "total_chapters": progress.total_chapters if progress else 0,
                 "completed_chapters": len(progress.completed_chapters) if progress else 0,
                 "failed_chapters": len(progress.failed_chapters) if progress else 0,
+                "completed_chapter_numbers": progress.completed_chapters if progress else [],
+                "failed_chapter_numbers": progress.failed_chapters if progress else [],
                 "estimated_time_remaining": progress.estimated_time_remaining if progress else None,
+                "started_at": progress.started_at.isoformat() if progress and progress.started_at else None,
+                "completed_at": progress.completed_at.isoformat() if progress and progress.completed_at else None,
                 "error_message": progress.error_message if progress else None,
             })
         return tasks

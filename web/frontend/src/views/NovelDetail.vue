@@ -116,6 +116,12 @@
       </div>
     </div>
 
+    <GenerationTaskCenter
+      :novel-id="novelId"
+      @open-chapter-number="openChapterByNumber"
+      @task-changed="loadNovelDetail"
+    />
+
     <div id="section-chapters" class="section gothic-card">
       <div class="section-header">
         <div class="tab-group">
@@ -326,6 +332,7 @@ import { usePresetStore } from '../stores/preset'
 import { showToast } from '../utils/toast'
 import { useConfirm } from '../composables/useConfirm'
 import FullNovelGenerator from '../components/FullNovelGenerator.vue'
+import GenerationTaskCenter from '../components/GenerationTaskCenter.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -626,6 +633,18 @@ function openChapter(chapter) {
       novel_id: novelId.value,
       chapter_id: chapter.id
     }
+  })
+}
+
+function openChapterByNumber(chapterNumber) {
+  const found = chapters.value.find(ch => Number(ch.chapter_number) === Number(chapterNumber))
+  if (found) {
+    openChapter(found)
+    return
+  }
+  router.push({
+    path: '/editor',
+    query: { novel_id: novelId.value }
   })
 }
 

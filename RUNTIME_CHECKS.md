@@ -112,7 +112,7 @@ npm run e2e:browser
 Expected result at the current baseline:
 
 ```text
-29 frontend tests passed
+32 frontend tests passed
 vite build completed
 browser E2E check completed
 ```
@@ -123,6 +123,11 @@ handles `completed_with_issues` without calling the backend. It also verifies
 the generation start -> pause -> continue control calls, local paused state,
 checkpoint listing, checkpoint resume calls, and paused/running state syncing
 from pipeline generation progress.
+
+`web/frontend/src/tests/task-center.test.js` verifies the generation task
+center renders filtered task snapshots, exposes failed chapter numbers, calls
+pause/continue-style task actions, and resumes saved checkpoints without
+calling the backend.
 
 `npm run e2e:browser` starts a temporary Vite server, launches local Chrome or
 Edge through `playwright-core`, and mocks every `/api` call. It covers the UI

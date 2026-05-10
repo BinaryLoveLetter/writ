@@ -237,6 +237,13 @@
 - **验证**: `tests/test_generation_resume.py` = 9 passed；`tests/test_api_smoke.py` = 1 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 102 passed
 - **提交**: 已提交
 
+### M42: 任务中心与失败章节入口 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `GenerationTaskCenter.vue` 并接入小说详情页，展示当前小说任务状态、进度、暂停/继续/取消、断点恢复和失败章节编号；任务快照补充 `novel_id`、完成/失败章节编号和时间字段
+- **修改文件**: `web/api/services/task_manager.py`, `tests/test_generation_resume.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/tests/task-center.test.js`, `FULL_NOVEL_GENERATOR_GUIDE.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `tests/test_generation_resume.py` = 9 passed；`web/frontend/src/tests/task-center.test.js` = 3 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 102 passed；`npm test -- --run` = 32 passed；`npm run build` 通过
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -321,6 +328,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 新增前端生成任务中心，当前小说可查看任务进度、暂停/继续/取消、断点恢复和失败章节编号；任务快照补充 `novel_id`、完成/失败章节编号和时间字段
+- 新增 `web/frontend/src/tests/task-center.test.js` 覆盖任务中心渲染、继续任务和断点恢复；前端稳定测试基线更新为 32 passed
 - `/api/generator/tasks` 改为返回 `ProgressTracker` 任务快照，包含 paused/running 状态、进度百分比、章节计数和错误信息；后端稳定测试基线更新为 102 passed
 - 更新 `FULL_NOVEL_GENERATOR_GUIDE.md` 暂停/恢复说明：前端可从轮询、WebSocket 和 pipeline 进度同步 `paused/running`，独立任务中心仍作为未来优化
 - 前端 `useGenerator` 统一识别远端 `paused/running/pending` 状态，轮询、WebSocket 与 pipeline 进度会同步暂停按钮状态；前端稳定测试基线更新为 29 passed

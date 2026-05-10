@@ -1,0 +1,344 @@
+<template>
+  <section class="task-center gothic-card" aria-label="生成任务中心">
+    <div class="task-center-header">
+      <div>
+        <h3 class="cinnabar-text">生成任务中心</h3>
+        <p>后台任务、断点恢复和失败章节</p>
+      </div>
+      <button class="btn-gothic btn-small" @click="refreshTasks" :disabled="loading" aria-label="刷新任务">
+        {{ loading ? '刷新中...' : '刷新' }}
+      </button>
+    </div>
+
+    <div v-if="loading && filteredTasks.length === 0" class="task-empty">正在加载任务...</div>
+
+    <div v-else-if="filteredTasks.length === 0 && filteredCheckpoints.length === 0" class="task-empty">
+      当前小说暂无后台生成任务或可恢复断点。
+    </div>
+
+    <div v-if="filteredTasks.length > 0" class="task-list">
+      <div v-for="task in filteredTasks" :key="task.task_id" class="task-row">
+        <div class="task-main">
+          <div class="task-title-line">
+            <span class="task-title">任务 {{ shortTaskId(task.task_id) }}</span>
+            <span class="task-status" :class="task.status">{{ statusText(task.status) }}</span>
+          </div>
+          <div class="task-progress">
+            <div class="task-progress-fill" :style="{ width: normalizedProgress(task) + '%' }"></div>
+            <span>{{ normalizedProgress(task).toFixed(1) }}%</span>
+          </div>
+          <div class="task-meta">
+            <span>章节 {{ task.completed_chapters || 0 }}/{{ task.total_chapters || 0 }}</span>
+            <span v-if="task.failed_chapters > 0" class="task-error">失败 {{ task.failed_chapters }}</span>
+            <span v-if="task.current_chapter">当前第 {{ task.current_chapter }} 章</span>
+            <span v-if="task.estimated_time_remaining">剩余 {{ formatTime(task.estimated_time_remaining) }}</span>
+          </div>
+          <div v-if="task.error_message" class="task-error-message">{{ task.error_message }}</div>
+          <div v-if="failedNumbers(task).length > 0" class="failed-chapters">
+            <span class="failed-label">失败章节</span>
+            <button
+              v-for="chapterNumber in failedNumbers(task)"
+              :key="chapterNumber"
+              class="chapter-pill"
+              @click="$emit('open-chapter-number', chapterNumber)"
+              :aria-label="`打开第${chapterNumber}章`"
+            >
+              #{{ chapterNumber }}
+            </button>
+          </div>
+        </div>
+
+        <div class="task-actions">
+          <button
+            v-if="canPause(task)"
+            class="btn-gothic btn-small"
+            @click="postTaskAction('pause', task.task_id)"
+            :disabled="actionTaskId === task.task_id"
+            aria-label="暂停任务"
+          >
+            暂停
+          </button>
+          <button
+            v-if="canContinue(task)"
+            class="btn-gothic btn-small btn-primary"
+            @click="postTaskAction('continue', task.task_id)"
+            :disabled="actionTaskId === task.task_id"
+            aria-label="继续任务"
+          >
+            继续
+          </button>
+          <button
+            v-if="canCancel(task)"
+            class="btn-gothic btn-small btn-danger"
+            @click="postTaskAction('cancel', task.task_id)"
+            :disabled="actionTaskId === task.task_id"
+            aria-label="取消任务"
+          >
+            取消
+          </button>
+          <button
+            v-if="checkpointForTask(task.task_id)"
+            class="btn-gothic btn-small"
+            @click="resumeCheckpoint(task.task_id)"
+            :disabled="actionTaskId === task.task_id"
+            aria-label="恢复断点"
+          >
+            恢复断点
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="orphanCheckpoints.length > 0" class="checkpoint-block">
+      <h4>可恢复断点</h4>
+      <div class="checkpoint-list">
+        <div v-for="checkpoint in orphanCheckpoints" :key="checkpoint.task_id" class="checkpoint-row">
+          <div>
+            <div class="checkpoint-title">任务 {{ shortTaskId(checkpoint.task_id) }}</div>
+            <div class="checkpoint-meta">
+              已完成 {{ checkpoint.completed_chapters || 0 }}/{{ checkpoint.total_chapters || 0 }} 章
+              <span v-if="checkpoint.saved_at"> · {{ formatDateTime(checkpoint.saved_at) }}</span>
+            </div>
+          </div>
+          <button
+            class="btn-gothic btn-small btn-primary"
+            @click="resumeCheckpoint(checkpoint.task_id)"
+            :disabled="actionTaskId === checkpoint.task_id"
+            aria-label="恢复断点"
+          >
+            恢复
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+</template>
+
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import axios from '../utils/axios'
+import { showToast } from '../utils/toast'
+
+const props = defineProps({
+  novelId: { type: String, default: '' },
+})
+
+const emit = defineEmits(['open-chapter-number', 'task-changed'])
+
+const tasks = ref([])
+const checkpoints = ref([])
+const loading = ref(false)
+const actionTaskId = ref('')
+
+const filteredTasks = computed(() =>
+  tasks.value.filter(task => !props.novelId || !task.novel_id || task.novel_id === props.novelId)
+)
+
+const filteredCheckpoints = computed(() =>
+  checkpoints.value.filter(checkpoint => !props.novelId || !checkpoint.novel_id || checkpoint.novel_id === props.novelId)
+)
+
+const orphanCheckpoints = computed(() =>
+  filteredCheckpoints.value.filter(checkpoint =>
+    !filteredTasks.value.some(task => task.task_id === checkpoint.task_id)
+  )
+)
+
+function normalizedProgress(task) {
+  const value = Number(task.progress_percent || 0)
+  return Math.max(0, Math.min(100, value))
+}
+
+function failedNumbers(task) {
+  return Array.isArray(task.failed_chapter_numbers) ? task.failed_chapter_numbers : []
+}
+
+function shortTaskId(taskId = '') {
+  if (!taskId || taskId.length <= 12) return taskId
+  return `${taskId.slice(0, 8)}...${taskId.slice(-4)}`
+}
+
+function statusText(status) {
+  const labels = {
+    pending: '等待中',
+    running: '运行中',
+    paused: '已暂停',
+    completed: '已完成',
+    completed_with_issues: '带问题完成',
+    failed: '失败',
+    cancelled: '已取消',
+  }
+  return labels[status] || status || '未知'
+}
+
+function canPause(task) {
+  return !task.is_done && ['running', 'pending'].includes(task.status)
+}
+
+function canContinue(task) {
+  return !task.is_done && task.status === 'paused'
+}
+
+function canCancel(task) {
+  return !task.is_done && !['completed', 'failed', 'cancelled'].includes(task.status)
+}
+
+function checkpointForTask(taskId) {
+  return filteredCheckpoints.value.find(checkpoint => checkpoint.task_id === taskId)
+}
+
+function formatTime(seconds) {
+  if (!seconds) return '--'
+  if (seconds < 60) return `${seconds}秒`
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}分钟`
+  const hours = Math.floor(seconds / 3600)
+  const mins = Math.floor((seconds % 3600) / 60)
+  return `${hours}小时${mins}分钟`
+}
+
+function formatDateTime(value) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString()
+}
+
+async function refreshTasks() {
+  loading.value = true
+  try {
+    const [taskRes, checkpointRes] = await Promise.all([
+      axios.get('/generator/tasks'),
+      axios.get('/generator/checkpoints'),
+    ])
+    tasks.value = taskRes.data.data || []
+    checkpoints.value = checkpointRes.data.data || []
+  } catch (error) {
+    console.error('刷新生成任务失败:', error)
+    showToast('刷新生成任务失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function postTaskAction(action, taskId) {
+  actionTaskId.value = taskId
+  try {
+    await axios.post(`/generator/${action}/${taskId}`)
+    showToast('任务状态已更新', 'success')
+    await refreshTasks()
+    emit('task-changed')
+  } catch (error) {
+    console.error('更新任务状态失败:', error)
+    showToast('任务操作失败', 'error')
+  } finally {
+    actionTaskId.value = ''
+  }
+}
+
+async function resumeCheckpoint(taskId) {
+  actionTaskId.value = taskId
+  try {
+    await axios.post(`/generator/resume/${taskId}`)
+    showToast('断点恢复已启动', 'success')
+    await refreshTasks()
+    emit('task-changed')
+  } catch (error) {
+    console.error('断点恢复失败:', error)
+    showToast('断点恢复失败', 'error')
+  } finally {
+    actionTaskId.value = ''
+  }
+}
+
+onMounted(() => {
+  refreshTasks()
+})
+</script>
+
+<style scoped>
+.task-center { margin: 20px 0; padding: 22px; }
+.task-center-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 16px; }
+.task-center-header h3 { margin: 0 0 4px 0; font-size: 18px; }
+.task-center-header p { margin: 0; color: var(--ink-light); font-size: 13px; }
+
+.task-empty {
+  padding: 24px;
+  color: var(--ink-light);
+  text-align: center;
+  border: 1px dashed var(--border-ink);
+  border-radius: 6px;
+}
+
+.task-list,
+.checkpoint-list { display: grid; gap: 12px; }
+
+.task-row,
+.checkpoint-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  padding: 14px;
+  border: 1px solid var(--border-ink);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.task-title-line { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.task-title { color: var(--paper-white); font-weight: 600; }
+.task-status { padding: 2px 8px; border-radius: 12px; font-size: 12px; color: var(--paper-white); background: rgba(255, 255, 255, 0.1); }
+.task-status.running { background: rgba(76, 175, 80, 0.22); color: #8fe28f; }
+.task-status.paused { background: rgba(255, 193, 7, 0.2); color: #ffc107; }
+.task-status.failed,
+.task-status.cancelled { background: rgba(244, 67, 54, 0.2); color: #ef5350; }
+.task-status.completed { background: rgba(33, 150, 243, 0.2); color: #90caf9; }
+
+.task-progress {
+  position: relative;
+  height: 24px;
+  border: 1px solid var(--border-gold);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-dark);
+  margin-bottom: 10px;
+}
+.task-progress-fill { height: 100%; background: linear-gradient(90deg, var(--cinnabar-dark), var(--cinnabar)); }
+.task-progress span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: white; text-shadow: 0 1px 2px #000; }
+
+.task-meta { display: flex; flex-wrap: wrap; gap: 10px; color: var(--ink-light); font-size: 13px; }
+.task-error { color: #ff7777; }
+.task-error-message { margin-top: 8px; color: #ff7777; font-size: 13px; }
+
+.failed-chapters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.failed-label { color: #ff7777; font-size: 12px; }
+.chapter-pill {
+  padding: 3px 8px;
+  border: 1px solid rgba(244, 67, 54, 0.45);
+  border-radius: 12px;
+  color: #ff9b9b;
+  background: rgba(244, 67, 54, 0.12);
+  cursor: pointer;
+  font-size: 12px;
+}
+.chapter-pill:hover { background: rgba(244, 67, 54, 0.22); }
+
+.task-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.checkpoint-block { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-ink); }
+.checkpoint-block h4 { margin: 0 0 12px 0; color: var(--gold-accent); font-size: 15px; }
+.checkpoint-title { color: var(--paper-white); font-weight: 600; }
+.checkpoint-meta { color: var(--ink-light); font-size: 13px; margin-top: 4px; }
+
+.btn-small { padding: 7px 12px; font-size: 13px; }
+.btn-primary { background: linear-gradient(135deg, var(--cinnabar-dark), var(--cinnabar)); border-color: var(--cinnabar); }
+.btn-danger { border-color: #ff4444; color: #ff7777; }
+.btn-danger:hover:not(:disabled) { background: rgba(255, 68, 68, 0.1); }
+
+.cinnabar-text { color: var(--cinnabar); letter-spacing: 1px; }
+
+@media (max-width: 760px) {
+  .task-center-header,
+  .task-row,
+  .checkpoint-row { grid-template-columns: 1fr; }
+  .task-center-header { align-items: flex-start; }
+  .task-actions { justify-content: flex-start; }
+}
+</style>

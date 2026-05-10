@@ -206,6 +206,8 @@ async def test_pause_and_resume_update_reported_task_status():
         assert await manager.pause_task(task_id) is True
         paused_status = await manager.get_task_status(task_id)
         assert paused_status["status"] == "paused"
+        assert paused_status["completed_chapter_numbers"] == []
+        assert paused_status["failed_chapter_numbers"] == []
         assert manager._pause_events[task_id].is_set() is False
 
         assert await manager.resume_task(task_id) is True
@@ -222,7 +224,7 @@ async def test_pause_and_resume_update_reported_task_status():
 
 @pytest.mark.asyncio
 async def test_task_list_reports_progress_status_snapshot():
-    from web.api.services.novel_generator import TaskStatus, progress_tracker
+    from web.api.services.novel_generator import GenerationConfig, TaskStatus, progress_tracker
     from web.api.services.task_manager import BackgroundTaskManager
 
     manager = BackgroundTaskManager()
@@ -231,18 +233,23 @@ async def test_task_list_reports_progress_status_snapshot():
     await progress_tracker.update_progress(task_id, 2, status=TaskStatus.PAUSED, chapter_completed=1)
     await progress_tracker.update_progress(task_id, 2, chapter_failed=2)
     manager._tasks[task_id] = asyncio.create_task(asyncio.sleep(30))
+    manager._task_configs[task_id] = GenerationConfig(novel_id="novel-1", total_chapters=4)
 
     try:
         tasks = await manager.get_all_tasks()
         task = next(item for item in tasks if item["task_id"] == task_id)
 
         assert task["status"] == "paused"
+        assert task["novel_id"] == "novel-1"
         assert task["is_done"] is False
         assert task["progress_percent"] == 25.0
         assert task["current_chapter"] == 2
         assert task["total_chapters"] == 4
         assert task["completed_chapters"] == 1
         assert task["failed_chapters"] == 1
+        assert task["completed_chapter_numbers"] == [1]
+        assert task["failed_chapter_numbers"] == [2]
+        assert task["started_at"]
     finally:
         manager._tasks[task_id].cancel()
         try:
