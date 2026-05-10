@@ -134,6 +134,18 @@ def list_chapter_interventions(novel_id: str) -> Dict[str, Any]:
     return {"success": True, "data": {"novel_id": novel_id, "summary": summary, "chapters": interventions}}
 
 
+@router.get("/self-check-plan/{novel_id}")
+def get_self_check_plan(novel_id: str) -> Dict[str, Any]:
+    """Return a metadata-only plan for missing or weak chapter self-checks."""
+    from web.api.services.chapter_self_check_plan import build_self_check_plan
+
+    try:
+        plan = build_self_check_plan(novel_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="小说不存在") from exc
+    return {"success": True, "data": plan}
+
+
 @router.post("/")
 def create_chapter(chapter: ChapterCreate) -> Dict[str, Any]:
     """创建章节（支持大纲和正文）"""

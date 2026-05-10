@@ -188,6 +188,13 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert review_plan["recommended_verdict"] in {"pass", "needs_edit"}
         assert "checklist" in review_plan
 
+        self_check_plan_resp = client.get(f"/api/chapters/self-check-plan/{novel_id}")
+        assert self_check_plan_resp.status_code == 200
+        self_check_plan = self_check_plan_resp.json()["data"]
+        assert self_check_plan["content_included"] is False
+        assert self_check_plan["summary"]["needs_action"] is True
+        assert "actions" in self_check_plan
+
         delete_char_resp = client.delete(f"/api/characters/{character_id}")
         assert delete_char_resp.status_code == 200
 

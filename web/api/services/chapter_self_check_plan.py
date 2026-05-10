@@ -1,0 +1,220 @@
+"""Metadata-only chapter self-check remediation plan."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from web.api.services.quality_prompts import QUALITY_THRESHOLD_PRESETS
+from web.database import fetch_all, fetch_one
+
+
+def build_self_check_plan(novel_id: str) -> dict[str, Any]:
+    """Return a safe plan for missing or weak chapter self-check records."""
+
+    novel = fetch_one("SELECT id, title, quality_threshold FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise LookupError("novel not found")
+
+    chapters = fetch_all(
+        """SELECT id, chapter_number, title, word_count
+           FROM chapters
+           WHERE novel_id = ?
+           ORDER BY chapter_number""",
+        (novel_id,),
+    )
+    checks = fetch_all(
+        """SELECT chapter_number, check_result, overall_rating, checked_at
+           FROM chapter_self_checks
+           WHERE novel_id = ?
+           ORDER BY chapter_number, checked_at DESC""",
+        (novel_id,),
+    )
+    checks_by_chapter = _latest_checks_by_chapter(checks)
+    threshold_name = novel.get("quality_threshold") or "标准模式"
+    preset = QUALITY_THRESHOLD_PRESETS.get(threshold_name, QUALITY_THRESHOLD_PRESETS["标准模式"])
+    min_score = float(preset["min_overall_score"])
+
+    items = []
+    for chapter in chapters:
+        chapter_number = int(chapter.get("chapter_number") or 0)
+        check = checks_by_chapter.get(chapter_number)
+        item = _chapter_plan_item(novel_id, chapter, check, min_score)
+        items.append(item)
+
+    status_counts = {
+        "ok": sum(1 for item in items if item["status"] == "ok"),
+        "missing": sum(1 for item in items if item["status"] == "missing"),
+        "invalid": sum(1 for item in items if item["status"] == "invalid"),
+        "low_score": sum(1 for item in items if item["status"] == "low_score"),
+    }
+    checked_count = len(items) - status_counts["missing"]
+    total = len(items)
+    coverage_pct = round(checked_count / max(total, 1) * 100, 1) if total else 0.0
+    return {
+        "novel_id": novel_id,
+        "novel_title": novel.get("title") or "",
+        "llm_calls": False,
+        "content_included": False,
+        "summary": {
+            "total_chapters": total,
+            "checked_count": checked_count,
+            "coverage_pct": coverage_pct,
+            "missing_count": status_counts["missing"],
+            "invalid_count": status_counts["invalid"],
+            "low_score_count": status_counts["low_score"],
+            "ok_count": status_counts["ok"],
+            "min_required_score": min_score,
+            "needs_action": any(item["status"] != "ok" for item in items),
+        },
+        "chapters": items,
+        "actions": _summary_actions(status_counts),
+    }
+
+
+def _latest_checks_by_chapter(checks: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    latest: dict[int, dict[str, Any]] = {}
+    for check in checks:
+        number = int(check.get("chapter_number") or 0)
+        if number <= 0 or number in latest:
+            continue
+        latest[number] = check
+    return latest
+
+
+def _chapter_plan_item(
+    novel_id: str,
+    chapter: dict[str, Any],
+    check: dict[str, Any] | None,
+    min_score: float,
+) -> dict[str, Any]:
+    chapter_number = int(chapter.get("chapter_number") or 0)
+    base = {
+        "chapter_id": chapter.get("id") or "",
+        "chapter_number": chapter_number,
+        "title": chapter.get("title") or f"第{chapter_number}章",
+        "word_count": int(chapter.get("word_count") or 0),
+        "checked_at": check.get("checked_at") if check else None,
+        "overall_rating": check.get("overall_rating") if check else "",
+        "overall_score": None,
+        "status": "missing",
+        "reason": "self_check_missing",
+        "action": {
+            "type": "run_self_check",
+            "label": "运行章节自检",
+            "target": f"/api/ai/self-check",
+            "chapter_number": chapter_number,
+            "requires_llm": True,
+        },
+    }
+    if not check:
+        return base
+
+    raw_result = check.get("check_result") or ""
+    parsed: dict[str, Any] = {}
+    if raw_result:
+        try:
+            loaded = json.loads(raw_result)
+            parsed = loaded if isinstance(loaded, dict) else {}
+        except json.JSONDecodeError:
+            base.update(
+                {
+                    "status": "invalid",
+                    "reason": "self_check_invalid_json",
+                    "action": {
+                        **base["action"],
+                        "label": "重新运行章节自检",
+                    },
+                }
+            )
+            return base
+
+    score = _score_from_result(parsed, check.get("overall_rating"))
+    base["overall_score"] = score
+    if score is not None and score < min_score:
+        base.update(
+            {
+                "status": "low_score",
+                "reason": "self_check_low_score",
+                "action": {
+                    "type": "revise_and_rerun_self_check",
+                    "label": "修订后重跑自检",
+                    "target": f"/editor?novel_id={novel_id}&chapter_id={chapter.get('id')}",
+                    "chapter_number": chapter_number,
+                    "requires_llm": True,
+                },
+            }
+        )
+        return base
+
+    base.update(
+        {
+            "status": "ok",
+            "reason": "self_check_ok",
+            "action": {
+                "type": "review_self_check",
+                "label": "查看自检结果",
+                "target": f"/api/chapters/self-check/{novel_id}/{chapter_number}",
+                "chapter_number": chapter_number,
+                "requires_llm": False,
+            },
+        }
+    )
+    return base
+
+
+def _score_from_result(parsed: dict[str, Any], rating: Any) -> float | None:
+    score = parsed.get("overall_score")
+    if score is not None:
+        try:
+            return float(score)
+        except (TypeError, ValueError):
+            return None
+    if rating in {"PASS", "excellent", "good"}:
+        return 85.0
+    if rating in {"PARTIAL", "qualified", "fair"}:
+        return 70.0
+    if rating in {"FAIL", "needs_edit", "bad"}:
+        return 50.0
+    return None
+
+
+def _summary_actions(status_counts: dict[str, int]) -> list[dict[str, Any]]:
+    actions: list[dict[str, Any]] = []
+    if status_counts["missing"]:
+        actions.append(
+            {
+                "type": "run_missing_self_checks",
+                "label": "补齐缺失自检",
+                "count": status_counts["missing"],
+                "requires_llm": True,
+            }
+        )
+    if status_counts["invalid"]:
+        actions.append(
+            {
+                "type": "rerun_invalid_self_checks",
+                "label": "重跑异常自检",
+                "count": status_counts["invalid"],
+                "requires_llm": True,
+            }
+        )
+    if status_counts["low_score"]:
+        actions.append(
+            {
+                "type": "revise_low_score_chapters",
+                "label": "修订低分章节",
+                "count": status_counts["low_score"],
+                "requires_llm": False,
+            }
+        )
+    if not actions:
+        actions.append(
+            {
+                "type": "self_checks_ready",
+                "label": "自检覆盖已满足",
+                "count": status_counts["ok"],
+                "requires_llm": False,
+            }
+        )
+    return actions

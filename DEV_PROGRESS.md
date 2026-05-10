@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M72: 章节自检补齐计划闭环 ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增章节自检补齐计划 API 与作品详情页展示闭环，基于章节和最新自检记录离线生成缺失自检、异常自检、低分章节和已通过章节的元数据计划；前端“章节人工干预”面板展示覆盖率、缺失/低分计数、可执行动作和待处理章节，即使当前干预列表为空也能独立展示自检补齐计划。该计划显式标记 `llm_calls=false`、`content_included=false`，不调用真实 LLM、不返回章节正文、不写入真实 API Key
+- **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_phase10_self_check_plan -p no:cacheprovider` = 3 passed；`npm test -- src/tests/chapter-intervention-panel.test.js --run` = 3 passed；`python -m py_compile web\\api\\services\\chapter_self_check_plan.py web\\api\\routes\\chapters.py` 通过；`npm run build` 通过；`npm run e2e:browser` 通过并刷新 `.tmp\\browser-e2e-self-check-plan.png` 与 `.tmp\\browser-e2e-next-actions.png`
+- **发现与下一步**: 浏览器验收确认自检补齐计划可见，后续可继续把动作按钮接入批量自检/修订流程；本轮未触发真实 LLM 或外部 API
+- **提交**: 本轮提交
+
 ### M71: Phase 10 最终交付报告脚本 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增 `scripts/phase10_delivery_report.py`，把真实试运行报告、发布就绪门槛、人工抽样复核计划、校准摘要和生产配置预检汇总为 metadata-only 交付报告；生产预检同步检查该脚本是否存在，发布清单和 Phase 10 计划补充交付报告命令。报告显式标记 `llm_calls=false`、`content_included=false`，只保留章节数、token 预算、导出统计、分数、问题码、校准计数和生产预检状态，不导出正文、备注原文或真实 API Key

@@ -10,18 +10,47 @@
       </button>
     </div>
 
-    <div v-if="loading && chapters.length === 0" class="intervention-empty">正在加载章节干预建议...</div>
-    <div v-else-if="chapters.length === 0" class="intervention-empty">暂无章节，生成或新建章节后可查看干预建议。</div>
+    <div v-if="loading && chapters.length === 0 && !selfCheckPlan" class="intervention-empty">正在加载章节干预建议...</div>
+    <div v-else-if="chapters.length === 0 && !selfCheckPlan" class="intervention-empty">暂无章节，生成或新建章节后可查看干预建议。</div>
 
     <template v-else>
-      <div class="intervention-summary">
+      <div v-if="chapters.length" class="intervention-summary">
         <div><strong>{{ summary.total || 0 }}</strong><span>章节</span></div>
         <div><strong>{{ summary.blocker || 0 }}</strong><span>阻断</span></div>
         <div><strong>{{ summary.warning || 0 }}</strong><span>待优化</span></div>
         <div><strong>{{ summary.ready || 0 }}</strong><span>可复核</span></div>
       </div>
 
-      <div class="intervention-list">
+      <div v-if="selfCheckPlan" class="self-check-plan" data-testid="self-check-plan">
+        <div class="self-check-head">
+          <div>
+            <h4>自检补齐计划</h4>
+            <p>{{ selfCheckSummary.coverage_pct || 0 }}% 覆盖 · {{ selfCheckSummary.missing_count || 0 }} 缺失 · {{ selfCheckSummary.low_score_count || 0 }} 低分</p>
+          </div>
+          <span>{{ selfCheckPlan.content_included ? '包含正文' : '不含正文' }}</span>
+        </div>
+        <div class="self-check-actions">
+          <span v-for="action in selfCheckPlan.actions" :key="action.type">
+            {{ action.label }} {{ action.count || 0 }}
+            <small v-if="action.requires_llm">需 LLM</small>
+          </span>
+        </div>
+        <div v-if="selfCheckItems.length" class="self-check-items">
+          <button
+            v-for="item in selfCheckItems"
+            :key="item.chapter_number"
+            class="self-check-item"
+            data-testid="self-check-plan-item"
+            @click="$emit('open-chapter', item.chapter_number)"
+          >
+            <strong>#{{ item.chapter_number }} {{ item.title }}</strong>
+            <span>{{ selfCheckStatusText(item.status) }}</span>
+            <small>{{ item.action?.label }}</small>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="chapters.length" class="intervention-list">
         <div v-for="chapter in visibleChapters" :key="chapter.chapter_id" class="intervention-row" :class="chapter.priority">
           <div class="chapter-main">
             <div class="chapter-line">
@@ -71,9 +100,16 @@ defineEmits(['open-chapter', 'run-checklist', 'run-quality-check'])
 const loading = ref(false)
 const summary = ref({})
 const chapters = ref([])
+const selfCheckPlan = ref(null)
 
 const visibleChapters = computed(() =>
   [...chapters.value].sort((left, right) => priorityRank(left.priority) - priorityRank(right.priority)).slice(0, 8)
+)
+const selfCheckSummary = computed(() => selfCheckPlan.value?.summary || {})
+const selfCheckItems = computed(() =>
+  (selfCheckPlan.value?.chapters || [])
+    .filter(item => item.status !== 'ok')
+    .slice(0, 4)
 )
 
 function priorityRank(priority) {
@@ -84,14 +120,27 @@ function priorityText(priority) {
   return { blocker: '阻断', warning: '待优化', ready: '可复核' }[priority] || '未知'
 }
 
+function selfCheckStatusText(status) {
+  return {
+    missing: '缺失自检',
+    invalid: '自检异常',
+    low_score: '自检低分',
+    ok: '自检通过',
+  }[status] || '待复核'
+}
+
 async function loadInterventions() {
   if (!props.novelId) return
   loading.value = true
   try {
-    const res = await axios.get(`/chapters/interventions/${props.novelId}`)
-    const data = res.data.data || res.data
+    const [interventionRes, selfCheckRes] = await Promise.all([
+      axios.get(`/chapters/interventions/${props.novelId}`),
+      axios.get(`/chapters/self-check-plan/${props.novelId}`),
+    ])
+    const data = interventionRes.data.data || interventionRes.data
     summary.value = data.summary || {}
     chapters.value = data.chapters || []
+    selfCheckPlan.value = selfCheckRes.data.data || selfCheckRes.data
   } catch (error) {
     showToast('章节干预建议加载失败', 'warning')
   } finally {
@@ -102,6 +151,7 @@ async function loadInterventions() {
 watch(() => props.novelId, () => {
   summary.value = {}
   chapters.value = []
+  selfCheckPlan.value = null
   loadInterventions()
 })
 
@@ -139,6 +189,52 @@ onMounted(() => {
 }
 .intervention-summary strong { color: var(--gold-light); font-size: 22px; }
 .intervention-summary span { color: var(--ink-light); font-size: 12px; }
+.self-check-plan {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid var(--border-ink);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.14);
+}
+.self-check-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.self-check-head h4 { margin: 0 0 4px 0; color: var(--gold-light); font-size: 14px; }
+.self-check-head p { margin: 0; color: var(--ink-light); font-size: 12px; }
+.self-check-head > span { color: var(--ink-light); font-size: 12px; }
+.self-check-actions,
+.self-check-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.self-check-actions span {
+  padding: 5px 8px;
+  border: 1px solid var(--border-ink);
+  border-radius: 12px;
+  color: var(--gold-light);
+  font-size: 12px;
+}
+.self-check-actions small { margin-left: 4px; color: #ffc107; }
+.self-check-item {
+  display: grid;
+  min-width: 190px;
+  gap: 3px;
+  padding: 8px 10px;
+  text-align: left;
+  border: 1px solid var(--border-ink);
+  border-radius: 6px;
+  color: var(--paper-white);
+  background: rgba(0, 0, 0, 0.16);
+  cursor: pointer;
+}
+.self-check-item span { color: #ffc107; font-size: 12px; }
+.self-check-item small { color: var(--ink-light); font-size: 12px; }
 .intervention-list { display: grid; gap: 10px; }
 .intervention-row {
   display: grid;

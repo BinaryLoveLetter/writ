@@ -17,6 +17,7 @@ const TEST_CHAPTER_ID = 'browser-e2e-chapter-1'
 const GENERATED_CONTENT = 'Generated browser E2E chapter content.'
 const REVISION_CONTENT = `${GENERATED_CONTENT}\n\nManual revision saved by browser E2E.`
 const ACTION_PANEL_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-next-actions.png')
+const SELF_CHECK_PLAN_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-self-check-plan.png')
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -321,6 +322,68 @@ async function setupApiMocks(page) {
       return reply(success([]))
     }
 
+    if (method === 'GET' && endpoint === `/chapters/self-check-plan/${TEST_NOVEL_ID}`) {
+      return reply(success({
+        novel_id: TEST_NOVEL_ID,
+        novel_title: state.novels[0]?.title || 'Browser E2E Novel',
+        llm_calls: false,
+        content_included: false,
+        summary: {
+          total_chapters: 3,
+          checked_count: 2,
+          coverage_pct: 66.7,
+          missing_count: 1,
+          invalid_count: 0,
+          low_score_count: 1,
+          ok_count: 1,
+          min_required_score: 75,
+          needs_action: true,
+        },
+        actions: [
+          { type: 'run_missing_self_checks', label: '补齐缺失自检', count: 1, requires_llm: true },
+          { type: 'revise_low_score_chapters', label: '修订低分章节', count: 1, requires_llm: false },
+        ],
+        chapters: [
+          {
+            chapter_id: TEST_CHAPTER_ID,
+            chapter_number: 1,
+            title: 'Chapter 1',
+            word_count: 1234,
+            checked_at: '2026-05-10T00:00:00Z',
+            overall_rating: 'good',
+            overall_score: 85,
+            status: 'ok',
+            reason: 'self_check_ok',
+            action: { type: 'review_self_check', label: '查看自检结果', requires_llm: false },
+          },
+          {
+            chapter_id: 'browser-e2e-chapter-2',
+            chapter_number: 2,
+            title: 'Chapter 2',
+            word_count: 1100,
+            checked_at: '2026-05-10T00:00:00Z',
+            overall_rating: 'bad',
+            overall_score: 62,
+            status: 'low_score',
+            reason: 'self_check_low_score',
+            action: { type: 'revise_and_rerun_self_check', label: '修订后重跑自检', requires_llm: true },
+          },
+          {
+            chapter_id: 'browser-e2e-chapter-3',
+            chapter_number: 3,
+            title: 'Chapter 3',
+            word_count: 900,
+            checked_at: null,
+            overall_rating: '',
+            overall_score: null,
+            status: 'missing',
+            reason: 'self_check_missing',
+            action: { type: 'run_missing_self_checks', label: '运行章节自检', requires_llm: true },
+          },
+        ],
+      }))
+    }
+
     if (method === 'GET' && endpoint.startsWith('/presets/world-settings/')) {
       return reply(success({ template: 'Mock world setting', power_system: 'Mock rules' }))
     }
@@ -461,6 +524,8 @@ async function runBrowserFlow(baseUrl) {
 
     await page.goto(`${baseUrl}/novels/${TEST_NOVEL_ID}`)
     await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
+    await page.locator('[data-testid="self-check-plan"]').waitFor({ state: 'visible', timeout: 10000 })
+    await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
     await page.locator('[data-testid="readiness-calibration-toggle"]').click()
     await page.locator('[data-testid="calibration-tags"]').fill('browser-e2e')
     await page.locator('[data-testid="calibration-notes"]').fill('metadata-only calibration')
@@ -508,8 +573,10 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Saved a manual revision')
     console.log('- Saved a metadata-only publish calibration record')
     console.log('- Exported TXT through the browser download flow')
+    console.log('- Displayed chapter self-check remediation plan')
     console.log('- Displayed and exercised generation follow-up actions')
     console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)
+    console.log(`- Screenshot: ${SELF_CHECK_PLAN_SCREENSHOT}`)
   } finally {
     await context.close()
     await browser.close()
