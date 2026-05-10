@@ -103,10 +103,26 @@ def build_calibration_report(novel_id: str | None = None) -> dict[str, Any]:
     records = list_calibration_records(novel_id)
     verdict_counts: dict[str, int] = {verdict: 0 for verdict in sorted(ALLOWED_VERDICTS)}
     tag_counts: dict[str, int] = {}
+    agreement_counts = {
+        "auto_pass_manual_pass": 0,
+        "auto_pass_manual_needs_edit": 0,
+        "auto_pass_manual_reject": 0,
+        "auto_fail_manual_pass": 0,
+        "auto_fail_manual_needs_edit": 0,
+        "auto_fail_manual_reject": 0,
+    }
+    score_deltas: list[float] = []
     for record in records:
         verdict_counts[record["manual_verdict"]] = verdict_counts.get(record["manual_verdict"], 0) + 1
         for tag in record["issue_tags"]:
             tag_counts[tag] = tag_counts.get(tag, 0) + 1
+        auto_key = "auto_pass" if record["readiness_passed"] else "auto_fail"
+        manual_key = f"manual_{record['manual_verdict']}"
+        agreement_key = f"{auto_key}_{manual_key}"
+        if agreement_key in agreement_counts:
+            agreement_counts[agreement_key] += 1
+        score_deltas.append(_manual_target_score(record["manual_verdict"]) - float(record["readiness_score"] or 0))
+    threshold_advice = _build_threshold_advice(records, agreement_counts, tag_counts, score_deltas)
 
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -114,6 +130,9 @@ def build_calibration_report(novel_id: str | None = None) -> dict[str, Any]:
         "total_records": len(records),
         "verdict_counts": verdict_counts,
         "tag_counts": dict(sorted(tag_counts.items())),
+        "agreement": agreement_counts,
+        "score_delta_avg": round(sum(score_deltas) / len(score_deltas), 2) if score_deltas else 0,
+        "threshold_advice": threshold_advice,
         "records": records,
         "content_included": False,
     }
@@ -136,6 +155,10 @@ def format_calibration_report(report: dict[str, Any]) -> str:
         lines.extend(["", "Issue tags:"])
         for tag, count in report["tag_counts"].items():
             lines.append(f"- {tag}: {count}")
+    if report.get("threshold_advice"):
+        lines.extend(["", "Threshold advice:"])
+        for item in report["threshold_advice"]:
+            lines.append(f"- {item['level']}: {item['message']}")
     if report["records"]:
         lines.extend(["", "Recent records:"])
         for record in report["records"][:20]:
@@ -158,6 +181,64 @@ def _normalize_tags(tags: list[str]) -> list[str]:
         seen.add(value)
         cleaned.append(value[:80])
     return cleaned
+
+
+def _manual_target_score(verdict: str) -> float:
+    if verdict == "pass":
+        return 100.0
+    if verdict == "needs_edit":
+        return 70.0
+    return 30.0
+
+
+def _build_threshold_advice(
+    records: list[dict[str, Any]],
+    agreement: dict[str, int],
+    tag_counts: dict[str, int],
+    score_deltas: list[float],
+) -> list[dict[str, str]]:
+    if not records:
+        return [{
+            "level": "info",
+            "message": "暂无校准记录，先保存人工复核结论再调整发布阈值。",
+        }]
+
+    advice: list[dict[str, str]] = []
+    false_pass = agreement.get("auto_pass_manual_needs_edit", 0) + agreement.get("auto_pass_manual_reject", 0)
+    false_block = agreement.get("auto_fail_manual_pass", 0)
+    avg_delta = sum(score_deltas) / len(score_deltas) if score_deltas else 0
+    if false_pass:
+        advice.append({
+            "level": "warning",
+            "message": f"自动门槛放过了 {false_pass} 个需修改/不可发布样本，建议提高健康分或加强高频问题标签检查。",
+        })
+    if false_block:
+        advice.append({
+            "level": "info",
+            "message": f"自动门槛拦截了 {false_block} 个人工可发布样本，可复核是否阈值过严。",
+        })
+    if avg_delta < -15:
+        advice.append({
+            "level": "warning",
+            "message": "人工结论整体低于自动评分，建议收紧发布阈值。",
+        })
+    elif avg_delta > 15:
+        advice.append({
+            "level": "info",
+            "message": "人工结论整体高于自动评分，建议检查是否存在过严的固定规则。",
+        })
+    if tag_counts:
+        top_tag, top_count = sorted(tag_counts.items(), key=lambda item: item[1], reverse=True)[0]
+        advice.append({
+            "level": "info",
+            "message": f"最高频问题标签是「{top_tag}」({top_count} 次)，优先把它沉淀为检查项或写作规则。",
+        })
+    if not advice:
+        advice.append({
+            "level": "pass",
+            "message": "人工结论与自动门槛暂未出现明显偏差，继续积累样本。",
+        })
+    return advice
 
 
 def _sanitize_readiness_snapshot(readiness: dict[str, Any]) -> dict[str, Any]:

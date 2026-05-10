@@ -221,6 +221,11 @@ def test_publish_calibration_record_and_report_omit_manuscript_content(tmp_path,
     assert len(list_response["data"]) == 1
     assert list_response["data"][0]["issue_tags"] == ["节奏慢", "结尾钩子不足"]
 
+    report_response = novels.get_publish_calibration_report(novel_id)
+    assert report_response["data"]["content_included"] is False
+    assert report_response["data"]["agreement"]["auto_pass_manual_needs_edit"] == 1
+    assert report_response["data"]["threshold_advice"]
+
     exit_code = calibration_report_main(["--novel-id", novel_id, "--json"])
     output = capsys.readouterr().out
     report = json.loads(output)
@@ -228,6 +233,8 @@ def test_publish_calibration_record_and_report_omit_manuscript_content(tmp_path,
     assert exit_code == 0
     assert report["content_included"] is False
     assert report["total_records"] == 1
+    assert report["agreement"]["auto_pass_manual_needs_edit"] == 1
+    assert report["threshold_advice"]
     assert "林测试站在山门前" not in output
     assert "节奏慢" in output
 

@@ -135,6 +135,31 @@
         </button>
         <span v-if="calibrationSaved" class="calibration-saved" data-testid="calibration-saved">已保存校准记录</span>
       </div>
+
+      <div v-if="calibrationReport" class="calibration-report" data-testid="calibration-report">
+        <div class="threshold-head">
+          <h4>校准摘要</h4>
+          <span>{{ calibrationReport.total_records || 0 }} 条记录</span>
+        </div>
+        <div class="calibration-metrics">
+          <span>人工可发布 {{ calibrationReport.verdict_counts?.pass || 0 }}</span>
+          <span>需修改 {{ calibrationReport.verdict_counts?.needs_edit || 0 }}</span>
+          <span>不可发布 {{ calibrationReport.verdict_counts?.reject || 0 }}</span>
+          <span>平均差异 {{ formatNumber(calibrationReport.score_delta_avg || 0) }}</span>
+        </div>
+        <div v-if="calibrationReport.threshold_advice?.length" class="calibration-advice">
+          <div v-for="item in calibrationReport.threshold_advice" :key="item.message" :class="item.level">
+            {{ item.message }}
+          </div>
+        </div>
+        <div v-if="calibrationReport.records?.length" class="calibration-records">
+          <div v-for="record in calibrationReport.records.slice(0, 3)" :key="record.id" class="calibration-record">
+            <strong>{{ verdictText(record.manual_verdict) }}</strong>
+            <span>{{ formatNumber(record.readiness_score) }} 分</span>
+            <small>{{ record.issue_tags?.join('、') || '无标签' }}</small>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 </template>
@@ -158,6 +183,7 @@ const showThresholds = ref(false)
 const showCalibration = ref(false)
 const calibrationSaving = ref(false)
 const calibrationSaved = ref(false)
+const calibrationReport = ref(null)
 const calibrationTagsText = ref('')
 const calibrationForm = ref({
   manual_verdict: 'needs_edit',
@@ -196,6 +222,14 @@ function thresholdValue(item) {
     return `${item.value} ${item.unit || ''}`.trim()
   }
   return item.severity || ''
+}
+
+function verdictText(verdict) {
+  return {
+    pass: '可发布',
+    needs_edit: '需修改',
+    reject: '不可发布',
+  }[verdict] || verdict || '未知'
 }
 
 async function loadReadiness() {
@@ -244,6 +278,7 @@ async function saveCalibration() {
       issue_tags,
     })
     calibrationSaved.value = true
+    await loadCalibrationReport()
     showToast('校准记录已保存', 'success')
   } catch (error) {
     console.error('保存发布校准记录失败:', error)
@@ -253,13 +288,28 @@ async function saveCalibration() {
   }
 }
 
+async function loadCalibrationReport() {
+  if (!props.novelId) return
+  try {
+    const res = await axios.get(`/novels/${props.novelId}/publish-calibration-report`)
+    calibrationReport.value = res.data.data || res.data
+  } catch (error) {
+    console.error('加载发布校准报告失败:', error)
+  }
+}
+
 watch(showThresholds, value => {
   if (value) loadThresholds()
+})
+
+watch(showCalibration, value => {
+  if (value) loadCalibrationReport()
 })
 
 watch(() => props.novelId, () => {
   readiness.value = null
   calibrationSaved.value = false
+  calibrationReport.value = null
   loadReadiness()
 })
 
@@ -426,6 +476,32 @@ onMounted(() => {
 .calibration-grid textarea { resize: vertical; min-height: 78px; }
 .calibration-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 .calibration-saved { color: #8fe28f; font-size: 13px; }
+.calibration-report {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-ink);
+}
+.calibration-metrics,
+.calibration-records {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.calibration-metrics span,
+.calibration-record {
+  padding: 6px 9px;
+  border: 1px solid var(--border-ink);
+  border-radius: 6px;
+  color: var(--ink-light);
+  background: rgba(0, 0, 0, 0.14);
+  font-size: 12px;
+}
+.calibration-advice { display: grid; gap: 6px; margin: 10px 0; color: var(--gold-light); font-size: 13px; line-height: 1.5; }
+.calibration-advice .warning { color: #ffc107; }
+.calibration-advice .pass { color: #8fe28f; }
+.calibration-record { display: grid; gap: 3px; min-width: 150px; }
+.calibration-record strong { color: var(--paper-white); }
+.calibration-record small { color: var(--ink-light); }
 .btn-small { padding: 7px 12px; font-size: 13px; }
 .cinnabar-text { color: var(--cinnabar); letter-spacing: 1px; }
 

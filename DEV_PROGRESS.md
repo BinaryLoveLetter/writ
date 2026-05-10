@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M67: Phase 9 发布质量校准闭环 ✅
+- **日期**: 2026-05-11
+- **摘要**: 发布校准报告从记录列表升级为闭环分析，新增人工结论与自动门槛差异统计、平均评分差异、问题标签排名和阈值建议；新增 `/api/novels/{novel_id}/publish-calibration-report` 元数据报告 API，发布就绪面板展示校准摘要、建议和最近记录。报告继续不保存正文、不导出证据片段、不包含密钥
+- **修改文件**: `web/api/services/publish_calibration.py`, `web/api/routes/novels.py`, `tests/test_publish_readiness.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/PublishReadinessPanel.vue`, `web/frontend/src/tests/publish-readiness-panel.test.js`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_publish_readiness.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_phase9_calibration_loop -p no:cacheprovider` = 10 passed；`npm test -- src/tests/publish-readiness-panel.test.js --run` = 4 passed；`python -m py_compile web\\api\\services\\publish_calibration.py web\\api\\routes\\novels.py scripts\\publish_calibration_report.py` 通过
+- **提交**: 待提交
+
 ### M66: Phase 9 长篇压测与成本保护 ✅
 - **日期**: 2026-05-11
 - **摘要**: 扩展 MiniMax live 演练脚本，新增 `small/medium/long` 档位、章节数上限、预估 token 上限、失败章节上限和 `--allow-large` 显式大样本确认；dry run 报告加入调用规模和 token 预算，仍不调用后端或真实 LLM、不保存正文。单作品 LLM 控制报告新增推荐压测档位、预计调用次数和默认护栏，前端面板显示压测档位与调用规模

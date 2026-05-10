@@ -568,6 +568,16 @@ def get_publish_calibrations(novel_id: str) -> Dict[str, Any]:
     return {"success": True, "data": list_calibration_records(novel_id)}
 
 
+@router.get("/{novel_id}/publish-calibration-report")
+def get_publish_calibration_report(novel_id: str) -> Dict[str, Any]:
+    """Return metadata-only publish calibration analysis for one novel."""
+    from web.api.services.publish_calibration import build_calibration_report
+
+    if not fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,)):
+        raise HTTPException(status_code=404, detail="小说不存在")
+    return {"success": True, "data": build_calibration_report(novel_id)}
+
+
 @router.post("/{novel_id}/publish-calibrations")
 def create_publish_calibration(novel_id: str, payload: PublishCalibrationCreate) -> Dict[str, Any]:
     """Save a manual calibration verdict without storing manuscript content."""
