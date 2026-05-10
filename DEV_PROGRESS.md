@@ -209,6 +209,13 @@
 - **验证**: `npm test -- src/tests/generator.test.js --run` = 3 passed；`tests/test_generation_resume.py` = 8 passed；`npm test -- --run` = 28 passed；`npm run build` 通过；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 101 passed
 - **提交**: 已提交
 
+### M38: 自动化成熟度评估同步 ✅
+- **日期**: 2026-05-10
+- **摘要**: 更新 `AUTOMATION_READINESS_REVIEW.md`，同步暂停/继续控制、后端 paused/running 状态、当前小说断点恢复入口，以及最新 Python 101 passed / 前端 28 passed 验证基线
+- **修改文件**: `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
+- **验证**: 文档差异检查通过，未修改运行代码
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -293,6 +300,7 @@
 ## 变更日志
 
 ### 2026-05-10
+- 更新 `AUTOMATION_READINESS_REVIEW.md` 自动化成熟度评估，同步暂停/继续控制、后端 paused/running 状态、断点恢复前端入口，以及 Python 101 passed / 前端 28 passed 验证基线
 - 一键生成弹窗新增当前小说可恢复断点列表、刷新和恢复按钮；检查点列表 API 返回 `novel_id`，前端可过滤当前小说断点
 - 新增断点列表与恢复前端用例；后端稳定测试基线更新为 101 passed，前端稳定测试基线更新为 28 passed
 - 暂停/继续任务时同步更新后端 `paused/running` 状态，`GET /api/generator/status/{task_id}`、pipeline 的 `generation_progress` 和 WebSocket 推送能看到一致状态；并发生成路径也会等待暂停事件
