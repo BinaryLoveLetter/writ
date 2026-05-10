@@ -97,6 +97,13 @@
 - **验证**: `py_compile` 通过；`tests/test_chapter_text_tools.py tests/test_rule_audit.py` = 13 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 61 passed
 - **提交**: 已提交
 
+### M22: 上下文卫生管道拆分第二步 ✅
+- **日期**: 2026-05-10
+- **摘要**: 从 `chapter_engine.py` 中拆出 `ContextHygienePipeline` 到 `chapter_context_hygiene.py`，承接上下文去重、前文摘要压缩、章节关键节点折叠、卷级规则回退摘要和完整上下文卫生管道；`chapter_engine.py` 保留兼容导入出口，旧的 `ContextHygienePipeline` 调用路径不变
+- **修改文件**: `web/api/services/chapter_engine.py`, `web/api/services/chapter_context_hygiene.py`, `tests/test_chapter_context_hygiene.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile` 通过；`tests/test_chapter_context_hygiene.py tests/test_chapter_text_tools.py tests/test_rule_audit.py` = 19 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 67 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -173,7 +180,7 @@
 | 1 | `prompt_engine.py` web 不使用，但 CLI/GUI 旧业务链路仍依赖 | 🟢 | 已核实保留（M18 覆盖） |
 | 2 | 8 个 Agent 无单元测试 | 🟢 | 已处理（M17 覆盖） |
 | 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅） | 🟢 | 已接受 |
-| 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 已开始处理（M21 拆出文本工具，后续可继续小步拆分） |
+| 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 已开始处理（M21/M22 拆出文本工具和上下文卫生管道，后续可继续小步拆分） |
 | 5 | 浏览器级创建、章节、生成、修订、导出流程缺少 E2E | 🟢 | 已处理（M19 覆盖） |
 
 ---
@@ -181,6 +188,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 从 `chapter_engine.py` 拆出 `web/api/services/chapter_context_hygiene.py`，承接上下文去重、摘要压缩、关键节点折叠和规则回退 autocompact；保留 `chapter_engine.ContextHygienePipeline` 兼容导入路径
+- 新增 `tests/test_chapter_context_hygiene.py` 覆盖上下文卫生纯规则路径和旧导入路径；更新后端稳定测试基线为 67 passed
 - 从 `chapter_engine.py` 拆出 `web/api/services/chapter_text_tools.py`，承接证据截取、时间线检查、局部 patch 应用和 patch 生成；保留 `chapter_engine.apply_patches` 兼容导入路径
 - 新增 `tests/test_chapter_text_tools.py` 覆盖精确 patch、模糊 patch、旧导入路径、无 LLM patch 生成和时间线位置矛盾；更新后端稳定测试基线为 61 passed
 - 新增发布就绪阈值说明：`scripts/publish_readiness_check.py --explain-thresholds` 可离线输出当前阈值、固定检查项、扣分规则和校准建议，不需要小说 ID，也不调用真实 LLM

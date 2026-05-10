@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-61 passed
+67 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -56,6 +56,11 @@ deterministic publish-readiness gate without making LLM calls.
 `tests/test_chapter_text_tools.py` verifies chapter text patching, evidence
 extraction, timeline checks, and the legacy `chapter_engine.apply_patches`
 import path without making LLM calls.
+
+`tests/test_chapter_context_hygiene.py` verifies context snipping,
+micro-compaction, collapse summaries, rule fallback autocompaction, and the
+legacy `chapter_engine.ContextHygienePipeline` import path without making LLM
+calls.
 
 ## 2. Frontend Checks
 
