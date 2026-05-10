@@ -4,9 +4,11 @@ import pytest
 
 from scripts.live_minimax_e2e_check import (
     LiveE2E,
+    estimate_token_budget,
     parse_export_formats,
     parse_int_csv,
     resolve_breakpoints,
+    validate_cost_guards,
 )
 
 
@@ -15,6 +17,38 @@ def test_parse_live_drill_options():
     assert parse_export_formats("json,txt,markdown") == ["json", "txt", "markdown"]
     assert resolve_breakpoints(5, 3, []) == [1, 2, 3]
     assert resolve_breakpoints(5, 3, [0, 2, 2, 4, 5]) == [2, 4]
+
+
+def test_live_drill_cost_guards():
+    budget = estimate_token_budget(3, 1000)
+    assert budget["estimated_words"] == 3000
+    assert budget["estimated_total_tokens"] == 7800
+
+    validate_cost_guards(
+        chapters=3,
+        estimated_tokens=budget["estimated_total_tokens"],
+        max_chapters=5,
+        max_estimated_tokens=10000,
+        allow_large=False,
+    )
+
+    with pytest.raises(ValueError):
+        validate_cost_guards(
+            chapters=31,
+            estimated_tokens=budget["estimated_total_tokens"],
+            max_chapters=30,
+            max_estimated_tokens=100000,
+            allow_large=False,
+        )
+
+    with pytest.raises(ValueError):
+        validate_cost_guards(
+            chapters=3,
+            estimated_tokens=200001,
+            max_chapters=30,
+            max_estimated_tokens=200000,
+            allow_large=False,
+        )
 
 
 def test_parse_live_drill_rejects_unknown_export_format():
@@ -39,6 +73,8 @@ def test_live_drill_dry_run_writes_stats_only_report(tmp_path):
 
     assert result["dry_run"] is True
     assert result["llm_calls"] is False
+    assert result["content_included"] is False
+    assert result["token_budget"]["estimated_total_tokens"] == 15600
     assert result["breakpoint_chapters"] == [1, 3]
     assert payload["export_formats"] == ["json", "txt"]
     assert "LLM_API_KEY" not in report.read_text(encoding="utf-8")

@@ -129,6 +129,9 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert llm_report["budget"]["target_chapters"] == 3
         assert llm_report["budget"]["written_chapters"] == 1
         assert llm_report["budget"]["remaining_chapters"] == 2
+        assert llm_report["budget"]["estimated_total_calls"] == 6
+        assert llm_report["drill"]["recommended_profile"] == "small"
+        assert llm_report["drill"]["guards"]["report_content_included"] is False
 
         next_actions_resp = client.get(f"/api/novels/{novel_id}/next-actions")
         assert next_actions_resp.status_code == 200

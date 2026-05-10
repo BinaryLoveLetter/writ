@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M66: Phase 9 长篇压测与成本保护 ✅
+- **日期**: 2026-05-11
+- **摘要**: 扩展 MiniMax live 演练脚本，新增 `small/medium/long` 档位、章节数上限、预估 token 上限、失败章节上限和 `--allow-large` 显式大样本确认；dry run 报告加入调用规模和 token 预算，仍不调用后端或真实 LLM、不保存正文。单作品 LLM 控制报告新增推荐压测档位、预计调用次数和默认护栏，前端面板显示压测档位与调用规模
+- **修改文件**: `scripts/live_minimax_e2e_check.py`, `tests/test_live_minimax_e2e_check.py`, `web/api/routes/novels.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/LlmControlPanel.vue`, `web/frontend/src/tests/llm-control-panel.test.js`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_live_minimax_e2e_check.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_phase9_cost_guard -p no:cacheprovider` = 5 passed；`npm test -- src/tests/llm-control-panel.test.js --run` = 1 passed；`python scripts\\live_minimax_e2e_check.py --dry-run --profile medium --export-formats json,txt --report-output .tmp\\live_minimax_phase9_dry_report.json` 通过且 `llm_calls=false`
+- **提交**: 待提交
+
 ### M65: Phase 9 数据备份与恢复闭环 ✅
 - **日期**: 2026-05-11
 - **摘要**: 增强数据库备份恢复闭环，新增 `/api/database/backup-strategy` 返回备份目录、备份数量、总大小、最近备份和恢复前自动二次备份策略；恢复 API 返回 `pre_restore_backup` 与恢复保护状态；数据库管理页展示恢复保护、备份目录、备份总量和最近备份，并修正自动备份保留天数字段。该路径只返回文件元数据，不返回 API Key 或正文

@@ -31,6 +31,11 @@ SLOW_TIMEOUT = 900
 
 
 ALLOWED_EXPORT_FORMATS = {"json", "txt", "markdown"}
+DRILL_PROFILES = {
+    "small": {"chapters": 2, "chapter_length": 1000, "breakpoint_count": 1},
+    "medium": {"chapters": 8, "chapter_length": 1200, "breakpoint_count": 2},
+    "long": {"chapters": 30, "chapter_length": 2000, "breakpoint_count": 3},
+}
 
 
 def parse_int_csv(value: str | None) -> list[int]:
@@ -67,6 +72,42 @@ def resolve_breakpoints(chapters: int, breakpoint_count: int, explicit: list[int
     return resolved
 
 
+def estimate_token_budget(chapters: int, chapter_length: int) -> dict[str, int]:
+    estimated_words = chapters * chapter_length
+    prompt_tokens = int(estimated_words * 1.4)
+    completion_tokens = int(estimated_words * 1.2)
+    return {
+        "estimated_words": estimated_words,
+        "estimated_prompt_tokens": prompt_tokens,
+        "estimated_completion_tokens": completion_tokens,
+        "estimated_total_tokens": prompt_tokens + completion_tokens,
+        "estimated_writing_calls": chapters,
+        "estimated_monitoring_calls": chapters * 2,
+    }
+
+
+def validate_cost_guards(
+    *,
+    chapters: int,
+    estimated_tokens: int,
+    max_chapters: int,
+    max_estimated_tokens: int,
+    allow_large: bool,
+) -> None:
+    if allow_large:
+        return
+    if chapters > max_chapters:
+        raise ValueError(
+            f"Requested chapters ({chapters}) exceed --max-chapters ({max_chapters}). "
+            "Pass --allow-large only after confirming cost and quota."
+        )
+    if estimated_tokens > max_estimated_tokens:
+        raise ValueError(
+            f"Estimated tokens ({estimated_tokens}) exceed --max-estimated-tokens "
+            f"({max_estimated_tokens}). Pass --allow-large only after confirming cost and quota."
+        )
+
+
 class LiveE2E:
     def __init__(
         self,
@@ -80,6 +121,8 @@ class LiveE2E:
         export_formats: list[str] | None = None,
         report_output: str | None = None,
         dry_run: bool = False,
+        profile: str = "custom",
+        max_failures: int = 1,
     ):
         self.root_url = root_url.rstrip("/")
         self.api_url = f"{self.root_url}/api"
@@ -90,6 +133,8 @@ class LiveE2E:
         self.export_formats = export_formats or ["json"]
         self.report_output = Path(report_output) if report_output else None
         self.dry_run = dry_run
+        self.profile = profile
+        self.max_failures = max_failures
         self.session = requests.Session()
         self.session.trust_env = False
         self.novel_id = ""
@@ -152,19 +197,25 @@ class LiveE2E:
         self._wait_for_status({"completed"})
         exports = self._export_formats()
         readiness = self._run_publish_readiness()
+        token_budget = estimate_token_budget(self.chapters, self.chapter_length)
         result = {
             "dry_run": False,
             "generated_at": datetime.now(timezone.utc).isoformat(),
+            "profile": self.profile,
             "novel_id": self.novel_id,
             "task_id": self.task_id,
             "chapters": self.chapters,
             "chapter_length": self.chapter_length,
+            "token_budget": token_budget,
+            "max_failures": self.max_failures,
             "breakpoint_chapters": self.breakpoint_chapters,
             "resume_count": self.resume_count,
             "export_formats": self.export_formats,
             "exports": exports,
             "readiness_passed": readiness["passed"],
             "readiness_score": readiness["score"],
+            "llm_calls": True,
+            "content_included": False,
         }
         self._write_report(result)
         return result
@@ -288,6 +339,7 @@ class LiveE2E:
                 return
             if status["status"] in {"completed", "failed", "cancelled"}:
                 raise RuntimeError(f"Task finished before cancellation target: {status}")
+            self._enforce_failure_guard(status)
             time.sleep(5)
         raise TimeoutError(f"Timed out waiting for chapter {chapter_number} before cancellation.")
 
@@ -311,8 +363,19 @@ class LiveE2E:
                 if status["status"] != "completed" and terminal_statuses == {"completed"}:
                     raise RuntimeError(f"Task did not complete successfully: {status}")
                 return status
+            self._enforce_failure_guard(status)
             time.sleep(5)
         raise TimeoutError(f"Timed out waiting for {terminal_statuses}; last={last_status}")
+
+    def _enforce_failure_guard(self, status: dict[str, Any]) -> None:
+        failed = int(status.get("failed_chapters") or 0)
+        if failed > self.max_failures:
+            try:
+                self.call("POST", f"/generator/cancel/{self.task_id}", expect_success=False)
+            finally:
+                raise RuntimeError(
+                    f"Failure guard tripped: failed_chapters={failed}, max_failures={self.max_failures}"
+                )
 
     def _require_checkpoint(self) -> None:
         checkpoints = self.call("GET", "/generator/checkpoints")["data"]
@@ -370,13 +433,17 @@ class LiveE2E:
         return {
             "dry_run": True,
             "generated_at": datetime.now(timezone.utc).isoformat(),
+            "profile": self.profile,
             "root_url": self.root_url,
             "chapters": self.chapters,
             "chapter_length": self.chapter_length,
+            "token_budget": estimate_token_budget(self.chapters, self.chapter_length),
+            "max_failures": self.max_failures,
             "breakpoint_chapters": self.breakpoint_chapters,
             "export_formats": self.export_formats,
             "report_output": str(self.report_output) if self.report_output else "",
             "llm_calls": False,
+            "content_included": False,
         }
 
     def _write_report(self, result: dict[str, Any]) -> None:
@@ -390,26 +457,45 @@ class LiveE2E:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run a small live MiniMax E2E exercise.")
     parser.add_argument("--root-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--chapters", type=int, default=2)
-    parser.add_argument("--chapter-length", type=int, default=1000)
-    parser.add_argument("--breakpoint-count", type=int, default=1)
+    parser.add_argument("--profile", choices=sorted(DRILL_PROFILES), default="small")
+    parser.add_argument("--chapters", type=int)
+    parser.add_argument("--chapter-length", type=int)
+    parser.add_argument("--breakpoint-count", type=int)
     parser.add_argument("--breakpoint-chapters", default="", help="Comma-separated completed chapter numbers to cancel after.")
     parser.add_argument("--export-formats", default="json", help="Comma-separated list: json,txt,markdown.")
     parser.add_argument("--report-output", help="Optional JSON report path. The report contains stats only.")
+    parser.add_argument("--max-chapters", type=int, default=30)
+    parser.add_argument("--max-estimated-tokens", type=int, default=200000)
+    parser.add_argument("--max-failures", type=int, default=1)
+    parser.add_argument("--allow-large", action="store_true", help="Allow runs beyond the default chapter/token guardrails.")
     parser.add_argument("--dry-run", action="store_true", help="Validate the drill plan without calling the backend or LLM.")
     parser.add_argument("--keep-data", action="store_true")
     args = parser.parse_args(argv)
+    profile_defaults = DRILL_PROFILES[args.profile]
+    chapters = args.chapters if args.chapters is not None else profile_defaults["chapters"]
+    chapter_length = args.chapter_length if args.chapter_length is not None else profile_defaults["chapter_length"]
+    breakpoint_count = args.breakpoint_count if args.breakpoint_count is not None else profile_defaults["breakpoint_count"]
+    token_budget = estimate_token_budget(chapters, chapter_length)
+    validate_cost_guards(
+        chapters=chapters,
+        estimated_tokens=token_budget["estimated_total_tokens"],
+        max_chapters=args.max_chapters,
+        max_estimated_tokens=args.max_estimated_tokens,
+        allow_large=args.allow_large,
+    )
 
     runner = LiveE2E(
         args.root_url,
-        args.chapters,
-        args.chapter_length,
+        chapters,
+        chapter_length,
         keep_data=args.keep_data,
-        breakpoint_count=args.breakpoint_count,
+        breakpoint_count=breakpoint_count,
         breakpoint_chapters=parse_int_csv(args.breakpoint_chapters),
         export_formats=parse_export_formats(args.export_formats),
         report_output=args.report_output,
         dry_run=args.dry_run,
+        profile=args.profile,
+        max_failures=args.max_failures,
     )
     try:
         result = runner.run()

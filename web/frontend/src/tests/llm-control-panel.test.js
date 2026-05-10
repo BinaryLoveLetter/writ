@@ -41,6 +41,14 @@ describe('LlmControlPanel', () => {
             remaining_chapters: 8,
             estimated_remaining_words: 24000,
             estimated_total_tokens: 62000,
+            estimated_total_calls: 24,
+            recommended_drill_profile: 'medium',
+          },
+          drill: {
+            recommended_profile: 'medium',
+            guards: {
+              max_chapters_without_allow_large: 30,
+            }
           },
           warnings: ['Run a short live drill before full generation.'],
         }
@@ -58,6 +66,9 @@ describe('LlmControlPanel', () => {
     expect(wrapper.text()).toContain('6')
     expect(wrapper.text()).toContain('8 章')
     expect(wrapper.text()).toContain('2.4 万字')
+    expect(wrapper.text()).toContain('压测档位')
+    expect(wrapper.text()).toContain('medium')
+    expect(wrapper.text()).toContain('24 次调用')
     expect(wrapper.text()).toContain('本报告不调用 LLM')
     expect(wrapper.get('[data-testid="llm-control-warnings"]').text()).toContain('short live drill')
   })

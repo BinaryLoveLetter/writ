@@ -149,6 +149,13 @@ def get_novel_llm_control_report(novel_id: str) -> Dict[str, Any]:
     estimated_total_tokens = estimated_prompt_tokens + estimated_completion_tokens
     estimated_writing_calls = remaining_chapters
     estimated_monitoring_calls = remaining_chapters * 2
+    estimated_total_calls = estimated_writing_calls + estimated_monitoring_calls
+    if remaining_chapters <= 3:
+        recommended_profile = "small"
+    elif remaining_chapters <= 12:
+        recommended_profile = "medium"
+    else:
+        recommended_profile = "long"
 
     warnings = []
     if not app_config.llm_api_key:
@@ -157,6 +164,8 @@ def get_novel_llm_control_report(novel_id: str) -> Dict[str, Any]:
         warnings.append("Long generation is using a single model path; consider a cheaper monitoring model.")
     if estimated_total_tokens > 1_000_000:
         warnings.append("Estimated remaining token budget is high; run a short live drill before full generation.")
+    if remaining_chapters > 30:
+        warnings.append("Remaining chapters exceed the default live-drill guardrail; use explicit confirmation before long runs.")
 
     return {
         "success": True,
@@ -191,6 +200,22 @@ def get_novel_llm_control_report(novel_id: str) -> Dict[str, Any]:
                 "estimated_total_tokens": estimated_total_tokens,
                 "estimated_writing_calls": estimated_writing_calls,
                 "estimated_monitoring_calls": estimated_monitoring_calls,
+                "estimated_total_calls": estimated_total_calls,
+                "recommended_drill_profile": recommended_profile,
+            },
+            "drill": {
+                "recommended_profile": recommended_profile,
+                "profiles": {
+                    "small": {"chapters": 2, "chapter_length": 1000, "breakpoint_count": 1},
+                    "medium": {"chapters": 8, "chapter_length": 1200, "breakpoint_count": 2},
+                    "long": {"chapters": 30, "chapter_length": 2000, "breakpoint_count": 3},
+                },
+                "guards": {
+                    "max_chapters_without_allow_large": 30,
+                    "max_estimated_tokens_without_allow_large": 200000,
+                    "max_failures_default": 1,
+                    "report_content_included": False,
+                },
             },
             "warnings": warnings,
         },

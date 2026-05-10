@@ -36,6 +36,12 @@
           <strong>{{ formatNumber(report.budget?.estimated_total_tokens || 0) }}</strong>
           <small>预估总 tokens</small>
         </div>
+        <div class="llm-block">
+          <span class="block-label">压测档位</span>
+          <strong>{{ report.drill?.recommended_profile || report.budget?.recommended_drill_profile || '-' }}</strong>
+          <small>预计 {{ formatNumber(report.budget?.estimated_total_calls || 0) }} 次调用</small>
+          <small>默认上限 {{ report.drill?.guards?.max_chapters_without_allow_large || 30 }} 章</small>
+        </div>
       </div>
 
       <div class="llm-flags">
@@ -114,7 +120,7 @@ onMounted(() => {
 }
 .llm-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
 }
 .llm-block {
