@@ -1,0 +1,278 @@
+"""Unified metadata-only task snapshots for the Web task center."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from web.api.services.chapter_self_check_plan import (
+    REVISION_BATCH_ACTIVE_STATUSES,
+    REVISION_BATCH_STALE_AFTER_SECONDS,
+    REVISION_BATCH_TERMINAL_STATUSES,
+)
+from web.api.services.generation_task_store import redact_sensitive_text
+from web.database import fetch_all
+
+
+GENERATION_TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
+
+
+async def build_task_snapshot_index(
+    task_manager: Any,
+    *,
+    novel_id: str | None = None,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Aggregate generation and revision batch tasks without returning content."""
+
+    safe_limit = max(1, min(int(limit or 100), 200))
+    generation_tasks = await task_manager.get_all_tasks()
+    snapshots: list[dict[str, Any]] = []
+
+    for task in generation_tasks:
+        if novel_id and task.get("novel_id") != novel_id:
+            continue
+        snapshots.append(_generation_task_snapshot(task))
+
+    for batch in _list_revision_batches(novel_id=novel_id, limit=safe_limit):
+        snapshots.append(_revision_batch_snapshot(batch))
+
+    snapshots.sort(key=_snapshot_sort_key, reverse=True)
+    snapshots = snapshots[:safe_limit]
+
+    return {
+        "items": snapshots,
+        "summary": _snapshot_summary(snapshots),
+        "filters": {
+            "novel_id": novel_id,
+            "limit": safe_limit,
+        },
+        "content_included": False,
+        "safeguards": {
+            "metadata_only": True,
+            "manuscript_content_returned": False,
+            "draft_content_returned": False,
+            "raw_self_check_returned": False,
+            "config_returned": False,
+            "secret_values_redacted": True,
+        },
+    }
+
+
+def _list_revision_batches(*, novel_id: str | None, limit: int) -> list[dict[str, Any]]:
+    params: tuple[Any, ...]
+    where = ""
+    if novel_id:
+        where = "WHERE novel_id = ?"
+        params = (novel_id, limit)
+    else:
+        params = (limit,)
+    return fetch_all(
+        f"""SELECT *
+            FROM chapter_revision_batches
+            {where}
+            ORDER BY updated_at DESC, created_at DESC
+            LIMIT ?""",
+        params,
+    )
+
+
+def _generation_task_snapshot(task: dict[str, Any]) -> dict[str, Any]:
+    task_id = str(task.get("task_id") or "")
+    status = str(task.get("status") or "unknown")
+    can_control = bool(task.get("can_control"))
+    is_terminal = bool(task.get("is_done")) or status in GENERATION_TERMINAL_STATUSES
+    error_message = _safe_text(task.get("error_message"))
+    recovery_hint = _safe_text(task.get("recovery_hint"))
+    return {
+        "id": f"generation:{task_id}",
+        "task_id": task_id,
+        "task_type": "generation",
+        "source": "generation_task",
+        "novel_id": task.get("novel_id"),
+        "status": status,
+        "is_terminal": is_terminal,
+        "progress_percent": _safe_float(task.get("progress_percent")),
+        "summary": {
+            "current_chapter": _safe_int(task.get("current_chapter")),
+            "total_chapters": _safe_int(task.get("total_chapters")),
+            "completed_chapters": _safe_int(task.get("completed_chapters")),
+            "failed_chapters": _safe_int(task.get("failed_chapters")),
+            "is_stale": bool(task.get("is_stale")),
+            "has_checkpoint": bool(task.get("has_checkpoint")),
+            "is_resumable": bool(task.get("is_resumable")),
+            "event_count": _safe_int(task.get("event_count")),
+            "error_count": _safe_int(task.get("error_count")),
+            "warning_count": _safe_int(task.get("warning_count")),
+        },
+        "controls": {
+            "can_cancel": can_control and status in {"pending", "running", "paused"},
+            "can_pause": can_control and status in {"pending", "running"},
+            "can_resume": can_control and status == "paused",
+            "can_retry": bool(task.get("is_resumable")),
+            "can_view_events": True,
+        },
+        "timestamps": {
+            "created_at": task.get("created_at"),
+            "started_at": task.get("started_at"),
+            "updated_at": task.get("updated_at") or task.get("last_update_at"),
+            "last_update_at": task.get("last_update_at"),
+            "completed_at": task.get("completed_at"),
+        },
+        "error_message": error_message,
+        "recovery_hint": recovery_hint,
+        "routes": {
+            "status": f"/api/generator/status/{task_id}",
+            "cancel": f"/api/generator/cancel/{task_id}",
+            "pause": f"/api/generator/pause/{task_id}",
+            "resume": f"/api/generator/continue/{task_id}",
+            "retry": f"/api/generator/resume/{task_id}",
+            "events": f"/api/generator/tasks/{task_id}/events",
+        },
+        "content_included": False,
+    }
+
+
+def _revision_batch_snapshot(batch: dict[str, Any]) -> dict[str, Any]:
+    batch_id = str(batch.get("id") or "")
+    status = str(batch.get("status") or "unknown")
+    total_items = _safe_int(batch.get("total_items"))
+    completed_count = _safe_int(batch.get("completed_count"))
+    failed_count = _safe_int(batch.get("failed_count"))
+    skipped_count = _safe_int(batch.get("skipped_count"))
+    processed_count = completed_count + failed_count + skipped_count
+    pending_count = max(total_items - processed_count, 0)
+    is_terminal = status in REVISION_BATCH_TERMINAL_STATUSES
+    recoverable = _revision_batch_recoverable(batch)
+    return {
+        "id": f"low_score_revision_batch:{batch_id}",
+        "task_id": batch_id,
+        "task_type": "low_score_revision_batch",
+        "source": "chapter_revision_batch",
+        "novel_id": batch.get("novel_id"),
+        "status": status,
+        "is_terminal": is_terminal,
+        "progress_percent": _batch_progress_percent(status, processed_count, total_items),
+        "summary": {
+            "total_items": total_items,
+            "completed_count": completed_count,
+            "failed_count": failed_count,
+            "skipped_count": skipped_count,
+            "pending_count": pending_count,
+            "llm_calls_performed": _safe_int(batch.get("llm_calls_performed")),
+            "max_llm_calls": _safe_int(batch.get("max_llm_calls")),
+            "auto_apply": bool(batch.get("auto_apply")),
+            "rerun_self_check": bool(batch.get("rerun_self_check")),
+            "recoverable": recoverable,
+        },
+        "controls": {
+            "can_cancel": status in REVISION_BATCH_ACTIVE_STATUSES,
+            "can_pause": False,
+            "can_resume": recoverable,
+            "can_retry": status in {"completed_with_issues", "failed"} and failed_count > 0,
+            "can_view_events": False,
+        },
+        "timestamps": {
+            "created_at": batch.get("created_at"),
+            "started_at": batch.get("created_at"),
+            "updated_at": batch.get("updated_at"),
+            "last_update_at": batch.get("updated_at"),
+            "completed_at": batch.get("updated_at") if is_terminal else None,
+        },
+        "error_message": "",
+        "recovery_hint": (
+            "revision batch appears stale and can be resumed"
+            if recoverable
+            else ""
+        ),
+        "routes": {
+            "status": f"/api/chapters/revision-batches/{batch_id}",
+            "cancel": f"/api/chapters/revision-batches/{batch_id}/cancel",
+            "retry": f"/api/chapters/revision-batches/{batch_id}/retry-failed",
+            "resume": f"/api/chapters/revision-batches/{batch_id}/resume",
+        },
+        "content_included": False,
+    }
+
+
+def _snapshot_summary(snapshots: list[dict[str, Any]]) -> dict[str, Any]:
+    active_statuses = {"pending", "running", "paused", "cancel_requested"}
+    actionable = [
+        item
+        for item in snapshots
+        if any(item["controls"].get(flag) for flag in ("can_cancel", "can_resume", "can_retry"))
+    ]
+    return {
+        "total": len(snapshots),
+        "generation_count": sum(1 for item in snapshots if item["task_type"] == "generation"),
+        "revision_batch_count": sum(
+            1 for item in snapshots if item["task_type"] == "low_score_revision_batch"
+        ),
+        "active_count": sum(1 for item in snapshots if item["status"] in active_statuses),
+        "terminal_count": sum(1 for item in snapshots if item["is_terminal"]),
+        "actionable_count": len(actionable),
+        "content_included": False,
+    }
+
+
+def _snapshot_sort_key(snapshot: dict[str, Any]) -> datetime:
+    timestamps = snapshot.get("timestamps") or {}
+    for key in ("updated_at", "last_update_at", "started_at", "created_at"):
+        parsed = _parse_timestamp(timestamps.get(key))
+        if parsed:
+            return parsed
+    return datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _revision_batch_recoverable(batch: dict[str, Any]) -> bool:
+    status = str(batch.get("status") or "")
+    if status not in {"pending", "running"}:
+        return False
+    updated_at = _parse_timestamp(batch.get("updated_at") or batch.get("created_at"))
+    if not updated_at:
+        return False
+    elapsed = datetime.now(timezone.utc) - updated_at
+    return elapsed.total_seconds() >= REVISION_BATCH_STALE_AFTER_SECONDS
+
+
+def _parse_timestamp(value: Any) -> datetime | None:
+    if not value:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _batch_progress_percent(status: str, processed_count: int, total_items: int) -> float:
+    if total_items <= 0:
+        return 100.0 if status in REVISION_BATCH_TERMINAL_STATUSES else 0.0
+    return round(min(max(processed_count / total_items * 100, 0.0), 100.0), 1)
+
+
+def _safe_text(value: Any) -> str:
+    if not value:
+        return ""
+    return redact_sensitive_text(str(value))[:500]
+
+
+def _safe_int(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _safe_float(value: Any) -> float:
+    try:
+        return round(float(value or 0.0), 1)
+    except (TypeError, ValueError):
+        return 0.0

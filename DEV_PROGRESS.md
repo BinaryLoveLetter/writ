@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M89: 统一任务快照 API 后端最小闭环 ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增 `GET /api/generator/task-snapshots`，聚合生成任务与低分章节批量修订任务，返回前端任务中心可消费的 metadata-only 快照。快照统一暴露 `task_type`、状态、进度、可执行控制项、时间戳、路由入口和摘要计数；生成任务沿用 `task_manager.get_all_tasks()`，修订批次读取 `chapter_revision_batches`，并对错误文本继续执行密钥形态脱敏。响应明确不返回正文、草稿、自检原文、配置详情或最近事件 payload。
+- **修改文件**: `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `tests/test_task_snapshot.py`, `tests/test_api_smoke.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\api\\services\\task_snapshot.py web\\api\\routes\\generator.py tests\\test_task_snapshot.py tests\\test_api_smoke.py` 通过；`pytest -q tests/test_task_snapshot.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m89_rescan -p no:cacheprovider` = 2 passed；`pytest -q tests/test_task_snapshot.py tests/test_api_smoke.py tests/test_generation_resume.py tests/test_chapter_self_check_plan.py --basetemp=.tmp\\pytest_m89_relevant -p no:cacheprovider` = 36 passed；`pytest -q --basetemp=.tmp\\pytest_m89_full -p no:cacheprovider` = 151 passed。
+- **发现与下一步**: 本轮只使用本地 SQLite 与 mock/合成任务数据，未调用真实外部 API，未记录或提交任何真实 API Key。统一任务快照目前是后端最小闭环，下一步可接入 Web 任务中心 UI，或继续补任务锁/事件表以增强多进程部署可靠性。
+- **提交**: 本轮提交
+
 ### M88: 低分批量修订 Worker 最小闭环 ✅
 - **日期**: 2026-05-11
 - **摘要**: Phase 11 任务可靠性主线启动：新增 `RevisionBatchWorker`，把低分章节批量修订的后台调度从路由中的裸 `asyncio.create_task` 抽离为专门 worker。worker 负责同一批次去重调度、pending 批次恢复、stale running 批次重置后恢复，以及应用关闭时取消进程内任务；FastAPI lifespan 启动时会扫描并恢复可处理的低分修订批次。业务状态仍由 SQLite 中的 `chapter_revision_batches` / `chapter_revision_batch_items` 持久化，响应继续 metadata-only。

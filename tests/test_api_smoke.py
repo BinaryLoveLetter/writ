@@ -333,6 +333,46 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert revision_batch_cancelled_data["content_included"] is False
         assert "林测试走进山门" not in json.dumps(revision_batch_cancelled_data, ensure_ascii=False)
 
+        db.execute_query(
+            """INSERT INTO generation_tasks
+               (id, novel_id, status, progress_json, current_chapter,
+                total_chapters, completed_chapters, failed_chapters, progress_percent,
+                error_message, started_at, last_update_at, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                "smoke-generation-task",
+                novel_id,
+                "running",
+                json.dumps({"estimated_time_remaining": 120}, ensure_ascii=False),
+                1,
+                3,
+                json.dumps([1]),
+                json.dumps([]),
+                33.3,
+                " ".join(["Bearer", "smoke-token"]),
+                "2026-05-11T00:00:00Z",
+                "2026-05-11T00:01:00Z",
+                "2026-05-11T00:00:00Z",
+                "2026-05-11T00:01:00Z",
+            ),
+        )
+        task_snapshots_resp = client.get(f"/api/generator/task-snapshots?novel_id={novel_id}")
+        assert task_snapshots_resp.status_code == 200
+        task_snapshots_data = task_snapshots_resp.json()["data"]
+        task_snapshots_payload = json.dumps(task_snapshots_data, ensure_ascii=False)
+        task_snapshot_types = {item["task_type"] for item in task_snapshots_data["items"]}
+        assert task_snapshots_data["content_included"] is False
+        assert task_snapshots_data["summary"]["generation_count"] >= 1
+        assert task_snapshots_data["summary"]["revision_batch_count"] >= 1
+        assert {"generation", "low_score_revision_batch"} <= task_snapshot_types
+        smoke_generation = next(
+            item for item in task_snapshots_data["items"]
+            if item["task_id"] == "smoke-generation-task"
+        )
+        assert smoke_generation["error_message"] == "[redacted-secret]"
+        assert "Bearer" not in task_snapshots_payload
+        assert "smoke-token" not in task_snapshots_payload
+
         retry_batch = chapter_self_check_plan.prepare_low_score_revision_batch(
             novel_id,
             limit=1,
