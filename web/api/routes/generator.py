@@ -264,6 +264,21 @@ async def list_tasks():
         raise HTTPException(status_code=500, detail="获取任务列表失败")
 
 
+@router.get("/tasks/{task_id}/events")
+async def get_task_events(task_id: str, limit: int = 50):
+    """获取单个生成任务的诊断事件流。"""
+    try:
+        result = await task_manager.get_task_events(task_id, limit=limit)
+        if not result:
+            raise HTTPException(status_code=404, detail="任务不存在")
+        return {"success": True, "data": result}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取任务事件失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="获取任务事件失败")
+
+
 class AIOutlineRequest(BaseModel):
     novel_id: str
     total_chapters: int = 50

@@ -11,6 +11,7 @@ import json
 import re
 from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
 
 from web.api.services.novel_generator import GenerationConfig, TaskProgress, _model_to_dict
 import web.database as db
@@ -103,9 +104,25 @@ class GenerationTaskStore:
                 updated_at TEXT DEFAULT CURRENT_TIMESTAMP
             )"""
         )
+        db.execute_query(
+            """CREATE TABLE IF NOT EXISTS generation_task_events (
+                id TEXT PRIMARY KEY,
+                task_id TEXT NOT NULL,
+                novel_id TEXT,
+                event_type TEXT NOT NULL,
+                severity TEXT DEFAULT 'info',
+                chapter_number INTEGER,
+                message TEXT DEFAULT '',
+                payload_json TEXT DEFAULT '{}',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
         db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_tasks_novel ON generation_tasks(novel_id)")
         db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_tasks_status ON generation_tasks(status)")
         db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_tasks_updated ON generation_tasks(updated_at)")
+        db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_task_events_task ON generation_task_events(task_id, created_at)")
+        db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_task_events_novel ON generation_task_events(novel_id, created_at)")
+        db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_task_events_type ON generation_task_events(event_type)")
 
     def upsert_task_snapshot(
         self,
@@ -170,6 +187,80 @@ class GenerationTaskStore:
         rows = db.fetch_all("SELECT * FROM generation_tasks ORDER BY updated_at DESC, created_at DESC")
         return [self._row_to_record(row) for row in rows]
 
+    def record_event(
+        self,
+        task_id: str,
+        event_type: str,
+        *,
+        novel_id: str | None = None,
+        severity: str = "info",
+        chapter_number: int | None = None,
+        message: str = "",
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        self.ensure_schema()
+        event_id = str(uuid4())
+        created_at = _utc_now()
+        clean_message = redact_sensitive_text(message or "")[:500]
+        db.execute_query(
+            """INSERT INTO generation_task_events
+               (id, task_id, novel_id, event_type, severity, chapter_number,
+                message, payload_json, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                event_id,
+                task_id,
+                novel_id,
+                event_type,
+                severity,
+                chapter_number,
+                clean_message,
+                _json_dumps(payload or {}),
+                created_at,
+            ),
+        )
+        return {
+            "id": event_id,
+            "task_id": task_id,
+            "novel_id": novel_id,
+            "event_type": event_type,
+            "severity": severity,
+            "chapter_number": chapter_number,
+            "message": clean_message,
+            "payload": sanitize_runtime_metadata(payload or {}),
+            "created_at": created_at,
+        }
+
+    def list_events(self, task_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        self.ensure_schema()
+        safe_limit = max(1, min(int(limit or 50), 200))
+        rows = db.fetch_all(
+            """SELECT * FROM generation_task_events
+               WHERE task_id = ?
+               ORDER BY created_at DESC
+               LIMIT ?""",
+            (task_id, safe_limit),
+        )
+        return [self._event_row_to_record(row) for row in rows]
+
+    def event_summary(self, task_id: str) -> dict[str, Any]:
+        self.ensure_schema()
+        rows = db.fetch_all(
+            """SELECT severity, COUNT(*) AS count
+               FROM generation_task_events
+               WHERE task_id = ?
+               GROUP BY severity""",
+            (task_id,),
+        )
+        counts = {row["severity"]: int(row["count"] or 0) for row in rows}
+        recent = self.list_events(task_id, limit=5)
+        return {
+            "event_count": sum(counts.values()),
+            "error_count": counts.get("error", 0),
+            "warning_count": counts.get("warning", 0),
+            "recent_events": recent,
+        }
+
     def _row_to_record(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
         if not row:
             return None
@@ -200,4 +291,18 @@ class GenerationTaskStore:
             "error_message": row.get("error_message") or None,
             "config": config,
             "updated_at": row.get("updated_at"),
+        }
+
+    def _event_row_to_record(self, row: dict[str, Any]) -> dict[str, Any]:
+        payload = _json_loads(row.get("payload_json"), {})
+        return {
+            "id": row["id"],
+            "task_id": row.get("task_id"),
+            "novel_id": row.get("novel_id"),
+            "event_type": row.get("event_type") or "",
+            "severity": row.get("severity") or "info",
+            "chapter_number": row.get("chapter_number"),
+            "message": row.get("message") or "",
+            "payload": payload if isinstance(payload, dict) else {},
+            "created_at": row.get("created_at") or "",
         }

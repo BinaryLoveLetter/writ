@@ -45,7 +45,20 @@ describe('GenerationTaskCenter', () => {
               has_checkpoint: true,
               checkpoint_completed_chapters: 3,
               checkpoint_total_chapters: 6,
-              recovery_hint: '任务心跳超时，可优先使用最近断点恢复。'
+              recovery_hint: '任务心跳超时，可优先使用最近断点恢复。',
+              event_count: 2,
+              warning_count: 1,
+              error_count: 0,
+              recent_events: [
+                {
+                  id: 'event-1',
+                  event_type: 'chapter_failed',
+                  severity: 'warning',
+                  chapter_number: 4,
+                  message: '第4章生成失败或超时。',
+                  created_at: '2026-05-11T00:00:00Z'
+                }
+              ]
             }
           ]
         }
@@ -82,6 +95,8 @@ describe('GenerationTaskCenter', () => {
     expect(wrapper.get('[data-testid="task-persisted-badge"]').text()).toContain('已落库')
     expect(wrapper.get('[data-testid="task-recovered-badge"]').text()).toContain('重启恢复')
     expect(wrapper.get('[data-testid="task-recovery-hint"]').text()).toContain('断点恢复')
+    expect(wrapper.get('[data-testid="task-diagnostics"]').text()).toContain('事件 2')
+    expect(wrapper.get('[data-testid="task-diagnostics"]').text()).toContain('章节失败')
     expect(wrapper.text()).toContain('断点 3/6 章')
   })
 

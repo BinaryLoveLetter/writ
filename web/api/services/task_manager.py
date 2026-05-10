@@ -86,6 +86,17 @@ class BackgroundTaskManager:
             lambda progress: self._on_progress_update(task_id, progress)
         )
         await self._persist_task_progress(task_id, progress)
+        await self._record_task_event(
+            task_id,
+            "task_started",
+            message="生成任务已创建。",
+            payload={
+                "total_chapters": config.total_chapters,
+                "chapter_length": config.chapter_length,
+                "sequential_generation": config.sequential_generation,
+                "start_chapter": start_chapter,
+            },
+        )
 
         completed = sorted(set(initial_completed_chapters or []))
         failed = sorted(set(initial_failed_chapters or []))
@@ -103,6 +114,17 @@ class BackgroundTaskManager:
                 task_id,
                 current_chapter=seeded_current,
                 chapter_failed=chapter_num,
+            )
+        if completed or failed:
+            await self._record_task_event(
+                task_id,
+                "task_resumed",
+                message="任务从断点恢复。",
+                payload={
+                    "completed_chapters": completed,
+                    "failed_chapters": failed,
+                    "start_chapter": start_chapter,
+                },
             )
         
         self._pause_events[task_id] = asyncio.Event()
@@ -130,6 +152,12 @@ class BackgroundTaskManager:
                 current_chapter=max(start_chapter - 1, 0),
                 status=TaskStatus.RUNNING
             )
+            await self._record_task_event(
+                task_id,
+                "task_running",
+                message="生成任务进入运行状态。",
+                payload={"start_chapter": start_chapter},
+            )
             
             if config.volumes:
                 await self._execute_volume_generation(task_id, config, start_chapter)
@@ -149,11 +177,24 @@ class BackgroundTaskManager:
             engine = self._task_engines.get(task_id)
             if engine:
                 await self._async_save_checkpoint(task_id, engine)
+            await self._record_task_event(
+                task_id,
+                "task_cancelled",
+                severity="warning",
+                message="任务已取消，已尝试保存最近断点。",
+            )
         
         except Exception as e:
             logger.error(f"❌ 任务 {task_id} 失败: {e}", exc_info=True)
             await progress_tracker.fail_task(task_id, str(e))
             await self._persist_task_progress(task_id)
+            await self._record_task_event(
+                task_id,
+                "task_failed",
+                severity="error",
+                message=str(e),
+                payload={"error_category": self._classify_error(e)},
+            )
             
             await self._save_generation_report(task_id, {
                 "success": False,
@@ -222,12 +263,25 @@ class BackgroundTaskManager:
                         current_chapter=chapter_num,
                         chapter_completed=chapter_num
                     )
+                    await self._record_task_event(
+                        task_id,
+                        "chapter_completed",
+                        chapter_number=chapter_num,
+                        message=f"第{chapter_num}章生成完成。",
+                    )
                 else:
                     total_failed += 1
                     await progress_tracker.update_progress(
                         task_id,
                         current_chapter=chapter_num,
                         chapter_failed=chapter_num
+                    )
+                    await self._record_task_event(
+                        task_id,
+                        "chapter_failed",
+                        severity="warning",
+                        chapter_number=chapter_num,
+                        message=f"第{chapter_num}章生成失败。",
                     )
                 
                 if self._should_save_checkpoint(chapter_num, config):
@@ -242,6 +296,12 @@ class BackgroundTaskManager:
         stats = engine.get_statistics()
         await progress_tracker.complete_task(task_id)
         await self._persist_task_progress(task_id)
+        await self._record_task_event(
+            task_id,
+            "task_completed",
+            message="分卷生成任务已完成。",
+            payload={"chapters_generated": total_successful, "chapters_failed": total_failed},
+        )
         self._checkpoint_manager.delete_checkpoint(task_id)
         
         logger.info(f"✅ 分卷生成完成: {total_successful}章成功, {total_failed}章失败")
@@ -296,12 +356,26 @@ class BackgroundTaskManager:
                     current_chapter=chapter_num,
                     chapter_completed=chapter_num
                 )
+                await self._record_task_event(
+                    task_id,
+                    "chapter_completed",
+                    chapter_number=chapter_num,
+                    message=f"第{chapter_num}章生成完成。",
+                )
             else:
                 total_failed += 1
                 await progress_tracker.update_progress(
                     task_id,
                     current_chapter=chapter_num,
                     chapter_failed=chapter_num
+                )
+                await self._record_task_event(
+                    task_id,
+                    "chapter_failed",
+                    severity="warning",
+                    chapter_number=chapter_num,
+                    message=f"第{chapter_num}章生成失败或超时。",
+                    payload={"error_category": "timeout_or_empty_result"},
                 )
             
             if self._should_save_checkpoint(chapter_num, config):
@@ -310,6 +384,12 @@ class BackgroundTaskManager:
         stats = engine.get_statistics()
         await progress_tracker.complete_task(task_id)
         await self._persist_task_progress(task_id)
+        await self._record_task_event(
+            task_id,
+            "task_completed",
+            message="顺序生成任务已完成。",
+            payload={"chapters_generated": total_successful, "chapters_failed": total_failed},
+        )
         self._checkpoint_manager.delete_checkpoint(task_id)
         
         logger.info(f"✅ 顺序生成完成: {total_successful}章成功, {total_failed}章失败")
@@ -343,13 +423,16 @@ class BackgroundTaskManager:
 
                 await self._wait_if_paused(task_id)
                 
-                result = await asyncio.wait_for(
-                    engine.generate_single_chapter(
-                        chapter_number=chapter_num,
-                        novel_id=config.novel_id
-                    ),
-                    timeout=CHAPTER_GENERATION_TIMEOUT
-                )
+                try:
+                    result = await asyncio.wait_for(
+                        engine.generate_single_chapter(
+                            chapter_number=chapter_num,
+                            novel_id=config.novel_id
+                        ),
+                        timeout=CHAPTER_GENERATION_TIMEOUT
+                    )
+                except asyncio.TimeoutError:
+                    result = None
                 
                 if result:
                     completed_chapters.add(chapter_num)
@@ -358,11 +441,25 @@ class BackgroundTaskManager:
                         current_chapter=chapter_num,
                         chapter_completed=chapter_num
                     )
+                    await self._record_task_event(
+                        task_id,
+                        "chapter_completed",
+                        chapter_number=chapter_num,
+                        message=f"第{chapter_num}章生成完成。",
+                    )
                 else:
                     await progress_tracker.update_progress(
                         task_id,
                         current_chapter=chapter_num,
                         chapter_failed=chapter_num
+                    )
+                    await self._record_task_event(
+                        task_id,
+                        "chapter_failed",
+                        severity="warning",
+                        chapter_number=chapter_num,
+                        message=f"第{chapter_num}章生成失败或超时。",
+                        payload={"error_category": "timeout_or_empty_result"},
                     )
                 
                 if self._should_save_checkpoint(chapter_num, config):
@@ -385,6 +482,12 @@ class BackgroundTaskManager:
         stats = engine.get_statistics()
         await progress_tracker.complete_task(task_id)
         await self._persist_task_progress(task_id)
+        await self._record_task_event(
+            task_id,
+            "task_completed",
+            message="并发生成任务已完成。",
+            payload={"chapters_generated": successful, "chapters_failed": failed},
+        )
         self._checkpoint_manager.delete_checkpoint(task_id)
         
         logger.info(f"✅ 并发生成完成: {successful}章成功, {failed}章失败")
@@ -489,6 +592,43 @@ class BackgroundTaskManager:
             )
         except Exception as exc:
             logger.warning(f"持久化生成任务快照失败: {task_id} {exc}")
+
+    async def _record_task_event(
+        self,
+        task_id: str,
+        event_type: str,
+        *,
+        severity: str = "info",
+        chapter_number: Optional[int] = None,
+        message: str = "",
+        payload: Optional[Dict] = None,
+    ):
+        config = self._task_configs.get(task_id)
+        try:
+            self._task_store.record_event(
+                task_id,
+                event_type,
+                novel_id=config.novel_id if config else None,
+                severity=severity,
+                chapter_number=chapter_number,
+                message=message,
+                payload=payload or {},
+            )
+        except Exception as exc:
+            logger.warning(f"记录生成任务事件失败: {task_id} {event_type} {exc}")
+
+    @staticmethod
+    def _classify_error(error: BaseException) -> str:
+        text = str(error).lower()
+        if isinstance(error, asyncio.TimeoutError) or "timeout" in text or "超时" in text:
+            return "timeout"
+        if "rate" in text or "429" in text or "频繁" in text:
+            return "rate_limit"
+        if "api" in text or "llm" in text or "provider" in text:
+            return "provider"
+        if "database" in text or "sqlite" in text:
+            return "database"
+        return "unknown"
     
     async def get_task_status(self, task_id: str) -> Optional[Dict]:
         """获取任务状态"""
@@ -499,15 +639,17 @@ class BackgroundTaskManager:
             if not persisted:
                 return None
             persisted.update(self._task_reliability_fields_from_snapshot(task_id, persisted))
+            persisted.update(self._task_store.event_summary(task_id))
             return persisted
         status = progress.status.value
+        task = self._tasks.get(task_id)
         
         return {
             "task_id": task_id,
             "novel_id": self._task_configs.get(task_id).novel_id if task_id in self._task_configs else None,
             "status": status,
             "is_done": status in {TaskStatus.COMPLETED.value, TaskStatus.FAILED.value, TaskStatus.CANCELLED.value},
-            "can_control": task_id in self._tasks,
+            "can_control": bool(task and not task.done()),
             "persisted": bool(self._task_store.get_task(task_id)),
             "recovered_from_db": False,
             "progress_percent": progress.progress_percent,
@@ -521,7 +663,8 @@ class BackgroundTaskManager:
             "started_at": progress.started_at.isoformat() if progress.started_at else None,
             **self._task_reliability_fields(task_id, progress, status),
             "completed_at": progress.completed_at.isoformat() if progress.completed_at else None,
-            "error_message": progress.error_message,
+                "error_message": progress.error_message,
+            **self._task_store.event_summary(task_id),
         }
     
     async def get_all_tasks(self) -> list:
@@ -554,12 +697,14 @@ class BackgroundTaskManager:
                 **self._task_reliability_fields(task_id, progress, status),
                 "completed_at": progress.completed_at.isoformat() if progress and progress.completed_at else None,
                 "error_message": progress.error_message if progress else None,
+                **self._task_store.event_summary(task_id),
             })
         for persisted in self._task_store.list_tasks():
             task_id = persisted["task_id"]
             if task_id in seen_task_ids:
                 continue
             persisted.update(self._task_reliability_fields_from_snapshot(task_id, persisted))
+            persisted.update(self._task_store.event_summary(task_id))
             tasks.append(persisted)
         return tasks
 
@@ -704,6 +849,12 @@ class BackgroundTaskManager:
                 status=TaskStatus.CANCELLED,
             )
             await self._persist_task_progress(task_id)
+            await self._record_task_event(
+                task_id,
+                "task_cancel_requested",
+                severity="warning",
+                message="用户请求取消任务。",
+            )
             logger.info(f"任务 {task_id} 已取消")
             return True
         
@@ -724,6 +875,12 @@ class BackgroundTaskManager:
             current_chapter=None,
             status=TaskStatus.PAUSED,
         )
+        await self._record_task_event(
+            task_id,
+            "task_paused",
+            severity="warning",
+            message="任务已暂停。",
+        )
         logger.info(f"任务 {task_id} 已暂停")
         return True
     
@@ -742,8 +899,24 @@ class BackgroundTaskManager:
             current_chapter=None,
             status=TaskStatus.RUNNING,
         )
+        await self._record_task_event(
+            task_id,
+            "task_continued",
+            message="任务已继续运行。",
+        )
         logger.info(f"任务 {task_id} 已恢复")
         return True
+
+    async def get_task_events(self, task_id: str, limit: int = 50) -> Optional[Dict]:
+        """Get diagnostic events for one task."""
+        if not await self.get_task_status(task_id):
+            return None
+        return {
+            "task_id": task_id,
+            "events": self._task_store.list_events(task_id, limit=limit),
+            "summary": self._task_store.event_summary(task_id),
+            "content_included": False,
+        }
     
     async def _save_generation_report(self, task_id: str, report: Dict):
         """保存生成报告"""

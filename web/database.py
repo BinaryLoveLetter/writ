@@ -305,6 +305,22 @@ def init_db():
     """)
 
     cursor.execute("""
+        CREATE TABLE IF NOT EXISTS generation_task_events (
+            id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL,
+            novel_id TEXT,
+            event_type TEXT NOT NULL,
+            severity TEXT DEFAULT 'info',
+            chapter_number INTEGER,
+            message TEXT DEFAULT '',
+            payload_json TEXT DEFAULT '{}',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (task_id) REFERENCES generation_tasks(id) ON DELETE CASCADE,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
+        )
+    """)
+
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS publish_calibrations (
             id TEXT PRIMARY KEY,
             novel_id TEXT NOT NULL,
@@ -363,6 +379,9 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_tasks_novel ON generation_tasks(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_tasks_status ON generation_tasks(status)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_tasks_updated ON generation_tasks(updated_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_task ON generation_task_events(task_id, created_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_novel ON generation_task_events(novel_id, created_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_type ON generation_task_events(event_type)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_publish_calibrations_novel ON publish_calibrations(novel_id, created_at)')
         conn.commit()
     except Exception as e:
@@ -466,6 +485,21 @@ def _migrate_db():
                     completed_at TEXT,
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
+                )""",
+            ]),
+            (9, "generation_task_events", [
+                """CREATE TABLE IF NOT EXISTS generation_task_events (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL,
+                    novel_id TEXT,
+                    event_type TEXT NOT NULL,
+                    severity TEXT DEFAULT 'info',
+                    chapter_number INTEGER,
+                    message TEXT DEFAULT '',
+                    payload_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (task_id) REFERENCES generation_tasks(id) ON DELETE CASCADE,
                     FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
                 )""",
             ]),

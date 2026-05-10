@@ -426,3 +426,76 @@ async def test_persisted_task_snapshot_survives_manager_restart(tmp_path, monkey
     assert status["persisted"] is True
 
     _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_task_event_store_redacts_sensitive_metadata(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services.generation_task_store import GenerationTaskStore
+    from web.api.services.novel_generator import GenerationConfig, TaskStatus, progress_tracker
+    from web.api.services.task_manager import BackgroundTaskManager
+
+    novel_id = "novel-task-events"
+    task_id = "task-events"
+    db.execute_query(
+        "INSERT INTO novels (id, title, target_chapters, chapter_length) VALUES (?, ?, ?, ?)",
+        (novel_id, "任务事件测试", 2, 1000),
+    )
+    config = GenerationConfig(novel_id=novel_id, total_chapters=2, chapter_length=1000)
+    await progress_tracker.create_progress(task_id, 2)
+    await progress_tracker.update_progress(task_id, 1, status=TaskStatus.RUNNING, chapter_failed=1)
+    progress = await progress_tracker.get_progress(task_id)
+
+    store = GenerationTaskStore()
+    store.upsert_task_snapshot(task_id, config, progress)
+    store.record_event(
+        task_id,
+        "chapter_failed",
+        novel_id=novel_id,
+        severity="warning",
+        chapter_number=1,
+        message="Provider returned Bearer fake-token",
+        payload={"api_key": "fake-value", "reason": "timeout"},
+    )
+
+    manager = BackgroundTaskManager()
+    event_payload = await manager.get_task_events(task_id, limit=5)
+    event = event_payload["events"][0]
+
+    assert event_payload["content_included"] is False
+    assert event_payload["summary"]["event_count"] == 1
+    assert event["event_type"] == "chapter_failed"
+    assert event["chapter_number"] == 1
+    assert "[redacted-secret]" in event["message"]
+    assert event["payload"]["api_key"] == "[redacted-secret]"
+    assert "fake-token" not in json.dumps(event_payload, ensure_ascii=False)
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_task_events_route_returns_diagnostic_stream(monkeypatch):
+    from fastapi import HTTPException
+    from web.api.routes import generator
+
+    async def fake_events(task_id, limit=50):
+        if task_id != "task-1":
+            return None
+        return {
+            "task_id": task_id,
+            "events": [{"event_type": "task_started", "message": "started"}],
+            "summary": {"event_count": 1},
+            "content_included": False,
+        }
+
+    monkeypatch.setattr(generator.task_manager, "get_task_events", fake_events)
+
+    response = await generator.get_task_events("task-1", limit=1)
+
+    assert response["success"] is True
+    assert response["data"]["content_included"] is False
+    assert response["data"]["events"][0]["event_type"] == "task_started"
+
+    with pytest.raises(HTTPException) as missing:
+        await generator.get_task_events("missing")
+    assert missing.value.status_code == 404

@@ -40,6 +40,20 @@
           </div>
           <div v-if="task.error_message" class="task-error-message">{{ task.error_message }}</div>
           <div v-if="task.recovery_hint" class="task-recovery-hint" data-testid="task-recovery-hint">{{ task.recovery_hint }}</div>
+          <div v-if="task.event_count" class="task-diagnostics" data-testid="task-diagnostics">
+            <div class="diagnostics-summary">
+              <span>事件 {{ task.event_count }}</span>
+              <span v-if="task.warning_count">警告 {{ task.warning_count }}</span>
+              <span v-if="task.error_count">错误 {{ task.error_count }}</span>
+            </div>
+            <div v-if="recentEvents(task).length > 0" class="diagnostics-events">
+              <div v-for="event in recentEvents(task)" :key="event.id || `${event.event_type}-${event.created_at}`" class="diagnostic-event" :class="event.severity">
+                <span>{{ eventTypeText(event.event_type) }}</span>
+                <span v-if="event.chapter_number">#{{ event.chapter_number }}</span>
+                <small>{{ event.message }}</small>
+              </div>
+            </div>
+          </div>
           <div v-if="failedNumbers(task).length > 0" class="failed-chapters">
             <span class="failed-label">失败章节</span>
             <button
@@ -157,6 +171,27 @@ function normalizedProgress(task) {
 
 function failedNumbers(task) {
   return Array.isArray(task.failed_chapter_numbers) ? task.failed_chapter_numbers : []
+}
+
+function recentEvents(task) {
+  return Array.isArray(task.recent_events) ? task.recent_events : []
+}
+
+function eventTypeText(type) {
+  const labels = {
+    task_started: '启动',
+    task_running: '运行',
+    task_resumed: '断点恢复',
+    task_paused: '暂停',
+    task_continued: '继续',
+    task_cancel_requested: '取消请求',
+    task_cancelled: '取消',
+    task_failed: '失败',
+    task_completed: '完成',
+    chapter_completed: '章节完成',
+    chapter_failed: '章节失败',
+  }
+  return labels[type] || type || '事件'
 }
 
 function shortTaskId(taskId = '') {
@@ -326,6 +361,35 @@ onMounted(() => {
   background: rgba(212, 168, 67, 0.08);
   font-size: 13px;
   line-height: 1.5;
+}
+.task-diagnostics {
+  margin-top: 8px;
+  padding: 8px 9px;
+  border: 1px solid rgba(144, 202, 249, 0.22);
+  border-radius: 6px;
+  background: rgba(33, 150, 243, 0.06);
+}
+.diagnostics-summary,
+.diagnostics-events { display: flex; flex-wrap: wrap; gap: 8px; }
+.diagnostics-summary { color: #90caf9; font-size: 12px; margin-bottom: 6px; }
+.diagnostic-event {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 7px;
+  color: var(--ink-light);
+  border: 1px solid var(--border-ink);
+  border-radius: 12px;
+  font-size: 12px;
+  background: rgba(0, 0, 0, 0.18);
+}
+.diagnostic-event.warning { color: #ffc107; border-color: rgba(255, 193, 7, 0.35); }
+.diagnostic-event.error { color: #ff7777; border-color: rgba(244, 67, 54, 0.35); }
+.diagnostic-event small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .failed-chapters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }

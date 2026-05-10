@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M64: Phase 9 运行日志与故障诊断面板 ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增 `generation_task_events` 任务事件表，任务启动、运行、断点恢复、章节完成/失败、暂停、继续、取消、失败和完成会写入元数据事件；新增 `/api/generator/tasks/{task_id}/events` 诊断 API，任务列表同步返回事件计数、警告/错误数量和最近事件；前端任务中心展示最近诊断事件，便于定位失败章节和运行状态。事件 payload 会剔除常见密钥字段与 Bearer 值，不保存正文
+- **修改文件**: `web/database.py`, `web/api/services/generation_task_store.py`, `web/api/services/task_manager.py`, `web/api/routes/generator.py`, `tests/test_generation_resume.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/src/tests/task-center.test.js`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_generation_resume.py --basetemp=.tmp\\pytest_phase9_task_events -p no:cacheprovider` = 13 passed；`npm test -- src/tests/task-center.test.js --run` = 3 passed；`python -m py_compile web\\api\\services\\task_manager.py web\\api\\services\\generation_task_store.py web\\api\\routes\\generator.py web\\database.py` 通过
+- **提交**: 待提交
+
 ### M63: Phase 9 任务持久化与重启恢复 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增 `generation_tasks` SQLite 快照表和任务快照存储服务，生成任务启动、进度更新、暂停、继续、取消、失败和完成时会安全落库；`/api/generator/tasks` 与 `/api/generator/status/{task_id}` 可在内存任务丢失后返回数据库快照，并标记 `persisted`、`recovered_from_db`、`can_control`、心跳超时和断点恢复建议；前端任务中心展示“已落库/重启恢复”状态。任务快照只保存配置、进度、章节编号和错误元数据，并会剔除常见密钥形态
