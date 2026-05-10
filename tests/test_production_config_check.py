@@ -122,6 +122,12 @@ def test_production_config_check_reports_web_deployment_docs(tmp_path):
     (tmp_path / "MANUAL_ACTIONS.md").write_text("", encoding="utf-8")
     (tmp_path / "WEB_DEPLOYMENT_RUNBOOK.md").write_text("runbook", encoding="utf-8")
     (tmp_path / ".env.production.example").write_text("LLM_API_KEY=replace-with-provider-secret\n", encoding="utf-8")
+    (tmp_path / "Dockerfile").write_text("FROM python:3.11-slim\n", encoding="utf-8")
+    (tmp_path / "scripts" / "start_production.py").write_text("", encoding="utf-8")
+    (tmp_path / "scripts" / "production_preflight.py").write_text("", encoding="utf-8")
+    deploy = tmp_path / "deploy"
+    deploy.mkdir()
+    (deploy / "nginx-writ.example.conf").write_text("server {}", encoding="utf-8")
 
     results = run_checks(
         tmp_path,
@@ -140,6 +146,10 @@ def test_production_config_check_reports_web_deployment_docs(tmp_path):
     by_id = {item.id: item for item in results}
     assert by_id["release.web_runbook"].status == PASS
     assert by_id["release.env_template"].status == PASS
+    assert by_id["release.dockerfile"].status == PASS
+    assert by_id["release.production_start"].status == PASS
+    assert by_id["release.production_preflight"].status == PASS
+    assert by_id["release.nginx_example"].status == PASS
 
 
 def test_production_config_check_text_groups_by_severity(tmp_path):

@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 import logging
 import sys
 import time
+import os
 from pathlib import Path
 from collections import defaultdict
 
@@ -62,7 +63,6 @@ app = FastAPI(
 )
 
 # 配置CORS（允许前端跨域访问）
-import os
 import hmac
 
 ALLOWED_ORIGINS = os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001").split(",")
@@ -268,7 +268,58 @@ async def api_root():
 @app.get("/health")
 async def health_check():
     """健康检查"""
-    return {"success": True, "data": {"status": "healthy", "theme": "tianzhang_yunjin"}}
+    from web.database import DB_DIR, DB_PATH, BACKUP_DIR
+
+    logs_dir = Path(os.environ.get("LOG_DIR", str(Path(_PROJECT_ROOT) / "logs")))
+    frontend_dist = _FRONTEND_DIST
+    checks = {
+        "database_dir": {
+            "path": str(DB_DIR),
+            "exists": DB_DIR.exists(),
+            "writable": _path_writable(DB_DIR),
+        },
+        "database_file": {
+            "path": str(DB_PATH),
+            "exists": DB_PATH.exists(),
+        },
+        "backup_dir": {
+            "path": str(BACKUP_DIR),
+            "exists": BACKUP_DIR.exists(),
+            "writable": _path_writable(BACKUP_DIR),
+        },
+        "logs_dir": {
+            "path": str(logs_dir),
+            "exists": logs_dir.exists(),
+            "writable": _path_writable(logs_dir),
+        },
+        "frontend_dist": {
+            "path": str(frontend_dist),
+            "exists": frontend_dist.exists(),
+            "index_exists": (frontend_dist / "index.html").exists(),
+        },
+    }
+    blockers = [
+        name for name, item in checks.items()
+        if item.get("writable") is False
+    ]
+    return {
+        "success": True,
+        "data": {
+            "status": "healthy" if not blockers else "degraded",
+            "theme": "tianzhang_yunjin",
+            "mode": "production" if os.environ.get("RELOAD", "false").lower() == "false" else "development",
+            "checks": checks,
+            "blockers": blockers,
+            "secret_values_exposed": False,
+        }
+    }
+
+
+def _path_writable(path: Path) -> bool:
+    current = path if path.exists() else path.parent
+    while not current.exists() and current != current.parent:
+        current = current.parent
+    return os.access(str(current), os.W_OK)
 
 
 # 挂载静态文件（前端构建产物）- 必须放在所有路由之后

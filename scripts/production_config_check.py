@@ -261,6 +261,10 @@ def run_checks(root: Path | None = None, env: Mapping[str, str] | None = None) -
     deployment_docs = [
         ("WEB_DEPLOYMENT_RUNBOOK.md", "release.web_runbook", "Web/API deployment runbook"),
         (".env.production.example", "release.env_template", "Non-secret production environment template"),
+        ("Dockerfile", "release.dockerfile", "Docker production image recipe"),
+        ("scripts/start_production.py", "release.production_start", "Production start script"),
+        ("scripts/production_preflight.py", "release.production_preflight", "Production preflight script"),
+        ("deploy/nginx-writ.example.conf", "release.nginx_example", "Reverse proxy/HTTPS example"),
     ]
     for filename, check_id, label in deployment_docs:
         if (root / filename).exists():

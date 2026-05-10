@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M68: Phase 9 生产部署实操化 ✅
+- **日期**: 2026-05-11
+- **摘要**: 补齐 Web/API 生产部署实操链路，新增 Docker 生产镜像、`.dockerignore`、生产启动脚本、生产预检脚本和 Nginx/HTTPS 反代示例；`/health` 增强为返回数据库、备份、日志目录、前端构建产物和密钥暴露状态的运行时检查。修复 `scripts/start_production.py` 以脚本方式启动时仓库根目录不可导入的问题，确保 Docker 默认启动命令可用。部署文档继续只记录环境变量名和安全占位符，不记录真实 API Key
+- **修改文件**: `Dockerfile`, `.dockerignore`, `deploy/nginx-writ.example.conf`, `scripts/start_production.py`, `scripts/production_preflight.py`, `scripts/production_config_check.py`, `WEB_DEPLOYMENT_RUNBOOK.md`, `web/main.py`, `tests/test_production_deployment.py`, `tests/test_production_config_check.py`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_production_deployment.py tests/test_production_config_check.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_phase9_deploy3 -p no:cacheprovider` = 10 passed；`pytest -q --basetemp=.tmp\\pytest_phase9_full_deploy -p no:cacheprovider` = 124 passed；`npm test -- --run` = 47 passed；`npm run build` 通过；`python -m py_compile scripts\\start_production.py scripts\\production_preflight.py scripts\\production_config_check.py web\\main.py` 通过；`python scripts\\smoke_check.py --port 8797 --wait-seconds 90` 通过；生产配置检查在本地无 `AUTH_TOKEN` 时按设计阻断，在模拟生产变量下 `ok=true`；`scripts\\start_production.py` 临时服务启动后 `/health` 返回 `healthy`；浏览器人工查看首页、数据库管理页和作品详情页，截图位于 `.tmp\\phase9_browser_screenshots\\`
+- **提交**: 待提交
+
 ### M67: Phase 9 发布质量校准闭环 ✅
 - **日期**: 2026-05-11
 - **摘要**: 发布校准报告从记录列表升级为闭环分析，新增人工结论与自动门槛差异统计、平均评分差异、问题标签排名和阈值建议；新增 `/api/novels/{novel_id}/publish-calibration-report` 元数据报告 API，发布就绪面板展示校准摘要、建议和最近记录。报告继续不保存正文、不导出证据片段、不包含密钥

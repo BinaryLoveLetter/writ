@@ -61,16 +61,38 @@ From the repository root:
 This validates `/health`, `/api`, and the built frontend without calling real
 LLM providers.
 
+## One-Command Preflight
+
+```powershell
+.venv\Scripts\python.exe scripts\production_preflight.py --port 8800
+```
+
+This runs production config checks, backend tests, frontend build, and smoke
+check in sequence. Use `--skip-tests`, `--skip-frontend`, or `--skip-smoke`
+only when that step is already covered by CI.
+
 ## Runtime
 
 Example local production-like command:
 
 ```powershell
-.venv\Scripts\python.exe -m uvicorn web.main:app --host 0.0.0.0 --port 8000
+$env:RELOAD="false"
+$env:DB_DIR="D:\writ-data"
+$env:LOG_DIR="D:\writ-logs"
+.venv\Scripts\python.exe scripts\start_production.py
 ```
 
 Put the app behind HTTPS and a reverse proxy when exposing it outside a private
 machine.
+
+Docker:
+
+```powershell
+docker build -t writ-web .
+docker run --rm -p 8000:8000 --env-file .env.local -v D:\writ-data:/data writ-web
+```
+
+Reverse proxy / HTTPS example: `deploy/nginx-writ.example.conf`.
 
 ## Data And Backups
 

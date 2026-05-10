@@ -1,0 +1,79 @@
+"""Run production-oriented local preflight commands."""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@dataclass(frozen=True)
+class PreflightStep:
+    name: str
+    command: list[str]
+    cwd: Path
+
+
+def build_preflight_steps(
+    root: Path = ROOT,
+    *,
+    port: int = 8800,
+    skip_frontend: bool = False,
+    skip_tests: bool = False,
+    skip_smoke: bool = False,
+) -> list[PreflightStep]:
+    python = sys.executable
+    steps = [
+        PreflightStep("production-config", [python, "scripts/production_config_check.py", "--format", "json"], root),
+    ]
+    if not skip_tests:
+        steps.append(PreflightStep("backend-tests", [python, "-m", "pytest", "-q"], root))
+    if not skip_frontend:
+        steps.append(PreflightStep("frontend-build", ["npm", "run", "build"], root / "web" / "frontend"))
+    if not skip_smoke:
+        steps.append(
+            PreflightStep(
+                "smoke",
+                [python, "scripts/smoke_check.py", "--port", str(port), "--wait-seconds", "90"],
+                root,
+            )
+        )
+    return steps
+
+
+def run_steps(steps: list[PreflightStep]) -> int:
+    for step in steps:
+        print(f"[preflight] {step.name}: {' '.join(step.command)}")
+        completed = subprocess.run(step.command, cwd=str(step.cwd), check=False)
+        if completed.returncode != 0:
+            print(f"[preflight] failed: {step.name}", file=sys.stderr)
+            return completed.returncode
+    print("[preflight] passed")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run Writ production preflight checks.")
+    parser.add_argument("--port", type=int, default=8800)
+    parser.add_argument("--skip-frontend", action="store_true")
+    parser.add_argument("--skip-tests", action="store_true")
+    parser.add_argument("--skip-smoke", action="store_true")
+    args = parser.parse_args(argv)
+    return run_steps(
+        build_preflight_steps(
+            ROOT,
+            port=args.port,
+            skip_frontend=args.skip_frontend,
+            skip_tests=args.skip_tests,
+            skip_smoke=args.skip_smoke,
+        )
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
