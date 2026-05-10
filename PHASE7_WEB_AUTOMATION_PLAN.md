@@ -92,14 +92,15 @@
 目标：形成每轮发布前可重复执行的验证流程。
 
 执行步骤：
-- 汇总后端、前端、构建、烟雾、浏览器和 live 演练命令。
-- 标注哪些检查会调用真实 LLM，哪些不会。
-- 把截图验证路径和失败排查写入文档。
-- 将最终状态同步到 `AUTOMATION_READINESS_REVIEW.md`。
+- [x] 汇总后端、前端、构建、烟雾、浏览器和 live 演练命令。
+- [x] 标注哪些检查会调用真实 LLM，哪些不会。
+- [x] 把截图验证路径和失败排查写入文档。
+- [x] 将最终状态同步到 `AUTOMATION_READINESS_REVIEW.md`。
 
 验证：
 - `pytest`
 - `npm test`
 - `npm run build`
 - `scripts/smoke_check.py`
-- 浏览器截图复核。
+- `npm run e2e:browser`
+- 浏览器截图复核：`.tmp\\browser-e2e-next-actions.png`

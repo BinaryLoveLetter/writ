@@ -1,40 +1,58 @@
-# Production Checklist
+# Production And Release Verification Checklist
 
-Use this before exposing the app outside a private local machine.
+Use this before exposing the Web/API product outside a private local machine.
+Routine checks below do not call real LLM providers unless marked `Live LLM`.
 
 ## Required Preflight
 
+| Check | Command | Live LLM | Expected |
+| --- | --- | --- | --- |
+| Python regression | `.venv\Scripts\python.exe -m pytest -q --basetemp=.tmp\pytest_release -p no:cacheprovider` | No | Current baseline passes |
+| Frontend unit tests | `npm test -- --run` from `web/frontend` | No | Current baseline passes |
+| Frontend build | `npm run build` from `web/frontend` | No | `dist/` is generated |
+| Browser E2E and screenshot | `npm run e2e:browser` from `web/frontend` | No | Passes and writes `.tmp\browser-e2e-next-actions.png` |
+| Smoke check | `.venv\Scripts\python.exe scripts\smoke_check.py` | No | `/health`, `/api`, and built frontend pass |
+| Production preflight | `.venv\Scripts\python.exe scripts\production_config_check.py --strict` | No | No blockers or warnings for deployment env |
+| Secret scan | Run the tracked-file provider-key regex scan used in the project workflow | No | No tracked-file matches |
+
+## Publishing Gate
+
+Run after generation and before export/manual publishing review:
+
 ```bash
-.venv\Scripts\python.exe scripts\production_config_check.py
+.venv\Scripts\python.exe scripts\publish_readiness_check.py --novel-id <novel_id>
+.venv\Scripts\python.exe scripts\publish_calibration_report.py --novel-id <novel_id>
 ```
 
-The script prints pass/warn/blocker items and never prints secret values. It
-checks authentication, CORS, LLM provider settings, ignored credential/runtime
-paths, frontend build output, database location, and the publish-readiness CLI.
+Both commands are offline and do not call real LLM providers. The calibration
+report is metadata-only and must not contain manuscript text or provider keys.
 
-For automation-friendly output:
+## Optional Live LLM Checks
 
-```bash
-.venv\Scripts\python.exe scripts\production_config_check.py --format json
-```
+Run only when provider quota usage is intentional:
 
-## Must Configure
+| Check | Command | Output |
+| --- | --- | --- |
+| Provider connectivity | `.venv\Scripts\python.exe scripts\llm_connection_check.py --live --max-tokens 16 --timeout 45` | Redacted status output |
+| MiniMax production drill | `.venv\Scripts\python.exe scripts\live_minimax_e2e_check.py --root-url http://127.0.0.1:8000 --chapters 6 --chapter-length 1000 --breakpoint-count 2 --export-formats json,txt,markdown --report-output .tmp\live_minimax_report.json --keep-data` | Stats-only JSON report |
+
+## Manual Production Settings
 
 - `AUTH_TOKEN`: required before the backend is reachable over a network.
-- `ADMIN_TOKEN`: recommended as a separate token for database/config endpoints.
+- `ADMIN_TOKEN`: set separately from `AUTH_TOKEN`.
 - `ALLOWED_ORIGINS`: set to the exact deployed frontend origin; do not use `*`.
 - `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, optional `LLM_BASE_URL`: configure outside committed files.
-- `DB_DIR`: point to a persistent backed-up volume in production.
+- `DB_DIR`: use a persistent backed-up absolute path outside the git checkout.
 
 ## Do Not Commit
 
 - `.env`, `.env.local`, API keys, bearer tokens, cookies, private URLs with embedded secrets.
 - `data/`, `.tmp/`, logs, generated exports, local SQLite databases.
+- Browser screenshots and live drill reports under `.tmp/`.
 
-## Release Flow
+## Troubleshooting
 
-1. Run stable backend tests: `.venv\Scripts\python.exe -m pytest -q`.
-2. Run frontend tests and build from `web/frontend`: `npm test -- --run` and `npm run build`.
-3. Run `scripts\smoke_check.py` against the built frontend/backend.
-4. Run `scripts\production_config_check.py`; fix blockers before deployment.
-5. After generation, run `scripts\publish_readiness_check.py --novel-id <novel_id>` before export/manual publishing review.
+- If Python tests fail under the default temp/cache path on Windows, rerun with `--basetemp=.tmp\pytest_<unique> -p no:cacheprovider`.
+- If browser E2E fails to launch, set `BROWSER_EXECUTABLE_PATH` to local Chrome or Edge.
+- If `production_config_check.py --strict` fails locally because `AUTH_TOKEN` or production `DB_DIR` is missing, that is expected for local development; deployment environments must clear it.
+- If publish-gated export returns `ready=false`, fix the blockers from `/api/novels/{novel_id}/publish-readiness` before exporting.

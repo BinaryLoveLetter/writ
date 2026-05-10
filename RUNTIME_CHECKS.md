@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-105 passed
+113 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
