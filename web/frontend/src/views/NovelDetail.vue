@@ -134,6 +134,8 @@
       @run-quality-check="openChapterByNumber"
     />
 
+    <LlmControlPanel :novel-id="novelId" />
+
     <div id="section-chapters" class="section gothic-card">
       <div class="section-header">
         <div class="tab-group">
@@ -347,6 +349,7 @@ import FullNovelGenerator from '../components/FullNovelGenerator.vue'
 import GenerationTaskCenter from '../components/GenerationTaskCenter.vue'
 import PublishReadinessPanel from '../components/PublishReadinessPanel.vue'
 import ChapterInterventionPanel from '../components/ChapterInterventionPanel.vue'
+import LlmControlPanel from '../components/LlmControlPanel.vue'
 
 const route = useRoute()
 const router = useRouter()

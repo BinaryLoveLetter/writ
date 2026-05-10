@@ -27,10 +27,10 @@ Make the Web/API product the primary daily workflow for full-process automated w
 
 ## 4. LLM Cost And Quality Control
 
-- [ ] Add a Web-facing LLM control report with model routing, call counters, risk flags, and estimated generation budget.
-- [ ] Keep real provider calls opt-in and clearly marked.
-- [ ] Add configurable budget hints without recording secret values.
-- [ ] Add backend and frontend coverage for the report.
+- [x] Add a Web-facing LLM control report with model routing, call counters, risk flags, and estimated generation budget.
+- [x] Keep real provider calls opt-in and clearly marked.
+- [x] Add configurable budget hints without recording secret values.
+- [x] Add backend and frontend coverage for the report.
 
 ## 5. Production Deployment Preparation
 

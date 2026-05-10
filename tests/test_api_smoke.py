@@ -1,3 +1,5 @@
+import json
+
 from fastapi.testclient import TestClient
 
 
@@ -115,6 +117,18 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
             "rule_audit",
             "continue",
         }
+
+        llm_report_resp = client.get(f"/api/novels/{novel_id}/llm-control-report")
+        assert llm_report_resp.status_code == 200
+        llm_report = llm_report_resp.json()["data"]
+        assert llm_report["llm_calls"] is False
+        assert llm_report["secret_values_exposed"] is False
+        report_text = json.dumps(llm_report)
+        assert "LLM_API_KEY" not in report_text
+        assert "sk-" not in report_text
+        assert llm_report["budget"]["target_chapters"] == 3
+        assert llm_report["budget"]["written_chapters"] == 1
+        assert llm_report["budget"]["remaining_chapters"] == 2
 
         export_resp = client.get(f"/api/chapters/export/{novel_id}?format=json")
         assert export_resp.status_code == 200

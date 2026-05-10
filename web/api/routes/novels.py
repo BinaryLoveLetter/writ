@@ -120,6 +120,83 @@ def cost_report() -> Dict[str, Any]:
     return {"success": True, "data": report}
 
 
+@router.get("/{novel_id}/llm-control-report")
+def get_novel_llm_control_report(novel_id: str) -> Dict[str, Any]:
+    """Return safe LLM routing and budget guidance for one novel without exposing secrets."""
+    novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="小说不存在")
+
+    chapters = fetch_all(
+        "SELECT word_count FROM chapters WHERE novel_id = ?",
+        (novel_id,),
+    )
+
+    from config import config as app_config
+    from llm_client import get_router
+
+    router = get_router()
+    cost = router.get_cost_report()
+
+    target_chapters = int(novel.get("target_chapters") or DEFAULT_TARGET_CHAPTERS)
+    chapter_length = int(novel.get("chapter_length") or DEFAULT_CHAPTER_LENGTH)
+    written_chapters = len(chapters)
+    written_words = sum(int(ch.get("word_count") or 0) for ch in chapters)
+    remaining_chapters = max(target_chapters - written_chapters, 0)
+    estimated_remaining_words = remaining_chapters * chapter_length
+    estimated_prompt_tokens = int(estimated_remaining_words * 1.4)
+    estimated_completion_tokens = int(estimated_remaining_words * 1.2)
+    estimated_total_tokens = estimated_prompt_tokens + estimated_completion_tokens
+    estimated_writing_calls = remaining_chapters
+    estimated_monitoring_calls = remaining_chapters * 2
+
+    warnings = []
+    if not app_config.llm_api_key:
+        warnings.append("LLM_API_KEY is not configured.")
+    if remaining_chapters > 50 and not cost.get("is_dual_model"):
+        warnings.append("Long generation is using a single model path; consider a cheaper monitoring model.")
+    if estimated_total_tokens > 1_000_000:
+        warnings.append("Estimated remaining token budget is high; run a short live drill before full generation.")
+
+    return {
+        "success": True,
+        "data": {
+            "novel_id": novel_id,
+            "llm_calls": False,
+            "secret_values_exposed": False,
+            "routing": {
+                "provider": app_config.llm_provider,
+                "writing_model": cost.get("writing_model") or app_config.llm_model,
+                "monitoring_model": cost.get("monitoring_model") or app_config.monitoring_llm_model or app_config.llm_model,
+                "is_dual_model": bool(cost.get("is_dual_model")),
+                "api_key_configured": bool(app_config.llm_api_key),
+                "monitoring_key_configured": bool(app_config.monitoring_llm_api_key),
+                "base_url_configured": bool(app_config.llm_base_url),
+            },
+            "usage": {
+                "writing_calls": cost.get("writing_calls", 0),
+                "monitoring_calls": cost.get("monitoring_calls", 0),
+                "total_calls": cost.get("total_calls", 0),
+                "monitoring_ratio": cost.get("monitoring_ratio", 0),
+            },
+            "budget": {
+                "target_chapters": target_chapters,
+                "written_chapters": written_chapters,
+                "remaining_chapters": remaining_chapters,
+                "chapter_length": chapter_length,
+                "written_words": written_words,
+                "estimated_remaining_words": estimated_remaining_words,
+                "estimated_prompt_tokens": estimated_prompt_tokens,
+                "estimated_completion_tokens": estimated_completion_tokens,
+                "estimated_total_tokens": estimated_total_tokens,
+                "estimated_writing_calls": estimated_writing_calls,
+                "estimated_monitoring_calls": estimated_monitoring_calls,
+            },
+            "warnings": warnings,
+        },
+    }
+
+
 def _readiness_options_from_query(
     min_progress_pct: float = 100.0,
     min_overall_health: float = 70.0,

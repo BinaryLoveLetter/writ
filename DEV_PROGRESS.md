@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M58: LLM 成本与质量控制报告 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增单作品 LLM 控制报告 API，安全返回模型路由、调用计数、剩余章节/字数/token 预算和风险提示；作品详情页新增 LLM 成本与质量控制面板，明确报告本身不调用真实 LLM，且只展示 key 是否配置，不输出任何密钥值
+- **修改文件**: `web/api/routes/novels.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/LlmControlPanel.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/tests/llm-control-panel.test.js`, `PHASE8_WEB_PRODUCT_PLAN.md`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_api_smoke.py --basetemp=.tmp\\pytest_phase8_llm_control -p no:cacheprovider` = 1 passed；`npm test -- src/tests/llm-control-panel.test.js --run` = 1 passed
+- **提交**: 待提交
+
 ### M57: 章节级人工干预面板 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增离线章节干预 API，汇总每章字数、自检状态、发布检查问题、优先级和可执行动作；作品详情页新增章节人工干预面板，可直接进入编辑、清单检查和质量审计入口，不调用真实 LLM、不记录密钥或隐藏提示
