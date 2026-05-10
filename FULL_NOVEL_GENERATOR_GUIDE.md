@@ -108,6 +108,8 @@ async with semaphore:
 POST /api/generator/start          # 启动生成
 GET  /api/generator/status/{id}    # 查询状态
 POST /api/generator/cancel/{id}    # 取消任务
+POST /api/generator/pause/{id}     # 暂停任务
+POST /api/generator/continue/{id}  # 继续任务
 GET  /api/generator/tasks          # 任务列表
 ```
 
@@ -317,9 +319,9 @@ MiniMax价格：0.005元/1000 tokens
    - 改进：集成朱雀检测API
    - 优先级：P2
 
-4. **暂停/恢复公开入口**
-   - 现状：任务管理器已有暂停/恢复能力，但 Web API/前端主要暴露取消与断点恢复
-   - 改进：补充公开的暂停/继续接口与前端按钮
+4. **暂停/恢复前端按钮**
+   - 现状：Web API 已提供 `/api/generator/pause/{task_id}` 和 `/api/generator/continue/{task_id}`
+   - 改进：在前端任务面板中补充暂停/继续按钮
    - 优先级：P2
 
 ### 未来优化

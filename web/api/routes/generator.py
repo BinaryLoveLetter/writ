@@ -222,6 +222,34 @@ async def cancel_task(task_id: str):
     }
 
 
+@router.post("/pause/{task_id}")
+async def pause_task(task_id: str):
+    """暂停运行中的生成任务"""
+    success = await task_manager.pause_task(task_id)
+
+    if not success:
+        raise HTTPException(status_code=404, detail="任务不存在或已完成")
+
+    return {
+        "success": True,
+        "data": {"message": "任务已暂停"}
+    }
+
+
+@router.post("/continue/{task_id}")
+async def continue_task(task_id: str):
+    """继续已暂停的生成任务"""
+    success = await task_manager.resume_task(task_id)
+
+    if not success:
+        raise HTTPException(status_code=404, detail="任务不存在")
+
+    return {
+        "success": True,
+        "data": {"message": "任务已继续"}
+    }
+
+
 @router.get("/tasks")
 async def list_tasks():
     """列出所有任务"""

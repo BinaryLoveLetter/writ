@@ -181,6 +181,13 @@
 - **验证**: 文档检查通过，未修改运行代码
 - **提交**: 已提交
 
+### M34: 生成任务暂停/继续 API ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `POST /api/generator/pause/{task_id}` 与 `POST /api/generator/continue/{task_id}`，将任务管理器已有暂停/恢复能力开放给 Web 层；更新一键生成指南 API 列表和剩余前端按钮说明
+- **修改文件**: `web/api/routes/generator.py`, `tests/test_generation_resume.py`, `FULL_NOVEL_GENERATOR_GUIDE.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile` 通过；`tests/test_generation_resume.py tests/test_pipeline_persistence.py` = 10 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 99 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -265,6 +272,7 @@
 ## 变更日志
 
 ### 2026-05-10
+- 新增生成任务暂停/继续 Web API：`POST /api/generator/pause/{task_id}` 和 `POST /api/generator/continue/{task_id}`，复用任务管理器已有暂停/恢复能力；更新后端稳定测试基线为 99 passed
 - 更新 `FULL_NOVEL_GENERATOR_GUIDE.md`：移除“断点恢复未完成/TODO”等过时描述，改为当前检查点查询、断点恢复 API、WebSocket 推送和剩余 UI 改进说明
 - 新增发布就绪 Web API：`GET /api/novels/{novel_id}/publish-readiness` 返回离线发布门槛结果，`GET /api/novels/publish-readiness/thresholds` 返回阈值说明；不调用真实 LLM
 - 一键全流程 pipeline 的 `publish_readiness` 下一步目标改为 Web API；`tests/test_api_smoke.py` 和 `tests/test_publish_readiness.py` 覆盖 HTTP 路径、阈值说明和函数级结果；更新后端稳定测试基线为 98 passed

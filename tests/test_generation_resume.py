@@ -155,3 +155,37 @@ def test_checkpoint_interval_config_defaults_and_accepts_one():
     fast_config = GenerationConfig(novel_id="novel-1", total_chapters=2, checkpoint_interval=1)
     assert BackgroundTaskManager._should_save_checkpoint(1, fast_config) is True
     assert BackgroundTaskManager._should_save_checkpoint(2, fast_config) is True
+
+
+@pytest.mark.asyncio
+async def test_pause_and_continue_routes_delegate_to_task_manager(monkeypatch):
+    from fastapi import HTTPException
+    from web.api.routes import generator
+
+    calls = []
+
+    async def fake_pause(task_id):
+        calls.append(("pause", task_id))
+        return task_id == "task-1"
+
+    async def fake_resume(task_id):
+        calls.append(("continue", task_id))
+        return task_id == "task-1"
+
+    monkeypatch.setattr(generator.task_manager, "pause_task", fake_pause)
+    monkeypatch.setattr(generator.task_manager, "resume_task", fake_resume)
+
+    pause_response = await generator.pause_task("task-1")
+    continue_response = await generator.continue_task("task-1")
+
+    assert pause_response["data"]["message"] == "任务已暂停"
+    assert continue_response["data"]["message"] == "任务已继续"
+    assert calls == [("pause", "task-1"), ("continue", "task-1")]
+
+    with pytest.raises(HTTPException) as pause_error:
+        await generator.pause_task("missing")
+    assert pause_error.value.status_code == 404
+
+    with pytest.raises(HTTPException) as continue_error:
+        await generator.continue_task("missing")
+    assert continue_error.value.status_code == 404
