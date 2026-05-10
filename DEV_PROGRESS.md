@@ -244,6 +244,13 @@
 - **验证**: `tests/test_generation_resume.py` = 9 passed；`web/frontend/src/tests/task-center.test.js` = 3 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 102 passed；`npm test -- --run` = 32 passed；`npm run build` 通过
 - **提交**: 已提交
 
+### M43: 发布就绪前端面板 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `PublishReadinessPanel.vue` 并接入小说详情页，展示发布前离线门槛结果、得分、完成进度、健康度、素材覆盖、阻断/警告列表、章节定位入口和门槛说明；该面板只调用已有确定性 Web API，不调用真实 LLM
+- **修改文件**: `web/frontend/src/components/PublishReadinessPanel.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/tests/publish-readiness-panel.test.js`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `npm test -- src/tests/publish-readiness-panel.test.js --run` = 3 passed；`npm test -- --run` = 35 passed；`npm run build` 通过
+- **提交**: 待提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路

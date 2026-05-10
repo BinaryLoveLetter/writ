@@ -122,6 +122,11 @@
       @task-changed="loadNovelDetail"
     />
 
+    <PublishReadinessPanel
+      :novel-id="novelId"
+      @open-chapter-number="openChapterByNumber"
+    />
+
     <div id="section-chapters" class="section gothic-card">
       <div class="section-header">
         <div class="tab-group">
@@ -333,6 +338,7 @@ import { showToast } from '../utils/toast'
 import { useConfirm } from '../composables/useConfirm'
 import FullNovelGenerator from '../components/FullNovelGenerator.vue'
 import GenerationTaskCenter from '../components/GenerationTaskCenter.vue'
+import PublishReadinessPanel from '../components/PublishReadinessPanel.vue'
 
 const route = useRoute()
 const router = useRouter()

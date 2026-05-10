@@ -112,7 +112,7 @@ npm run e2e:browser
 Expected result at the current baseline:
 
 ```text
-32 frontend tests passed
+35 frontend tests passed
 vite build completed
 browser E2E check completed
 ```
@@ -128,6 +128,11 @@ from pipeline generation progress.
 center renders filtered task snapshots, exposes failed chapter numbers, calls
 pause/continue-style task actions, and resumes saved checkpoints without
 calling the backend.
+
+`web/frontend/src/tests/publish-readiness-panel.test.js` verifies the publish
+readiness panel loads deterministic gate results, renders blockers and
+warnings, opens chapter-linked issues, and fetches the threshold guide on
+demand without calling the backend or any real LLM.
 
 `npm run e2e:browser` starts a temporary Vite server, launches local Chrome or
 Edge through `playwright-core`, and mocks every `/api` call. It covers the UI
