@@ -65,6 +65,25 @@
       
       <!-- 备份列表 -->
       <div class="backup-list gothic-card">
+        <div v-if="backupStrategy" class="backup-strategy" data-testid="backup-strategy">
+          <div>
+            <strong>恢复保护</strong>
+            <span>{{ backupStrategy.restore_protection?.enabled ? '恢复前自动二次备份' : '未启用' }}</span>
+          </div>
+          <div>
+            <strong>备份目录</strong>
+            <span>{{ backupStrategy.backup_dir }}</span>
+          </div>
+          <div>
+            <strong>备份总量</strong>
+            <span>{{ backupStrategy.backup_count || 0 }} 个 / {{ formatSize(backupStrategy.total_backup_size || 0) }}</span>
+          </div>
+          <div v-if="backupStrategy.latest_backup">
+            <strong>最近备份</strong>
+            <span>{{ backupStrategy.latest_backup.filename }}</span>
+          </div>
+        </div>
+
         <div v-if="backups.length === 0" class="empty-state">
           <p>暂无备份，点击上方按钮创建第一个备份</p>
         </div>
@@ -153,11 +172,11 @@
         
         <div class="form-group" v-if="autoBackupSettings.enabled">
           <label>保留策略</label>
-          <select v-model="autoBackupSettings.retention" class="input-gothic">
-            <option value="7">保留7天</option>
-            <option value="30">保留30天</option>
-            <option value="90">保留90天</option>
-            <option value="365">保留1年</option>
+          <select v-model.number="autoBackupSettings.retention_days" class="input-gothic">
+            <option :value="7">保留7天</option>
+            <option :value="30">保留30天</option>
+            <option :value="90">保留90天</option>
+            <option :value="365">保留1年</option>
           </select>
         </div>
         
@@ -235,6 +254,7 @@ const loading = computed(() => databaseStore.loading)
 const creating = ref(false)
 const dbInfo = computed(() => databaseStore.info || {})
 const backups = computed(() => databaseStore.backups)
+const backupStrategy = computed(() => databaseStore.backupStrategy)
 const selectedBackup = ref(null)
 
 const showExportDialog = ref(false)
@@ -248,12 +268,13 @@ const autoBackupSettings = ref({
   enabled: false,
   frequency: 'daily',
   time: '02:00',
-  retention: '30'
+  retention_days: 30
 })
 
 onMounted(() => {
   databaseStore.fetchInfo()
   databaseStore.fetchBackups()
+  databaseStore.fetchBackupStrategy()
   loadAutoBackupSettings()
 })
 
@@ -263,6 +284,7 @@ async function createBackup() {
     await databaseStore.createBackup('')
     showToast('备份创建成功', 'success')
     await databaseStore.fetchInfo()
+    await databaseStore.fetchBackupStrategy()
   } catch (error) {
     console.error('创建备份失败:', error)
     showToast('创建备份失败', 'error')
@@ -287,6 +309,8 @@ async function restoreBackup(filename) {
     if (response.data?.success) {
       showToast('数据库恢复成功', 'success')
       await databaseStore.fetchInfo()
+      await databaseStore.fetchBackups()
+      await databaseStore.fetchBackupStrategy()
     }
   } catch (error) {
     console.error('恢复失败:', error)
@@ -307,6 +331,7 @@ async function deleteBackup() {
     deleteTarget.value = ''
     await databaseStore.fetchBackups()
     await databaseStore.fetchInfo()
+    await databaseStore.fetchBackupStrategy()
   } catch (error) {
     console.error('删除失败:', error)
     showToast('删除失败: ' + (error.response?.data?.detail || error.message), 'error')
@@ -320,7 +345,7 @@ async function exportDatabase() {
     })
     
     if (response.data.success) {
-      showToast(`导出成功: ${response.data.export_path}`, 'success')
+      showToast(`导出成功: ${response.data.data?.export_path || response.data.export_path}`, 'success')
       showExportDialog.value = false
       exportPath.value = ''
     }
@@ -352,6 +377,7 @@ async function importDatabase() {
       importPath.value = ''
       await databaseStore.fetchInfo()
       await databaseStore.fetchBackups()
+      await databaseStore.fetchBackupStrategy()
     }
   } catch (error) {
     console.error('导入失败:', error)
@@ -478,6 +504,34 @@ function formatSize(bytes) {
 
 .backup-list {
   min-height: 200px;
+}
+
+.backup-strategy {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid rgba(212, 168, 67, 0.24);
+  border-radius: 6px;
+  background: rgba(212, 168, 67, 0.06);
+}
+
+.backup-strategy div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.backup-strategy strong {
+  color: var(--gold-light);
+  font-size: 12px;
+}
+
+.backup-strategy span {
+  color: var(--ink-light);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .empty-state {

@@ -19,6 +19,7 @@ from web.database import (
     export_database,
     import_database,
     get_database_info,
+    get_backup_strategy,
     DB_DIR
 )
 from web.api.services.auto_backup import scheduler
@@ -79,6 +80,16 @@ def get_db_info(request: Request):
         raise HTTPException(status_code=500, detail="获取数据库信息失败")
 
 
+@router.get("/backup-strategy")
+def get_db_backup_strategy(request: Request):
+    """获取备份策略和恢复保护信息。"""
+    _verify_admin(request)
+    try:
+        return {"success": True, "data": get_backup_strategy()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="获取备份策略失败")
+
+
 @router.post("/backup")
 def create_backup(request: Request, backup_req: BackupRequest = None):
     """创建数据库备份"""
@@ -124,12 +135,18 @@ def restore_from_backup(http_request: Request, request: RestoreRequest):
         from web.database import BACKUP_DIR
         backup_path = BACKUP_DIR / request.backup_name
         
-        success = restore_database(backup_path)
+        result = restore_database(backup_path, return_details=True)
+        success = bool(result.get("success")) if isinstance(result, dict) else bool(result)
         
         if success:
             return {
                 "success": True,
-                "data": {"message": f"数据库已从 {request.backup_name} 恢复"}
+                "data": {
+                    "message": f"数据库已从 {request.backup_name} 恢复",
+                    "backup_name": request.backup_name,
+                    "pre_restore_backup": result.get("pre_restore_backup") if isinstance(result, dict) else None,
+                    "restore_protection": True,
+                }
             }
         else:
             raise HTTPException(status_code=500, detail="恢复失败")

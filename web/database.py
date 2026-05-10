@@ -601,16 +601,18 @@ def backup_database(backup_name: str = None) -> Path:
         raise
 
 
-def restore_database(backup_path: str | Path) -> bool:
+def restore_database(backup_path: str | Path, *, return_details: bool = False) -> bool | dict:
     backup_path = Path(backup_path)
     
     if not backup_path.exists():
         logger.error(f"备份文件不存在: {backup_path}")
-        return False
+        return {"success": False, "pre_restore_backup": None} if return_details else False
     
     try:
+        pre_restore_backup = None
         if DB_PATH.exists():
             auto_backup = backup_database("auto_backup_before_restore.db")
+            pre_restore_backup = auto_backup.name if auto_backup else None
             logger.info(f"恢复前自动备份: {auto_backup}")
         
         DB_DIR.mkdir(parents=True, exist_ok=True)
@@ -630,11 +632,17 @@ def restore_database(backup_path: str | Path) -> bool:
         source_conn.close()
         
         logger.info(f"数据库恢复成功: {backup_path} -> {DB_PATH}")
+        if return_details:
+            return {
+                "success": True,
+                "backup_name": backup_path.name,
+                "pre_restore_backup": pre_restore_backup,
+            }
         return True
         
     except Exception as e:
         logger.error(f"数据库恢复失败: {e}")
-        return False
+        return {"success": False, "pre_restore_backup": None} if return_details else False
 
 
 def list_backups() -> list:
@@ -784,6 +792,26 @@ def get_database_info() -> dict:
             info["error"] = str(e)
     
     return info
+
+
+def get_backup_strategy() -> dict:
+    """Return safe backup strategy metadata for Web display."""
+    backups = list_backups()
+    latest = backups[0] if backups else None
+    total_size = sum(int(item.get("size") or 0) for item in backups)
+    return {
+        "backup_dir": str(BACKUP_DIR),
+        "database_path": str(DB_PATH),
+        "backup_count": len(backups),
+        "total_backup_size": total_size,
+        "latest_backup": latest,
+        "restore_protection": {
+            "enabled": True,
+            "pre_restore_backup_name": "auto_backup_before_restore.db",
+            "description": "恢复前会自动备份当前数据库。",
+        },
+        "manual_backup_enabled": True,
+    }
 
 
 # ========== 异步包装函数（避免同步sqlite3阻塞async事件循环） ==========

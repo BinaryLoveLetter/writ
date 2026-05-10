@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M65: Phase 9 数据备份与恢复闭环 ✅
+- **日期**: 2026-05-11
+- **摘要**: 增强数据库备份恢复闭环，新增 `/api/database/backup-strategy` 返回备份目录、备份数量、总大小、最近备份和恢复前自动二次备份策略；恢复 API 返回 `pre_restore_backup` 与恢复保护状态；数据库管理页展示恢复保护、备份目录、备份总量和最近备份，并修正自动备份保留天数字段。该路径只返回文件元数据，不返回 API Key 或正文
+- **修改文件**: `web/database.py`, `web/api/routes/db_management.py`, `web/frontend/src/stores/database.js`, `web/frontend/src/views/DatabaseManager.vue`, `tests/test_database_management.py`, `web/frontend/src/tests/database-manager.test.js`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_database_management.py --basetemp=.tmp\\pytest_phase9_backup -p no:cacheprovider` = 2 passed；`npm test -- src/tests/database-manager.test.js --run` = 1 passed；`python -m py_compile web\\database.py web\\api\\routes\\db_management.py` 通过
+- **提交**: 待提交
+
 ### M64: Phase 9 运行日志与故障诊断面板 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增 `generation_task_events` 任务事件表，任务启动、运行、断点恢复、章节完成/失败、暂停、继续、取消、失败和完成会写入元数据事件；新增 `/api/generator/tasks/{task_id}/events` 诊断 API，任务列表同步返回事件计数、警告/错误数量和最近事件；前端任务中心展示最近诊断事件，便于定位失败章节和运行状态。事件 payload 会剔除常见密钥字段与 Bearer 值，不保存正文

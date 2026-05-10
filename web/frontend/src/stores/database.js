@@ -5,6 +5,7 @@ import axios from '../utils/axios'
 export const useDatabaseStore = defineStore('database', () => {
   const info = ref(null)
   const backups = ref([])
+  const backupStrategy = ref(null)
   const loading = ref(false)
 
   async function fetchInfo() {
@@ -27,6 +28,12 @@ export const useDatabaseStore = defineStore('database', () => {
     }
   }
 
+  async function fetchBackupStrategy() {
+    const res = await axios.get('/database/backup-strategy')
+    backupStrategy.value = res.data.data || res.data
+    return backupStrategy.value
+  }
+
   async function createBackup(name) {
     const res = await axios.post('/database/backup', { backup_name: name })
     try { await fetchBackups() } catch { /* 备份已成功，刷新失败不影响 */ }
@@ -42,5 +49,5 @@ export const useDatabaseStore = defineStore('database', () => {
     backups.value = backups.value.filter(b => b.filename !== name)
   }
 
-  return { info, backups, loading, fetchInfo, fetchBackups, createBackup, restoreBackup, deleteBackup }
+  return { info, backups, backupStrategy, loading, fetchInfo, fetchBackups, fetchBackupStrategy, createBackup, restoreBackup, deleteBackup }
 })
