@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M74: 自检补齐计划动作入口 ✅
+- **日期**: 2026-05-11
+- **摘要**: 将作品详情页“自检补齐计划”的动作 chip 升级为可点击按钮：补齐缺失自检、重跑异常自检、修订低分章节会定位到首个对应状态章节并进入编辑器，复用 Editor 已完成的单章自检自动落库闭环。该入口不会在详情页直接批量调用真实 LLM，避免误触发大规模成本；用户进入目标章节后可显式执行自检或修订
+- **修改文件**: `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **验证**: `npm test -- src/tests/chapter-intervention-panel.test.js --run` = 5 passed；`npm run build` 通过；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_self_check_actions -p no:cacheprovider` = 3 passed；`npm run e2e:browser` 通过并确认低分自检动作能打开目标章节，截图刷新于 `.tmp\\browser-e2e-self-check-plan.png` 与 `.tmp\\browser-e2e-next-actions.png`
+- **发现与下一步**: 动作入口已可用；后续若要完全无人值守，可新增显式确认后的批量自检任务队列。本轮未触发真实 LLM 或外部 API，未记录任何真实 API Key
+- **提交**: 本轮提交
+
 ### M73: Editor 章节自检自动落库闭环 ✅
 - **日期**: 2026-05-11
 - **摘要**: 将 Editor 里的“章节自检”从只返回临时结果升级为可自动保存的闭环：前端请求携带 `novel_id`、`chapter_id` 和 `auto_save=true`；后端 `/api/ai/self-check` 在章节存在时把结构化 JSON 自检结果写入 `chapter_self_checks`，包含评分、判定、计数、时间和原始自检文本。这样发布就绪检查和章节自检补齐计划能识别已完成自检，不再出现“用户已自检但系统仍显示缺失”的断层。测试和浏览器 E2E 均使用 mock LLM，不调用真实外部模型

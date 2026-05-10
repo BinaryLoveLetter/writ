@@ -179,6 +179,65 @@ describe('ChapterInterventionPanel', () => {
     expect(wrapper.find('.intervention-list').exists()).toBe(false)
   })
 
+  it('opens the first target chapter from self-check plan actions', async () => {
+    mockInterventions()
+
+    const wrapper = mount(ChapterInterventionPanel, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="self-check-action-run_missing_self_checks"]').trigger('click')
+
+    expect(wrapper.emitted('open-chapter')).toEqual([[1]])
+  })
+
+  it('opens the first low-score chapter from the low-score action', async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          summary: { total: 0, blocker: 0, warning: 0, ready: 0 },
+          chapters: []
+        }
+      }
+    })
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          llm_calls: false,
+          content_included: false,
+          summary: {
+            total_chapters: 2,
+            checked_count: 2,
+            coverage_pct: 100,
+            missing_count: 0,
+            invalid_count: 0,
+            low_score_count: 1,
+            ok_count: 1,
+            min_required_score: 75,
+            needs_action: true
+          },
+          actions: [
+            { type: 'revise_low_score_chapters', label: '修订低分章节', count: 1, requires_llm: false }
+          ],
+          chapters: [
+            { chapter_id: 'chapter-1', chapter_number: 1, title: '第一章', status: 'ok', action: { label: '查看自检结果' } },
+            { chapter_id: 'chapter-2', chapter_number: 2, title: '第二章', status: 'low_score', action: { label: '修订后重跑自检' } }
+          ]
+        }
+      }
+    })
+
+    const wrapper = mount(ChapterInterventionPanel, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="self-check-action-revise_low_score_chapters"]').trigger('click')
+
+    expect(wrapper.emitted('open-chapter')).toEqual([[2]])
+  })
+
   it('emits chapter actions', async () => {
     mockInterventions()
 

@@ -30,10 +30,17 @@
           <span>{{ selfCheckPlan.content_included ? '包含正文' : '不含正文' }}</span>
         </div>
         <div class="self-check-actions">
-          <span v-for="action in selfCheckPlan.actions" :key="action.type">
+          <button
+            v-for="action in selfCheckPlan.actions"
+            :key="action.type"
+            type="button"
+            class="self-check-action"
+            :data-testid="`self-check-action-${action.type}`"
+            @click="handleSelfCheckAction(action.type)"
+          >
             {{ action.label }} {{ action.count || 0 }}
             <small v-if="action.requires_llm">需 LLM</small>
-          </span>
+          </button>
         </div>
         <div v-if="selfCheckItems.length" class="self-check-items">
           <button
@@ -95,7 +102,7 @@ const props = defineProps({
   novelId: { type: String, default: '' },
 })
 
-defineEmits(['open-chapter', 'run-checklist', 'run-quality-check'])
+const emit = defineEmits(['open-chapter', 'run-checklist', 'run-quality-check'])
 
 const loading = ref(false)
 const summary = ref({})
@@ -127,6 +134,22 @@ function selfCheckStatusText(status) {
     low_score: '自检低分',
     ok: '自检通过',
   }[status] || '待复核'
+}
+
+function targetStatusForAction(type) {
+  return {
+    run_missing_self_checks: 'missing',
+    rerun_invalid_self_checks: 'invalid',
+    revise_low_score_chapters: 'low_score',
+  }[type] || ''
+}
+
+function handleSelfCheckAction(type) {
+  const status = targetStatusForAction(type)
+  const item = (selfCheckPlan.value?.chapters || []).find(chapter => chapter.status === status)
+  if (item) {
+    emit('open-chapter', item.chapter_number)
+  }
 }
 
 async function loadInterventions() {
@@ -213,14 +236,17 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 8px;
 }
-.self-check-actions span {
+.self-check-action {
   padding: 5px 8px;
   border: 1px solid var(--border-ink);
   border-radius: 12px;
   color: var(--gold-light);
   font-size: 12px;
+  background: rgba(0, 0, 0, 0.16);
+  cursor: pointer;
 }
-.self-check-actions small { margin-left: 4px; color: #ffc107; }
+.self-check-action:hover { border-color: var(--border-gold); background: rgba(212, 168, 67, 0.12); }
+.self-check-action small { margin-left: 4px; color: #ffc107; }
 .self-check-item {
   display: grid;
   min-width: 190px;

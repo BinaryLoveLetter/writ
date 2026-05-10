@@ -352,10 +352,10 @@ async function setupApiMocks(page) {
             word_count: 1234,
             checked_at: '2026-05-10T00:00:00Z',
             overall_rating: 'good',
-            overall_score: 85,
-            status: 'ok',
-            reason: 'self_check_ok',
-            action: { type: 'review_self_check', label: '查看自检结果', requires_llm: false },
+            overall_score: 62,
+            status: 'low_score',
+            reason: 'self_check_low_score',
+            action: { type: 'revise_and_rerun_self_check', label: '修订后重跑自检', requires_llm: true },
           },
           {
             chapter_id: 'browser-e2e-chapter-2',
@@ -364,10 +364,10 @@ async function setupApiMocks(page) {
             word_count: 1100,
             checked_at: '2026-05-10T00:00:00Z',
             overall_rating: 'bad',
-            overall_score: 62,
-            status: 'low_score',
-            reason: 'self_check_low_score',
-            action: { type: 'revise_and_rerun_self_check', label: '修订后重跑自检', requires_llm: true },
+            overall_score: 85,
+            status: 'ok',
+            reason: 'self_check_ok',
+            action: { type: 'review_self_check', label: '查看自检结果', requires_llm: false },
           },
           {
             chapter_id: 'browser-e2e-chapter-3',
@@ -548,6 +548,10 @@ async function runBrowserFlow(baseUrl) {
     await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.locator('[data-testid="self-check-plan"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
+    await page.locator('[data-testid="self-check-action-revise_low_score_chapters"]').click()
+    await page.waitForURL(`**/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`, { timeout: 10000 })
+    await page.goto(`${baseUrl}/novels/${TEST_NOVEL_ID}`)
+    await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.locator('[data-testid="readiness-calibration-toggle"]').click()
     await page.locator('[data-testid="calibration-tags"]').fill('browser-e2e')
     await page.locator('[data-testid="calibration-notes"]').fill('metadata-only calibration')
@@ -597,6 +601,7 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Saved a metadata-only publish calibration record')
     console.log('- Exported TXT through the browser download flow')
     console.log('- Displayed chapter self-check remediation plan')
+    console.log('- Opened an actionable low-score self-check target from the plan')
     console.log('- Displayed and exercised generation follow-up actions')
     console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)
     console.log(`- Screenshot: ${SELF_CHECK_PLAN_SCREENSHOT}`)
