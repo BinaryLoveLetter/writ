@@ -22,6 +22,8 @@
           <div class="task-title-line">
             <span class="task-title">任务 {{ shortTaskId(task.task_id) }}</span>
             <span class="task-status" :class="task.status">{{ statusText(task.status) }}</span>
+            <span v-if="task.persisted" class="task-status persisted" data-testid="task-persisted-badge">已落库</span>
+            <span v-if="task.recovered_from_db" class="task-status recovered" data-testid="task-recovered-badge">重启恢复</span>
             <span v-if="task.is_stale" class="task-status stale" data-testid="task-stale-badge">心跳超时</span>
           </div>
           <div class="task-progress">
@@ -176,15 +178,15 @@ function statusText(status) {
 }
 
 function canPause(task) {
-  return !task.is_done && ['running', 'pending'].includes(task.status)
+  return task.can_control !== false && !task.is_done && ['running', 'pending'].includes(task.status)
 }
 
 function canContinue(task) {
-  return !task.is_done && task.status === 'paused'
+  return task.can_control !== false && !task.is_done && task.status === 'paused'
 }
 
 function canCancel(task) {
-  return !task.is_done && !['completed', 'failed', 'cancelled'].includes(task.status)
+  return task.can_control !== false && !task.is_done && !['completed', 'failed', 'cancelled'].includes(task.status)
 }
 
 function checkpointForTask(taskId) {
@@ -296,6 +298,8 @@ onMounted(() => {
 .task-status.cancelled { background: rgba(244, 67, 54, 0.2); color: #ef5350; }
 .task-status.completed { background: rgba(33, 150, 243, 0.2); color: #90caf9; }
 .task-status.stale { background: rgba(244, 67, 54, 0.22); color: #ff9b9b; }
+.task-status.persisted { background: rgba(33, 150, 243, 0.16); color: #90caf9; }
+.task-status.recovered { background: rgba(156, 39, 176, 0.18); color: #ce93d8; }
 
 .task-progress {
   position: relative;

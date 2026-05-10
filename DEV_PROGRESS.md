@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M63: Phase 9 任务持久化与重启恢复 ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增 `generation_tasks` SQLite 快照表和任务快照存储服务，生成任务启动、进度更新、暂停、继续、取消、失败和完成时会安全落库；`/api/generator/tasks` 与 `/api/generator/status/{task_id}` 可在内存任务丢失后返回数据库快照，并标记 `persisted`、`recovered_from_db`、`can_control`、心跳超时和断点恢复建议；前端任务中心展示“已落库/重启恢复”状态。任务快照只保存配置、进度、章节编号和错误元数据，并会剔除常见密钥形态
+- **修改文件**: `web/database.py`, `web/api/services/generation_task_store.py`, `web/api/services/task_manager.py`, `tests/test_generation_resume.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/src/tests/task-center.test.js`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_generation_resume.py --basetemp=.tmp\\pytest_phase9_task_persistence -p no:cacheprovider` = 11 passed；`npm test -- src/tests/task-center.test.js --run` = 3 passed
+- **提交**: 待提交
+
 ### M62: Phase 9 生产级长期运行执行计划 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增 Phase 9 六项执行计划，明确任务持久化、运行日志诊断、备份恢复闭环、长篇压测成本保护、发布质量校准闭环和生产部署实操化的实施步骤、验收标准与密钥安全边界

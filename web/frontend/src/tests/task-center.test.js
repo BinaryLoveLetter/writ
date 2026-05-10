@@ -30,6 +30,9 @@ describe('GenerationTaskCenter', () => {
               novel_id: 'novel-1',
               status: 'paused',
               is_done: false,
+              can_control: true,
+              persisted: true,
+              recovered_from_db: true,
               progress_percent: 50,
               current_chapter: 3,
               total_chapters: 6,
@@ -76,6 +79,8 @@ describe('GenerationTaskCenter', () => {
     expect(wrapper.text()).toContain('50.0%')
     expect(wrapper.text()).toContain('#4')
     expect(wrapper.get('[data-testid="task-stale-badge"]').text()).toContain('心跳超时')
+    expect(wrapper.get('[data-testid="task-persisted-badge"]').text()).toContain('已落库')
+    expect(wrapper.get('[data-testid="task-recovered-badge"]').text()).toContain('重启恢复')
     expect(wrapper.get('[data-testid="task-recovery-hint"]').text()).toContain('断点恢复')
     expect(wrapper.text()).toContain('断点 3/6 章')
   })

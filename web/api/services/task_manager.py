@@ -27,6 +27,7 @@ from web.api.services.novel_generator import (
     _model_to_dict
 )
 from web.api.services.chapter_engine import ChapterGenerationEngine
+from web.api.services.generation_task_store import GenerationTaskStore
 from web.api.services.websocket_service import websocket_manager
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ class BackgroundTaskManager:
         self._pause_events: Dict[str, asyncio.Event] = {}
         self._task_engines: Dict[str, ChapterGenerationEngine] = {}
         self._task_configs: Dict[str, GenerationConfig] = {}
+        self._task_store = GenerationTaskStore()
     
     async def start_full_novel_generation(
         self,
@@ -73,8 +75,17 @@ class BackgroundTaskManager:
         logger.info(f"   总章节数: {config.total_chapters}")
         logger.info(f"   并发数: {config.max_concurrent}")
         
+        self._task_configs[task_id] = config
+
         # 创建进度追踪
-        await progress_tracker.create_progress(task_id, config.total_chapters)
+        progress = await progress_tracker.create_progress(task_id, config.total_chapters)
+
+        # 注册进度回调（用于WebSocket推送与数据库快照）
+        await progress_tracker.register_callback(
+            task_id,
+            lambda progress: self._on_progress_update(task_id, progress)
+        )
+        await self._persist_task_progress(task_id, progress)
 
         completed = sorted(set(initial_completed_chapters or []))
         failed = sorted(set(initial_failed_chapters or []))
@@ -96,7 +107,6 @@ class BackgroundTaskManager:
         
         self._pause_events[task_id] = asyncio.Event()
         self._pause_events[task_id].set()
-        self._task_configs[task_id] = config
         
         # 创建后台任务
         task = asyncio.create_task(
@@ -104,12 +114,6 @@ class BackgroundTaskManager:
         )
         
         self._tasks[task_id] = task
-        
-        # 注册进度回调（用于WebSocket推送）
-        await progress_tracker.register_callback(
-            task_id,
-            lambda progress: self._on_progress_update(task_id, progress)
-        )
         
         return task_id
     
@@ -141,6 +145,7 @@ class BackgroundTaskManager:
                 current_chapter=None,
                 status=TaskStatus.CANCELLED
             )
+            await self._persist_task_progress(task_id)
             engine = self._task_engines.get(task_id)
             if engine:
                 await self._async_save_checkpoint(task_id, engine)
@@ -148,6 +153,7 @@ class BackgroundTaskManager:
         except Exception as e:
             logger.error(f"❌ 任务 {task_id} 失败: {e}", exc_info=True)
             await progress_tracker.fail_task(task_id, str(e))
+            await self._persist_task_progress(task_id)
             
             await self._save_generation_report(task_id, {
                 "success": False,
@@ -235,6 +241,7 @@ class BackgroundTaskManager:
         
         stats = engine.get_statistics()
         await progress_tracker.complete_task(task_id)
+        await self._persist_task_progress(task_id)
         self._checkpoint_manager.delete_checkpoint(task_id)
         
         logger.info(f"✅ 分卷生成完成: {total_successful}章成功, {total_failed}章失败")
@@ -302,6 +309,7 @@ class BackgroundTaskManager:
         
         stats = engine.get_statistics()
         await progress_tracker.complete_task(task_id)
+        await self._persist_task_progress(task_id)
         self._checkpoint_manager.delete_checkpoint(task_id)
         
         logger.info(f"✅ 顺序生成完成: {total_successful}章成功, {total_failed}章失败")
@@ -376,6 +384,7 @@ class BackgroundTaskManager:
         
         stats = engine.get_statistics()
         await progress_tracker.complete_task(task_id)
+        await self._persist_task_progress(task_id)
         self._checkpoint_manager.delete_checkpoint(task_id)
         
         logger.info(f"✅ 并发生成完成: {successful}章成功, {failed}章失败")
@@ -443,6 +452,8 @@ class BackgroundTaskManager:
     
     async def _on_progress_update(self, task_id: str, progress: TaskProgress):
         """进度更新回调（用于WebSocket推送）"""
+        await self._persist_task_progress(task_id, progress)
+
         # 通过WebSocket推送进度
         progress_data = {
             "task_id": task_id,
@@ -464,18 +475,41 @@ class BackgroundTaskManager:
             f"{progress.progress_percent:.1f}% "
             f"({len(progress.completed_chapters)}/{progress.total_chapters})"
         )
+
+    async def _persist_task_progress(self, task_id: str, progress: Optional[TaskProgress] = None):
+        """Persist a safe task snapshot to SQLite."""
+        progress = progress or await progress_tracker.get_progress(task_id)
+        if not progress:
+            return
+        try:
+            self._task_store.upsert_task_snapshot(
+                task_id,
+                self._task_configs.get(task_id),
+                progress,
+            )
+        except Exception as exc:
+            logger.warning(f"持久化生成任务快照失败: {task_id} {exc}")
     
     async def get_task_status(self, task_id: str) -> Optional[Dict]:
         """获取任务状态"""
         progress = await progress_tracker.get_progress(task_id)
         
         if not progress:
-            return None
+            persisted = self._task_store.get_task(task_id)
+            if not persisted:
+                return None
+            persisted.update(self._task_reliability_fields_from_snapshot(task_id, persisted))
+            return persisted
         status = progress.status.value
         
         return {
             "task_id": task_id,
+            "novel_id": self._task_configs.get(task_id).novel_id if task_id in self._task_configs else None,
             "status": status,
+            "is_done": status in {TaskStatus.COMPLETED.value, TaskStatus.FAILED.value, TaskStatus.CANCELLED.value},
+            "can_control": task_id in self._tasks,
+            "persisted": bool(self._task_store.get_task(task_id)),
+            "recovered_from_db": False,
             "progress_percent": progress.progress_percent,
             "current_chapter": progress.current_chapter,
             "total_chapters": progress.total_chapters,
@@ -493,7 +527,9 @@ class BackgroundTaskManager:
     async def get_all_tasks(self) -> list:
         """获取所有任务列表"""
         tasks = []
+        seen_task_ids = set()
         for task_id, task in self._tasks.items():
+            seen_task_ids.add(task_id)
             task_done = task.done() if task else True
             progress = await progress_tracker.get_progress(task_id)
             status = progress.status.value if progress else ("completed" if task_done else "running")
@@ -503,6 +539,9 @@ class BackgroundTaskManager:
                 "novel_id": task_config.novel_id if task_config else None,
                 "status": status,
                 "is_done": task_done,
+                "can_control": not task_done,
+                "persisted": bool(self._task_store.get_task(task_id)),
+                "recovered_from_db": False,
                 "progress_percent": progress.progress_percent if progress else 100.0 if task_done else 0.0,
                 "current_chapter": progress.current_chapter if progress else 0,
                 "total_chapters": progress.total_chapters if progress else 0,
@@ -516,6 +555,12 @@ class BackgroundTaskManager:
                 "completed_at": progress.completed_at.isoformat() if progress and progress.completed_at else None,
                 "error_message": progress.error_message if progress else None,
             })
+        for persisted in self._task_store.list_tasks():
+            task_id = persisted["task_id"]
+            if task_id in seen_task_ids:
+                continue
+            persisted.update(self._task_reliability_fields_from_snapshot(task_id, persisted))
+            tasks.append(persisted)
         return tasks
 
     def _task_reliability_fields(self, task_id: str, progress: Optional[TaskProgress], status: str) -> Dict:
@@ -533,6 +578,7 @@ class BackgroundTaskManager:
         )
         checkpoint = self._checkpoint_manager.load_checkpoint(task_id)
         checkpoint_summary = self._checkpoint_summary(checkpoint)
+        is_resumable = self._is_resumable_status(status, checkpoint_summary["has_checkpoint"])
         recovery_hint = self._recovery_hint(status, is_stale, checkpoint_summary["has_checkpoint"])
         return {
             "last_update_at": last_update.isoformat() if last_update else None,
@@ -541,11 +587,69 @@ class BackgroundTaskManager:
             "stale_after_seconds": TASK_STALE_AFTER_SECONDS,
             "is_stale": is_stale,
             "has_checkpoint": checkpoint_summary["has_checkpoint"],
+            "is_resumable": is_resumable,
             "checkpoint_saved_at": checkpoint_summary["saved_at"],
             "checkpoint_completed_chapters": checkpoint_summary["completed_chapters"],
             "checkpoint_total_chapters": checkpoint_summary["total_chapters"],
             "recovery_hint": recovery_hint,
         }
+
+    def _task_reliability_fields_from_snapshot(self, task_id: str, snapshot: Dict) -> Dict:
+        now = datetime.now()
+        last_update = self._parse_datetime(snapshot.get("last_update_at") or snapshot.get("updated_at"))
+        started_at = self._parse_datetime(snapshot.get("started_at"))
+        completed_at = self._parse_datetime(snapshot.get("completed_at"))
+        status = snapshot.get("status") or "unknown"
+        seconds_since_update = int((now - last_update).total_seconds()) if last_update else None
+        runtime_end = completed_at or now
+        runtime_seconds = int((runtime_end - started_at).total_seconds()) if started_at else None
+        is_stale = (
+            status in {TaskStatus.PENDING.value, TaskStatus.RUNNING.value, TaskStatus.PAUSED.value}
+            and seconds_since_update is not None
+            and seconds_since_update > TASK_STALE_AFTER_SECONDS
+        )
+        checkpoint = self._checkpoint_manager.load_checkpoint(task_id)
+        checkpoint_summary = self._checkpoint_summary(checkpoint)
+        is_resumable = self._is_resumable_status(status, checkpoint_summary["has_checkpoint"])
+        recovery_hint = self._recovery_hint(status, is_stale, checkpoint_summary["has_checkpoint"])
+        return {
+            "seconds_since_update": seconds_since_update,
+            "runtime_seconds": runtime_seconds,
+            "stale_after_seconds": TASK_STALE_AFTER_SECONDS,
+            "is_stale": is_stale,
+            "has_checkpoint": checkpoint_summary["has_checkpoint"],
+            "is_resumable": is_resumable,
+            "checkpoint_saved_at": checkpoint_summary["saved_at"],
+            "checkpoint_completed_chapters": checkpoint_summary["completed_chapters"],
+            "checkpoint_total_chapters": checkpoint_summary["total_chapters"],
+            "recovery_hint": recovery_hint,
+        }
+
+    @staticmethod
+    def _parse_datetime(value: Optional[str]) -> Optional[datetime]:
+        if not value:
+            return None
+        try:
+            normalized = value.replace("Z", "+00:00")
+            parsed = datetime.fromisoformat(normalized)
+            if parsed.tzinfo:
+                return parsed.astimezone().replace(tzinfo=None)
+            return parsed
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _is_resumable_status(status: str, has_checkpoint: bool) -> bool:
+        return bool(
+            has_checkpoint
+            and status in {
+                TaskStatus.PENDING.value,
+                TaskStatus.RUNNING.value,
+                TaskStatus.PAUSED.value,
+                TaskStatus.FAILED.value,
+                TaskStatus.CANCELLED.value,
+            }
+        )
 
     @staticmethod
     def _checkpoint_summary(checkpoint: Optional[Dict]) -> Dict:
@@ -594,6 +698,12 @@ class BackgroundTaskManager:
         
         if not task.done():
             task.cancel()
+            await progress_tracker.update_progress(
+                task_id,
+                current_chapter=None,
+                status=TaskStatus.CANCELLED,
+            )
+            await self._persist_task_progress(task_id)
             logger.info(f"任务 {task_id} 已取消")
             return True
         

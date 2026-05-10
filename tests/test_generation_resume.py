@@ -1,7 +1,35 @@
 import asyncio
 import json
+from datetime import datetime, timedelta
 
 import pytest
+
+
+def _reset_db_connection(db_module):
+    conn = getattr(db_module._local, "db_connection", None)
+    if conn is not None:
+        conn.close()
+        db_module._local.db_connection = None
+
+
+def _setup_tmp_db(tmp_path, monkeypatch):
+    import web.database as db
+
+    db_dir = tmp_path / "data"
+    monkeypatch.setattr(db, "DB_DIR", db_dir)
+    monkeypatch.setattr(db, "DB_PATH", db_dir / "novel_writer.db")
+    monkeypatch.setattr(db, "BACKUP_DIR", db_dir / "backups")
+    monkeypatch.setattr(db, "REF_TEXT_DIR", db_dir / "reference_texts")
+    _reset_db_connection(db)
+    db.init_db()
+    return db
+
+
+@pytest.fixture(autouse=True)
+def isolated_generation_task_db(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    yield
+    _reset_db_connection(db)
 
 
 def test_normalize_chapter_numbers_supports_legacy_counts_and_lists():
@@ -294,6 +322,7 @@ async def test_task_list_reports_stale_checkpoint_recovery_metadata(monkeypatch)
         assert task["is_stale"] is True
         assert task["seconds_since_update"] >= TASK_STALE_AFTER_SECONDS
         assert task["has_checkpoint"] is True
+        assert task["is_resumable"] is True
         assert task["checkpoint_saved_at"] == "2026-05-10T23:40:00"
         assert task["checkpoint_completed_chapters"] == 3
         assert task["checkpoint_total_chapters"] == 6
@@ -338,3 +367,62 @@ async def test_pause_and_continue_routes_delegate_to_task_manager(monkeypatch):
     with pytest.raises(HTTPException) as continue_error:
         await generator.continue_task("missing")
     assert continue_error.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_persisted_task_snapshot_survives_manager_restart(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services.generation_task_store import GenerationTaskStore
+    from web.api.services.novel_generator import GenerationConfig, TaskStatus, progress_tracker
+    from web.api.services.task_manager import BackgroundTaskManager, TASK_STALE_AFTER_SECONDS
+
+    novel_id = "novel-persisted-task"
+    task_id = "task-persisted-restart"
+    db.execute_query(
+        """INSERT INTO novels (id, title, target_chapters, chapter_length)
+           VALUES (?, ?, ?, ?)""",
+        (novel_id, "持久化任务测试", 5, 1000),
+    )
+    config = GenerationConfig(
+        novel_id=novel_id,
+        total_chapters=5,
+        chapter_length=1000,
+        sequential_generation=True,
+    )
+    await progress_tracker.create_progress(task_id, 5)
+    await progress_tracker.update_progress(
+        task_id,
+        2,
+        status=TaskStatus.RUNNING,
+        chapter_completed=1,
+    )
+    progress = await progress_tracker.get_progress(task_id)
+    progress.last_update_at = datetime.now() - timedelta(seconds=TASK_STALE_AFTER_SECONDS + 30)
+    progress.error_message = "Bearer fake-token"
+
+    store = GenerationTaskStore()
+    store.upsert_task_snapshot(task_id, config, progress)
+    async with progress_tracker._lock:
+        progress_tracker._progresses.pop(task_id, None)
+
+    restarted_manager = BackgroundTaskManager()
+    tasks = await restarted_manager.get_all_tasks()
+    task = next(item for item in tasks if item["task_id"] == task_id)
+
+    assert task["persisted"] is True
+    assert task["recovered_from_db"] is True
+    assert task["can_control"] is False
+    assert task["novel_id"] == novel_id
+    assert task["status"] == "running"
+    assert task["completed_chapter_numbers"] == [1]
+    assert task["is_stale"] is True
+    assert task["is_resumable"] is False
+    assert task["seconds_since_update"] >= TASK_STALE_AFTER_SECONDS
+    assert "[redacted-secret]" in (task["error_message"] or "")
+    assert "fake-token" not in (task["error_message"] or "")
+
+    status = await restarted_manager.get_task_status(task_id)
+    assert status["recovered_from_db"] is True
+    assert status["persisted"] is True
+
+    _reset_db_connection(db)

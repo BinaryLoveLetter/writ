@@ -1,0 +1,203 @@
+"""Persistent generation task snapshots.
+
+The store keeps runtime metadata only: task ids, config values, progress
+numbers, timestamps and error categories. It must not store API keys, prompts
+or chapter manuscript text.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+from typing import Any
+
+from web.api.services.novel_generator import GenerationConfig, TaskProgress, _model_to_dict
+import web.database as db
+
+
+SECRET_PATTERNS = [
+    re.compile(r"sk-(?:cp|ant|proj)-[A-Za-z0-9_\-]{12,}"),
+    re.compile(r"Bearer\s+\S+", re.IGNORECASE),
+    re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
+]
+
+
+TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
+
+
+def redact_sensitive_text(value: str) -> str:
+    """Redact common API key shapes from runtime metadata."""
+    cleaned = value
+    for pattern in SECRET_PATTERNS:
+        cleaned = pattern.sub("[redacted-secret]", cleaned)
+    return cleaned
+
+
+def sanitize_runtime_metadata(value: Any) -> Any:
+    """Recursively sanitize runtime metadata before persistence."""
+    if isinstance(value, str):
+        return redact_sensitive_text(value)
+    if isinstance(value, list):
+        return [sanitize_runtime_metadata(item) for item in value]
+    if isinstance(value, dict):
+        sanitized: dict[str, Any] = {}
+        for key, item in value.items():
+            lowered = str(key).lower()
+            if any(token in lowered for token in ("api_key", "apikey", "secret", "token", "password")):
+                sanitized[key] = "[redacted-secret]"
+            else:
+                sanitized[key] = sanitize_runtime_metadata(item)
+        return sanitized
+    return value
+
+
+def _json_dumps(value: Any) -> str:
+    return json.dumps(sanitize_runtime_metadata(value), ensure_ascii=False)
+
+
+def _json_loads(value: str | None, fallback: Any) -> Any:
+    try:
+        parsed = json.loads(value or "")
+    except (TypeError, json.JSONDecodeError):
+        return fallback
+    return parsed
+
+
+def _dt_to_iso(value: Any) -> str | None:
+    if not value:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class GenerationTaskStore:
+    """SQLite-backed task snapshot store."""
+
+    def ensure_schema(self) -> None:
+        db.DB_DIR.mkdir(parents=True, exist_ok=True)
+        db.execute_query(
+            """CREATE TABLE IF NOT EXISTS generation_tasks (
+                id TEXT PRIMARY KEY,
+                novel_id TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                config_json TEXT DEFAULT '{}',
+                progress_json TEXT DEFAULT '{}',
+                current_chapter INTEGER DEFAULT 0,
+                total_chapters INTEGER DEFAULT 0,
+                completed_chapters TEXT DEFAULT '[]',
+                failed_chapters TEXT DEFAULT '[]',
+                progress_percent REAL DEFAULT 0,
+                error_message TEXT DEFAULT '',
+                started_at TEXT,
+                last_update_at TEXT,
+                completed_at TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )"""
+        )
+        db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_tasks_novel ON generation_tasks(novel_id)")
+        db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_tasks_status ON generation_tasks(status)")
+        db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_tasks_updated ON generation_tasks(updated_at)")
+
+    def upsert_task_snapshot(
+        self,
+        task_id: str,
+        config: GenerationConfig | dict[str, Any] | None,
+        progress: TaskProgress,
+    ) -> dict[str, Any]:
+        self.ensure_schema()
+        config_dict = _model_to_dict(config) if isinstance(config, GenerationConfig) else dict(config or {})
+        progress_dict = _model_to_dict(progress)
+        novel_id = config_dict.get("novel_id")
+        status = progress.status.value if hasattr(progress.status, "value") else str(progress.status)
+        now = _utc_now()
+        db.execute_query(
+            """INSERT INTO generation_tasks
+               (id, novel_id, status, config_json, progress_json, current_chapter,
+                total_chapters, completed_chapters, failed_chapters, progress_percent,
+                error_message, started_at, last_update_at, completed_at, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET
+                 novel_id = excluded.novel_id,
+                 status = excluded.status,
+                 config_json = excluded.config_json,
+                 progress_json = excluded.progress_json,
+                 current_chapter = excluded.current_chapter,
+                 total_chapters = excluded.total_chapters,
+                 completed_chapters = excluded.completed_chapters,
+                 failed_chapters = excluded.failed_chapters,
+                 progress_percent = excluded.progress_percent,
+                 error_message = excluded.error_message,
+                 started_at = COALESCE(generation_tasks.started_at, excluded.started_at),
+                 last_update_at = excluded.last_update_at,
+                 completed_at = excluded.completed_at,
+                 updated_at = excluded.updated_at""",
+            (
+                task_id,
+                novel_id,
+                status,
+                _json_dumps(config_dict),
+                _json_dumps(progress_dict),
+                int(progress.current_chapter or 0),
+                int(progress.total_chapters or 0),
+                _json_dumps(progress.completed_chapters),
+                _json_dumps(progress.failed_chapters),
+                float(progress.progress_percent or 0),
+                redact_sensitive_text(progress.error_message or ""),
+                _dt_to_iso(progress.started_at),
+                _dt_to_iso(progress.last_update_at) or now,
+                _dt_to_iso(progress.completed_at),
+                now,
+                now,
+            ),
+        )
+        return self.get_task(task_id) or {}
+
+    def get_task(self, task_id: str) -> dict[str, Any] | None:
+        self.ensure_schema()
+        return self._row_to_record(db.fetch_one("SELECT * FROM generation_tasks WHERE id = ?", (task_id,)))
+
+    def list_tasks(self) -> list[dict[str, Any]]:
+        self.ensure_schema()
+        rows = db.fetch_all("SELECT * FROM generation_tasks ORDER BY updated_at DESC, created_at DESC")
+        return [self._row_to_record(row) for row in rows]
+
+    def _row_to_record(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not row:
+            return None
+        config = _json_loads(row.get("config_json"), {})
+        progress = _json_loads(row.get("progress_json"), {})
+        completed = _json_loads(row.get("completed_chapters"), [])
+        failed = _json_loads(row.get("failed_chapters"), [])
+        status = row.get("status") or progress.get("status") or "unknown"
+        return {
+            "task_id": row["id"],
+            "novel_id": row.get("novel_id") or config.get("novel_id"),
+            "status": status,
+            "is_done": status in TERMINAL_STATUSES,
+            "can_control": False,
+            "persisted": True,
+            "recovered_from_db": True,
+            "progress_percent": float(row.get("progress_percent") or 0),
+            "current_chapter": int(row.get("current_chapter") or 0),
+            "total_chapters": int(row.get("total_chapters") or 0),
+            "completed_chapters": len(completed) if isinstance(completed, list) else int(completed or 0),
+            "failed_chapters": len(failed) if isinstance(failed, list) else int(failed or 0),
+            "completed_chapter_numbers": completed if isinstance(completed, list) else [],
+            "failed_chapter_numbers": failed if isinstance(failed, list) else [],
+            "estimated_time_remaining": progress.get("estimated_time_remaining"),
+            "started_at": row.get("started_at"),
+            "last_update_at": row.get("last_update_at"),
+            "completed_at": row.get("completed_at"),
+            "error_message": row.get("error_message") or None,
+            "config": config,
+            "updated_at": row.get("updated_at"),
+        }

@@ -283,6 +283,28 @@ def init_db():
     """)
 
     cursor.execute("""
+        CREATE TABLE IF NOT EXISTS generation_tasks (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT,
+            status TEXT NOT NULL DEFAULT 'pending',
+            config_json TEXT DEFAULT '{}',
+            progress_json TEXT DEFAULT '{}',
+            current_chapter INTEGER DEFAULT 0,
+            total_chapters INTEGER DEFAULT 0,
+            completed_chapters TEXT DEFAULT '[]',
+            failed_chapters TEXT DEFAULT '[]',
+            progress_percent REAL DEFAULT 0,
+            error_message TEXT DEFAULT '',
+            started_at TEXT,
+            last_update_at TEXT,
+            completed_at TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
+        )
+    """)
+
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS publish_calibrations (
             id TEXT PRIMARY KEY,
             novel_id TEXT NOT NULL,
@@ -338,6 +360,9 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_pipelines_novel ON generation_pipelines(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_pipelines_task ON generation_pipelines(task_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_pipelines_status ON generation_pipelines(status)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_tasks_novel ON generation_tasks(novel_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_tasks_status ON generation_tasks(status)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_tasks_updated ON generation_tasks(updated_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_publish_calibrations_novel ON publish_calibrations(novel_id, created_at)')
         conn.commit()
     except Exception as e:
@@ -421,6 +446,27 @@ def _migrate_db():
                     readiness_snapshot TEXT DEFAULT '{}',
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
+            ]),
+            (8, "generation_tasks", [
+                """CREATE TABLE IF NOT EXISTS generation_tasks (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    config_json TEXT DEFAULT '{}',
+                    progress_json TEXT DEFAULT '{}',
+                    current_chapter INTEGER DEFAULT 0,
+                    total_chapters INTEGER DEFAULT 0,
+                    completed_chapters TEXT DEFAULT '[]',
+                    failed_chapters TEXT DEFAULT '[]',
+                    progress_percent REAL DEFAULT 0,
+                    error_message TEXT DEFAULT '',
+                    started_at TEXT,
+                    last_update_at TEXT,
+                    completed_at TEXT,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
                 )""",
             ]),
         ]
