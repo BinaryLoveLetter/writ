@@ -652,3 +652,71 @@ async def test_revision_batch_isolates_failed_chapter(tmp_path, monkeypatch):
     assert [item["chapter_number"] for item in snapshots] == [1]
 
     _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_prepared_revision_batch_runs_as_background_status_flow(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import ai_generation, chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    original_one = "background batch low score original one"
+    original_two = "background batch low score original two"
+    _insert_chapter(db, novel_id, 1, original_one)
+    _insert_chapter(db, novel_id, 2, original_two)
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+    _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 62}, ensure_ascii=False), "bad")
+
+    async def fake_revision_llm(_llm_client, **kwargs):
+        prompt = kwargs.get("prompt") or ""
+        if "Current chapter:" in prompt:
+            if "original one" in prompt:
+                return "background batch revised content one"
+            return "background batch revised content two"
+        return "target clear PASS\noverall PASS"
+
+    class FakeLLMClient:
+        pass
+
+    monkeypatch.setattr(chapter_self_check_plan, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(chapter_self_check_plan, "_llm_generate", fake_revision_llm)
+    monkeypatch.setattr(ai_generation, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(ai_generation, "_llm_generate", fake_revision_llm)
+
+    started = chapter_self_check_plan.prepare_low_score_revision_batch(
+        novel_id,
+        limit=2,
+        confirm_llm=True,
+        max_llm_calls=4,
+        auto_apply=True,
+        rerun_self_check=True,
+    )
+    started_payload = json.dumps(started, ensure_ascii=False)
+
+    assert started["status"] == "pending"
+    assert started["summary"]["total_items"] == 2
+    assert started["summary"]["pending_count"] == 2
+    assert started["summary"]["estimated_llm_calls"] == 4
+    assert all(item["execution_status"] == "pending" for item in started["results"])
+    assert original_one not in started_payload
+    assert original_two not in started_payload
+
+    completed = await chapter_self_check_plan.run_prepared_low_score_revision_batch(started["batch_id"])
+    completed_payload = json.dumps(completed, ensure_ascii=False)
+
+    assert completed["status"] == "completed"
+    assert completed["summary"]["completed_count"] == 2
+    assert completed["summary"]["pending_count"] == 0
+    assert completed["summary"]["llm_calls_performed"] == 4
+    assert completed["summary"]["rollback_available_count"] == 2
+    assert all(item["execution_status"] == "completed" for item in completed["results"])
+    assert original_one not in completed_payload
+    assert original_two not in completed_payload
+    assert "background batch revised content" not in completed_payload
+    assert "target clear PASS" not in completed_payload
+
+    loaded = chapter_self_check_plan.get_low_score_revision_batch(started["batch_id"])
+    assert loaded["status"] == "completed"
+    assert loaded["summary"]["completed_count"] == 2
+
+    _reset_db_connection(db)

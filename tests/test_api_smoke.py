@@ -257,6 +257,22 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert revision_batch_rejected.status_code == 400
         assert "confirm_llm" in revision_batch_rejected.json()["detail"]
 
+        revision_batch_start_rejected = client.post(
+            f"/api/chapters/self-check-queue/{novel_id}/revision-batch/start",
+            json={
+                "limit": 1,
+                "confirm_llm": False,
+                "max_llm_calls": 2,
+                "auto_apply": True,
+                "rerun_self_check": True,
+            },
+        )
+        assert revision_batch_start_rejected.status_code == 400
+        assert "confirm_llm" in revision_batch_start_rejected.json()["detail"]
+
+        missing_revision_batch = client.get("/api/chapters/revision-batches/missing-batch")
+        assert missing_revision_batch.status_code == 404
+
         delete_char_resp = client.delete(f"/api/characters/{character_id}")
         assert delete_char_resp.status_code == 200
 

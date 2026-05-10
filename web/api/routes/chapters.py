@@ -282,6 +282,46 @@ async def execute_self_check_revision_batch_route(
     return {"success": True, "data": result}
 
 
+@router.post("/self-check-queue/{novel_id}/revision-batch/start")
+async def start_self_check_revision_batch_route(
+    novel_id: str,
+    request: LowScoreRevisionBatchRequest,
+) -> Dict[str, Any]:
+    """Start a bounded low-score revision batch in the background."""
+    from web.api.services.chapter_self_check_plan import (
+        prepare_low_score_revision_batch,
+        run_prepared_low_score_revision_batch,
+    )
+
+    try:
+        result = prepare_low_score_revision_batch(
+            novel_id,
+            limit=request.limit,
+            confirm_llm=request.confirm_llm,
+            max_llm_calls=request.max_llm_calls,
+            auto_apply=request.auto_apply,
+            rerun_self_check=request.rerun_self_check,
+        )
+        asyncio.create_task(run_prepared_low_score_revision_batch(result["batch_id"]))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="novel not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
+
+
+@router.get("/revision-batches/{batch_id}")
+def get_self_check_revision_batch_route(batch_id: str) -> Dict[str, Any]:
+    """Return metadata-only progress for a low-score revision batch."""
+    from web.api.services.chapter_self_check_plan import get_low_score_revision_batch
+
+    try:
+        result = get_low_score_revision_batch(batch_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="revision batch not found") from exc
+    return {"success": True, "data": result}
+
+
 @router.post("/revisions/{revision_id}/rollback")
 def rollback_chapter_revision_route(
     revision_id: str,

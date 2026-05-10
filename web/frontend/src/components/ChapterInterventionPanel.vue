@@ -141,7 +141,7 @@
           </div>
           <div v-if="revisionBatchResult" class="queue-result revision-batch" data-testid="self-check-revision-batch-result">
             <strong>&#x6279;&#x91cf;&#x4fee;&#x8ba2;&#x7ed3;&#x679c;</strong>
-            <span>{{ revisionBatchResult.summary?.completed_count || 0 }} &#x5b8c;&#x6210; / {{ revisionBatchResult.summary?.failed_count || 0 }} &#x5931;&#x8d25; · {{ revisionBatchResult.summary?.llm_calls_performed || 0 }} LLM</span>
+            <span>{{ executionStatusText(revisionBatchResult.status) }} &#xb7; {{ revisionBatchResult.summary?.completed_count || 0 }} &#x5b8c;&#x6210; / {{ revisionBatchResult.summary?.failed_count || 0 }} &#x5931;&#x8d25; / {{ revisionBatchResult.summary?.pending_count || 0 }} &#x5f85;&#x6267;&#x884c; &#xb7; {{ revisionBatchResult.summary?.llm_calls_performed || 0 }} LLM</span>
             <div v-if="revisionBatchResult.results?.length" class="queue-result-items">
               <span v-for="item in revisionBatchResult.results" :key="`${item.execution_status}-${item.chapter_number}`">
                 #{{ item.chapter_number }} {{ executionStatusText(item.execution_status) }} {{ item.overall_score_before ?? '-' }} → {{ item.overall_score_after ?? '-' }}
@@ -221,7 +221,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import axios from '../utils/axios'
 import { showToast } from '../utils/toast'
 
@@ -248,6 +248,7 @@ const revisionApplyResult = ref(null)
 const rollbackResult = ref(null)
 const revisionBatchResult = ref(null)
 const batchRollbackResults = ref({})
+const revisionBatchPollTimer = ref(null)
 
 const visibleChapters = computed(() =>
   [...chapters.value].sort((left, right) => priorityRank(left.priority) - priorityRank(right.priority)).slice(0, 8)
@@ -316,10 +317,17 @@ function selfCheckStatusText(status) {
 
 function executionStatusText(status) {
   return {
+    pending: '\u6392\u961f\u4e2d',
+    running: '\u6267\u884c\u4e2d',
     completed: '\u5df2\u5b8c\u6210',
+    completed_with_issues: '\u5df2\u5b8c\u6210\uff0c\u6709\u5f02\u5e38',
     failed: '\u5931\u8d25',
     skipped: '\u5df2\u8df3\u8fc7',
   }[status] || '\u672a\u77e5'
+}
+
+function isRevisionBatchTerminal(status) {
+  return ['completed', 'completed_with_issues', 'failed'].includes(status)
 }
 
 function openQueueItem(item) {
@@ -337,6 +345,7 @@ async function loadSelfCheckQueue(actionType) {
   rollbackResult.value = null
   revisionBatchResult.value = null
   batchRollbackResults.value = {}
+  stopRevisionBatchPolling()
   try {
     const res = await axios.get(`/chapters/self-check-queue/${props.novelId}`, {
       params: { action_type: actionType, limit: 8 }
@@ -413,8 +422,9 @@ async function executeRevisionBatch() {
   if (!props.novelId || !queuePreview.value) return
   const limit = Math.min(queuePreview.value.summary?.revision_count || queuePreview.value.items?.length || 1, 5)
   batchLoading.value = true
+  stopRevisionBatchPolling()
   try {
-    const res = await axios.post(`/chapters/self-check-queue/${props.novelId}/revision-batch`, {
+    const res = await axios.post(`/chapters/self-check-queue/${props.novelId}/revision-batch/start`, {
       limit,
       confirm_llm: true,
       max_llm_calls: limit * 2,
@@ -423,12 +433,56 @@ async function executeRevisionBatch() {
     })
     revisionBatchResult.value = res.data.data || res.data
     batchRollbackResults.value = {}
-    await refreshInterventionData()
-    showToast('\u6279\u91cf\u4fee\u8ba2\u4f4e\u5206\u7ae0\u8282\u5df2\u5b8c\u6210', 'success')
+    showToast('\u6279\u91cf\u4fee\u8ba2\u4efb\u52a1\u5df2\u542f\u52a8', 'success')
+    if (isRevisionBatchTerminal(revisionBatchResult.value?.status)) {
+      batchLoading.value = false
+      await refreshInterventionData()
+      showToast('\u6279\u91cf\u4fee\u8ba2\u4f4e\u5206\u7ae0\u8282\u5df2\u5b8c\u6210', 'success')
+    } else {
+      scheduleRevisionBatchPolling()
+    }
   } catch (error) {
     showToast('\u6279\u91cf\u4fee\u8ba2\u4f4e\u5206\u7ae0\u8282\u5931\u8d25', 'warning')
-  } finally {
     batchLoading.value = false
+  }
+}
+
+async function loadRevisionBatchStatus() {
+  const batchId = revisionBatchResult.value?.batch_id
+  if (!batchId) return
+  try {
+    const res = await axios.get(`/chapters/revision-batches/${batchId}`)
+    revisionBatchResult.value = res.data.data || res.data
+    if (isRevisionBatchTerminal(revisionBatchResult.value?.status)) {
+      stopRevisionBatchPolling()
+      batchLoading.value = false
+      await refreshInterventionData()
+      showToast('\u6279\u91cf\u4fee\u8ba2\u4f4e\u5206\u7ae0\u8282\u5df2\u5b8c\u6210', 'success')
+      return
+    }
+    scheduleRevisionBatchPolling()
+  } catch (error) {
+    stopRevisionBatchPolling()
+    batchLoading.value = false
+    showToast('\u6279\u91cf\u4fee\u8ba2\u72b6\u6001\u5237\u65b0\u5931\u8d25', 'warning')
+  }
+}
+
+function scheduleRevisionBatchPolling() {
+  stopRevisionBatchPolling()
+  if (!revisionBatchResult.value?.batch_id || isRevisionBatchTerminal(revisionBatchResult.value?.status)) {
+    batchLoading.value = false
+    return
+  }
+  revisionBatchPollTimer.value = window.setTimeout(() => {
+    loadRevisionBatchStatus()
+  }, 1200)
+}
+
+function stopRevisionBatchPolling() {
+  if (revisionBatchPollTimer.value) {
+    window.clearTimeout(revisionBatchPollTimer.value)
+    revisionBatchPollTimer.value = null
   }
 }
 
@@ -518,11 +572,16 @@ watch(() => props.novelId, () => {
   rollbackResult.value = null
   revisionBatchResult.value = null
   batchRollbackResults.value = {}
+  stopRevisionBatchPolling()
   loadInterventions()
 })
 
 onMounted(() => {
   loadInterventions()
+})
+
+onBeforeUnmount(() => {
+  stopRevisionBatchPolling()
 })
 </script>
 

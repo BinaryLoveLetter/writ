@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M81: 低分章节批量修订后台任务化 ✅
+- **日期**: 2026-05-11
+- **摘要**: 将低分章节批量修订从前端同步等待升级为后台任务流：新增 `POST /api/chapters/self-check-queue/{novel_id}/revision-batch/start` 启动任务，立即返回 `batch_id`、pending 条目和 metadata-only 汇总；新增 `GET /api/chapters/revision-batches/{batch_id}` 查询任务状态、进度计数和逐章结果。后端复用既有草稿生成、应用、复检和回滚快照闭环，任务执行期间按章节更新 `chapter_revision_batches` 与 `chapter_revision_batch_items`，失败章节隔离并继续使用安全错误摘要。Web 自检队列改为启动后台批量任务并轮询状态，显示 pending/running/completed 进度，完成后刷新章节干预数据；旧同步 `revision-batch` 接口保留兼容。
+- **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\api\\services\\chapter_self_check_plan.py web\\api\\routes\\chapters.py` 通过；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m81 -p no:cacheprovider` = 15 passed；`npm test -- src/tests/chapter-intervention-panel.test.js --run` = 9 passed；`npm run build` 通过；`npm run e2e:browser` 通过并刷新 `.tmp\\browser-e2e-self-check-plan.png` 与 `.tmp\\browser-e2e-next-actions.png`
+- **发现与下一步**: 本轮只使用 mock LLM/浏览器 mock API，未调用真实外部 API，未记录或提交任何真实 API Key。当前后台任务为进程内 `asyncio.create_task`，适合本地个人开发；如果后续要部署到多进程或云环境，下一步应升级为可恢复的持久任务 worker，并补取消/暂停/重试控制。
+- **提交**: 本轮提交
+
 ### M80: M77-M79 遗留问题自审修复 ✅
 - **日期**: 2026-05-11
 - **摘要**: 对低分章节修订草稿、应用回滚和批量修订队列做回归自审，修复两个遗留问题：批量修订失败时不再把原始异常字符串直接返回给前端，改为安全错误摘要，避免第三方 LLM/网关异常携带 prompt 或正文片段；低分队列预览新增修订草稿与复检的预计 LLM 调用数，前端展示改为总预计调用数，避免“低分修订显示 0 次 LLM”造成成本误判

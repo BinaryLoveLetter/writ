@@ -140,6 +140,7 @@ async function setupApiMocks(page) {
     revisionApplyRequests: [],
     revisionRollbackRequests: [],
     revisionBatchRequests: [],
+    revisionBatchStatusRequests: [],
     revisionBatchRollbackRequests: [],
     requests: [],
   }
@@ -454,9 +455,70 @@ async function setupApiMocks(page) {
       }))
     }
 
-    if (method === 'POST' && endpoint === `/chapters/self-check-queue/${TEST_NOVEL_ID}/revision-batch`) {
+    if (method === 'POST' && endpoint === `/chapters/self-check-queue/${TEST_NOVEL_ID}/revision-batch/start`) {
       const body = await postJson(request)
       state.revisionBatchRequests.push(body)
+      return reply(success({
+        batch_id: 'browser-e2e-revision-batch-1',
+        novel_id: TEST_NOVEL_ID,
+        status: 'pending',
+        llm_calls: false,
+        content_included: false,
+        draft_content_included: false,
+        check_result_included: false,
+        summary: {
+          total_items: 2,
+          completed_count: 0,
+          failed_count: 0,
+          skipped_count: 0,
+          pending_count: 2,
+          estimated_llm_calls: 4,
+          llm_calls_performed: 0,
+          max_llm_calls: body.max_llm_calls || 4,
+          auto_apply: true,
+          rerun_self_check: true,
+          rollback_available_count: 0,
+          passed_count: 0,
+        },
+        results: [
+          {
+            chapter_id: TEST_CHAPTER_ID,
+            chapter_number: 1,
+            title: 'Chapter 1',
+            status_before: 'low_score',
+            execution_status: 'pending',
+            revision_id: '',
+            rollback_available: false,
+            passed_after_apply: false,
+            overall_score_before: 62,
+            overall_score_after: null,
+            overall_rating_after: '',
+            content_included: false,
+            draft_content_included: false,
+            check_result_included: false,
+          },
+          {
+            chapter_id: 'browser-e2e-chapter-2',
+            chapter_number: 2,
+            title: 'Chapter 2',
+            status_before: 'low_score',
+            execution_status: 'pending',
+            revision_id: '',
+            rollback_available: false,
+            passed_after_apply: false,
+            overall_score_before: 64,
+            overall_score_after: null,
+            overall_rating_after: '',
+            content_included: false,
+            draft_content_included: false,
+            check_result_included: false,
+          },
+        ],
+      }))
+    }
+
+    if (method === 'GET' && endpoint === '/chapters/revision-batches/browser-e2e-revision-batch-1') {
+      state.revisionBatchStatusRequests.push(endpoint)
       return reply(success({
         batch_id: 'browser-e2e-revision-batch-1',
         novel_id: TEST_NOVEL_ID,
@@ -470,9 +532,10 @@ async function setupApiMocks(page) {
           completed_count: 2,
           failed_count: 0,
           skipped_count: 0,
+          pending_count: 0,
           estimated_llm_calls: 4,
           llm_calls_performed: 4,
-          max_llm_calls: body.max_llm_calls || 4,
+          max_llm_calls: 4,
           auto_apply: true,
           rerun_self_check: true,
           rollback_available_count: 2,
@@ -866,6 +929,8 @@ async function runBrowserFlow(baseUrl) {
     assert(state.revisionBatchRequests.length === 1, 'revision batch was not requested through the UI')
     assert(state.revisionBatchRequests[0]?.confirm_llm === true, 'revision batch did not include confirmation')
     assert(state.revisionBatchRequests[0]?.max_llm_calls === 4, 'revision batch did not include bounded max_llm_calls')
+    await delay(1500)
+    assert(state.revisionBatchStatusRequests.length >= 1, 'revision batch status was not polled through the UI')
     await page.locator('[data-testid="self-check-revision-batch-rollback-1"]').click()
     await page.locator('[data-testid="self-check-revision-batch-result"]').waitFor({ state: 'visible', timeout: 10000 })
     assert(state.revisionBatchRollbackRequests.length === 1, 'revision batch rollback was not requested through the UI')
