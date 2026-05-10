@@ -16,6 +16,7 @@
 - 离线发布就绪门槛，可通过 CLI/Web API 检查进度、章节编号、健康度、角色、大纲、自检覆盖率、Anti-Slop 和规则审计。
 - `GET /api/novels/{novel_id}/publish-export` 只在发布门槛通过时返回 TXT/Markdown/JSON 内容和元数据。
 - Web 发布就绪面板可保存 metadata-only 人工校准记录；`scripts/publish_calibration_report.py` 可导出不含正文的校准报告。
+- `scripts/phase10_delivery_report.py` 可把真实试运行、发布门槛、人工复核、校准和生产预检汇总为 metadata-only 交付报告。
 - 真实 MiniMax 演练已完成 6 章生成、2 次断点恢复、JSON/TXT/Markdown 导出和发布就绪检查，得分 `92`。
 - `scripts/production_config_check.py` 按 Blockers/Warnings/Info 分组检查认证、CORS、DB_DIR、密钥路径、前端构建和发布工具链。
 - `PRODUCTION_CHECKLIST.md` 汇总发布前回归命令、Live LLM 标注、截图路径和失败排查。
@@ -27,6 +28,7 @@
 - 前端构建：通过。
 - 浏览器级 E2E：通过，截图路径 `.tmp/browser-e2e-next-actions.png`。
 - 生产配置预检：模拟生产环境变量下 `summary.ok=true`。
+- Phase 10 交付报告：`scripts/phase10_delivery_report.py` 已生成 metadata-only JSON；本地环境报告仍显示 1 个生产 blocker 和 4 个 warning，主要来自未配置的部署令牌与本地开发环境。
 - MiniMax live 连通性：通过极短请求验证。
 - MiniMax 长样本生成：6 章真实生成，2 次中断恢复后导出成功，发布就绪得分 `92`。
 
@@ -34,7 +36,7 @@
 
 1. 在真实目标部署环境设置 `AUTH_TOKEN`、`ADMIN_TOKEN`、`ALLOWED_ORIGINS`、持久化 `DB_DIR` 和部署侧 LLM 密钥。
 2. 用更长完整作品持续积累人工校准记录，逐步校准发布阈值。
-3. 远程发布前执行 `PRODUCTION_CHECKLIST.md`，并只在明确接受额度消耗时运行 Live LLM 检查。
+3. 远程发布前执行 `PRODUCTION_CHECKLIST.md` 和 `scripts/phase10_delivery_report.py`，并只在明确接受额度消耗时运行 Live LLM 检查。
 
 ## 结论建议
 

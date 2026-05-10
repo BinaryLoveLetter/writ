@@ -10,7 +10,7 @@
 ### M71: Phase 10 最终交付报告脚本 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增 `scripts/phase10_delivery_report.py`，把真实试运行报告、发布就绪门槛、人工抽样复核计划、校准摘要和生产配置预检汇总为 metadata-only 交付报告；生产预检同步检查该脚本是否存在，发布清单和 Phase 10 计划补充交付报告命令。报告显式标记 `llm_calls=false`、`content_included=false`，只保留章节数、token 预算、导出统计、分数、问题码、校准计数和生产预检状态，不导出正文、备注原文或真实 API Key
-- **修改文件**: `scripts/phase10_delivery_report.py`, `scripts/production_config_check.py`, `tests/test_phase10_delivery_report.py`, `tests/test_production_config_check.py`, `PHASE10_REAL_WORK_TRIAL_PLAN.md`, `PRODUCTION_CHECKLIST.md`, `DEV_PROGRESS.md`
+- **修改文件**: `scripts/phase10_delivery_report.py`, `scripts/production_config_check.py`, `tests/test_phase10_delivery_report.py`, `tests/test_production_config_check.py`, `PHASE10_REAL_WORK_TRIAL_PLAN.md`, `PRODUCTION_CHECKLIST.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
 - **验证**: `pytest -q tests/test_phase10_delivery_report.py tests/test_production_config_check.py --basetemp=.tmp\\pytest_phase10_delivery2 -p no:cacheprovider` = 8 passed；`python -m py_compile scripts\\phase10_delivery_report.py scripts\\production_config_check.py` 通过；使用真实 Phase 10 样本生成 `.tmp\\phase10_delivery_report.json` 成功，报告密钥/正文模式扫描无命中
 - **发现与下一步**: 当前本地交付报告显示真实样本仍有 3 个发布 warning，生产预检仍因本地未设置 `AUTH_TOKEN` 等部署环境变量而不可直接公开发布；下一步应关闭样本 warning 或把它们明确标为可接受，并在实际部署环境配置生产令牌与 CORS
 - **提交**: 本轮提交
