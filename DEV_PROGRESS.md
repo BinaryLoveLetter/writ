@@ -76,6 +76,13 @@
 - **验证**: `py_compile prompt_engine.py business.py` 通过；`tests/test_prompt_engine.py` = 2 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 53 passed
 - **提交**: 已提交
 
+### M19: 浏览器级创作工作流 E2E 覆盖 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `npm run e2e:browser`，使用 `playwright-core` 启动本机 Chrome/Edge 并 mock 全部 `/api` 请求，覆盖创建小说、创建章节、mock AI 生成、手动修订保存与 TXT 导出；同时修复 `NovelDetail.vue` 多根节点导致路由 transition 告警/切换不稳定的问题
+- **修改文件**: `web/frontend/package.json`, `web/frontend/package-lock.json`, `web/frontend/scripts/browser-e2e-check.mjs`, `web/frontend/src/views/Novels.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/views/Editor.vue`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
+- **验证**: `npm run e2e:browser` 通过；`npm test` = 25 passed；`npm run build` 通过；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 53 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -153,13 +160,15 @@
 | 2 | 8 个 Agent 无单元测试 | 🟢 | 已处理（M17 覆盖） |
 | 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅） | 🟢 | 已接受 |
 | 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 待处理 |
-| 5 | 一键全流程 pipeline 状态已持久化；真实服务重启后的浏览器级恢复流程仍需手工演练 | 🟢 | 已缓解 |
+| 5 | 浏览器级创建、章节、生成、修订、导出流程缺少 E2E | 🟢 | 已处理（M19 覆盖） |
 
 ---
 
 ## 变更日志
 
 ### 2026-05-10
+- 新增 `web/frontend/scripts/browser-e2e-check.mjs` 与 `npm run e2e:browser`，用本机 Chrome/Edge + mock API 覆盖创建小说、创建章节、mock AI 生成、手动修订保存与 TXT 导出
+- 修复 `NovelDetail.vue` 多根节点导致路由 transition 告警/切换不稳定的问题；前端单测 25 passed、构建通过、浏览器 E2E 通过
 - 核实 `prompt_engine.py` 仍被 `business.py` 与打包脚本引用，不作为死代码删除；新增 `tests/test_prompt_engine.py` 覆盖真实模板渲染
 - 更新后端稳定测试基线为 53 passed；本轮未调用真实 LLM 或外部 API
 - 新增 `tests/test_agents.py`，覆盖 Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar 的 fake LLM 分支、结构化结果映射和规则回退

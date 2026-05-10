@@ -8,8 +8,8 @@
       </div>
       <div class="topbar-right">
         <span class="word-count">字数: {{ content.length }}</span>
-        <button class="btn-gothic btn-primary" @click="saveContent" aria-label="保存">💾 保存</button>
-        <button class="btn-gothic" @click="showAIPanel = !showAIPanel" aria-label="AI助手">🤖 AI助手</button>
+        <button class="btn-gothic btn-primary" data-testid="save-chapter" @click="saveContent" aria-label="保存">💾 保存</button>
+        <button class="btn-gothic" data-testid="toggle-ai-panel" @click="showAIPanel = !showAIPanel" aria-label="AI助手">🤖 AI助手</button>
       </div>
     </div>
     <SaveIndicator :status="saveIndicatorStatus" />
@@ -50,11 +50,13 @@
               v-model="chapterTitle"
               placeholder="章节标题"
               class="title-input"
+              data-testid="chapter-title"
             />
           </div>
           <textarea
             v-model="content"
             class="editor-textarea"
+            data-testid="chapter-editor"
             placeholder="在这里开始您的创作...&#10;&#10;让文字流淌，让故事诞生... 🩸"
             @keydown="handleEditorKeydown"
           ></textarea>
@@ -86,7 +88,7 @@
         </div>
 
         <div v-if="aiTab === 'actions'" class="ai-actions">
-          <button class="btn-gothic btn-small" @click="generateChapter" :disabled="aiLoading" aria-label="生成章节">✨ 生成章节</button>
+          <button class="btn-gothic btn-small" data-testid="ai-generate-chapter" @click="generateChapter" :disabled="aiLoading" aria-label="生成章节">✨ 生成章节</button>
           <button class="btn-gothic btn-small" @click="aiContinueStream" :disabled="aiLoading" aria-label="流式续写">🔥 流式续写</button>
           <button class="btn-gothic btn-small" @click="suggestContinuation" :disabled="aiLoading" aria-label="续写建议">💡 续写建议</button>
           <button class="btn-gothic btn-small" @click="checkConsistency" aria-label="一致性检查">🔍 一致性检查</button>
@@ -420,8 +422,8 @@
         <div v-if="aiTab === 'publish'" class="ai-publish">
           <h4>📦 出版导出</h4>
           <div class="publish-actions">
-            <button class="btn-gothic btn-small" @click="exportEpub" aria-label="导出ePub">📖 导出ePub</button>
-            <button class="btn-gothic btn-small" @click="exportPdf" aria-label="导出PDF">📄 导出PDF</button>
+            <button class="btn-gothic btn-small" data-testid="export-epub" @click="exportEpub" aria-label="导出ePub">📖 导出ePub</button>
+            <button class="btn-gothic btn-small" data-testid="export-pdf" @click="exportPdf" aria-label="导出PDF">📄 导出PDF</button>
             <button class="btn-gothic btn-small" @click="generateCoverPrompt" aria-label="封面Prompt">🎨 封面Prompt</button>
             <button class="btn-gothic btn-small" @click="generateAudiobookScript" aria-label="有声书脚本">🎙️ 有声书脚本</button>
           </div>
@@ -476,10 +478,10 @@
           <h4>AI输出：</h4>
           <div class="result-content">{{ aiResult }}</div>
           <div class="ai-result-actions">
-            <button class="btn-gothic btn-small" @click="applyAIResult" aria-label="追加到编辑器">
+            <button class="btn-gothic btn-small" data-testid="append-ai-result" @click="applyAIResult" aria-label="追加到编辑器">
               ✅ 追加到编辑器
             </button>
-            <button class="btn-gothic btn-small" @click="replaceWithAIResult" aria-label="替换编辑器内容">
+            <button class="btn-gothic btn-small" data-testid="replace-ai-result" @click="replaceWithAIResult" aria-label="替换编辑器内容">
               🔄 替换编辑器内容
             </button>
           </div>

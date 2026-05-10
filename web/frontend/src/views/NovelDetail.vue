@@ -1,4 +1,5 @@
 <template>
+  <div>
   <div class="novel-detail" v-if="novel">
     <!-- 面包屑导航 -->
     <div class="breadcrumb">
@@ -14,7 +15,7 @@
       </div>
       
       <div class="novel-info">
-        <h1 class="title-gothic">{{ novel.title }}</h1>
+        <h1 class="title-gothic" data-testid="novel-detail-title">{{ novel.title }}</h1>
         <div class="meta-tags">
           <!-- 显示多类型 -->
           <template v-if="novel.genreArray && novel.genreArray.length > 0">
@@ -28,10 +29,10 @@
         <p class="description">{{ novel.description || '暂无描述' }}</p>
         
         <div class="action-buttons">
-          <button class="btn-gothic btn-primary" @click="enterEditor" aria-label="进入编辑器">
+          <button class="btn-gothic btn-primary" data-testid="enter-editor" @click="enterEditor" aria-label="进入编辑器">
             ✍️ 进入编辑器
           </button>
-          <button class="btn-gothic" @click="generateNextChapter" :disabled="generatingChapter" aria-label="生成下一章">
+          <button class="btn-gothic" data-testid="generate-next-chapter" @click="generateNextChapter" :disabled="generatingChapter" aria-label="生成下一章">
             {{ generatingChapter ? `⏳ 正在生成第${(chapters.length || 0) + 1}章...` : '🤖 生成下一章' }}
           </button>
           <div v-if="generatingChapter" class="generating-hint">AI写作中，预计需要30秒-2分钟，请耐心等待</div>
@@ -44,7 +45,7 @@
           <button class="btn-gothic btn-small btn-danger" @click="deleteNovel" aria-label="删除小说">
             🗑️ 删除
           </button>
-          <button class="btn-gothic btn-small" @click="exportNovel('txt')" :disabled="exportingNovel" aria-label="导出TXT">
+          <button class="btn-gothic btn-small" data-testid="export-txt" @click="exportNovel('txt')" :disabled="exportingNovel" aria-label="导出TXT">
             📄 导出TXT
           </button>
           <button class="btn-gothic btn-small" @click="exportNovel('markdown')" :disabled="exportingNovel" aria-label="导出Markdown">
@@ -122,7 +123,7 @@
           <button class="tab-btn" :class="{ active: activeTab === 'outlines' }" @click="activeTab = 'outlines'; loadOutlines()">📋 大纲</button>
         </div>
         <div>
-          <button v-if="activeTab === 'chapters'" class="btn-gothic btn-small" @click="createNewChapter" aria-label="新建章节">➕ 新建章节</button>
+          <button v-if="activeTab === 'chapters'" class="btn-gothic btn-small" data-testid="create-chapter" @click="createNewChapter" aria-label="新建章节">➕ 新建章节</button>
           <button v-if="activeTab === 'outlines'" class="btn-gothic btn-small" @click="addOutlineRow" aria-label="添加大纲">➕ 添加大纲</button>
         </div>
       </div>
@@ -139,6 +140,7 @@
           v-for="chapter in displayedChapters" 
           :key="chapter.id"
           class="chapter-item"
+          data-testid="chapter-item"
           @click="openChapter(chapter)"
         >
           <div class="chapter-number">#{{ chapter.chapter_number }}</div>
@@ -309,6 +311,7 @@
     @close="showFullGenerator = false"
     @success="loadNovelDetail"
   />
+  </div>
 </template>
 
 <script setup>

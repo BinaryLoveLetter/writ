@@ -3,7 +3,7 @@
     <!-- 页面头部 -->
     <div class="page-header">
       <h2 class="title-gothic">📚 我的小说</h2>
-      <button class="btn-gothic" @click="showCreateDialog = true" aria-label="创建新小说">
+      <button class="btn-gothic" data-testid="create-novel-open" @click="showCreateDialog = true" aria-label="创建新小说">
         ✨ 创建新小说
       </button>
     </div>
@@ -28,6 +28,7 @@
         v-for="novel in novels" 
         :key="novel.id"
         class="novel-card gothic-card"
+        data-testid="novel-card"
         @click="viewNovel(novel)"
       >
         <h3 class="cinnabar-text" style="margin-bottom: 10px;">{{ novel.title }}</h3>
@@ -60,6 +61,7 @@
           <input 
             v-model="createForm.title" 
             class="input-gothic" 
+            data-testid="create-novel-title"
             placeholder="输入小说标题..."
             @keyup.enter="createNovel"
           />
@@ -70,6 +72,7 @@
           <input 
             v-model="createForm.author" 
             class="input-gothic" 
+            data-testid="create-novel-author"
             placeholder="您的笔名..."
           />
         </div>
@@ -93,10 +96,11 @@
               <input 
                 v-model="customGenre" 
                 class="input-gothic" 
+                data-testid="create-novel-custom-genre"
                 placeholder="输入自定义类型（如：赛博朋克、废土...）"
                 @keyup.enter="addCustomGenre"
               />
-              <button class="btn-small" @click="addCustomGenre" style="margin-left: 8px;" aria-label="添加自定义类型">
+              <button class="btn-small" data-testid="create-novel-add-genre" @click="addCustomGenre" style="margin-left: 8px;" aria-label="添加自定义类型">
                 ➕ 添加
               </button>
             </div>
@@ -166,7 +170,7 @@
         </div>
 
         <template #footer>
-          <button class="btn-gothic" @click="createNovel" :disabled="!createForm.title.trim()" aria-label="创建">
+          <button class="btn-gothic" data-testid="create-novel-submit" @click="createNovel" :disabled="!createForm.title.trim()" aria-label="创建">
             ✨ 创建
           </button>
           <button class="btn-gothic" @click="closeDialog" style="border-color: var(--ink-medium);" aria-label="取消">

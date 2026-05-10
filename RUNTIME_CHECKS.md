@@ -60,6 +60,7 @@ Run from `web/frontend`:
 ```bash
 npm test -- --run
 npm run build
+npm run e2e:browser
 ```
 
 Expected result at the current baseline:
@@ -67,7 +68,13 @@ Expected result at the current baseline:
 ```text
 25 frontend tests passed
 vite build completed
+browser E2E check completed
 ```
+
+`npm run e2e:browser` starts a temporary Vite server, launches local Chrome or
+Edge through `playwright-core`, and mocks every `/api` call. It covers the UI
+flow for create novel -> create chapter -> generate mock AI text -> save a
+manual revision -> export TXT without calling the backend or any real LLM.
 
 ## 3. Local Smoke Check
 

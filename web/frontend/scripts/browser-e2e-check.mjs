@@ -1,0 +1,374 @@
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import http from 'node:http'
+import net from 'node:net'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { chromium } from 'playwright-core'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const FRONTEND_DIR = path.resolve(__dirname, '..')
+const ROOT_DIR = path.resolve(FRONTEND_DIR, '..', '..')
+const HOST = '127.0.0.1'
+
+const TEST_NOVEL_ID = 'browser-e2e-novel'
+const TEST_CHAPTER_ID = 'browser-e2e-chapter-1'
+const GENERATED_CONTENT = 'Generated browser E2E chapter content.'
+const REVISION_CONTENT = `${GENERATED_CONTENT}\n\nManual revision saved by browser E2E.`
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message)
+}
+
+function browserExecutablePath() {
+  const candidates = [
+    process.env.BROWSER_EXECUTABLE_PATH,
+    process.env.PLAYWRIGHT_CHROME_EXECUTABLE_PATH,
+    process.platform === 'win32' && path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    process.platform === 'win32' && path.join(process.env.ProgramFiles || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    process.platform === 'win32' && path.join(process.env.LocalAppData || '', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    process.platform === 'win32' && path.join(process.env.ProgramFiles || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    process.platform === 'win32' && path.join(process.env['ProgramFiles(x86)'] || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    process.platform === 'win32' && path.join(process.env.LocalAppData || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    process.platform === 'darwin' && '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    process.platform === 'darwin' && '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    process.platform === 'linux' && '/usr/bin/google-chrome',
+    process.platform === 'linux' && '/usr/bin/chromium',
+    process.platform === 'linux' && '/usr/bin/chromium-browser',
+    process.platform === 'linux' && '/usr/bin/microsoft-edge',
+  ].filter(Boolean)
+
+  return candidates.find(candidate => fs.existsSync(candidate))
+}
+
+async function waitForHttp(url, timeoutMs = 30000) {
+  const startedAt = Date.now()
+  let lastError = ''
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      await new Promise((resolve, reject) => {
+        const req = http.get(url, res => {
+          res.resume()
+          res.statusCode && res.statusCode < 500 ? resolve() : reject(new Error(`HTTP ${res.statusCode}`))
+        })
+        req.setTimeout(3000, () => {
+          req.destroy(new Error('timeout'))
+        })
+        req.on('error', reject)
+      })
+      return
+    } catch (error) {
+      lastError = error.message
+      await delay(500)
+    }
+  }
+  throw new Error(`Vite dev server did not become ready at ${url}: ${lastError}`)
+}
+
+async function findOpenPort() {
+  if (process.env.BROWSER_E2E_PORT) return Number(process.env.BROWSER_E2E_PORT)
+
+  return await new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.on('error', reject)
+    server.listen(0, HOST, () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address ? address.port : 0
+      server.close(() => resolve(port))
+    })
+  })
+}
+
+function startViteServer(port) {
+  const output = []
+  const viteCli = path.join(FRONTEND_DIR, 'node_modules', 'vite', 'bin', 'vite.js')
+  const child = spawn(
+    process.execPath,
+    [viteCli, '--host', HOST, '--port', String(port), '--strictPort'],
+    {
+      cwd: FRONTEND_DIR,
+      env: { ...process.env, VITE_API_URL: 'http://127.0.0.1:9' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  )
+
+  child.stdout.on('data', data => output.push(data.toString()))
+  child.stderr.on('data', data => output.push(data.toString()))
+
+  return {
+    child,
+    output,
+    stop: async () => {
+      if (child.exitCode !== null) return
+      child.kill()
+      await new Promise(resolve => child.once('exit', resolve))
+    },
+  }
+}
+
+function success(data) {
+  return {
+    success: true,
+    data,
+  }
+}
+
+async function postJson(request) {
+  const body = request.postData() || '{}'
+  try {
+    return JSON.parse(body)
+  } catch {
+    return {}
+  }
+}
+
+async function setupApiMocks(page) {
+  const state = {
+    novels: [],
+    chapters: [],
+    exportFormats: [],
+    saveCount: 0,
+    requests: [],
+  }
+
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const method = request.method()
+    const endpoint = url.pathname.replace(/^\/api/, '') || '/'
+    state.requests.push(`${method} ${endpoint}`)
+
+    const reply = (data, status = 200) => route.fulfill({
+      status,
+      contentType: 'application/json',
+      body: JSON.stringify(data),
+    })
+
+    if (method === 'GET' && endpoint === '/novels/') {
+      return reply(success(state.novels))
+    }
+
+    if (method === 'POST' && endpoint === '/novels/') {
+      const body = await postJson(request)
+      const novel = {
+        id: TEST_NOVEL_ID,
+        novel_id: TEST_NOVEL_ID,
+        title: body.title || 'Browser E2E Novel',
+        author: body.author || 'Codex',
+        genre: body.genre || 'browser-e2e',
+        description: body.description || '',
+        created_at: '2026-05-10T00:00:00Z',
+      }
+      state.novels = [novel]
+      return reply(success(novel))
+    }
+
+    if (method === 'GET' && endpoint === `/novels/${TEST_NOVEL_ID}`) {
+      return reply(success(state.novels[0]))
+    }
+
+    if (method === 'GET' && endpoint === `/novels/health/${TEST_NOVEL_ID}`) {
+      return reply(success({
+        overall_health: 92,
+        progress: { progress_pct: 33, written_chapters: state.chapters.length, total_target: 3, avg_words_per_chapter: 1200, word_health: 'healthy' },
+        characters: { active: 0, total: 0 },
+        foreshadowing: { planted: 0, resolved: 0, overdue: 0, health: 'healthy' },
+        quality: { avg_score: 90, trend: 'stable' },
+        rhythm: { hook_rate: 80, conflict_rate: 75 },
+      }))
+    }
+
+    if (method === 'GET' && endpoint === '/chapters/') {
+      return reply(success(state.chapters))
+    }
+
+    if (method === 'POST' && endpoint === '/chapters/') {
+      const body = await postJson(request)
+      const chapter = {
+        id: TEST_CHAPTER_ID,
+        novel_id: TEST_NOVEL_ID,
+        chapter_number: body.chapter_number || 1,
+        title: body.title || 'Chapter 1',
+        content: body.content || '',
+        word_count: body.content?.length || 0,
+        updated_at: '2026-05-10T00:00:00Z',
+      }
+      state.chapters = [chapter]
+      return reply(success(chapter))
+    }
+
+    if (method === 'GET' && endpoint === `/chapters/detail/${TEST_CHAPTER_ID}`) {
+      return reply(success(state.chapters[0]))
+    }
+
+    if (method === 'PUT' && endpoint === `/chapters/detail/${TEST_CHAPTER_ID}`) {
+      const body = await postJson(request)
+      state.saveCount += 1
+      state.chapters[0] = {
+        ...state.chapters[0],
+        ...body,
+        updated_at: '2026-05-10T00:00:00Z',
+      }
+      return reply(success(state.chapters[0]))
+    }
+
+    if (method === 'GET' && endpoint === `/chapters/export/${TEST_NOVEL_ID}`) {
+      const format = url.searchParams.get('format') || 'txt'
+      state.exportFormats.push(format)
+      return reply(success({
+        content: `${state.novels[0]?.title || 'Novel'}\n\n${state.chapters[0]?.content || ''}`,
+      }))
+    }
+
+    if (method === 'GET' && endpoint === `/characters/`) {
+      return reply(success([]))
+    }
+
+    if (method === 'GET' && endpoint === `/chapters/foreshadows/${TEST_NOVEL_ID}`) {
+      return reply(success([]))
+    }
+
+    if (method === 'GET' && endpoint === `/chapters/foreshadows-urgent/${TEST_NOVEL_ID}`) {
+      return reply(success([]))
+    }
+
+    if (method === 'GET' && endpoint.startsWith('/presets/world-settings/')) {
+      return reply(success({ template: 'Mock world setting', power_system: 'Mock rules' }))
+    }
+
+    if (method === 'POST' && endpoint === '/ai/generate-chapter') {
+      return reply(success({ content: GENERATED_CONTENT }))
+    }
+
+    if (method === 'POST' && endpoint === `/novels/${TEST_NOVEL_ID}/export-epub`) {
+      state.exportFormats.push('epub')
+      return reply(success({ file_path: 'output/browser-e2e.epub' }))
+    }
+
+    if (method === 'POST' && endpoint === `/novels/${TEST_NOVEL_ID}/export-pdf`) {
+      state.exportFormats.push('pdf')
+      return reply(success({ file_path: 'output/browser-e2e.pdf' }))
+    }
+
+    if (method === 'GET' && endpoint.startsWith('/presets/')) {
+      return reply(success({}))
+    }
+
+    return reply(success([]))
+  })
+
+  return state
+}
+
+async function runBrowserFlow(baseUrl) {
+  const executablePath = browserExecutablePath()
+  if (!executablePath) {
+    throw new Error('No Chrome or Edge executable found. Set BROWSER_EXECUTABLE_PATH to run this check.')
+  }
+
+  const downloadsPath = path.join(ROOT_DIR, '.tmp', 'browser-e2e-downloads')
+  fs.mkdirSync(downloadsPath, { recursive: true })
+
+  const browser = await chromium.launch({
+    executablePath,
+    headless: true,
+    args: ['--no-sandbox'],
+  })
+  const context = await browser.newContext({ acceptDownloads: true, downloadsPath })
+  await context.addInitScript(() => {
+    window.localStorage.setItem('has_visited', 'true')
+  })
+  const page = await context.newPage()
+  const pageErrors = []
+  page.on('pageerror', error => pageErrors.push(error.message))
+  page.on('console', message => {
+    if (['error', 'warning'].includes(message.type())) pageErrors.push(`${message.type()}: ${message.text()}`)
+  })
+  const state = await setupApiMocks(page)
+
+  try {
+    await page.goto(`${baseUrl}/novels`)
+    await page.locator('[data-testid="create-novel-open"]').click()
+    await page.locator('[data-testid="create-novel-title"]').fill('Browser E2E Novel')
+    await page.locator('[data-testid="create-novel-author"]').fill('Codex')
+    await page.locator('[data-testid="create-novel-custom-genre"]').fill('browser-e2e')
+    await page.locator('[data-testid="create-novel-add-genre"]').click()
+    await page.locator('[data-testid="create-novel-submit"]').click()
+
+    await page.locator('[data-testid="novel-card"]').waitFor({ state: 'visible', timeout: 10000 })
+    await page.locator('[data-testid="novel-card"]').first().click()
+    await page.waitForURL(`**/novels/${TEST_NOVEL_ID}`, { timeout: 10000 })
+    await page.locator('[data-testid="novel-detail-title"]').waitFor({ state: 'visible', timeout: 10000 })
+
+    await page.locator('[data-testid="create-chapter"]').click()
+    assert(state.chapters.length === 1, 'chapter was not created through the UI')
+    await page.waitForURL('**/editor**', { timeout: 10000 })
+    try {
+      await page.locator('[data-testid="chapter-editor"]').waitFor({ state: 'visible', timeout: 10000 })
+    } catch (error) {
+      console.error('Editor page debug:', {
+        url: page.url(),
+        body: (await page.locator('body').innerText()).slice(0, 1000),
+        editorCount: await page.locator('[data-testid="chapter-editor"]').count(),
+        editorPage: await page.locator('.editor-page').evaluateAll(elements => elements.map(el => el.outerHTML.slice(0, 2000))),
+        html: (await page.locator('body').evaluate(el => el.innerHTML)).slice(0, 1500),
+        errors: pageErrors.slice(-10),
+        requests: state.requests.slice(-20),
+      })
+      throw error
+    }
+
+    await page.locator('[data-testid="toggle-ai-panel"]').click()
+    await page.locator('[data-testid="ai-generate-chapter"]').click()
+    await page.locator('[data-testid="append-ai-result"]').waitFor({ state: 'visible', timeout: 10000 })
+    await page.locator('[data-testid="append-ai-result"]').click()
+
+    await page.locator('[data-testid="chapter-editor"]').fill(REVISION_CONTENT)
+    await page.locator('[data-testid="save-chapter"]').click()
+    await delay(300)
+
+    assert(state.saveCount >= 1, 'chapter save was not called')
+    assert(state.chapters[0]?.content === REVISION_CONTENT, 'saved chapter content did not include revision')
+
+    await page.goto(`${baseUrl}/novels/${TEST_NOVEL_ID}`)
+    await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
+    const downloadPromise = page.waitForEvent('download', { timeout: 10000 })
+    await page.locator('[data-testid="export-txt"]').click()
+    const download = await downloadPromise
+    assert(download.suggestedFilename().endsWith('.txt'), 'TXT export did not trigger a txt download')
+    assert(state.exportFormats.includes('txt'), 'TXT export endpoint was not called')
+
+    console.log('Browser E2E check passed:')
+    console.log('- Created a novel through the UI')
+    console.log('- Created and opened a chapter')
+    console.log('- Generated mock AI content without real LLM calls')
+    console.log('- Saved a manual revision')
+    console.log('- Exported TXT through the browser download flow')
+  } finally {
+    await context.close()
+    await browser.close()
+  }
+}
+
+async function main() {
+  const port = await findOpenPort()
+  const baseUrl = `http://${HOST}:${port}`
+  const server = startViteServer(port)
+  try {
+    await waitForHttp(baseUrl)
+    await runBrowserFlow(baseUrl)
+  } catch (error) {
+    console.error(`Browser E2E check failed: ${error.message}`)
+    if (server.output.length) {
+      console.error('\nVite output:')
+      console.error(server.output.join('').slice(-4000))
+    }
+    process.exitCode = 1
+  } finally {
+    await server.stop()
+  }
+}
+
+await main()
