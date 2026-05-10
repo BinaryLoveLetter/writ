@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M61: Phase 8 全量验证与截图收口 ✅
+- **日期**: 2026-05-11
+- **摘要**: Phase 8 六项 Web 主产品化能力完成后执行全量回归，确认 Web 工作台、任务可靠性、章节干预、LLM 控制、部署准备和下一步动作面板可以共同通过当前质量门槛；浏览器 E2E 截图已人工查看
+- **修改文件**: `PHASE8_WEB_PRODUCT_PLAN.md`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q --basetemp=.tmp\\pytest_phase8_full -p no:cacheprovider` = 115 passed；`npm test -- --run` = 46 passed；`npm run build` 通过；`npm run e2e:browser` 通过并刷新 `.tmp\\browser-e2e-next-actions.png`；`scripts/smoke_check.py --port 8796 --wait-seconds 90` 通过；人工查看截图通过
+- **提交**: 待提交
+
 ### M60: 下一步创作动作面板 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增单作品 `next-actions` 离线 API，按发布阻断、生成进度、短章节和校准状态给出下一步动作；作品详情页新增“下一步创作动作”面板，能直接打开发布检查、启动生成、导出或定位章节，让写作产品体验从状态展示推进到行动引导
