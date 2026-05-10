@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-69 passed
+74 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -65,6 +65,10 @@ calls.
 `tests/test_rule_audit.py` verifies deterministic chapter rule audits and the
 legacy `ChapterGenerationEngine._rule_based_audit` entrypoint without making
 LLM calls.
+
+`tests/test_chapter_quality_metrics.py` verifies deterministic chapter
+coherence and consistency metrics and their legacy `ChapterGenerationEngine`
+entrypoints without making LLM calls.
 
 ## 2. Frontend Checks
 
