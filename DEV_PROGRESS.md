@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M59: Web/API 生产部署准备 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 Web/API 部署运行手册和非密钥生产环境模板，明确认证、CORS、LLM、DB_DIR、构建、预检、烟雾检查、备份和 live provider 检查流程；生产预检新增部署手册与 env 模板存在性检查，仍不打印任何密钥值
+- **修改文件**: `.env.production.example`, `WEB_DEPLOYMENT_RUNBOOK.md`, `scripts/production_config_check.py`, `tests/test_production_config_check.py`, `PHASE8_WEB_PRODUCT_PLAN.md`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_production_config_check.py --basetemp=.tmp\\pytest_phase8_deploy -p no:cacheprovider` = 6 passed
+- **提交**: 待提交
+
 ### M58: LLM 成本与质量控制报告 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增单作品 LLM 控制报告 API，安全返回模型路由、调用计数、剩余章节/字数/token 预算和风险提示；作品详情页新增 LLM 成本与质量控制面板，明确报告本身不调用真实 LLM，且只展示 key 是否配置，不输出任何密钥值

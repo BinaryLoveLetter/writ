@@ -258,6 +258,21 @@ def run_checks(root: Path | None = None, env: Mapping[str, str] | None = None) -
             "Restore MANUAL_ACTIONS.md so operator-only steps stay explicit.",
         )
 
+    deployment_docs = [
+        ("WEB_DEPLOYMENT_RUNBOOK.md", "release.web_runbook", "Web/API deployment runbook"),
+        (".env.production.example", "release.env_template", "Non-secret production environment template"),
+    ]
+    for filename, check_id, label in deployment_docs:
+        if (root / filename).exists():
+            add(check_id, PASS, f"{label} is available.")
+        else:
+            add(
+                check_id,
+                WARN,
+                f"{label} is missing.",
+                f"Restore {filename} before production handoff.",
+            )
+
     return results
 
 

@@ -108,6 +108,40 @@ def test_production_config_check_warns_when_db_dir_is_inside_repo(tmp_path):
     assert by_id["database.db_dir_inside_repo"].status == WARN
 
 
+def test_production_config_check_reports_web_deployment_docs(tmp_path):
+    (tmp_path / ".gitignore").write_text(".env.local\ndata/\n.tmp/\n", encoding="utf-8")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in [
+        "publish_readiness_check.py",
+        "publish_calibration_report.py",
+        "live_minimax_e2e_check.py",
+        "smoke_check.py",
+    ]:
+        (scripts / name).write_text("", encoding="utf-8")
+    (tmp_path / "MANUAL_ACTIONS.md").write_text("", encoding="utf-8")
+    (tmp_path / "WEB_DEPLOYMENT_RUNBOOK.md").write_text("runbook", encoding="utf-8")
+    (tmp_path / ".env.production.example").write_text("LLM_API_KEY=replace-with-provider-secret\n", encoding="utf-8")
+
+    results = run_checks(
+        tmp_path,
+        env={
+            "AUTH_TOKEN": "a" * 32,
+            "ADMIN_TOKEN": "b" * 32,
+            "ALLOWED_ORIGINS": "https://writer.example.com",
+            "LLM_API_KEY": "configured-test-key",
+            "LLM_PROVIDER": "minimax",
+            "LLM_MODEL": "MiniMax-M2.7",
+            "LLM_BASE_URL": "https://api.minimaxi.com/v1",
+            "DB_DIR": str(tmp_path.parent / "prod-data"),
+        },
+    )
+
+    by_id = {item.id: item for item in results}
+    assert by_id["release.web_runbook"].status == PASS
+    assert by_id["release.env_template"].status == PASS
+
+
 def test_production_config_check_text_groups_by_severity(tmp_path):
     (tmp_path / ".gitignore").write_text(".env.local\ndata/\n.tmp/\n", encoding="utf-8")
     (tmp_path / "scripts").mkdir()

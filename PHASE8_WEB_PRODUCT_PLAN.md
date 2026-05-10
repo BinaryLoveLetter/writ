@@ -34,10 +34,10 @@ Make the Web/API product the primary daily workflow for full-process automated w
 
 ## 5. Production Deployment Preparation
 
-- [ ] Add deployment readiness documentation focused on the Web/API product.
-- [ ] Provide a non-secret environment template and deployment runbook.
-- [ ] Extend preflight coverage where useful without printing secrets.
-- [ ] Keep local development defaults working.
+- [x] Add deployment readiness documentation focused on the Web/API product.
+- [x] Provide a non-secret environment template and deployment runbook.
+- [x] Extend preflight coverage where useful without printing secrets.
+- [x] Keep local development defaults working.
 
 ## 6. Writing Product Experience
 
