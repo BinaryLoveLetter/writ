@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M53: 生产配置预检分层收口 ✅
+- **日期**: 2026-05-10
+- **摘要**: 强化 `scripts/production_config_check.py`，将输出按 Blockers/Warnings/Info 分组，新增本地开发提示、仓库内 `DB_DIR` 生产风险、校准报告/Live 演练/烟雾检查/手工事项文档的发布工具链检查；手工文档补充生产预检和持久化数据库目录要求，预检仍不打印密钥值
+- **修改文件**: `scripts/production_config_check.py`, `tests/test_production_config_check.py`, `MANUAL_ACTIONS.md`, `PHASE7_WEB_AUTOMATION_PLAN.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_production_config_check.py --basetemp=.tmp\\pytest_phase7_prod_config -p no:cacheprovider` = 5 passed；带模拟生产环境变量运行 `scripts/production_config_check.py --format json` 通过，`summary.ok=true`, `warnings=0`, `blockers=0`，密钥值仅显示 `value hidden`
+- **提交**: 待提交
+
 ### M52: 长样本 MiniMax 演练脚本参数化 ✅
 - **日期**: 2026-05-10
 - **摘要**: 扩展 `scripts/live_minimax_e2e_check.py`，支持 dry run、可配置断点次数/断点章节、导出格式列表和统计报告输出；使用本地 `.env.local` 完成 6 章 MiniMax live 演练，两次断点恢复后导出 JSON/TXT/Markdown 并通过发布就绪检查；报告只记录任务状态、章节数、导出统计、发布就绪分数和文件位置，不记录正文或 API Key
@@ -409,6 +416,7 @@
 - 新增发布收口导出 API：`GET /api/novels/{novel_id}/publish-export` 会先运行发布就绪门槛，只有通过才返回导出内容；前端后续动作导出改走该接口，未通过时不下载半成品
 - 新增真实样本校准记录闭环：Web 发布就绪面板可保存人工结论、问题标签、复核人和备注；`scripts/publish_calibration_report.py` 可导出 metadata-only 校准报告，不包含正文或密钥
 - 扩展真实 MiniMax 演练脚本：支持 dry run、断点次数/章节、导出格式和 JSON 统计报告；dry run 已验证不会调用后端或真实 LLM；真实 MiniMax 6 章、2 次断点恢复、JSON/TXT/Markdown 导出和发布就绪检查已跑通，得分 92
+- 生产配置预检现在按 Blockers/Warnings/Info 分组输出，覆盖认证、CORS、仓库内 DB_DIR 风险、密钥文件忽略状态、前端构建和发布工具链完整性；手工事项文档补充生产预检命令和持久化 DB_DIR 要求
 - 新增 `web/frontend/src/tests/task-center.test.js` 覆盖任务中心渲染、继续任务和断点恢复；前端稳定测试基线更新为 32 passed
 - `/api/generator/tasks` 改为返回 `ProgressTracker` 任务快照，包含 paused/running 状态、进度百分比、章节计数和错误信息；后端稳定测试基线更新为 102 passed
 - 更新 `FULL_NOVEL_GENERATOR_GUIDE.md` 暂停/恢复说明：前端可从轮询、WebSocket 和 pipeline 进度同步 `paused/running`，独立任务中心仍作为未来优化

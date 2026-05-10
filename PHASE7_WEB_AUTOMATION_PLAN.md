@@ -77,14 +77,14 @@
 目标：减少远程部署前的人工遗漏。
 
 执行步骤：
-- 强化 `production_config_check.py` 输出，分清 blocker/warning/info。
-- Web/API 对认证、CORS、DB_DIR 的风险给出可读提示。
-- 文档记录需要用户手动设置的变量和验证命令。
-- 确保本地开发不受影响。
+- [x] 强化 `production_config_check.py` 输出，分清 blocker/warning/info。
+- [x] Web/API 对认证、CORS、DB_DIR 的风险给出可读提示。
+- [x] 文档记录需要用户手动设置的变量和验证命令。
+- [x] 确保本地开发不受影响。
 
 验证：
-- 配置预检脚本测试。
-- 无认证本地模式和生产缺变量场景检查。
+- `pytest -q tests/test_production_config_check.py --basetemp=.tmp\\pytest_phase7_prod_config -p no:cacheprovider`
+- `scripts/production_config_check.py --format json`
 - secret scan。
 
 ## 6. 发布验证清单与回归基线

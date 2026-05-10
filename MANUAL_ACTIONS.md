@@ -27,7 +27,13 @@ this file.
 - [ ] Set `DB_DIR` to a persistent backed-up volume.
   - Why: production SQLite data should not live inside the repository working tree.
   - Where: deployment environment variables and filesystem/volume configuration.
+  - Recommended shape: an absolute path outside the git checkout, such as a mounted volume or managed persistent disk.
   - Verify: `scripts\production_config_check.py` reports the database directory as writable.
+
+- [ ] Run the production preflight before any remote exposure.
+  - Why: it groups blockers, warnings, and info for auth, CORS, DB_DIR, LLM provider config, ignored private paths, frontend build output, and release scripts.
+  - Where: project root on the target machine or deployment artifact.
+  - Verify: `scripts\production_config_check.py --strict` exits successfully.
 
 ## Provider And Content Operations
 

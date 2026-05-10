@@ -64,8 +64,9 @@ records and the calibration report CLI.
 
 `tests/test_production_config_check.py` is included in the stable run. It
 verifies the production preflight script reports missing blockers, redacts
-secret values, and warns on local-only or shared-token settings without making
-LLM calls.
+secret values, groups blocker/warning/info output, warns on local-only CORS,
+shared admin tokens, and repository-local `DB_DIR` settings without making LLM
+calls.
 
 `tests/test_live_minimax_e2e_check.py` verifies live MiniMax drill option
 parsing and dry-run report output. It does not call the backend or any real
@@ -186,9 +187,10 @@ Run this before exposing the app outside a private local machine:
 ```
 
 The script does not call external services and does not print API keys or token
-values. It checks production authentication, admin-token separation, CORS
-origins, LLM provider settings, ignored secret/runtime paths, frontend build
-output, database directory persistence, and publish-readiness tooling.
+values. It groups blockers, warnings, and info while checking production
+authentication, admin-token separation, CORS origins, LLM provider settings,
+ignored secret/runtime paths, frontend build output, database directory
+persistence, and release tooling.
 
 Use JSON output in deployment automation:
 

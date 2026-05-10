@@ -20,6 +20,7 @@ from typing import Mapping
 PASS = "pass"
 WARN = "warn"
 BLOCKER = "blocker"
+INFO = "info"
 
 KNOWN_PROVIDERS = {
     "openai",
@@ -73,6 +74,11 @@ def run_checks(root: Path | None = None, env: Mapping[str, str] | None = None) -
         )
     else:
         add("auth.auth_token", PASS, "AUTH_TOKEN is configured.", safe_detail="value hidden")
+    add(
+        "mode.local_dev_note",
+        INFO,
+        "Local development can still run without production tokens; production exposure must clear blockers first.",
+    )
 
     if not admin_token:
         add(
@@ -206,6 +212,14 @@ def run_checks(root: Path | None = None, env: Mapping[str, str] | None = None) -
             "Set DB_DIR to a persistent backed-up volume in production.",
             str(db_dir),
         )
+    elif _is_under_path(db_dir, root):
+        add(
+            "database.db_dir_inside_repo",
+            WARN,
+            "DB_DIR points inside the repository checkout.",
+            "Use a persistent backed-up volume outside the git working tree for production.",
+            str(db_dir),
+        )
     elif _is_path_writable(db_dir):
         add("database.db_dir", PASS, "DB_DIR points to a writable location.", safe_detail=str(db_dir))
     else:
@@ -217,26 +231,45 @@ def run_checks(root: Path | None = None, env: Mapping[str, str] | None = None) -
             str(db_dir),
         )
 
-    if (root / "scripts" / "publish_readiness_check.py").exists():
-        add("release.publish_readiness_cli", PASS, "Publish-readiness CLI is available.")
+    release_scripts = [
+        ("publish_readiness_check.py", "release.publish_readiness_cli", BLOCKER, "Publish-readiness CLI"),
+        ("publish_calibration_report.py", "release.calibration_report_cli", WARN, "Publish calibration report CLI"),
+        ("live_minimax_e2e_check.py", "release.live_minimax_drill", WARN, "Live MiniMax drill CLI"),
+        ("smoke_check.py", "release.smoke_check", BLOCKER, "Smoke check CLI"),
+    ]
+    for filename, check_id, missing_status, label in release_scripts:
+        if (root / "scripts" / filename).exists():
+            add(check_id, PASS, f"{label} is available.")
+        else:
+            add(
+                check_id,
+                missing_status,
+                f"{label} is missing.",
+                f"Restore scripts/{filename} before production release.",
+            )
+
+    if (root / "MANUAL_ACTIONS.md").exists():
+        add("release.manual_actions", PASS, "Manual production action list is available.")
     else:
         add(
-            "release.publish_readiness_cli",
-            BLOCKER,
-            "Publish-readiness CLI is missing.",
-            "Restore scripts/publish_readiness_check.py before production release.",
+            "release.manual_actions",
+            WARN,
+            "Manual production action list is missing.",
+            "Restore MANUAL_ACTIONS.md so operator-only steps stay explicit.",
         )
 
     return results
 
 
 def summarize(results: list[CheckResult]) -> dict[str, int | bool]:
-    counts = {PASS: 0, WARN: 0, BLOCKER: 0}
+    counts = {PASS: 0, WARN: 0, BLOCKER: 0, INFO: 0}
     for item in results:
         counts[item.status] = counts.get(item.status, 0) + 1
+    passed = counts[PASS] + counts[INFO]
     return {
         "ok": counts[BLOCKER] == 0,
-        "passed": counts[PASS],
+        "passed": passed,
+        "info": passed,
         "warnings": counts[WARN],
         "blockers": counts[BLOCKER],
         "total": len(results),
@@ -248,15 +281,29 @@ def format_text(results: list[CheckResult]) -> str:
     status = "PASS" if summary["ok"] else "FAIL"
     lines = [
         f"Production config check: {status}",
-        f"Passed: {summary['passed']}  Warnings: {summary['warnings']}  Blockers: {summary['blockers']}",
+        f"Info: {summary['info']}  Warnings: {summary['warnings']}  Blockers: {summary['blockers']}",
         "",
     ]
-    for item in results:
-        lines.append(f"[{item.status.upper()}] {item.id}: {item.message}")
-        if item.safe_detail:
-            lines.append(f"  detail: {item.safe_detail}")
-        if item.action:
-            lines.append(f"  action: {item.action}")
+    groups = [
+        ("Blockers", {BLOCKER}),
+        ("Warnings", {WARN}),
+        ("Info", {PASS, INFO}),
+    ]
+    for heading, statuses in groups:
+        group = [item for item in results if item.status in statuses]
+        if not group:
+            continue
+        lines.append(f"{heading}:")
+        for item in group:
+            label = "INFO" if item.status in {PASS, INFO} else item.status.upper()
+            lines.append(f"[{label}] {item.id}: {item.message}")
+            if item.safe_detail:
+                lines.append(f"  detail: {item.safe_detail}")
+            if item.action:
+                lines.append(f"  action: {item.action}")
+        lines.append("")
+    while lines and lines[-1] == "":
+        lines.pop()
     return "\n".join(lines)
 
 
@@ -401,6 +448,14 @@ def _is_path_writable(path: Path) -> bool:
     while not current.exists() and current != current.parent:
         current = current.parent
     return os.access(str(current), os.W_OK)
+
+
+def _is_under_path(path: Path, parent: Path) -> bool:
+    try:
+        path.resolve().relative_to(parent.resolve())
+        return True
+    except ValueError:
+        return False
 
 
 def main(argv: list[str] | None = None) -> int:

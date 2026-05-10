@@ -1,6 +1,6 @@
 import json
 
-from scripts.production_config_check import BLOCKER, PASS, WARN, format_json, run_checks, summarize
+from scripts.production_config_check import BLOCKER, INFO, PASS, WARN, format_json, format_text, run_checks, summarize
 
 
 def test_production_config_check_blocks_missing_required_env(tmp_path):
@@ -16,6 +16,7 @@ def test_production_config_check_blocks_missing_required_env(tmp_path):
     assert by_id["auth.auth_token"].status == BLOCKER
     assert by_id["llm.api_key"].status == BLOCKER
     assert by_id["llm.model"].status == BLOCKER
+    assert by_id["mode.local_dev_note"].status == INFO
 
 
 def test_production_config_check_redacts_secret_values(tmp_path):
@@ -29,6 +30,7 @@ def test_production_config_check_redacts_secret_values(tmp_path):
     )
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "publish_readiness_check.py").write_text("", encoding="utf-8")
+    (tmp_path / "scripts" / "smoke_check.py").write_text("", encoding="utf-8")
     dist = tmp_path / "web" / "frontend" / "dist"
     dist.mkdir(parents=True)
     for name in ["index.html", "manifest.webmanifest", "sw.js"]:
@@ -49,6 +51,7 @@ def test_production_config_check_redacts_secret_values(tmp_path):
     assert "configured-sensitive-value-that-must-not-leak" not in payload
     assert summary["blockers"] == 0
     assert any(item.id == "llm.api_key" and item.status == PASS for item in results)
+    assert any(item.id == "release.calibration_report_cli" for item in results)
 
 
 def test_production_config_check_warns_on_local_cors_and_shared_admin_token(tmp_path):
@@ -72,3 +75,49 @@ def test_production_config_check_warns_on_local_cors_and_shared_admin_token(tmp_
     by_id = {item.id: item for item in results}
     assert by_id["auth.admin_token_distinct"].status == WARN
     assert by_id["web.cors_local_only"].status == WARN
+
+
+def test_production_config_check_warns_when_db_dir_is_inside_repo(tmp_path):
+    (tmp_path / ".gitignore").write_text(".env.local\ndata/\n.tmp/\n", encoding="utf-8")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in [
+        "publish_readiness_check.py",
+        "publish_calibration_report.py",
+        "live_minimax_e2e_check.py",
+        "smoke_check.py",
+    ]:
+        (scripts / name).write_text("", encoding="utf-8")
+    (tmp_path / "MANUAL_ACTIONS.md").write_text("", encoding="utf-8")
+
+    results = run_checks(
+        tmp_path,
+        env={
+            "AUTH_TOKEN": "a" * 32,
+            "ADMIN_TOKEN": "b" * 32,
+            "ALLOWED_ORIGINS": "https://writer.example.com",
+            "LLM_API_KEY": "configured-test-key",
+            "LLM_PROVIDER": "minimax",
+            "LLM_MODEL": "MiniMax-M2.7",
+            "LLM_BASE_URL": "https://api.minimaxi.com/v1",
+            "DB_DIR": str(tmp_path / "prod-data"),
+        },
+    )
+
+    by_id = {item.id: item for item in results}
+    assert by_id["database.db_dir_inside_repo"].status == WARN
+
+
+def test_production_config_check_text_groups_by_severity(tmp_path):
+    (tmp_path / ".gitignore").write_text(".env.local\ndata/\n.tmp/\n", encoding="utf-8")
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "publish_readiness_check.py").write_text("", encoding="utf-8")
+
+    output = format_text(run_checks(tmp_path, env={}))
+
+    assert "Blockers:" in output
+    assert "Warnings:" in output
+    assert "Info:" in output
+    lines = output.splitlines()
+    assert lines.index("Blockers:") < lines.index("Warnings:") < lines.index("Info:")
+    assert "Info:" in lines[1]
