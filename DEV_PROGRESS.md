@@ -223,6 +223,13 @@
 - **验证**: `npm test -- src/tests/generator.test.js --run` = 4 passed；`npm test -- --run` = 29 passed；`npm run build` 通过
 - **提交**: 已提交
 
+### M40: 一键生成指南暂停状态同步说明 ✅
+- **日期**: 2026-05-10
+- **摘要**: 更新 `FULL_NOVEL_GENERATOR_GUIDE.md`，将暂停/恢复前端说明同步为当前状态：前端可从轮询、WebSocket 和 pipeline 进度同步 `paused/running`，剩余任务中心归入未来优化
+- **修改文件**: `FULL_NOVEL_GENERATOR_GUIDE.md`, `DEV_PROGRESS.md`
+- **验证**: 文档差异检查通过，未修改运行代码
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -307,6 +314,7 @@
 ## 变更日志
 
 ### 2026-05-10
+- 更新 `FULL_NOVEL_GENERATOR_GUIDE.md` 暂停/恢复说明：前端可从轮询、WebSocket 和 pipeline 进度同步 `paused/running`，独立任务中心仍作为未来优化
 - 前端 `useGenerator` 统一识别远端 `paused/running/pending` 状态，轮询、WebSocket 与 pipeline 进度会同步暂停按钮状态；前端稳定测试基线更新为 29 passed
 - 更新 `AUTOMATION_READINESS_REVIEW.md` 自动化成熟度评估，同步暂停/继续控制、后端 paused/running 状态、断点恢复前端入口，以及 Python 101 passed / 前端 28 passed 验证基线
 - 一键生成弹窗新增当前小说可恢复断点列表、刷新和恢复按钮；检查点列表 API 返回 `novel_id`，前端可过滤当前小说断点

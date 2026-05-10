@@ -323,8 +323,8 @@ MiniMax价格：0.005元/1000 tokens
    - 优先级：P2
 
 4. **暂停/恢复已接入前端**
-   - 现状：前端任务面板已提供暂停/继续按钮，并调用 `/api/generator/pause/{task_id}` 与 `/api/generator/continue/{task_id}`
-   - 改进：后续可在任务列表中补充跨页面的暂停状态展示
+   - 现状：前端任务面板已提供暂停/继续按钮，并可从轮询、WebSocket 和 pipeline 进度同步 `paused/running` 状态
+   - 改进：后续可在独立任务中心集中管理历史任务
    - 优先级：P3
 
 ### 未来优化
