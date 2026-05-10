@@ -62,6 +62,13 @@
 - **验证**: `py_compile` 通过；`tests/test_generation_resume.py` = 5 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 40 passed；`scripts/live_minimax_e2e_check.py --root-url http://127.0.0.1:8771 --chapters 2 --chapter-length 1000 --keep-data` 通过，最终 `readiness_score=96`
 - **提交**: 已提交
 
+### M17: Agent 单元测试覆盖补齐 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `tests/test_agents.py`，用 fake LLM 覆盖 Planner / Observer / Reader / Verifier / Critic / Editor / Normalizer / Radar 的结构化输出、Pydantic 对象映射、关键规则回退与异常回退路径；测试不调用真实 LLM 或外部 API
+- **修改文件**: `tests/test_agents.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `tests/test_agents.py` = 11 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 51 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -127,7 +134,6 @@
 - [ ] 生产环境设置 `AUTH_TOKEN` 环境变量（当前本地开发模式无认证保护）
 - [ ] 生产环境设置 `ADMIN_TOKEN` 环境变量（数据库管理端点需要）
 - [ ] 确认 MiniMax API Key 的额度与有效期，过期或余额不足前需要续期/充值
-- [ ] 为 8 个 Agent（Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar）编写单元测试
 - [ ] 考虑是否删除 `prompt_engine.py` 死代码（web 路径不触达，但 CLI/GUI 可能使用）
 - [ ] 使用一部真实完整成书样本校准 `scripts/publish_readiness_check.py` 的阈值与人工验收标准
 
@@ -138,7 +144,7 @@
 | # | 问题 | 严重度 | 状态 |
 |---|------|--------|------|
 | 1 | `prompt_engine.py` 是死代码（web 不使用） | 🟢 | 待处理 |
-| 2 | 8 个 Agent 无单元测试 | 🟡 | 待处理 |
+| 2 | 8 个 Agent 无单元测试 | 🟢 | 已处理（M17 覆盖） |
 | 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅） | 🟢 | 已接受 |
 | 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 待处理 |
 | 5 | 一键全流程 pipeline 状态已持久化；真实服务重启后的浏览器级恢复流程仍需手工演练 | 🟢 | 已缓解 |
@@ -148,6 +154,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 新增 `tests/test_agents.py`，覆盖 Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar 的 fake LLM 分支、结构化结果映射和规则回退
+- 更新后端稳定测试基线为 51 passed；本轮未调用真实 LLM 或外部 API
 - 新增 `GenerationConfig.checkpoint_interval` 与 `/api/generator/start` 参数，支持低章数任务每章保存检查点
 - 任务被取消时会保存当前检查点，真实中断后可从已完成章节之后继续恢复
 - 修复 `ProgressTracker` 对返回 awaitable 的回调未 await 的问题，避免进度推送协程被遗漏

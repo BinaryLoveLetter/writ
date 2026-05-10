@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-40 passed
+51 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -42,6 +42,10 @@ status can be restored from SQLite after the in-memory cache is cleared.
 `tests/test_generation_resume.py` verifies checkpoint resume behavior,
 checkpoint interval defaults, and checkpoint persistence when a generation task
 is cancelled.
+
+`tests/test_agents.py` verifies the Planner, Observer, Reader, Verifier,
+Critic, Editor, Normalizer, and Radar agents with fake LLM clients and rule
+fallbacks. It does not make real API calls.
 
 `tests/test_publish_readiness.py` is included in the stable run. It verifies the
 deterministic publish-readiness gate without making LLM calls.
