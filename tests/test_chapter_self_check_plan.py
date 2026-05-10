@@ -1,6 +1,8 @@
 import json
 import uuid
 
+import pytest
+
 
 def _reset_db_connection(db_module):
     conn = getattr(db_module._local, "db_connection", None)
@@ -160,5 +162,90 @@ def test_self_check_queue_api_filters_by_action_type(tmp_path, monkeypatch):
     assert response["data"]["summary"]["total_items"] == 1
     assert response["data"]["items"][0]["chapter_number"] == 2
     assert response["data"]["summary"]["estimated_llm_calls"] == 0
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_self_check_queue_execution_runs_missing_and_invalid_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import ai_generation
+    from web.api.services.chapter_self_check_plan import execute_self_check_queue
+
+    novel_id = _insert_novel(db)
+    manuscript_text = "批处理响应不应该返回这一段章节正文。"
+    _insert_chapter(db, novel_id, 1, manuscript_text)
+    _insert_chapter(db, novel_id, 2, manuscript_text)
+    _insert_chapter(db, novel_id, 3, manuscript_text)
+    _insert_self_check(db, novel_id, 1, "{bad json", "bad")
+    _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+
+    async def fake_llm_generate(_llm_client, **_kwargs):
+        return "RAW_SELF_CHECK_TEXT\n目标明确 PASS\n综合判定 PASS"
+
+    class FakeLLMClient:
+        pass
+
+    monkeypatch.setattr(ai_generation, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(ai_generation, "_llm_generate", fake_llm_generate)
+
+    result = await execute_self_check_queue(
+        novel_id,
+        action_type="all",
+        limit=10,
+        confirm_llm=True,
+        max_llm_calls=3,
+    )
+    payload = json.dumps(result, ensure_ascii=False)
+    by_number = {item["chapter_number"]: item for item in result["results"]}
+
+    assert result["llm_calls"] is True
+    assert result["content_included"] is False
+    assert result["dry_run"] is False
+    assert result["summary"]["completed_count"] == 2
+    assert result["summary"]["skipped_count"] == 1
+    assert result["summary"]["llm_calls_performed"] == 2
+    assert by_number[1]["execution_status"] == "completed"
+    assert by_number[2]["execution_status"] == "skipped"
+    assert by_number[2]["reason"] == "requires_revision"
+    assert by_number[3]["saved"] is True
+    assert manuscript_text not in payload
+    assert "RAW_SELF_CHECK_TEXT" not in payload
+
+    records = db.fetch_all(
+        "SELECT chapter_number, overall_rating, check_result FROM chapter_self_checks WHERE novel_id = ? ORDER BY chapter_number",
+        (novel_id,),
+    )
+    assert [row["chapter_number"] for row in records] == [1, 2, 3]
+    assert records[0]["overall_rating"] == "PASS"
+    assert records[2]["overall_rating"] == "PASS"
+    assert "RAW_SELF_CHECK_TEXT" in records[2]["check_result"]
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_self_check_queue_execute_api_requires_confirmation(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from fastapi import HTTPException
+    from web.api.routes import chapters
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "确认前不应触发真实 LLM。")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await chapters.execute_self_check_queue_route(
+            novel_id,
+            chapters.SelfCheckQueueExecuteRequest(
+                action_type="run_missing_self_checks",
+                limit=1,
+                confirm_llm=False,
+                max_llm_calls=1,
+            ),
+        )
+
+    assert exc_info.value.status_code == 400
+    assert "confirm_llm" in str(exc_info.value.detail)
+    assert db.fetch_one("SELECT id FROM chapter_self_checks LIMIT 1") is None
 
     _reset_db_connection(db)

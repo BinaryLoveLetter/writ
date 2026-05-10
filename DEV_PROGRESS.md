@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M76: 受控批量章节自检执行 ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增 `POST /api/chapters/self-check-queue/{novel_id}/execute`，在 `confirm_llm=true` 与 `max_llm_calls` 上限保护下执行缺失/异常章节自检队列，并复用现有自检自动落库能力保存结果；低分章节仍跳过并要求先修订，避免直接自动改正文。Web 自检队列预览新增“执行自检”按钮和 metadata-only 执行结果面板，明确 `content_included=false`、`check_result_returned=false`，不在列表页返回章节正文或原始自检文本
+- **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\api\\services\\chapter_self_check_plan.py web\\api\\routes\\chapters.py` 通过；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_self_check_execute -p no:cacheprovider` = 7 passed；`npm test -- src/tests/chapter-intervention-panel.test.js --run` = 6 passed；`npm run build` 通过；`npm run e2e:browser` 通过并刷新 `.tmp\\browser-e2e-self-check-plan.png`，确认可从浏览器执行 mock 缺失自检队列并显示结果
+- **发现与下一步**: 本轮测试全部使用 mock LLM 或确认拦截，未触发真实外部 API，未记录任何真实 API Key。当前批量执行覆盖 missing/invalid 自检补齐；下一步可单独规划低分章节的自动修订草稿生成与人工确认闭环
+- **提交**: 本轮提交
+
 ### M75: 自检批处理队列预览 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增 `GET /api/chapters/self-check-queue/{novel_id}` 队列预览接口，按 `run_missing_self_checks`、`rerun_invalid_self_checks`、`revise_low_score_chapters` 或 `all` 生成待处理章节队列、预计 LLM 调用数、需修订数量和安全护栏；作品详情页点击自检计划动作后先展示 dry-run 队列预览，再由用户打开首个或指定章节处理。队列预览显式 `llm_calls=false`、`content_included=false`、`dry_run=true`，不返回正文、不调用真实 LLM、不写入真实 API Key

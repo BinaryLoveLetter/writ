@@ -5,6 +5,7 @@ import ChapterInterventionPanel from '../components/ChapterInterventionPanel.vue
 vi.mock('../utils/axios', () => ({
   default: {
     get: vi.fn(),
+    post: vi.fn(),
   }
 }))
 
@@ -216,6 +217,48 @@ describe('ChapterInterventionPanel', () => {
     })
   }
 
+  function mockExecution(chapterNumber = 1) {
+    axios.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          action_type: 'run_missing_self_checks',
+          llm_calls: true,
+          content_included: false,
+          dry_run: false,
+          summary: {
+            total_items: 1,
+            executable_items: 1,
+            completed_count: 1,
+            failed_count: 0,
+            skipped_count: 0,
+            llm_calls_performed: 1,
+            max_llm_calls: 1,
+            content_returned: false
+          },
+          results: [
+            {
+              chapter_id: `chapter-${chapterNumber}`,
+              chapter_number: chapterNumber,
+              title: `Chapter ${chapterNumber}`,
+              status_before: 'missing',
+              execution_status: 'completed',
+              saved: true,
+              overall_rating: 'PASS',
+              overall_score: 92,
+              llm_call_performed: true,
+              content_included: false,
+              check_result_included: false
+            }
+          ],
+          safeguards: {
+            content_returned: false,
+            check_result_returned: false
+          }
+        }
+      }
+    })
+  }
+
   it('previews the queue before opening self-check plan action targets', async () => {
     mockInterventions()
     mockQueue('run_missing_self_checks', 1, 'missing')
@@ -234,6 +277,34 @@ describe('ChapterInterventionPanel', () => {
     expect(wrapper.get('[data-testid="self-check-queue"]').text()).toContain('预计 1 次 LLM')
     await wrapper.get('[data-testid="self-check-queue-open-first"]').trigger('click')
     expect(wrapper.emitted('open-chapter')).toEqual([[1]])
+  })
+
+  it('executes a confirmed missing self-check queue and renders metadata-only results', async () => {
+    mockInterventions()
+    mockQueue('run_missing_self_checks', 1, 'missing')
+    mockExecution(1)
+    mockInterventions()
+
+    const wrapper = mount(ChapterInterventionPanel, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="self-check-action-run_missing_self_checks"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.get('[data-testid="self-check-queue-execute"]').trigger('click')
+    await flushPromises()
+
+    expect(axios.post).toHaveBeenCalledWith('/chapters/self-check-queue/novel-1/execute', {
+      action_type: 'run_missing_self_checks',
+      limit: 1,
+      confirm_llm: true,
+      max_llm_calls: 1
+    })
+    expect(wrapper.get('[data-testid="self-check-queue-result"]').text()).toContain('1 完成')
+    expect(wrapper.get('[data-testid="self-check-queue-result"]').text()).toContain('PASS')
+    expect(wrapper.get('[data-testid="self-check-queue-result"]').text()).not.toContain('RAW_SELF_CHECK_TEXT')
   })
 
   it('previews the first low-score chapter from the low-score action', async () => {

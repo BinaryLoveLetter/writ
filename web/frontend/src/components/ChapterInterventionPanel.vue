@@ -65,6 +65,25 @@
             </button>
           </div>
           <button
+            v-if="canExecuteQueue"
+            type="button"
+            class="btn-gothic btn-small btn-primary"
+            data-testid="self-check-queue-execute"
+            :disabled="executeLoading"
+            @click="executeSelfCheckQueue"
+          >
+            {{ executeLoading ? '\u6267\u884c\u4e2d...' : '\u6267\u884c\u81ea\u68c0' }}
+          </button>
+          <div v-if="executionResult" class="queue-result" data-testid="self-check-queue-result">
+            <strong>&#x6267;&#x884c;&#x7ed3;&#x679c;</strong>
+            <span>{{ executionResult.summary?.completed_count || 0 }} &#x5b8c;&#x6210; / {{ executionResult.summary?.failed_count || 0 }} &#x5931;&#x8d25; / {{ executionResult.summary?.skipped_count || 0 }} &#x8df3;&#x8fc7;</span>
+            <div v-if="executionResult.results?.length" class="queue-result-items">
+              <span v-for="item in executionResult.results" :key="`${item.execution_status}-${item.chapter_number}`">
+                #{{ item.chapter_number }} {{ executionStatusText(item.execution_status) }} {{ item.overall_rating || item.reason || '' }}
+              </span>
+            </div>
+          </div>
+          <button
             v-if="queuePreview.summary?.first_chapter_number"
             type="button"
             class="btn-gothic btn-small"
@@ -138,10 +157,12 @@ const emit = defineEmits(['open-chapter', 'run-checklist', 'run-quality-check'])
 
 const loading = ref(false)
 const queueLoading = ref(false)
+const executeLoading = ref(false)
 const summary = ref({})
 const chapters = ref([])
 const selfCheckPlan = ref(null)
 const queuePreview = ref(null)
+const executionResult = ref(null)
 
 const visibleChapters = computed(() =>
   [...chapters.value].sort((left, right) => priorityRank(left.priority) - priorityRank(right.priority)).slice(0, 8)
@@ -151,6 +172,12 @@ const selfCheckItems = computed(() =>
   (selfCheckPlan.value?.chapters || [])
     .filter(item => item.status !== 'ok')
     .slice(0, 4)
+)
+const canExecuteQueue = computed(() =>
+  Boolean(
+    queuePreview.value?.summary?.estimated_llm_calls > 0
+    && queuePreview.value?.items?.some(item => item.llm_required_for_next_step)
+  )
 )
 
 function priorityRank(priority) {
@@ -170,6 +197,14 @@ function selfCheckStatusText(status) {
   }[status] || '待复核'
 }
 
+function executionStatusText(status) {
+  return {
+    completed: '\u5df2\u5b8c\u6210',
+    failed: '\u5931\u8d25',
+    skipped: '\u5df2\u8df3\u8fc7',
+  }[status] || '\u672a\u77e5'
+}
+
 function openQueueItem(item) {
   if (item?.chapter_number) {
     emit('open-chapter', item.chapter_number)
@@ -179,6 +214,7 @@ function openQueueItem(item) {
 async function loadSelfCheckQueue(actionType) {
   if (!props.novelId) return
   queueLoading.value = true
+  executionResult.value = null
   try {
     const res = await axios.get(`/chapters/self-check-queue/${props.novelId}`, {
       params: { action_type: actionType, limit: 8 }
@@ -188,6 +224,26 @@ async function loadSelfCheckQueue(actionType) {
     showToast('自检队列预览加载失败', 'warning')
   } finally {
     queueLoading.value = false
+  }
+}
+
+async function executeSelfCheckQueue() {
+  if (!props.novelId || !queuePreview.value) return
+  executeLoading.value = true
+  try {
+    const res = await axios.post(`/chapters/self-check-queue/${props.novelId}/execute`, {
+      action_type: queuePreview.value.action_type || 'all',
+      limit: queuePreview.value.summary?.total_items || 5,
+      confirm_llm: true,
+      max_llm_calls: queuePreview.value.summary?.estimated_llm_calls || 1,
+    })
+    executionResult.value = res.data.data || res.data
+    await loadInterventions()
+    showToast('\u81ea\u68c0\u961f\u5217\u6267\u884c\u5b8c\u6210', 'success')
+  } catch (error) {
+    showToast('\u81ea\u68c0\u961f\u5217\u6267\u884c\u5931\u8d25', 'warning')
+  } finally {
+    executeLoading.value = false
   }
 }
 
@@ -215,6 +271,7 @@ watch(() => props.novelId, () => {
   chapters.value = []
   selfCheckPlan.value = null
   queuePreview.value = null
+  executionResult.value = null
   loadInterventions()
 })
 
@@ -306,6 +363,18 @@ onMounted(() => {
 .queue-head span,
 .queue-safeguard { color: var(--ink-light); font-size: 12px; }
 .queue-items { display: grid; gap: 6px; }
+.queue-result {
+  display: grid;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid rgba(76, 175, 80, 0.45);
+  border-radius: 6px;
+  color: var(--paper-white);
+  background: rgba(76, 175, 80, 0.12);
+  font-size: 12px;
+}
+.queue-result span { color: var(--ink-light); }
+.queue-result-items { display: grid; gap: 3px; }
 .queue-item {
   display: grid;
   gap: 3px;

@@ -15,6 +15,9 @@ ACTION_STATUS_MAP = {
     "all": {"missing", "invalid", "low_score"},
 }
 
+EXECUTABLE_QUEUE_STATUSES = {"missing", "invalid"}
+MAX_EXECUTION_LIMIT = 10
+
 
 def build_self_check_plan(novel_id: str) -> dict[str, Any]:
     """Return a safe plan for missing or weak chapter self-check records."""
@@ -113,6 +116,75 @@ def build_self_check_queue(novel_id: str, action_type: str = "all", limit: int =
             "no_llm_calls": True,
             "no_content_returned": True,
             "requires_explicit_execution": True,
+        },
+    }
+
+
+async def execute_self_check_queue(
+    novel_id: str,
+    action_type: str = "all",
+    limit: int = 5,
+    *,
+    confirm_llm: bool = False,
+    max_llm_calls: int = 5,
+) -> dict[str, Any]:
+    """Execute a bounded self-check queue and return metadata-only results."""
+
+    action_type = action_type if action_type in ACTION_STATUS_MAP else "all"
+    limit = max(1, min(int(limit or 5), MAX_EXECUTION_LIMIT))
+    max_llm_calls = max(1, min(int(max_llm_calls or 5), MAX_EXECUTION_LIMIT))
+    queue = build_self_check_queue(novel_id, action_type=action_type, limit=limit)
+    executable_items = [
+        item for item in queue["items"]
+        if item.get("status") in EXECUTABLE_QUEUE_STATUSES
+    ]
+
+    if executable_items and not confirm_llm:
+        raise ValueError("self-check batch execution requires confirm_llm=true")
+    if len(executable_items) > max_llm_calls:
+        raise ValueError("self-check batch exceeds max_llm_calls guard")
+
+    novel = fetch_one("SELECT id, genre FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise LookupError("novel not found")
+
+    results: list[dict[str, Any]] = []
+    for item in queue["items"]:
+        if item.get("status") not in EXECUTABLE_QUEUE_STATUSES:
+            results.append(_skipped_queue_result(item, "requires_revision"))
+            continue
+        try:
+            results.append(await _execute_queue_item(novel, item))
+        except Exception as exc:  # keep batch progress even if one chapter fails
+            results.append(_failed_queue_result(item, str(exc)[:160]))
+
+    completed_count = sum(1 for item in results if item["execution_status"] == "completed")
+    failed_count = sum(1 for item in results if item["execution_status"] == "failed")
+    skipped_count = sum(1 for item in results if item["execution_status"] == "skipped")
+    llm_calls_performed = sum(1 for item in results if item.get("llm_call_performed"))
+
+    return {
+        "novel_id": novel_id,
+        "action_type": action_type,
+        "llm_calls": llm_calls_performed > 0,
+        "content_included": False,
+        "dry_run": False,
+        "summary": {
+            "total_items": len(results),
+            "executable_items": len(executable_items),
+            "completed_count": completed_count,
+            "failed_count": failed_count,
+            "skipped_count": skipped_count,
+            "llm_calls_performed": llm_calls_performed,
+            "max_llm_calls": max_llm_calls,
+            "content_returned": False,
+        },
+        "results": results,
+        "safeguards": {
+            "content_returned": False,
+            "check_result_returned": False,
+            "max_execution_limit": MAX_EXECUTION_LIMIT,
+            "low_score_requires_revision": True,
         },
     }
 
@@ -223,6 +295,79 @@ def _queue_item(item: dict[str, Any]) -> dict[str, Any]:
         "target": action.get("target") or "",
         "llm_required_for_next_step": status in {"missing", "invalid"},
         "requires_revision": status == "low_score",
+    }
+
+
+async def _execute_queue_item(novel: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+    from web.database import async_fetch_one
+    from web.api.services import ai_generation
+
+    novel_id = novel.get("id") or ""
+    chapter = await async_fetch_one(
+        """SELECT id, chapter_number, title, content
+           FROM chapters
+           WHERE novel_id = ? AND chapter_number = ?""",
+        (novel_id, item.get("chapter_number")),
+    )
+    if not chapter:
+        raise LookupError("chapter not found")
+    content = chapter.get("content") or ""
+    if not content.strip():
+        raise ValueError("chapter content is empty")
+
+    response = await ai_generation.self_check_chapter(
+        ai_generation.SelfCheckRequest(
+            content=content,
+            chapter_num=int(chapter.get("chapter_number") or item.get("chapter_number") or 0),
+            genre=novel.get("genre") or "",
+            novel_id=novel_id,
+            chapter_id=chapter.get("id"),
+            auto_save=True,
+        )
+    )
+    data = response.get("data") or {}
+    return {
+        "chapter_id": chapter.get("id") or item.get("chapter_id") or "",
+        "chapter_number": item.get("chapter_number"),
+        "title": item.get("title") or chapter.get("title") or "",
+        "status_before": item.get("status") or "",
+        "execution_status": "completed",
+        "saved": bool(data.get("saved")),
+        "overall_rating": data.get("overall_rating") or "",
+        "overall_score": data.get("overall_score"),
+        "llm_call_performed": True,
+        "content_included": False,
+        "check_result_included": False,
+    }
+
+
+def _skipped_queue_result(item: dict[str, Any], reason: str) -> dict[str, Any]:
+    return {
+        "chapter_id": item.get("chapter_id") or "",
+        "chapter_number": item.get("chapter_number"),
+        "title": item.get("title") or "",
+        "status_before": item.get("status") or "",
+        "execution_status": "skipped",
+        "reason": reason,
+        "saved": False,
+        "llm_call_performed": False,
+        "content_included": False,
+        "check_result_included": False,
+    }
+
+
+def _failed_queue_result(item: dict[str, Any], error: str) -> dict[str, Any]:
+    return {
+        "chapter_id": item.get("chapter_id") or "",
+        "chapter_number": item.get("chapter_number"),
+        "title": item.get("title") or "",
+        "status_before": item.get("status") or "",
+        "execution_status": "failed",
+        "error": error,
+        "saved": False,
+        "llm_call_performed": False,
+        "content_included": False,
+        "check_result_included": False,
     }
 
 

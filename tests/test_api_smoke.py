@@ -202,6 +202,18 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert self_check_queue["dry_run"] is True
         assert self_check_queue["summary"]["total_items"] >= 1
 
+        self_check_execute_rejected = client.post(
+            f"/api/chapters/self-check-queue/{novel_id}/execute",
+            json={
+                "action_type": "all",
+                "limit": 1,
+                "confirm_llm": False,
+                "max_llm_calls": 1,
+            },
+        )
+        assert self_check_execute_rejected.status_code == 400
+        assert "confirm_llm" in self_check_execute_rejected.json()["detail"]
+
         delete_char_resp = client.delete(f"/api/characters/{character_id}")
         assert delete_char_resp.status_code == 200
 

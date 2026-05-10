@@ -135,6 +135,7 @@ async function setupApiMocks(page) {
     calibrationRecords: [],
     saveCount: 0,
     selfCheckRequests: [],
+    selfCheckBatchExecutions: [],
     requests: [],
   }
 
@@ -422,6 +423,47 @@ async function setupApiMocks(page) {
       }))
     }
 
+    if (method === 'POST' && endpoint === `/chapters/self-check-queue/${TEST_NOVEL_ID}/execute`) {
+      const body = await postJson(request)
+      state.selfCheckBatchExecutions.push(body)
+      return reply(success({
+        novel_id: TEST_NOVEL_ID,
+        action_type: body.action_type || 'run_missing_self_checks',
+        llm_calls: true,
+        content_included: false,
+        dry_run: false,
+        summary: {
+          total_items: 1,
+          executable_items: 1,
+          completed_count: 1,
+          failed_count: 0,
+          skipped_count: 0,
+          llm_calls_performed: 1,
+          max_llm_calls: body.max_llm_calls || 1,
+          content_returned: false,
+        },
+        results: [
+          {
+            chapter_id: TEST_CHAPTER_ID,
+            chapter_number: 1,
+            title: 'Chapter 1',
+            status_before: 'missing',
+            execution_status: 'completed',
+            saved: true,
+            overall_rating: 'PASS',
+            overall_score: 92,
+            llm_call_performed: true,
+            content_included: false,
+            check_result_included: false,
+          },
+        ],
+        safeguards: {
+          content_returned: false,
+          check_result_returned: false,
+        },
+      }))
+    }
+
     if (method === 'GET' && endpoint.startsWith('/presets/world-settings/')) {
       return reply(success({ template: 'Mock world setting', power_system: 'Mock rules' }))
     }
@@ -585,6 +627,13 @@ async function runBrowserFlow(baseUrl) {
     await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.locator('[data-testid="self-check-plan"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
+    await page.locator('[data-testid="self-check-action-run_missing_self_checks"]').click()
+    await page.locator('[data-testid="self-check-queue"]').waitFor({ state: 'visible', timeout: 10000 })
+    await page.locator('[data-testid="self-check-queue-execute"]').click()
+    await page.locator('[data-testid="self-check-queue-result"]').waitFor({ state: 'visible', timeout: 10000 })
+    assert(state.selfCheckBatchExecutions.length === 1, 'self-check batch execution was not requested through the UI')
+    assert(state.selfCheckBatchExecutions[0]?.confirm_llm === true, 'self-check batch did not include confirmation')
+    await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
     await page.locator('[data-testid="self-check-action-revise_low_score_chapters"]').click()
     await page.locator('[data-testid="self-check-queue"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.locator('[data-testid="self-check-queue-open-first"]').click()
@@ -640,6 +689,7 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Saved a metadata-only publish calibration record')
     console.log('- Exported TXT through the browser download flow')
     console.log('- Displayed chapter self-check remediation plan')
+    console.log('- Executed a mocked missing self-check queue from the browser')
     console.log('- Previewed and opened an actionable low-score self-check queue target')
     console.log('- Displayed and exercised generation follow-up actions')
     console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)

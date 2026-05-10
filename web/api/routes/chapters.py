@@ -44,6 +44,13 @@ class AIExpandRequest(BaseModel):
     expand_type: str = "detail"
 
 
+class SelfCheckQueueExecuteRequest(BaseModel):
+    action_type: str = "all"
+    limit: int = Field(default=5, ge=1, le=10)
+    confirm_llm: bool = False
+    max_llm_calls: int = Field(default=5, ge=1, le=10)
+
+
 @router.get("/")
 async def list_chapters(novel_id: str):
     """获取章节列表"""
@@ -156,6 +163,29 @@ def get_self_check_queue(novel_id: str, action_type: str = "all", limit: int = 2
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="小说不存在") from exc
     return {"success": True, "data": queue}
+
+
+@router.post("/self-check-queue/{novel_id}/execute")
+async def execute_self_check_queue_route(
+    novel_id: str,
+    request: SelfCheckQueueExecuteRequest,
+) -> Dict[str, Any]:
+    """Execute a bounded self-check queue after explicit LLM confirmation."""
+    from web.api.services.chapter_self_check_plan import execute_self_check_queue
+
+    try:
+        result = await execute_self_check_queue(
+            novel_id,
+            action_type=request.action_type,
+            limit=request.limit,
+            confirm_llm=request.confirm_llm,
+            max_llm_calls=request.max_llm_calls,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="novel not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
 
 
 @router.post("/")
