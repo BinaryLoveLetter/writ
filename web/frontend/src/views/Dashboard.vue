@@ -55,6 +55,16 @@
       </button>
     </div>
 
+    <ProductWorkspace
+      :novels="workspaceNovels"
+      @open-novel="openNovel"
+      @open-editor="openEditor"
+      @start-generation="startGenerate"
+      @open-readiness="openNovel"
+      @open-tasks="openNovel"
+      @open-export="openNovel"
+    />
+
     <div class="stats-row">
       <div 
         class="stat-card gothic-card clickable" 
@@ -247,6 +257,7 @@ import { useNovelStore } from '../stores/novel'
 import { useReferenceStore } from '../stores/reference'
 import { usePresetStore } from '../stores/preset'
 import FullNovelGenerator from '../components/FullNovelGenerator.vue'
+import ProductWorkspace from '../components/ProductWorkspace.vue'
 import { GENRE_LIST } from '../utils/constants'
 import axios from '../utils/axios'
 
@@ -275,6 +286,17 @@ const presetGenres = computed(() => {
   }
   return GENRE_LIST.map(g => g.label)
 })
+
+const workspaceNovels = computed(() =>
+  recentNovels.value.map(novel => {
+    const stats = novelWordDetails.value.find(item => item.id === novel.id)
+    return {
+      ...novel,
+      chapter_count: stats?.chapter_count ?? novel.chapter_count ?? 0,
+      total_words: stats?.total_words ?? novel.total_words ?? 0,
+    }
+  })
+)
 
 onMounted(() => {
   loadDashboard()

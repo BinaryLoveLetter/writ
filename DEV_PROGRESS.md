@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M55: Phase 8 Web 创作工作台收口 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `PHASE8_WEB_PRODUCT_PLAN.md` 六项 Web 主产品化计划；新增 `ProductWorkspace` 组件并接入首页，聚合最近作品、任务快照、断点数量、发布就绪分数和下一步动作入口，让 Web 首页成为作品/任务/发布检查的主工作台
+- **修改文件**: `PHASE8_WEB_PRODUCT_PLAN.md`, `web/frontend/src/components/ProductWorkspace.vue`, `web/frontend/src/views/Dashboard.vue`, `web/frontend/src/tests/product-workspace.test.js`, `DEV_PROGRESS.md`
+- **验证**: `npm test -- src/tests/product-workspace.test.js --run` = 2 passed
+- **提交**: 待提交
+
 ### M54: 发布验证清单与 Phase 7 回归基线 ✅
 - **日期**: 2026-05-10
 - **摘要**: 将 `PRODUCTION_CHECKLIST.md` 升级为发布前验证清单，汇总 Python/前端/构建/浏览器 E2E/烟雾/生产预检/密钥扫描/Live LLM 检查命令，标注哪些会调用真实 LLM，并记录浏览器截图路径和失败排查；同步 `AUTOMATION_READINESS_REVIEW.md` 为 Phase 7 完成状态

@@ -1,0 +1,114 @@
+import { mount, flushPromises } from '@vue/test-utils'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import ProductWorkspace from '../components/ProductWorkspace.vue'
+
+vi.mock('../utils/axios', () => ({
+  default: {
+    get: vi.fn(),
+  }
+}))
+
+vi.mock('../utils/toast', () => ({
+  showToast: vi.fn()
+}))
+
+import axios from '../utils/axios'
+
+describe('ProductWorkspace', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function mockWorkspaceLoad() {
+    axios.get
+      .mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              task_id: 'task-1',
+              novel_id: 'novel-1',
+              status: 'paused',
+              is_done: false,
+            },
+            {
+              task_id: 'task-2',
+              novel_id: 'novel-1',
+              status: 'failed',
+              is_done: true,
+            }
+          ]
+        }
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              task_id: 'task-1',
+              novel_id: 'novel-1',
+              completed_chapters: 3,
+              total_chapters: 8,
+            }
+          ]
+        }
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            passed: false,
+            score: 76,
+            summary: {
+              blockers: 1,
+              warnings: 2,
+            }
+          }
+        }
+      })
+  }
+
+  it('loads workspace task, checkpoint, and readiness summaries', async () => {
+    mockWorkspaceLoad()
+
+    const wrapper = mount(ProductWorkspace, {
+      props: {
+        novels: [
+          {
+            id: 'novel-1',
+            title: '测试小说',
+            genre: '玄幻',
+            chapter_count: 3,
+            total_words: 12000,
+          }
+        ]
+      }
+    })
+    await flushPromises()
+
+    expect(axios.get).toHaveBeenNthCalledWith(1, '/generator/tasks', { silent: true })
+    expect(axios.get).toHaveBeenNthCalledWith(2, '/generator/checkpoints', { silent: true })
+    expect(axios.get).toHaveBeenNthCalledWith(3, '/novels/novel-1/publish-readiness', { silent: true })
+    expect(wrapper.get('[data-testid="workspace-readiness"]').text()).toContain('76')
+    expect(wrapper.text()).toContain('1.2 万字')
+    expect(wrapper.text()).toContain('恢复断点')
+  })
+
+  it('emits workspace actions with the selected novel id', async () => {
+    mockWorkspaceLoad()
+
+    const wrapper = mount(ProductWorkspace, {
+      props: {
+        novels: [
+          { id: 'novel-1', title: '测试小说', genre: '玄幻' }
+        ]
+      }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="workspace-open-novel"]').trigger('click')
+    await wrapper.get('[data-testid="workspace-open-editor"]').trigger('click')
+    await wrapper.get('[data-testid="workspace-start-generation"]').trigger('click')
+
+    expect(wrapper.emitted('open-novel')).toEqual([['novel-1']])
+    expect(wrapper.emitted('open-editor')).toEqual([['novel-1']])
+    expect(wrapper.emitted('start-generation')).toEqual([['novel-1']])
+  })
+})
