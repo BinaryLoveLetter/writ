@@ -256,7 +256,14 @@
 - **摘要**: 增强 `scripts/live_minimax_e2e_check.py`，支持 3 章以上 live drill 自动生成大纲；使用本地 `.env.local` 中已配置的 MiniMax 连接完成 5 章真实生成、第一章后取消、断点恢复、JSON 导出和离线发布就绪检查
 - **修改文件**: `scripts/live_minimax_e2e_check.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
 - **验证**: `py_compile scripts/live_minimax_e2e_check.py` 通过；`scripts/live_minimax_e2e_check.py --root-url http://127.0.0.1:8782 --chapters 5 --chapter-length 1000 --keep-data` 通过，结果为 resumed=true、exported_chapters=5、exported_words=11221、readiness_score=92
-- **提交**: 待提交
+- **提交**: 已提交
+
+### M45: 生产配置预检清单 ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `scripts/production_config_check.py` 与 `PRODUCTION_CHECKLIST.md`，可在不输出密钥、不调用外部服务的情况下检查生产认证、CORS、LLM 配置、忽略规则、前端构建、数据库目录和发布门槛工具；当前本地开发环境预检正确阻断 `AUTH_TOKEN` 未配置
+- **修改文件**: `scripts/production_config_check.py`, `tests/test_production_config_check.py`, `PRODUCTION_CHECKLIST.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile scripts/production_config_check.py` 通过；`tests/test_production_config_check.py` = 3 passed；`pytest -q --basetemp=.tmp\\pytest_final_p5 -p no:cacheprovider` = 105 passed；`npm test -- --run` = 35 passed；`npm run build` 通过；`scripts/production_config_check.py --format json` 在当前开发环境输出 1 blocker（AUTH_TOKEN 未配置）、3 warnings、9 passed
+- **提交**: 已提交
 
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
@@ -322,6 +329,8 @@
 
 - [ ] 生产环境设置 `AUTH_TOKEN` 环境变量（当前本地开发模式无认证保护）
 - [ ] 生产环境设置 `ADMIN_TOKEN` 环境变量（数据库管理端点需要）
+- [ ] 生产环境设置 `ALLOWED_ORIGINS` 为真实前端域名，避免只使用 localhost 默认值
+- [ ] 生产环境设置 `DB_DIR` 到持久化备份卷，避免把生产数据放在仓库目录
 - [ ] 确认 MiniMax API Key 的额度与有效期，过期或余额不足前需要续期/充值
 - [ ] 使用一部真实完整成书样本校准 `scripts/publish_readiness_check.py` 的阈值与人工验收标准
 

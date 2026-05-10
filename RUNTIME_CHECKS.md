@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-102 passed
+105 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -58,6 +58,11 @@ engine against the real Jinja2 templates. It does not make LLM calls.
 
 `tests/test_publish_readiness.py` is included in the stable run. It verifies the
 deterministic publish-readiness gate and its Web API wrappers without making
+LLM calls.
+
+`tests/test_production_config_check.py` is included in the stable run. It
+verifies the production preflight script reports missing blockers, redacts
+secret values, and warns on local-only or shared-token settings without making
 LLM calls.
 
 `tests/test_chapter_text_tools.py` verifies chapter text patching, evidence
@@ -158,6 +163,25 @@ It does not call real LLM endpoints.
 The script writes backend startup output to a temporary log under `.tmp/`
 instead of piping server output directly, which avoids Windows pipe buffering
 from blocking backend startup during the check.
+
+## 4. Production Config Preflight
+
+Run this before exposing the app outside a private local machine:
+
+```bash
+.venv\Scripts\python.exe scripts\production_config_check.py
+```
+
+The script does not call external services and does not print API keys or token
+values. It checks production authentication, admin-token separation, CORS
+origins, LLM provider settings, ignored secret/runtime paths, frontend build
+output, database directory persistence, and publish-readiness tooling.
+
+Use JSON output in deployment automation:
+
+```bash
+.venv\Scripts\python.exe scripts\production_config_check.py --format json
+```
 
 ## Manual Integration Checks
 
