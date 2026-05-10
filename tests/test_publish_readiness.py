@@ -160,3 +160,39 @@ def test_publish_readiness_cli_explains_thresholds_without_novel(capsys):
     assert exit_code == 0
     assert "Publish readiness threshold guide" in output
     assert "min_progress_pct: 90.0" in output
+
+
+def test_publish_readiness_api_returns_gate_result(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.routes import novels
+
+    novel_id = _insert_novel(db, target_chapters=2, chapter_length=100)
+    _insert_character(db, novel_id)
+    content = (
+        "林测试站在山门前，夜风把衣角吹得猎猎作响。\n"
+        "钟声响起后，石门裂开一道缝，里面露出被火光照亮的台阶。\n"
+        "林测试说：「我会去。」他没有退，手指按住剑柄，向前跨出一步。\n"
+        "然而台阶尽头传来陌生人的笑声，门后还有谁？"
+    )
+    _insert_chapter(db, novel_id, 1, content)
+    _insert_chapter(db, novel_id, 2, content)
+
+    response = novels.get_publish_readiness(novel_id, require_self_checks=True)
+
+    assert response["success"] is True
+    assert response["data"]["passed"] is True
+    assert response["data"]["summary"]["written_chapters"] == 2
+
+    _reset_db_connection(db)
+
+
+def test_publish_readiness_threshold_api_uses_query_options():
+    from web.api.routes import novels
+
+    response = novels.get_publish_readiness_thresholds(min_progress_pct=80, require_self_checks=True)
+    thresholds = {item["name"]: item for item in response["data"]["thresholds"]}
+
+    assert response["success"] is True
+    assert response["data"]["llm_calls"] is False
+    assert thresholds["min_progress_pct"]["value"] == 80
+    assert thresholds["require_self_checks"]["severity"] == "blocker"

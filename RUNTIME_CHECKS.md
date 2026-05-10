@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-96 passed
+98 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -33,7 +33,8 @@ it should be run intentionally.
 
 `tests/test_api_smoke.py` is included in the stable run. It uses an isolated
 temporary SQLite database and exercises the core non-LLM API CRUD path without
-touching `data/novel_writer.db`.
+touching `data/novel_writer.db`. It also covers the publish-readiness HTTP
+endpoints without making LLM calls.
 
 `tests/test_pipeline_persistence.py` is included in the stable run. It uses an
 isolated temporary SQLite database and verifies one-click generation pipeline
@@ -53,7 +54,8 @@ fallbacks. It does not make real API calls.
 engine against the real Jinja2 templates. It does not make LLM calls.
 
 `tests/test_publish_readiness.py` is included in the stable run. It verifies the
-deterministic publish-readiness gate without making LLM calls.
+deterministic publish-readiness gate and its Web API wrappers without making
+LLM calls.
 
 `tests/test_chapter_text_tools.py` verifies chapter text patching, evidence
 extraction, timeline checks, and the legacy `chapter_engine.apply_patches`

@@ -69,6 +69,15 @@ class NovelUpdate(BaseModel):
     custom_rules: Optional[str] = None
 
 
+class PublishReadinessOptions(BaseModel):
+    min_progress_pct: float = 100.0
+    min_overall_health: float = 70.0
+    min_chapter_word_ratio: float = 0.7
+    max_avg_slop_score: float = 8.0
+    max_chapter_slop_score: float = 15.0
+    require_self_checks: bool = False
+
+
 @router.get("/")
 async def list_novels():
     """获取小说列表"""
@@ -101,6 +110,49 @@ def cost_report() -> Dict[str, Any]:
     return {"success": True, "data": report}
 
 
+def _readiness_options_from_query(
+    min_progress_pct: float = 100.0,
+    min_overall_health: float = 70.0,
+    min_chapter_word_ratio: float = 0.7,
+    max_avg_slop_score: float = 8.0,
+    max_chapter_slop_score: float = 15.0,
+    require_self_checks: bool = False,
+):
+    from web.api.services.publish_readiness import ReadinessOptions
+
+    return ReadinessOptions(
+        min_progress_pct=min_progress_pct,
+        min_overall_health=min_overall_health,
+        min_chapter_word_ratio=min_chapter_word_ratio,
+        max_avg_slop_score=max_avg_slop_score,
+        max_chapter_slop_score=max_chapter_slop_score,
+        require_self_checks=require_self_checks,
+    )
+
+
+@router.get("/publish-readiness/thresholds")
+def get_publish_readiness_thresholds(
+    min_progress_pct: float = 100.0,
+    min_overall_health: float = 70.0,
+    min_chapter_word_ratio: float = 0.7,
+    max_avg_slop_score: float = 8.0,
+    max_chapter_slop_score: float = 15.0,
+    require_self_checks: bool = False,
+) -> Dict[str, Any]:
+    """获取发布就绪门槛说明，不调用 LLM。"""
+    from web.api.services.publish_readiness import describe_readiness_thresholds
+
+    options = _readiness_options_from_query(
+        min_progress_pct=min_progress_pct,
+        min_overall_health=min_overall_health,
+        min_chapter_word_ratio=min_chapter_word_ratio,
+        max_avg_slop_score=max_avg_slop_score,
+        max_chapter_slop_score=max_chapter_slop_score,
+        require_self_checks=require_self_checks,
+    )
+    return {"success": True, "data": describe_readiness_thresholds(options)}
+
+
 @router.get("/health/{novel_id}")
 def get_novel_health(novel_id: str) -> Dict[str, Any]:
     """小说健康度面板 - 全维度诊断"""
@@ -108,6 +160,33 @@ def get_novel_health(novel_id: str) -> Dict[str, Any]:
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
     return _compute_novel_health_data(novel_id, novel)
+
+
+@router.get("/{novel_id}/publish-readiness")
+def get_publish_readiness(
+    novel_id: str,
+    min_progress_pct: float = 100.0,
+    min_overall_health: float = 70.0,
+    min_chapter_word_ratio: float = 0.7,
+    max_avg_slop_score: float = 8.0,
+    max_chapter_slop_score: float = 15.0,
+    require_self_checks: bool = False,
+) -> Dict[str, Any]:
+    """运行离线发布就绪检查，不调用 LLM。"""
+    from web.api.services.publish_readiness import evaluate_novel_publish_readiness
+
+    options = _readiness_options_from_query(
+        min_progress_pct=min_progress_pct,
+        min_overall_health=min_overall_health,
+        min_chapter_word_ratio=min_chapter_word_ratio,
+        max_avg_slop_score=max_avg_slop_score,
+        max_chapter_slop_score=max_chapter_slop_score,
+        require_self_checks=require_self_checks,
+    )
+    result = evaluate_novel_publish_readiness(novel_id, options)
+    if any(issue.get("code") == "novel.not_found" for issue in result.get("issues", [])):
+        raise HTTPException(status_code=404, detail="小说不存在")
+    return {"success": True, "data": result}
 
 
 @router.get("/{novel_id}")

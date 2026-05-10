@@ -91,6 +91,16 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert health_data["progress"]["written_chapters"] == 1
         assert health_data["characters"]["total"] == 1
 
+        readiness_thresholds = client.get("/api/novels/publish-readiness/thresholds?min_progress_pct=90")
+        assert readiness_thresholds.status_code == 200
+        assert readiness_thresholds.json()["data"]["thresholds"][0]["value"] == 90
+
+        readiness_resp = client.get(f"/api/novels/{novel_id}/publish-readiness")
+        assert readiness_resp.status_code == 200
+        readiness_data = readiness_resp.json()["data"]
+        assert readiness_data["passed"] is False
+        assert any(issue["code"] == "progress.incomplete" for issue in readiness_data["issues"])
+
         export_resp = client.get(f"/api/chapters/export/{novel_id}?format=json")
         assert export_resp.status_code == 200
         export_data = export_resp.json()["data"]["export"]

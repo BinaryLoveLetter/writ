@@ -167,6 +167,13 @@
 - **验证**: `npm test -- src/tests/generator.test.js --run` = 1 passed；`npm test -- --run` = 26 passed；`npm run build` 通过
 - **提交**: 已提交
 
+### M32: 发布就绪检查 Web API ✅
+- **日期**: 2026-05-10
+- **摘要**: 新增 `/api/novels/{novel_id}/publish-readiness` 和 `/api/novels/publish-readiness/thresholds`，把离线发布门槛开放给 Web/前端调用；一键全流程完成后的 `publish_readiness` 下一步目标改为 Web API
+- **修改文件**: `web/api/routes/novels.py`, `web/api/routes/generator.py`, `tests/test_publish_readiness.py`, `tests/test_api_smoke.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile` 通过；`tests/test_api_smoke.py tests/test_publish_readiness.py tests/test_pipeline_persistence.py` = 11 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 98 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -251,6 +258,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 新增发布就绪 Web API：`GET /api/novels/{novel_id}/publish-readiness` 返回离线发布门槛结果，`GET /api/novels/publish-readiness/thresholds` 返回阈值说明；不调用真实 LLM
+- 一键全流程 pipeline 的 `publish_readiness` 下一步目标改为 Web API；`tests/test_api_smoke.py` 和 `tests/test_publish_readiness.py` 覆盖 HTTP 路径、阈值说明和函数级结果；更新后端稳定测试基线为 98 passed
 - 前端 `useGenerator` 新增一键全流程 pipeline 轮询，暴露 `pipelineStatus` 与 `pipelineNextActions`，并在终态日志中提示发布检查、导出、失败章节复查或断点恢复建议
 - 新增 `web/frontend/src/tests/generator.test.js` 覆盖 one-click 启动、pipeline 轮询、`completed_with_issues` 终态和下一步动作；更新前端稳定测试基线为 26 passed
 - 一键全流程 pipeline 查询新增终态同步：底层任务完成、带失败章节完成、失败或取消时，pipeline 状态会持久化为对应终态并返回下一步动作建议

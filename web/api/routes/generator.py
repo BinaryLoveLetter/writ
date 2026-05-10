@@ -715,8 +715,8 @@ def _pipeline_next_actions(status: str, novel_id: str | None) -> list[dict]:
         return [
             {
                 "action": "publish_readiness",
-                "method": "CLI",
-                "target": f"scripts/publish_readiness_check.py --novel-id {novel_id}",
+                "method": "GET",
+                "target": f"/api/novels/{novel_id}/publish-readiness",
                 "description": "运行发布前硬性检查，确认完整度、质量门槛和规则审计结果。",
             },
             {
