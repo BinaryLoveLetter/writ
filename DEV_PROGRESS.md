@@ -69,6 +69,13 @@
 - **验证**: `tests/test_agents.py` = 11 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 51 passed
 - **提交**: 已提交
 
+### M18: PromptEngine 兼容链路核实与测试覆盖 ✅
+- **日期**: 2026-05-10
+- **摘要**: 核实 `prompt_engine.py` 仍被 `business.py` 的 CLI/GUI 旧业务链路和打包脚本使用，不应按 web 死代码删除；新增真实 Jinja2 模板渲染回归测试覆盖系统、世界观、角色、大纲、章节、校验、修订和标题 prompt
+- **修改文件**: `tests/test_prompt_engine.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile prompt_engine.py business.py` 通过；`tests/test_prompt_engine.py` = 2 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 53 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -134,7 +141,6 @@
 - [ ] 生产环境设置 `AUTH_TOKEN` 环境变量（当前本地开发模式无认证保护）
 - [ ] 生产环境设置 `ADMIN_TOKEN` 环境变量（数据库管理端点需要）
 - [ ] 确认 MiniMax API Key 的额度与有效期，过期或余额不足前需要续期/充值
-- [ ] 考虑是否删除 `prompt_engine.py` 死代码（web 路径不触达，但 CLI/GUI 可能使用）
 - [ ] 使用一部真实完整成书样本校准 `scripts/publish_readiness_check.py` 的阈值与人工验收标准
 
 ---
@@ -143,7 +149,7 @@
 
 | # | 问题 | 严重度 | 状态 |
 |---|------|--------|------|
-| 1 | `prompt_engine.py` 是死代码（web 不使用） | 🟢 | 待处理 |
+| 1 | `prompt_engine.py` web 不使用，但 CLI/GUI 旧业务链路仍依赖 | 🟢 | 已核实保留（M18 覆盖） |
 | 2 | 8 个 Agent 无单元测试 | 🟢 | 已处理（M17 覆盖） |
 | 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅） | 🟢 | 已接受 |
 | 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 待处理 |
@@ -154,6 +160,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 核实 `prompt_engine.py` 仍被 `business.py` 与打包脚本引用，不作为死代码删除；新增 `tests/test_prompt_engine.py` 覆盖真实模板渲染
+- 更新后端稳定测试基线为 53 passed；本轮未调用真实 LLM 或外部 API
 - 新增 `tests/test_agents.py`，覆盖 Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar 的 fake LLM 分支、结构化结果映射和规则回退
 - 更新后端稳定测试基线为 51 passed；本轮未调用真实 LLM 或外部 API
 - 新增 `GenerationConfig.checkpoint_interval` 与 `/api/generator/start` 参数，支持低章数任务每章保存检查点

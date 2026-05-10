@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-51 passed
+53 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -46,6 +46,9 @@ is cancelled.
 `tests/test_agents.py` verifies the Planner, Observer, Reader, Verifier,
 Critic, Editor, Normalizer, and Radar agents with fake LLM clients and rule
 fallbacks. It does not make real API calls.
+
+`tests/test_prompt_engine.py` verifies the legacy CLI/GUI prompt rendering
+engine against the real Jinja2 templates. It does not make LLM calls.
 
 `tests/test_publish_readiness.py` is included in the stable run. It verifies the
 deterministic publish-readiness gate without making LLM calls.
