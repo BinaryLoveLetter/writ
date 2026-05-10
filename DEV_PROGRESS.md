@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M87: 批量修订 retry/resume API 成功路径 smoke 覆盖 ✅
+- **日期**: 2026-05-11
+- **摘要**: 在 M86 的 start/status/cancel 基础上，继续补齐低分章节批量修订控制面的 HTTP 成功路径：非 LLM API smoke 现在构造 `completed_with_issues` + failed item 批次并走通 `POST /api/chapters/revision-batches/{batch_id}/retry-failed`，同时构造 stale `running` 批次并走通 `POST /api/chapters/revision-batches/{batch_id}/resume`。两条路径都 mock 后台 runner，只验证状态重置、pending 计数和 metadata-only 响应，不触发真实 LLM。
+- **修改文件**: `tests/test_api_smoke.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile tests\\test_api_smoke.py` 通过；`pytest -q tests/test_api_smoke.py --basetemp=.tmp\\pytest_m87_api -p no:cacheprovider` = 1 passed；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m87_chapters -p no:cacheprovider` = 20 passed；`pytest -q --basetemp=.tmp\\pytest_m87_full -p no:cacheprovider` = 148 passed。
+- **发现与下一步**: 本轮只使用本地 SQLite 与 mock runner，未调用真实外部 API，未记录或提交任何真实 API Key。批量修订控制面在 API 层已覆盖 start/status/cancel/retry/resume；下一阶段可转向持久 worker/队列表设计，或继续补更高层的产品体验回归。
+- **提交**: 本轮提交
+
 ### M86: 批量修订控制 API 成功路径 smoke 覆盖 ✅
 - **日期**: 2026-05-11
 - **摘要**: 补齐非 LLM API smoke 中低分章节批量修订控制接口的成功路径：测试现在插入 metadata-only 低分自检记录，mock 后台 runner，走通 `POST /api/chapters/self-check-queue/{novel_id}/revision-batch/start`、`GET /api/chapters/revision-batches/{batch_id}` 和 `POST /api/chapters/revision-batches/{batch_id}/cancel`。断言启动/查询/取消响应都不包含章节正文或修订草稿，且取消 pending 批次会收敛为 `cancelled`。

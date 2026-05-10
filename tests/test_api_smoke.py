@@ -332,6 +332,82 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert revision_batch_cancelled_data["content_included"] is False
         assert "林测试走进山门" not in json.dumps(revision_batch_cancelled_data, ensure_ascii=False)
 
+        retry_batch = chapter_self_check_plan.prepare_low_score_revision_batch(
+            novel_id,
+            limit=1,
+            confirm_llm=True,
+            max_llm_calls=2,
+            auto_apply=True,
+            rerun_self_check=True,
+        )
+        retry_batch_id = retry_batch["batch_id"]
+        retry_item = db.fetch_one(
+            "SELECT id FROM chapter_revision_batch_items WHERE batch_id = ?",
+            (retry_batch_id,),
+        )
+        db.execute_query(
+            """UPDATE chapter_revision_batches
+               SET status = 'completed_with_issues', failed_count = 1, updated_at = CURRENT_TIMESTAMP
+               WHERE id = ?""",
+            (retry_batch_id,),
+        )
+        db.execute_query(
+            """UPDATE chapter_revision_batch_items
+               SET execution_status = 'failed', error = 'RuntimeError: details redacted', updated_at = CURRENT_TIMESTAMP
+               WHERE id = ?""",
+            (retry_item["id"],),
+        )
+
+        revision_batch_retried = client.post(f"/api/chapters/revision-batches/{retry_batch_id}/retry-failed")
+        assert revision_batch_retried.status_code == 200
+        revision_batch_retried_data = revision_batch_retried.json()["data"]
+        assert revision_batch_retried_data["status"] == "pending"
+        assert revision_batch_retried_data["summary"]["failed_count"] == 0
+        assert revision_batch_retried_data["summary"]["pending_count"] == 1
+        assert revision_batch_retried_data["results"][0]["execution_status"] == "pending"
+        assert revision_batch_retried_data["content_included"] is False
+        assert "林测试走进山门" not in json.dumps(revision_batch_retried_data, ensure_ascii=False)
+
+        resume_batch = chapter_self_check_plan.prepare_low_score_revision_batch(
+            novel_id,
+            limit=1,
+            confirm_llm=True,
+            max_llm_calls=2,
+            auto_apply=True,
+            rerun_self_check=True,
+        )
+        resume_batch_id = resume_batch["batch_id"]
+        resume_item = db.fetch_one(
+            "SELECT id FROM chapter_revision_batch_items WHERE batch_id = ?",
+            (resume_batch_id,),
+        )
+        stale_at = "2000-01-01T00:00:00Z"
+        db.execute_query(
+            """UPDATE chapter_revision_batches
+               SET status = 'running', updated_at = ?
+               WHERE id = ?""",
+            (stale_at, resume_batch_id),
+        )
+        db.execute_query(
+            """UPDATE chapter_revision_batch_items
+               SET execution_status = 'running', updated_at = ?
+               WHERE id = ?""",
+            (stale_at, resume_item["id"]),
+        )
+
+        revision_batch_resumed = client.post(
+            f"/api/chapters/revision-batches/{resume_batch_id}/resume",
+            json={"confirm_resume": True},
+        )
+        assert revision_batch_resumed.status_code == 200
+        revision_batch_resumed_data = revision_batch_resumed.json()["data"]
+        assert revision_batch_resumed_data["status"] == "pending"
+        assert revision_batch_resumed_data["recoverable"] is False
+        assert revision_batch_resumed_data["summary"]["pending_count"] == 1
+        assert revision_batch_resumed_data["results"][0]["execution_status"] == "pending"
+        assert revision_batch_resumed_data["content_included"] is False
+        assert "林测试走进山门" not in json.dumps(revision_batch_resumed_data, ensure_ascii=False)
+
         missing_revision_batch = client.get("/api/chapters/revision-batches/missing-batch")
         assert missing_revision_batch.status_code == 404
 
