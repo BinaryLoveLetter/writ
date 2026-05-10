@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-55 passed
+61 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -52,6 +52,10 @@ engine against the real Jinja2 templates. It does not make LLM calls.
 
 `tests/test_publish_readiness.py` is included in the stable run. It verifies the
 deterministic publish-readiness gate without making LLM calls.
+
+`tests/test_chapter_text_tools.py` verifies chapter text patching, evidence
+extraction, timeline checks, and the legacy `chapter_engine.apply_patches`
+import path without making LLM calls.
 
 ## 2. Frontend Checks
 
