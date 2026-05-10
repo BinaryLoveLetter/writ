@@ -270,6 +270,68 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert revision_batch_start_rejected.status_code == 400
         assert "confirm_llm" in revision_batch_start_rejected.json()["detail"]
 
+        db.execute_query(
+            """INSERT INTO chapter_self_checks
+               (id, novel_id, chapter_number, check_result, overall_rating, checked_at)
+               VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+            (
+                "smoke-low-score-check",
+                novel_id,
+                1,
+                json.dumps({"overall_score": 50}, ensure_ascii=False),
+                "bad",
+            ),
+        )
+
+        from web.api.services import chapter_self_check_plan
+
+        scheduled_revision_batches = []
+
+        async def fake_revision_batch_runner(batch_id):
+            scheduled_revision_batches.append(batch_id)
+            return chapter_self_check_plan.get_low_score_revision_batch(batch_id)
+
+        monkeypatch.setattr(
+            chapter_self_check_plan,
+            "run_prepared_low_score_revision_batch",
+            fake_revision_batch_runner,
+        )
+
+        revision_batch_started = client.post(
+            f"/api/chapters/self-check-queue/{novel_id}/revision-batch/start",
+            json={
+                "limit": 1,
+                "confirm_llm": True,
+                "max_llm_calls": 2,
+                "auto_apply": True,
+                "rerun_self_check": True,
+            },
+        )
+        assert revision_batch_started.status_code == 200, revision_batch_started.json()
+        revision_batch_data = revision_batch_started.json()["data"]
+        revision_batch_id = revision_batch_data["batch_id"]
+        assert revision_batch_data["status"] == "pending"
+        assert revision_batch_data["content_included"] is False
+        assert revision_batch_data["draft_content_included"] is False
+        assert revision_batch_data["summary"]["total_items"] == 1
+        assert "林测试走进山门" not in json.dumps(revision_batch_data, ensure_ascii=False)
+
+        revision_batch_status = client.get(f"/api/chapters/revision-batches/{revision_batch_id}")
+        assert revision_batch_status.status_code == 200
+        assert revision_batch_status.json()["data"]["batch_id"] == revision_batch_id
+
+        revision_batch_cancelled = client.post(
+            f"/api/chapters/revision-batches/{revision_batch_id}/cancel",
+            json={"confirm_cancel": True},
+        )
+        assert revision_batch_cancelled.status_code == 200
+        revision_batch_cancelled_data = revision_batch_cancelled.json()["data"]
+        assert revision_batch_cancelled_data["status"] == "cancelled"
+        assert revision_batch_cancelled_data["summary"]["skipped_count"] == 1
+        assert revision_batch_cancelled_data["summary"]["pending_count"] == 0
+        assert revision_batch_cancelled_data["content_included"] is False
+        assert "林测试走进山门" not in json.dumps(revision_batch_cancelled_data, ensure_ascii=False)
+
         missing_revision_batch = client.get("/api/chapters/revision-batches/missing-batch")
         assert missing_revision_batch.status_code == 404
 

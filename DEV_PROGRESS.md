@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M86: 批量修订控制 API 成功路径 smoke 覆盖 ✅
+- **日期**: 2026-05-11
+- **摘要**: 补齐非 LLM API smoke 中低分章节批量修订控制接口的成功路径：测试现在插入 metadata-only 低分自检记录，mock 后台 runner，走通 `POST /api/chapters/self-check-queue/{novel_id}/revision-batch/start`、`GET /api/chapters/revision-batches/{batch_id}` 和 `POST /api/chapters/revision-batches/{batch_id}/cancel`。断言启动/查询/取消响应都不包含章节正文或修订草稿，且取消 pending 批次会收敛为 `cancelled`。
+- **修改文件**: `tests/test_api_smoke.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile tests\\test_api_smoke.py` 通过；`pytest -q tests/test_api_smoke.py --basetemp=.tmp\\pytest_m86_api -p no:cacheprovider` = 1 passed；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m86_chapters -p no:cacheprovider` = 20 passed；`pytest -q --basetemp=.tmp\\pytest_m86_full -p no:cacheprovider` = 148 passed。
+- **发现与下一步**: 本轮只使用本地 SQLite 与 mock runner，未调用真实外部 API，未记录或提交任何真实 API Key。API 层现在覆盖了批量修订 start/status/cancel 的成功闭环；后续若继续推进，可补 API 层 retry/resume 成功路径或进入持久 worker/队列表规划。
+- **提交**: 本轮提交
+
 ### M85: 批量修订取消状态机自审修复 ✅
 - **日期**: 2026-05-11
 - **摘要**: 自审低分章节后台批量修订状态机时，修复一个边界：如果持久化批次已经是 `cancel_requested`，但后台 runner 因误触发或进程恢复再次执行，过去会先把批次改回 `running`，从而可能继续消耗 LLM 调用。现在 runner 会优先识别 `cancel_requested`，直接跳过 pending/running 条目并收敛为 `cancelled`，不重新进入修订链路。
