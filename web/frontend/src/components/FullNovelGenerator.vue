@@ -22,6 +22,27 @@
         @update-volume="updateVolumeTitle"
       />
 
+      <div v-if="!isGenerating && currentCheckpoints.length > 0" class="checkpoint-panel">
+        <div class="checkpoint-header">
+          <h3 class="cinnabar-text">可恢复断点</h3>
+          <button class="btn-gothic btn-small" @click="fetchCheckpoints" aria-label="刷新断点">刷新</button>
+        </div>
+        <div class="checkpoint-list">
+          <div v-for="checkpoint in currentCheckpoints" :key="checkpoint.task_id" class="checkpoint-item">
+            <div>
+              <p class="checkpoint-title">任务 {{ checkpoint.task_id }}</p>
+              <p class="checkpoint-meta">
+                已完成 {{ checkpoint.completed_chapters }} / {{ checkpoint.total_chapters }} 章
+                <span v-if="checkpoint.saved_at"> · {{ formatCheckpointTime(checkpoint.saved_at) }}</span>
+              </p>
+            </div>
+            <button class="btn-gothic btn-small btn-primary" @click="resumeCheckpoint(checkpoint.task_id)" aria-label="恢复断点">
+              恢复
+            </button>
+          </div>
+        </div>
+      </div>
+
       <GeneratorProgress
         v-else
         :current-scale-label="currentScaleLabel"
@@ -57,7 +78,7 @@
 </template>
 
 <script setup>
-import { watch, onUnmounted } from 'vue'
+import { computed, watch, onUnmounted } from 'vue'
 import { useGenerator } from '../composables/useGenerator'
 import GeneratorConfig from './GeneratorConfig.vue'
 import GeneratorProgress from './GeneratorProgress.vue'
@@ -82,6 +103,7 @@ const {
   failedChapters,
   estimatedTimeRemaining,
   logs,
+  checkpoints,
   volumeCount,
   estimatedWords,
   currentScaleLabel,
@@ -96,11 +118,32 @@ const {
   formatTime,
   cleanup,
   reset,
+  fetchCheckpoints,
+  resumeFromCheckpoint,
 } = useGenerator(() => props.novelId)
+
+const currentCheckpoints = computed(() =>
+  checkpoints.value.filter(checkpoint =>
+    !checkpoint.novel_id || checkpoint.novel_id === props.novelId
+  )
+)
 
 function updateVolumeTitle({ index, title }) {
   if (volumeList.value[index]) {
     volumeList.value[index].title = title
+  }
+}
+
+function formatCheckpointTime(savedAt) {
+  const date = new Date(savedAt)
+  if (Number.isNaN(date.getTime())) return savedAt
+  return date.toLocaleString()
+}
+
+async function resumeCheckpoint(checkpointTaskId) {
+  const result = await resumeFromCheckpoint(checkpointTaskId)
+  if (result) {
+    emit('success', result)
   }
 }
 
@@ -112,6 +155,7 @@ function close() {
 watch(() => props.visible, (newVal) => {
   if (newVal) {
     applyPreset('short_story')
+    fetchCheckpoints()
   }
   if (!newVal) {
     reset()
@@ -177,6 +221,49 @@ onUnmounted(() => {
   border-top: 1px solid var(--border-ink);
 }
 
+.checkpoint-panel {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid var(--border-gold);
+  border-radius: 6px;
+  background: rgba(15, 15, 18, 0.55);
+}
+
+.checkpoint-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.checkpoint-header h3 { margin: 0; font-size: 16px; }
+
+.checkpoint-list { display: grid; gap: 10px; }
+
+.checkpoint-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border-ink);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.checkpoint-title {
+  margin: 0 0 4px 0;
+  color: var(--paper-white);
+  font-size: 14px;
+  word-break: break-all;
+}
+
+.checkpoint-meta {
+  margin: 0;
+  color: var(--ink-light);
+  font-size: 13px;
+}
+
 .btn-gothic {
   padding: 10px 24px;
   background: var(--bg-dark);
@@ -189,6 +276,9 @@ onUnmounted(() => {
   font-size: 14px;
   letter-spacing: 1px;
 }
+
+.btn-small { padding: 7px 14px; font-size: 13px; }
+
 .btn-gothic:hover:not(:disabled) {
   border-color: var(--gold-accent);
   color: var(--gold-light);

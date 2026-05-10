@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-100 passed
+101 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -45,7 +45,8 @@ pipeline with follow-up action hints.
 `tests/test_generation_resume.py` verifies checkpoint resume behavior,
 checkpoint interval defaults, checkpoint persistence when a generation task is
 cancelled, pause/continue route wrappers, and reported paused/running task
-status after pause/resume operations.
+status after pause/resume operations. It also verifies checkpoint listings
+include the associated `novel_id` for frontend filtering.
 
 `tests/test_agents.py` verifies the Planner, Observer, Reader, Verifier,
 Critic, Editor, Normalizer, and Radar agents with fake LLM clients and rule
@@ -110,7 +111,7 @@ npm run e2e:browser
 Expected result at the current baseline:
 
 ```text
-27 frontend tests passed
+28 frontend tests passed
 vite build completed
 browser E2E check completed
 ```
@@ -118,7 +119,8 @@ browser E2E check completed
 `web/frontend/src/tests/generator.test.js` verifies the one-click generation
 composable polls persisted pipeline status, exposes follow-up actions, and
 handles `completed_with_issues` without calling the backend. It also verifies
-the generation start -> pause -> continue control calls and local paused state.
+the generation start -> pause -> continue control calls, local paused state,
+checkpoint listing, and checkpoint resume calls.
 
 `npm run e2e:browser` starts a temporary Vite server, launches local Chrome or
 Edge through `playwright-core`, and mocks every `/api` call. It covers the UI

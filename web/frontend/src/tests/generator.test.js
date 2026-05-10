@@ -69,6 +69,42 @@ describe('useGenerator pipeline flow', () => {
     expect(generator.logs.value.some(log => log.message.includes('任务已继续'))).toBe(true)
   })
 
+  it('fetches checkpoints and resumes from a checkpoint task', async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: [
+          {
+            task_id: 'task-old',
+            novel_id: 'novel-1',
+            completed_chapters: 3,
+            total_chapters: 5
+          }
+        ]
+      }
+    })
+    axios.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          task_id: 'task-old',
+          resumed_from_chapter: 4,
+          message: '已从第4章恢复生成任务'
+        }
+      }
+    })
+
+    const generator = useGenerator({ value: 'novel-1' })
+
+    await generator.fetchCheckpoints()
+    const result = await generator.resumeFromCheckpoint('task-old')
+
+    expect(axios.get).toHaveBeenCalledWith('/generator/checkpoints')
+    expect(axios.post).toHaveBeenCalledWith('/generator/resume/task-old')
+    expect(generator.checkpoints.value[0].novel_id).toBe('novel-1')
+    expect(generator.isGenerating.value).toBe(true)
+    expect(generator.isPaused.value).toBe(false)
+    expect(result.resumed_from_chapter).toBe(4)
+  })
+
   it('polls one-click pipeline status and exposes follow-up actions', async () => {
     axios.post.mockResolvedValueOnce({
       data: {

@@ -383,8 +383,10 @@ export function useGenerator(novelId) {
       isPaused.value = false
       addLog(`✅ 已从第 ${d.resumed_from_chapter} 章恢复`, 'success')
       connectWebSocket()
+      return d
     } catch (error) {
       showToast('断点续传失败', 'error')
+      return null
     }
   }
 

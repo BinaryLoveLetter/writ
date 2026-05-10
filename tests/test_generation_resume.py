@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import pytest
 
@@ -155,6 +156,37 @@ def test_checkpoint_interval_config_defaults_and_accepts_one():
     fast_config = GenerationConfig(novel_id="novel-1", total_chapters=2, checkpoint_interval=1)
     assert BackgroundTaskManager._should_save_checkpoint(1, fast_config) is True
     assert BackgroundTaskManager._should_save_checkpoint(2, fast_config) is True
+
+
+@pytest.mark.asyncio
+async def test_list_checkpoints_includes_checkpoint_novel_id(tmp_path, monkeypatch):
+    from web.api.routes import generator
+
+    checkpoint_dir = tmp_path / "data" / "checkpoints"
+    checkpoint_dir.mkdir(parents=True)
+    checkpoint_file = checkpoint_dir / "task-1.json"
+    checkpoint_file.write_text(
+        json.dumps({
+            "task_id": "task-1",
+            "saved_at": "2026-05-10T10:00:00",
+            "progress": {
+                "completed_chapters": [1, 2],
+                "total_chapters": 5,
+                "status": "cancelled",
+            },
+            "context": {
+                "novel_id": "novel-1",
+            },
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    response = await generator.list_checkpoints()
+
+    assert response["data"][0]["task_id"] == "task-1"
+    assert response["data"][0]["novel_id"] == "novel-1"
+    assert response["data"][0]["completed_chapters"] == 2
 
 
 @pytest.mark.asyncio

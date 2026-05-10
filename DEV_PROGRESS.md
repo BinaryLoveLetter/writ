@@ -202,6 +202,13 @@
 - **验证**: `tests/test_generation_resume.py tests/test_pipeline_persistence.py` = 11 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 100 passed
 - **提交**: 已提交
 
+### M37: 断点恢复前端入口 ✅
+- **日期**: 2026-05-10
+- **摘要**: 一键生成弹窗新增当前小说可恢复断点列表、刷新和恢复按钮；检查点列表 API 返回 `novel_id` 供前端过滤，`resumeFromCheckpoint()` 返回恢复结果便于 UI 后续处理
+- **修改文件**: `web/api/routes/generator.py`, `web/frontend/src/composables/useGenerator.js`, `web/frontend/src/components/FullNovelGenerator.vue`, `web/frontend/src/tests/generator.test.js`, `tests/test_generation_resume.py`, `FULL_NOVEL_GENERATOR_GUIDE.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `npm test -- src/tests/generator.test.js --run` = 3 passed；`tests/test_generation_resume.py` = 8 passed；`npm test -- --run` = 28 passed；`npm run build` 通过；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 101 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -286,6 +293,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 一键生成弹窗新增当前小说可恢复断点列表、刷新和恢复按钮；检查点列表 API 返回 `novel_id`，前端可过滤当前小说断点
+- 新增断点列表与恢复前端用例；后端稳定测试基线更新为 101 passed，前端稳定测试基线更新为 28 passed
 - 暂停/继续任务时同步更新后端 `paused/running` 状态，`GET /api/generator/status/{task_id}`、pipeline 的 `generation_progress` 和 WebSocket 推送能看到一致状态；并发生成路径也会等待暂停事件
 - 新增 `tests/test_generation_resume.py` 暂停状态往返用例；后端稳定测试基线更新为 100 passed
 - 前端一键生成进度面板新增暂停/继续按钮，接入 `/api/generator/pause/{task_id}` 与 `/api/generator/continue/{task_id}`；`useGenerator` 同步维护暂停状态并在终态/重置/恢复时清理

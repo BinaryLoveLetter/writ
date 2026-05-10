@@ -424,6 +424,7 @@ async def list_checkpoints():
                     )
                     checkpoints.append({
                         "task_id": data.get("task_id", f.replace('.json', '')),
+                        "novel_id": data.get("context", {}).get("novel_id", ""),
                         "saved_at": data.get("saved_at", ""),
                         "completed_chapters": len(completed_chapters),
                         "completed_chapter_numbers": completed_chapters,
