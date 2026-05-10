@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-83 passed
+87 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -81,6 +81,11 @@ without making LLM calls.
 `tests/test_chapter_character_format.py` verifies character prompt formatting
 and the legacy `ChapterGenerationEngine._format_character_info` entrypoint
 without making LLM calls.
+
+`tests/test_chapter_plot_repetition.py` verifies plot repetition prompt
+building, fake-LLM result parsing, skip paths, and the legacy
+`ChapterGenerationEngine._check_plot_repetition` entrypoint without making
+real LLM calls.
 
 ## 2. Frontend Checks
 

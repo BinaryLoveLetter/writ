@@ -139,6 +139,13 @@
 - **验证**: `py_compile` 通过；`tests/test_chapter_character_format.py tests/test_chapter_task_registry.py` = 6 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 83 passed
 - **提交**: 已提交
 
+### M28: 桥段复读检测拆分第八步 ✅
+- **日期**: 2026-05-10
+- **摘要**: 从 `chapter_engine.py` 中拆出桥段复读检测到 `chapter_plot_repetition.py`，承接最近章节摘要 prompt 构造、fake/真实 LLM JSON 结果解析和缺输入跳过逻辑；保留 `ChapterGenerationEngine._check_plot_repetition` 兼容入口
+- **修改文件**: `web/api/services/chapter_engine.py`, `web/api/services/chapter_plot_repetition.py`, `tests/test_chapter_plot_repetition.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `py_compile` 通过；`tests/test_chapter_plot_repetition.py tests/test_chapter_character_format.py` = 7 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 87 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -215,7 +222,7 @@
 | 1 | `prompt_engine.py` web 不使用，但 CLI/GUI 旧业务链路仍依赖 | 🟢 | 已核实保留（M18 覆盖） |
 | 2 | 8 个 Agent 无单元测试 | 🟢 | 已处理（M17 覆盖） |
 | 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅） | 🟢 | 已接受 |
-| 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 已开始处理（M21-M27 拆出文本工具、上下文卫生管道、规则审计、质量指标、记忆抽取、任务 registry 和角色格式化，后续可继续小步拆分） |
+| 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 已开始处理（M21-M28 拆出文本工具、上下文卫生管道、规则审计、质量指标、记忆抽取、任务 registry、角色格式化和桥段复读检测，后续可继续小步拆分） |
 | 5 | 浏览器级创建、章节、生成、修订、导出流程缺少 E2E | 🟢 | 已处理（M19 覆盖） |
 
 ---
@@ -223,6 +230,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 从 `chapter_engine.py` 拆出 `web/api/services/chapter_plot_repetition.py`，承接桥段复读 prompt 构造和 LLM JSON 结果解析；保留 `ChapterGenerationEngine._check_plot_repetition` 兼容入口
+- 新增 `tests/test_chapter_plot_repetition.py`，用 fake LLM 覆盖结果解析、缺输入跳过和旧入口转发；更新后端稳定测试基线为 87 passed
 - 从 `chapter_engine.py` 拆出 `web/api/services/chapter_character_format.py`，承接角色提示词格式化；保留 `ChapterGenerationEngine._format_character_info` 兼容入口
 - 新增 `tests/test_chapter_character_format.py` 覆盖默认名称、目标层、语言标记、战力体系和旧入口一致性；更新后端稳定测试基线为 83 passed
 - 从 `chapter_engine.py` 拆出 `web/api/services/chapter_task_registry.py`，承接章节生成任务的内存生命周期管理；保留 `ChapterGenerationEngine` 原任务辅助方法兼容入口
