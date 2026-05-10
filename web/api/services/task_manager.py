@@ -152,6 +152,11 @@ class BackgroundTaskManager:
             })
         finally:
             self._task_engines.pop(task_id, None)
+
+    async def _wait_if_paused(self, task_id: str):
+        pause_event = self._pause_events.get(task_id)
+        if pause_event:
+            await pause_event.wait()
     
     async def _execute_volume_generation(
         self,
@@ -186,9 +191,7 @@ class BackgroundTaskManager:
                 if not self._running:
                     break
                 
-                pause_event = self._pause_events.get(task_id)
-                if pause_event:
-                    await pause_event.wait()
+                await self._wait_if_paused(task_id)
                 
                 try:
                     result = await asyncio.wait_for(
@@ -261,9 +264,7 @@ class BackgroundTaskManager:
             if not self._running:
                 break
             
-            pause_event = self._pause_events.get(task_id)
-            if pause_event:
-                await pause_event.wait()
+            await self._wait_if_paused(task_id)
             
             try:
                 result = await asyncio.wait_for(
@@ -328,6 +329,8 @@ class BackgroundTaskManager:
 
                 if not self._running:
                     return None
+
+                await self._wait_if_paused(task_id)
                 
                 result = await asyncio.wait_for(
                     engine.generate_single_chapter(
@@ -514,15 +517,29 @@ class BackgroundTaskManager:
             return False
         
         self._pause_events[task_id].clear()
+        await progress_tracker.update_progress(
+            task_id,
+            current_chapter=None,
+            status=TaskStatus.PAUSED,
+        )
         logger.info(f"任务 {task_id} 已暂停")
         return True
     
     async def resume_task(self, task_id: str) -> bool:
         """恢复任务"""
-        if task_id not in self._pause_events:
+        if task_id not in self._tasks or task_id not in self._pause_events:
+            return False
+
+        task = self._tasks[task_id]
+        if task.done():
             return False
         
         self._pause_events[task_id].set()
+        await progress_tracker.update_progress(
+            task_id,
+            current_chapter=None,
+            status=TaskStatus.RUNNING,
+        )
         logger.info(f"任务 {task_id} 已恢复")
         return True
     

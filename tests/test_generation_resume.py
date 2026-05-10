@@ -158,6 +158,37 @@ def test_checkpoint_interval_config_defaults_and_accepts_one():
 
 
 @pytest.mark.asyncio
+async def test_pause_and_resume_update_reported_task_status():
+    from web.api.services.novel_generator import TaskStatus, progress_tracker
+    from web.api.services.task_manager import BackgroundTaskManager
+
+    manager = BackgroundTaskManager()
+    task_id = "pause-status-test"
+    await progress_tracker.create_progress(task_id, 2)
+    await progress_tracker.update_progress(task_id, 0, status=TaskStatus.RUNNING)
+    manager._pause_events[task_id] = asyncio.Event()
+    manager._pause_events[task_id].set()
+    manager._tasks[task_id] = asyncio.create_task(asyncio.sleep(30))
+
+    try:
+        assert await manager.pause_task(task_id) is True
+        paused_status = await manager.get_task_status(task_id)
+        assert paused_status["status"] == "paused"
+        assert manager._pause_events[task_id].is_set() is False
+
+        assert await manager.resume_task(task_id) is True
+        resumed_status = await manager.get_task_status(task_id)
+        assert resumed_status["status"] == "running"
+        assert manager._pause_events[task_id].is_set() is True
+    finally:
+        manager._tasks[task_id].cancel()
+        try:
+            await manager._tasks[task_id]
+        except asyncio.CancelledError:
+            pass
+
+
+@pytest.mark.asyncio
 async def test_pause_and_continue_routes_delegate_to_task_manager(monkeypatch):
     from fastapi import HTTPException
     from web.api.routes import generator

@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-99 passed
+100 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -44,7 +44,8 @@ pipeline with follow-up action hints.
 
 `tests/test_generation_resume.py` verifies checkpoint resume behavior,
 checkpoint interval defaults, checkpoint persistence when a generation task is
-cancelled, and the pause/continue route wrappers.
+cancelled, pause/continue route wrappers, and reported paused/running task
+status after pause/resume operations.
 
 `tests/test_agents.py` verifies the Planner, Observer, Reader, Verifier,
 Critic, Editor, Normalizer, and Radar agents with fake LLM clients and rule

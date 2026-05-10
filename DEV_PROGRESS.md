@@ -195,6 +195,13 @@
 - **验证**: `npm test -- src/tests/generator.test.js --run` = 2 passed；`npm test -- --run` = 27 passed；`npm run build` 通过
 - **提交**: 已提交
 
+### M36: 暂停/继续后端状态同步 ✅
+- **日期**: 2026-05-10
+- **摘要**: 暂停/继续任务时同步更新 `ProgressTracker` 的 `paused/running` 状态，并让并发生成路径也遵守暂停事件；状态 API、pipeline 进度和 WebSocket 推送可获得一致暂停状态
+- **修改文件**: `web/api/services/task_manager.py`, `tests/test_generation_resume.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `tests/test_generation_resume.py tests/test_pipeline_persistence.py` = 11 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 100 passed
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -279,6 +286,8 @@
 ## 变更日志
 
 ### 2026-05-10
+- 暂停/继续任务时同步更新后端 `paused/running` 状态，`GET /api/generator/status/{task_id}`、pipeline 的 `generation_progress` 和 WebSocket 推送能看到一致状态；并发生成路径也会等待暂停事件
+- 新增 `tests/test_generation_resume.py` 暂停状态往返用例；后端稳定测试基线更新为 100 passed
 - 前端一键生成进度面板新增暂停/继续按钮，接入 `/api/generator/pause/{task_id}` 与 `/api/generator/continue/{task_id}`；`useGenerator` 同步维护暂停状态并在终态/重置/恢复时清理
 - 新增 `web/frontend/src/tests/generator.test.js` 暂停/继续控制用例；前端稳定测试基线更新为 27 passed，前端构建通过
 - 新增生成任务暂停/继续 Web API：`POST /api/generator/pause/{task_id}` 和 `POST /api/generator/continue/{task_id}`，复用任务管理器已有暂停/恢复能力；更新后端稳定测试基线为 99 passed
