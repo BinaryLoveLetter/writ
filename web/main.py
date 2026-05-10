@@ -25,6 +25,7 @@ init_config()
 
 from web.api.routes import novels, chapters, references, api_config, characters, db_management, examples, generator, websocket, presets
 from web.api.services import ai_generation, custom_api, auto_backup
+from web.api.services.revision_batch_worker import revision_batch_worker
 from web.database import init_db
 
 # 配置日志
@@ -44,10 +45,18 @@ async def lifespan(app: FastAPI):
     
     logger.info("⚙️ 启动自动备份调度器...")
     auto_backup.init_auto_backup()
+
+    logger.info("🧵 恢复低分修订批量任务...")
+    recovered_revision_batches = await revision_batch_worker.recover_pending_batches()
+    if recovered_revision_batches:
+        logger.info("已调度 %s 个低分修订批量任务恢复", len(recovered_revision_batches))
     
     logger.info("✨ 天章云锦 - AI网文写作系统已启动")
     yield
     # 关闭时清理
+    logger.info("⏹️ 停止低分修订批量任务 worker...")
+    await revision_batch_worker.shutdown()
+
     logger.info("⏹️ 停止自动备份调度器...")
     auto_backup.shutdown_auto_backup()
     

@@ -283,18 +283,18 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
             ),
         )
 
-        from web.api.services import chapter_self_check_plan
+        from web.api.services import chapter_self_check_plan, revision_batch_worker
 
         scheduled_revision_batches = []
 
-        async def fake_revision_batch_runner(batch_id):
+        def fake_revision_batch_schedule(batch_id):
             scheduled_revision_batches.append(batch_id)
-            return chapter_self_check_plan.get_low_score_revision_batch(batch_id)
+            return True
 
         monkeypatch.setattr(
-            chapter_self_check_plan,
-            "run_prepared_low_score_revision_batch",
-            fake_revision_batch_runner,
+            revision_batch_worker.revision_batch_worker,
+            "schedule",
+            fake_revision_batch_schedule,
         )
 
         revision_batch_started = client.post(
@@ -314,6 +314,7 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert revision_batch_data["content_included"] is False
         assert revision_batch_data["draft_content_included"] is False
         assert revision_batch_data["summary"]["total_items"] == 1
+        assert scheduled_revision_batches == [revision_batch_id]
         assert "林测试走进山门" not in json.dumps(revision_batch_data, ensure_ascii=False)
 
         revision_batch_status = client.get(f"/api/chapters/revision-batches/{revision_batch_id}")
@@ -366,6 +367,7 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert revision_batch_retried_data["summary"]["pending_count"] == 1
         assert revision_batch_retried_data["results"][0]["execution_status"] == "pending"
         assert revision_batch_retried_data["content_included"] is False
+        assert scheduled_revision_batches[-1] == retry_batch_id
         assert "林测试走进山门" not in json.dumps(revision_batch_retried_data, ensure_ascii=False)
 
         resume_batch = chapter_self_check_plan.prepare_low_score_revision_batch(
@@ -406,6 +408,7 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert revision_batch_resumed_data["summary"]["pending_count"] == 1
         assert revision_batch_resumed_data["results"][0]["execution_status"] == "pending"
         assert revision_batch_resumed_data["content_included"] is False
+        assert scheduled_revision_batches[-1] == resume_batch_id
         assert "林测试走进山门" not in json.dumps(revision_batch_resumed_data, ensure_ascii=False)
 
         missing_revision_batch = client.get("/api/chapters/revision-batches/missing-batch")

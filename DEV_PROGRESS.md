@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M88: 低分批量修订 Worker 最小闭环 ✅
+- **日期**: 2026-05-11
+- **摘要**: Phase 11 任务可靠性主线启动：新增 `RevisionBatchWorker`，把低分章节批量修订的后台调度从路由中的裸 `asyncio.create_task` 抽离为专门 worker。worker 负责同一批次去重调度、pending 批次恢复、stale running 批次重置后恢复，以及应用关闭时取消进程内任务；FastAPI lifespan 启动时会扫描并恢复可处理的低分修订批次。业务状态仍由 SQLite 中的 `chapter_revision_batches` / `chapter_revision_batch_items` 持久化，响应继续 metadata-only。
+- **修改文件**: `web/api/services/revision_batch_worker.py`, `web/api/routes/chapters.py`, `web/main.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\api\\services\\revision_batch_worker.py web\\api\\routes\\chapters.py web\\main.py tests\\test_chapter_self_check_plan.py tests\\test_api_smoke.py` 通过；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m88_chapters -p no:cacheprovider` = 22 passed；`pytest -q --basetemp=.tmp\\pytest_m88_full -p no:cacheprovider` = 150 passed。
+- **发现与下一步**: 本轮只使用本地 SQLite 与 mock LLM/worker 路径，未调用真实外部 API，未记录或提交任何真实 API Key。当前 worker 仍是单进程 in-process 调度，但已把恢复和去重职责集中到服务层；下一步可继续做统一任务快照 API 或为 worker 增加任务锁/事件记录。
+- **提交**: 本轮提交
+
 ### M87: 批量修订 retry/resume API 成功路径 smoke 覆盖 ✅
 - **日期**: 2026-05-11
 - **摘要**: 在 M86 的 start/status/cancel 基础上，继续补齐低分章节批量修订控制面的 HTTP 成功路径：非 LLM API smoke 现在构造 `completed_with_issues` + failed item 批次并走通 `POST /api/chapters/revision-batches/{batch_id}/retry-failed`，同时构造 stale `running` 批次并走通 `POST /api/chapters/revision-batches/{batch_id}/resume`。两条路径都 mock 后台 runner，只验证状态重置、pending 计数和 metadata-only 响应，不触发真实 LLM。

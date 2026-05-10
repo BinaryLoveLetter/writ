@@ -8,11 +8,11 @@ from typing import Optional, Dict, Any
 from uuid import uuid4
 import json
 import logging
-import asyncio
 
 from web.database import execute_query, fetch_one, fetch_all, async_execute_query, async_fetch_one, async_fetch_all
 from llm_client import LLMClient
 from web.api.services.quality_prompts import STATIC_SYSTEM_PROMPT
+from web.api.services.revision_batch_worker import revision_batch_worker
 
 EXPAND_SYSTEM_PROMPT = """你是一位专业的网文润色专家，擅长扩写和细节丰富。
 
@@ -296,10 +296,7 @@ async def start_self_check_revision_batch_route(
     request: LowScoreRevisionBatchRequest,
 ) -> Dict[str, Any]:
     """Start a bounded low-score revision batch in the background."""
-    from web.api.services.chapter_self_check_plan import (
-        prepare_low_score_revision_batch,
-        run_prepared_low_score_revision_batch,
-    )
+    from web.api.services.chapter_self_check_plan import prepare_low_score_revision_batch
 
     try:
         result = prepare_low_score_revision_batch(
@@ -310,7 +307,7 @@ async def start_self_check_revision_batch_route(
             auto_apply=request.auto_apply,
             rerun_self_check=request.rerun_self_check,
         )
-        asyncio.create_task(run_prepared_low_score_revision_batch(result["batch_id"]))
+        revision_batch_worker.schedule(result["batch_id"])
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="novel not found") from exc
     except ValueError as exc:
@@ -353,14 +350,11 @@ def cancel_self_check_revision_batch_route(
 @router.post("/revision-batches/{batch_id}/retry-failed")
 async def retry_failed_self_check_revision_batch_route(batch_id: str) -> Dict[str, Any]:
     """Retry failed items in a low-score revision batch in the background."""
-    from web.api.services.chapter_self_check_plan import (
-        retry_failed_low_score_revision_batch,
-        run_prepared_low_score_revision_batch,
-    )
+    from web.api.services.chapter_self_check_plan import retry_failed_low_score_revision_batch
 
     try:
         result = retry_failed_low_score_revision_batch(batch_id)
-        asyncio.create_task(run_prepared_low_score_revision_batch(batch_id))
+        revision_batch_worker.schedule(batch_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="revision batch not found") from exc
     except ValueError as exc:
@@ -374,10 +368,7 @@ async def resume_self_check_revision_batch_route(
     request: LowScoreRevisionBatchResumeRequest,
 ) -> Dict[str, Any]:
     """Resume a stale interrupted low-score revision batch in the background."""
-    from web.api.services.chapter_self_check_plan import (
-        resume_interrupted_low_score_revision_batch,
-        run_prepared_low_score_revision_batch,
-    )
+    from web.api.services.chapter_self_check_plan import resume_interrupted_low_score_revision_batch
 
     try:
         result = resume_interrupted_low_score_revision_batch(
@@ -385,7 +376,7 @@ async def resume_self_check_revision_batch_route(
             confirm_resume=request.confirm_resume,
         )
         if result.get("status") not in {"completed", "completed_with_issues", "failed", "cancelled"}:
-            asyncio.create_task(run_prepared_low_score_revision_batch(batch_id))
+            revision_batch_worker.schedule(batch_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="revision batch not found") from exc
     except ValueError as exc:

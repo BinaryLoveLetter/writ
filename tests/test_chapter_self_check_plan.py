@@ -766,6 +766,114 @@ def test_cancel_prepared_revision_batch_skips_pending_items_without_content(tmp_
 
 
 @pytest.mark.asyncio
+async def test_revision_batch_worker_schedules_once_and_recovers_pending_batches(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+    from web.api.services.revision_batch_worker import RevisionBatchWorker
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "worker pending original")
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+
+    run_calls = []
+    release_run = asyncio.Event()
+
+    async def fake_run_prepared(batch_id):
+        run_calls.append(batch_id)
+        await release_run.wait()
+        return chapter_self_check_plan.get_low_score_revision_batch(batch_id)
+
+    monkeypatch.setattr(chapter_self_check_plan, "run_prepared_low_score_revision_batch", fake_run_prepared)
+
+    started = chapter_self_check_plan.prepare_low_score_revision_batch(
+        novel_id,
+        limit=1,
+        confirm_llm=True,
+        max_llm_calls=2,
+    )
+    worker = RevisionBatchWorker()
+
+    assert worker.schedule(started["batch_id"]) is True
+    assert worker.schedule(started["batch_id"]) is False
+    await asyncio.sleep(0)
+    assert run_calls == [started["batch_id"]]
+    assert worker.running_batch_ids() == [started["batch_id"]]
+
+    release_run.set()
+    await worker.wait_for_idle()
+    assert worker.running_batch_ids() == []
+
+    db.execute_query(
+        """UPDATE chapter_revision_batches
+           SET status = 'pending', updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?""",
+        (started["batch_id"],),
+    )
+    release_run = asyncio.Event()
+    recovered = await worker.recover_pending_batches()
+    assert recovered == [started["batch_id"]]
+    release_run.set()
+    await worker.wait_for_idle()
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_revision_batch_worker_recovers_stale_running_batches(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+    from web.api.services.revision_batch_worker import RevisionBatchWorker
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "worker stale original")
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+
+    run_calls = []
+
+    async def fake_run_prepared(batch_id):
+        run_calls.append(batch_id)
+        return chapter_self_check_plan.get_low_score_revision_batch(batch_id)
+
+    monkeypatch.setattr(chapter_self_check_plan, "run_prepared_low_score_revision_batch", fake_run_prepared)
+
+    started = chapter_self_check_plan.prepare_low_score_revision_batch(
+        novel_id,
+        limit=1,
+        confirm_llm=True,
+        max_llm_calls=2,
+    )
+    item = db.fetch_one(
+        "SELECT id FROM chapter_revision_batch_items WHERE batch_id = ?",
+        (started["batch_id"],),
+    )
+    old_timestamp = "2000-01-01T00:00:00Z"
+    db.execute_query(
+        """UPDATE chapter_revision_batches
+           SET status = 'running', updated_at = ?
+           WHERE id = ?""",
+        (old_timestamp, started["batch_id"]),
+    )
+    db.execute_query(
+        """UPDATE chapter_revision_batch_items
+           SET execution_status = 'running', updated_at = ?
+           WHERE id = ?""",
+        (old_timestamp, item["id"]),
+    )
+
+    worker = RevisionBatchWorker()
+    recovered = await worker.recover_pending_batches()
+    await worker.wait_for_idle()
+    loaded = chapter_self_check_plan.get_low_score_revision_batch(started["batch_id"])
+
+    assert recovered == [started["batch_id"]]
+    assert run_calls == [started["batch_id"]]
+    assert loaded["status"] == "pending"
+    assert loaded["results"][0]["execution_status"] == "pending"
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
 async def test_cancel_running_revision_batch_stops_before_next_item(tmp_path, monkeypatch):
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.services import chapter_self_check_plan
