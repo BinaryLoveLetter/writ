@@ -279,6 +279,13 @@
 - **验证**: 文档差异检查通过；staged diff 密钥模式扫描通过
 - **提交**: 已提交
 
+### M48: Web-first 产品方向确认 ✅
+- **日期**: 2026-05-10
+- **摘要**: 将项目主入口明确为 Web/API，`main.py` 旧 CLI 收敛为 legacy/维护模式，`scripts/` 继续承担自动化、验收和部署前检查；同步更新 README 和手动事项文档
+- **修改文件**: `README.md`, `MANUAL_ACTIONS.md`, `DEV_PROGRESS.md`
+- **验证**: 文档差异检查通过；本次未改运行代码
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -348,6 +355,7 @@
 - [ ] 生产环境设置 `DB_DIR` 到持久化备份卷，避免把生产数据放在仓库目录
 - [ ] 确认 MiniMax API Key 的额度与有效期，过期或余额不足前需要续期/充值
 - [ ] 使用一部真实完整成书样本校准 `scripts/publish_readiness_check.py` 的阈值与人工验收标准
+- [x] 产品入口决策：Web/API 作为主产品，`main.py` 旧 CLI 进入 legacy 维护模式，`scripts/` 自动化工具继续维护
 
 ---
 
@@ -360,7 +368,7 @@
 | 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅） | 🟢 | 已接受 |
 | 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 已开始处理（M21-M29 拆出文本工具、上下文卫生管道、规则审计、质量指标、记忆抽取、任务 registry、角色格式化、桥段复读检测和质量阈值加载，后续可继续小步拆分） |
 | 5 | 浏览器级创建、章节、生成、修订、导出流程缺少 E2E | 🟢 | 已处理（M19 覆盖） |
-| 6 | 旧 CLI `python main.py revise title` 仍提示“标题修订功能待实现” | 🟡 | 不影响 Web 主链路；如继续维护 CLI，需要接入 `business._generate_title` 并补 CLI 回归测试 |
+| 6 | 旧 CLI `python main.py revise title` 仍提示“标题修订功能待实现” | 🟡 | 已收敛为 legacy 维护项；如继续维护 CLI，需要接入 `business._generate_title` 并补 CLI 回归测试 |
 
 ---
 

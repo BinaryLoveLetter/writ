@@ -2,6 +2,14 @@
 
 一个基于大语言模型的完整自动化网文创作工具，能够根据用户输入的题材、设定、世界观等信息，自动生成高质量的网络小说。
 
+## 产品方向
+
+当前主产品入口是 **Web 前端 + FastAPI 后端**。后续新写作能力、任务控制、发布检查和自动化闭环优先在 Web/API 中实现。
+
+- `web/`：主产品，持续维护。
+- `scripts/`：自动化、测试、部署和验收工具，持续维护。
+- `main.py` 旧 CLI：legacy/维护模式，保留已有能力，不再作为新功能主入口。
+
 ## ✨ 功能特性
 
 - 🎯 **智能初始化**：根据题材和主题自动生成世界观、人物卡、关系网
@@ -12,11 +20,35 @@
 - 🔄 **灵活修订**：支持单章修订、标题重新生成
 - 📤 **多种导出格式**：支持TXT、Markdown格式导出
 - 🌐 **多LLM提供商支持**：兼容OpenAI、Claude、DeepSeek、Qwen、Gemini等
-- 🎨 **美观终端界面**：基于Rich的彩色输出和进度条
+- 🖥️ **Web 工作台**：任务中心、断点恢复、发布就绪检查和浏览器端编辑体验
 
 ## 🚀 快速开始
 
-### 方式一：命令行版本（CLI）
+### 推荐：Web 主产品
+
+```bash
+pip install -r requirements.txt
+cd web/frontend
+npm install
+npm run build
+cd ../..
+python -m web.main
+```
+
+启动后访问：
+
+- Web 应用：`http://localhost:8000`
+- API 文档：`http://localhost:8000/docs`
+
+生产或远程部署前，先运行：
+
+```bash
+.venv\Scripts\python.exe scripts\production_config_check.py
+```
+
+### Legacy：旧命令行版本（维护模式）
+
+旧 CLI 保留给本地开发、兼容和少量脚本化操作。新写作功能不再优先补齐 CLI；例如 `python main.py revise title` 仍是低优先级 legacy 缺口。
 
 #### 1. 安装依赖
 
@@ -352,17 +384,19 @@ A: 可以，按`Ctrl+C`中断。下次继续生成时，系统会从上次中断
 ### 技术栈
 
 - **Python 3.10+**
-- **Typer**: CLI框架
+- **FastAPI + Vue 3**: Web 主产品
+- **Typer**: legacy CLI 和少量本地命令
 - **LiteLLM**: 统一LLM接口
 - **Jinja2**: Prompt模板渲染
 - **Pydantic**: 数据校验
-- **Rich**: 终端美化
+- **Rich**: legacy CLI 终端输出
 
 ### 添加新功能
 
-1. 在`main.py`中添加新的Typer命令
-2. 如需新Prompt模板，在`prompts/`对应目录下创建
-3. 业务逻辑可在独立模块中实现
+1. 优先在 `web/api/` 和 `web/frontend/` 中实现 Web/API 能力。
+2. 自动化验收、部署预检和离线检查放在 `scripts/`。
+3. 如需新 Prompt 模板，在 `prompts/` 对应目录下创建。
+4. 只有明确需要兼容旧流程时，才扩展 `main.py` legacy CLI。
 
 ## 📄 许可证
 
@@ -411,6 +445,7 @@ python main_gui.py
 ---
 
 **选择建议：**
-- **开发者/高级用户** → CLI版本（更灵活、可脚本化）
-- **新手/视觉控** → GUI版本（更直观、更美观）
-- **两者可以配合使用** → CLI创建项目，GUI编辑生成
+- **主产品使用** → Web 版本（推荐）
+- **自动化验收/部署检查** → `scripts/` 工具
+- **旧流程兼容** → `main.py` legacy CLI（维护模式）
+- **桌面 GUI** → 旧演示入口，不作为当前主线

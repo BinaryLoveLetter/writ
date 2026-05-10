@@ -42,9 +42,16 @@ this file.
   - Where: local database containing a complete generated manuscript.
   - Verify: run `scripts\publish_readiness_check.py --novel-id <novel_id>` and compare the result with manual review notes.
 
+## Product Direction
+
+- [x] Use Web/API as the primary product surface.
+  - Decision: new writing workflow features should be implemented in `web/` first.
+  - CLI scope: keep `main.py` as legacy/maintenance mode; do not expand it unless a compatibility need is explicit.
+  - Keep maintaining: `scripts/` automation and release tools, including production preflight, publish-readiness checks, smoke checks, and live MiniMax drills.
+
 ## Optional Follow-Up
 
-- [ ] Decide whether to keep supporting the legacy CLI title revision command.
+- [ ] Decide whether to remove or fully implement the legacy CLI title revision command.
   - Why: `python main.py revise title` still prints that title revision is not implemented.
   - Impact: this does not block the Web full-flow writing path.
   - Follow-up if kept: wire the CLI command to title generation logic and add a CLI regression test.
