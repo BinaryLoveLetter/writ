@@ -204,13 +204,11 @@ http://localhost:3002/novels/{novel_id}
 - 检查点包含：进度、统计、质量结果
 - 文件位置：`data/checkpoints/{task_id}.json`
 
-**恢复流程**（TODO）：
-```python
-checkpoint = checkpoint_manager.load_checkpoint(task_id)
-if checkpoint:
-    # 从上次中断处继续
-    resume_from(checkpoint['last_completed_chapter'])
-```
+**恢复流程**：
+1. 查询检查点：`GET /api/generator/checkpoints`
+2. 选择任务恢复：`POST /api/generator/resume/{task_id}`
+3. 系统会读取 `data/checkpoints/{task_id}.json` 中的 `novel_id`、生成配置、已完成章节和失败章节
+4. 从第一个未完成章节继续，并保留已完成章节状态
 
 ### 2. 质量检查
 
@@ -304,14 +302,14 @@ MiniMax价格：0.005元/1000 tokens
 
 ### 当前限制
 
-1. **WebSocket推送未实现**
-   - 现状：使用轮询（每2秒）
-   - 改进：实现WebSocket实时推送
+1. **超长任务仍需真实样本验收**
+   - 现状：2章 MiniMax 小闭环已验证，常规单测与离线检查已覆盖
+   - 改进：用更长章节数的真实样本校准生成速度、成本和发布门槛
    - 优先级：P1
 
-2. **断点恢复未完成**
-   - 现状：检查点已保存
-   - 改进：实现自动恢复逻辑
+2. **断点恢复已实现，仍需 UI 入口强化**
+   - 现状：检查点保存、列表查询和 `/api/generator/resume/{task_id}` 恢复已可用
+   - 改进：在前端任务面板中加入更明显的恢复入口和失败章节操作
    - 优先级：P1
 
 3. **质量检查简化**
@@ -319,9 +317,9 @@ MiniMax价格：0.005元/1000 tokens
    - 改进：集成朱雀检测API
    - 优先级：P2
 
-4. **暂停/恢复功能**
-   - 现状：仅支持取消
-   - 改进：实现真正的暂停/恢复
+4. **暂停/恢复公开入口**
+   - 现状：任务管理器已有暂停/恢复能力，但 Web API/前端主要暴露取消与断点恢复
+   - 改进：补充公开的暂停/继续接口与前端按钮
    - 优先级：P2
 
 ### 未来优化
@@ -501,8 +499,8 @@ MiniMax价格：0.005元/1000 tokens
 
 **解决方案**：
 - 检查点已自动保存
-- 实现断点恢复功能（TODO）
-- 目前需重新启动任务
+- 调用 `GET /api/generator/checkpoints` 查看可恢复任务
+- 调用 `POST /api/generator/resume/{task_id}` 从第一个未完成章节继续
 
 ---
 
@@ -515,6 +513,6 @@ MiniMax价格：0.005元/1000 tokens
 
 ---
 
-**文档版本**: 1.0  
-**最后更新**: 2026-04-28  
+**文档版本**: 1.1  
+**最后更新**: 2026-05-10  
 **维护者**: AI Assistant

@@ -174,6 +174,13 @@
 - **验证**: `py_compile` 通过；`tests/test_api_smoke.py tests/test_publish_readiness.py tests/test_pipeline_persistence.py` = 11 passed；`pytest -q --basetemp=.tmp\\pytest_<unique> -p no:cacheprovider` = 98 passed
 - **提交**: 已提交
 
+### M33: 一键生成指南状态同步 ✅
+- **日期**: 2026-05-10
+- **摘要**: 更新 `FULL_NOVEL_GENERATOR_GUIDE.md` 中过时的断点恢复、WebSocket 和暂停/恢复说明，明确当前已支持检查点查询、`/api/generator/resume/{task_id}` 恢复和 WebSocket 进度推送；保留真实长样本验收与公开暂停/继续入口为后续改进
+- **修改文件**: `FULL_NOVEL_GENERATOR_GUIDE.md`, `DEV_PROGRESS.md`
+- **验证**: 文档检查通过，未修改运行代码
+- **提交**: 已提交
+
 ### M8: 非 LLM API 回归烟雾测试 ✅
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
@@ -258,6 +265,7 @@
 ## 变更日志
 
 ### 2026-05-10
+- 更新 `FULL_NOVEL_GENERATOR_GUIDE.md`：移除“断点恢复未完成/TODO”等过时描述，改为当前检查点查询、断点恢复 API、WebSocket 推送和剩余 UI 改进说明
 - 新增发布就绪 Web API：`GET /api/novels/{novel_id}/publish-readiness` 返回离线发布门槛结果，`GET /api/novels/publish-readiness/thresholds` 返回阈值说明；不调用真实 LLM
 - 一键全流程 pipeline 的 `publish_readiness` 下一步目标改为 Web API；`tests/test_api_smoke.py` 和 `tests/test_publish_readiness.py` 覆盖 HTTP 路径、阈值说明和函数级结果；更新后端稳定测试基线为 98 passed
 - 前端 `useGenerator` 新增一键全流程 pipeline 轮询，暴露 `pipelineStatus` 与 `pipelineNextActions`，并在终态日志中提示发布检查、导出、失败章节复查或断点恢复建议
