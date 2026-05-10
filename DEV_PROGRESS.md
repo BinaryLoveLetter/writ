@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M84: stale 批量修订恢复浏览器验收 ✅
+- **日期**: 2026-05-11
+- **摘要**: 扩展浏览器 E2E，覆盖低分章节批量修订任务在页面离开/重新进入后的 stale 恢复路径：mock 自检计划现在可暴露 `latest_revision_batch.recoverable=true` 的运行中批次，页面会恢复显示批量修订结果并点击“恢复任务”，断言前端向 `POST /api/chapters/revision-batches/{batch_id}/resume` 发送 `confirm_resume=true`，恢复后继续轮询批次状态。该场景只使用浏览器 mock API，不调用真实 LLM。
+- **修改文件**: `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **验证**: `node --check web/frontend/scripts/browser-e2e-check.mjs` 通过；`npm test -- src/tests/chapter-intervention-panel.test.js --run` = 12 passed；`npm run build` 通过；`npm run e2e:browser` 通过并刷新 `.tmp\\browser-e2e-self-check-plan.png` 与 `.tmp\\browser-e2e-next-actions.png`；已人工查看自检计划截图，恢复结果提示可见且无明显遮挡。
+- **发现与下一步**: 本轮全部使用 mock API/LLM，未调用真实外部 API，未记录或提交任何真实 API Key。M83 的页面恢复链路已补上浏览器级回归覆盖；后续若要进入多进程或云部署，仍建议把低分修订后台任务迁移到持久 worker/队列表。
+- **提交**: 本轮提交
+
 ### M83: 低分修订后台任务页面恢复与 stale 重拉起 ✅
 - **日期**: 2026-05-11
 - **摘要**: 给低分章节后台批量修订补齐进程中断后的恢复入口：自检补齐计划现在返回最近一个可操作的低分修订批次，Web 页面刷新后可以重新显示批次进度；批次状态超过 300 秒未更新时会标记 `recoverable=true`，前端显示“恢复任务”按钮并调用 `POST /api/chapters/revision-batches/{batch_id}/resume` 重新拉起后台执行。恢复只跳过已完成项，继续处理 pending/running 项，仍沿用原有 `max_llm_calls`、metadata-only 响应和逐章回滚快照。
