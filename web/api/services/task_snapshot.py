@@ -205,6 +205,58 @@ async def build_task_monitoring_summary(
     }
 
 
+async def build_operations_summary(
+    task_manager: Any,
+    *,
+    novel_id: str | None = None,
+    limit: int = 100,
+    event_limit: int = 100,
+) -> dict[str, Any]:
+    """Return a metadata-only Web operations summary for the main workspace."""
+
+    task_monitor = await build_task_monitoring_summary(
+        task_manager,
+        novel_id=novel_id,
+        limit=limit,
+        event_limit=event_limit,
+    )
+    publish_readiness = _operations_publish_readiness(novel_id)
+    semantic_health = _operations_semantic_health()
+    manual_actions = _operations_manual_actions(task_monitor, publish_readiness, semantic_health)
+    health = _operations_health(task_monitor, publish_readiness, semantic_health, manual_actions)
+
+    return {
+        "health": health,
+        "task_monitor": task_monitor,
+        "publish_readiness": publish_readiness,
+        "semantic_dependency_health": semantic_health,
+        "manual_actions": manual_actions,
+        "summary": {
+            "health_level": health["level"],
+            "manual_action_count": len(manual_actions),
+            "task_health_level": (task_monitor.get("health") or {}).get("level", "unknown"),
+            "readiness_status": publish_readiness.get("status"),
+            "semantic_status": semantic_health.get("status"),
+            "content_included": False,
+        },
+        "filters": {
+            "novel_id": novel_id,
+            "limit": max(1, min(int(limit or 100), 200)),
+            "event_limit": max(1, min(int(event_limit or 100), 200)),
+        },
+        "content_included": False,
+        "safeguards": {
+            "metadata_only": True,
+            "manuscript_content_returned": False,
+            "draft_content_returned": False,
+            "raw_self_check_returned": False,
+            "event_payload_returned": False,
+            "config_returned": False,
+            "secret_values_redacted": True,
+        },
+    }
+
+
 async def _generation_task_detail(
     task_manager: Any,
     task_id: str,
@@ -539,6 +591,217 @@ def _safe_revision_batch_persisted_event(event: dict[str, Any]) -> dict[str, Any
             "detail": f"/api/generator/task-snapshots/low_score_revision_batch/{batch_id}",
         },
         "content_included": False,
+    }
+
+
+def _operations_publish_readiness(novel_id: str | None) -> dict[str, Any]:
+    if not novel_id:
+        return {
+            "checked": False,
+            "status": "not_selected",
+            "passed": None,
+            "score": None,
+            "issue_counts": {"blocker": 0, "warning": 0, "info": 0},
+            "routes": {},
+            "content_included": False,
+        }
+    try:
+        from web.api.services.publish_readiness import evaluate_novel_publish_readiness
+
+        readiness = evaluate_novel_publish_readiness(novel_id)
+        summary = readiness.get("summary") or {}
+        blockers = _safe_int(summary.get("blockers"))
+        warnings = _safe_int(summary.get("warnings"))
+        infos = _safe_int(summary.get("info"))
+        if readiness.get("passed"):
+            status = "passed"
+        elif blockers:
+            status = "blocked"
+        elif warnings:
+            status = "warning"
+        else:
+            status = "needs_review"
+
+        issue_codes = []
+        for issue in (readiness.get("issues") or [])[:12]:
+            if not isinstance(issue, dict):
+                continue
+            issue_codes.append(
+                {
+                    "severity": _safe_text(issue.get("severity") or "info")[:60],
+                    "code": _safe_text(issue.get("code") or "")[:120],
+                }
+            )
+
+        return {
+            "checked": True,
+            "status": status,
+            "passed": bool(readiness.get("passed")),
+            "score": readiness.get("score"),
+            "issue_counts": {
+                "blocker": blockers,
+                "warning": warnings,
+                "info": infos,
+            },
+            "issue_codes": issue_codes,
+            "routes": {
+                "readiness": f"/api/novels/{novel_id}/publish-readiness",
+            },
+            "content_included": False,
+        }
+    except Exception as exc:
+        return {
+            "checked": False,
+            "status": "unavailable",
+            "passed": None,
+            "score": None,
+            "issue_counts": {"blocker": 0, "warning": 0, "info": 0},
+            "error_type": type(exc).__name__,
+            "error_message": _safe_text(exc),
+            "routes": {
+                "readiness": f"/api/novels/{novel_id}/publish-readiness",
+            },
+            "content_included": False,
+        }
+
+
+def _operations_semantic_health() -> dict[str, Any]:
+    try:
+        from web.api.services.vector_search import get_vector_diagnostics
+
+        diagnostics = get_vector_diagnostics(check_model=False)
+        runtime = diagnostics.get("runtime") or {}
+        semantic_ready = diagnostics.get("semantic_search_ready")
+        degraded = diagnostics.get("degraded_to_keyword")
+        if semantic_ready is True:
+            status = "ready"
+        elif degraded is True or semantic_ready is False:
+            status = "degraded"
+        else:
+            status = "unknown"
+        return {
+            "checked": True,
+            "status": status,
+            "semantic_search_ready": semantic_ready,
+            "degraded_to_keyword": degraded,
+            "total_vectors": diagnostics.get("total_vectors"),
+            "runtime_model_status": runtime.get("model_status"),
+            "degrade_reason": _safe_text(diagnostics.get("degrade_reason") or runtime.get("error") or "")[:300],
+            "operator_action": _safe_text(
+                diagnostics.get("operator_action") or runtime.get("operator_action") or ""
+            )[:300],
+            "routes": {
+                "vector_index_stats": "/api/references/vector-index-stats?check_model=true",
+            },
+            "content_included": False,
+        }
+    except Exception as exc:
+        return {
+            "checked": False,
+            "status": "unavailable",
+            "semantic_search_ready": None,
+            "degraded_to_keyword": None,
+            "error_type": type(exc).__name__,
+            "error_message": _safe_text(exc),
+            "routes": {
+                "vector_index_stats": "/api/references/vector-index-stats?check_model=true",
+            },
+            "content_included": False,
+        }
+
+
+def _operations_manual_actions(
+    task_monitor: dict[str, Any],
+    publish_readiness: dict[str, Any],
+    semantic_health: dict[str, Any],
+) -> list[dict[str, Any]]:
+    actions: list[dict[str, Any]] = []
+    task_summary = task_monitor.get("summary") or {}
+    task_health = task_monitor.get("health") or {}
+    if task_health.get("level") in {"error", "warning"}:
+        actions.append(
+            {
+                "code": "inspect_background_tasks",
+                "severity": "error" if task_health.get("level") == "error" else "warning",
+                "reason": _safe_text(task_health.get("message") or task_health.get("label") or ""),
+                "counts": {
+                    "failed_tasks": _safe_int(task_summary.get("failed_tasks")),
+                    "stale_tasks": _safe_int(task_summary.get("stale_tasks")),
+                    "recoverable_tasks": _safe_int(task_summary.get("recoverable_tasks")),
+                    "error_events": _safe_int(task_summary.get("error_events")),
+                    "warning_events": _safe_int(task_summary.get("warning_events")),
+                },
+                "route": "/api/generator/task-monitor",
+            }
+        )
+
+    if publish_readiness.get("status") in {"blocked", "warning", "needs_review", "unavailable"}:
+        actions.append(
+            {
+                "code": "review_publish_readiness",
+                "severity": "error" if publish_readiness.get("status") == "blocked" else "warning",
+                "reason": publish_readiness.get("status") or "",
+                "score": publish_readiness.get("score"),
+                "issue_counts": publish_readiness.get("issue_counts") or {},
+                "route": (publish_readiness.get("routes") or {}).get("readiness") or "",
+            }
+        )
+
+    if semantic_health.get("semantic_search_ready") is False or semantic_health.get("status") in {
+        "degraded",
+        "unavailable",
+    }:
+        actions.append(
+            {
+                "code": "repair_semantic_retrieval_dependencies",
+                "severity": "warning",
+                "reason": (
+                    semantic_health.get("degrade_reason")
+                    or semantic_health.get("error_message")
+                    or semantic_health.get("status")
+                    or ""
+                ),
+                "route": (semantic_health.get("routes") or {}).get("vector_index_stats") or "",
+            }
+        )
+
+    return actions[:8]
+
+
+def _operations_health(
+    task_monitor: dict[str, Any],
+    publish_readiness: dict[str, Any],
+    semantic_health: dict[str, Any],
+    manual_actions: list[dict[str, Any]],
+) -> dict[str, str]:
+    if any(action.get("severity") == "error" for action in manual_actions):
+        return {
+            "level": "error",
+            "label": "需要处理",
+            "message": "后台任务或发布门槛存在阻断项",
+        }
+    if manual_actions:
+        return {
+            "level": "warning",
+            "label": "需要关注",
+            "message": "存在发布、语义检索或人工动作提醒",
+        }
+    if (task_monitor.get("health") or {}).get("level") == "active":
+        return {
+            "level": "active",
+            "label": "运行中",
+            "message": "后台任务正在运行，暂无阻断项",
+        }
+    if publish_readiness.get("status") == "passed" and semantic_health.get("status") == "ready":
+        return {
+            "level": "ok",
+            "label": "稳定",
+            "message": "任务、发布门槛和语义检索均未发现阻断项",
+        }
+    return {
+        "level": "ok",
+        "label": "可继续",
+        "message": "当前没有必须处理的阻断项",
     }
 
 

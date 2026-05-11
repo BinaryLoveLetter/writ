@@ -58,6 +58,24 @@ describe('ProductWorkspace', () => {
       .mockResolvedValueOnce({
         data: {
           data: {
+            health: {
+              level: 'error',
+              label: '需要处理',
+              message: '后台任务或发布门槛存在阻断项',
+            },
+            summary: {
+              task_health_level: 'error',
+              readiness_status: 'blocked',
+              semantic_status: 'degraded',
+              manual_action_count: 3,
+            },
+            content_included: false,
+          }
+        }
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
             passed: false,
             score: 76,
             summary: {
@@ -89,8 +107,14 @@ describe('ProductWorkspace', () => {
 
     expect(axios.get).toHaveBeenNthCalledWith(1, '/generator/task-snapshots', { silent: true })
     expect(axios.get).toHaveBeenNthCalledWith(2, '/generator/checkpoints', { silent: true })
-    expect(axios.get).toHaveBeenNthCalledWith(3, '/novels/novel-1/publish-readiness', { silent: true })
+    expect(axios.get).toHaveBeenNthCalledWith(3, '/generator/operations-summary?novel_id=novel-1', { silent: true })
+    expect(axios.get).toHaveBeenNthCalledWith(4, '/novels/novel-1/publish-readiness', { silent: true })
     expect(wrapper.get('[data-testid="workspace-readiness"]').text()).toContain('76')
+    expect(wrapper.get('[data-testid="workspace-operations-summary"]').text()).toContain('需要处理')
+    expect(wrapper.get('[data-testid="workspace-operations-summary"]').text()).toContain('异常')
+    expect(wrapper.get('[data-testid="workspace-operations-summary"]').text()).toContain('阻断')
+    expect(wrapper.get('[data-testid="workspace-operations-summary"]').text()).toContain('降级')
+    expect(wrapper.get('[data-testid="workspace-operations-summary"]').text()).toContain('3')
     expect(wrapper.text()).toContain('1.2 万字')
     expect(wrapper.text()).toContain('恢复断点')
     expect(wrapper.text()).toContain('异常')

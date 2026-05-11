@@ -79,6 +79,37 @@
         </div>
       </div>
 
+      <div
+        v-if="operationsSummary"
+        class="operations-summary"
+        :class="operationsHealthLevel"
+        data-testid="workspace-operations-summary"
+      >
+        <div class="operations-main">
+          <span class="focus-label">运营摘要</span>
+          <strong>{{ operationsSummary.health?.label || operationsHealthLevelLabel }}</strong>
+          <p>{{ operationsSummary.health?.message || '当前没有必须处理的阻断项' }}</p>
+        </div>
+        <div class="operations-metrics">
+          <div>
+            <strong>{{ operationsTaskLabel }}</strong>
+            <span>任务</span>
+          </div>
+          <div>
+            <strong>{{ operationsReadinessLabel }}</strong>
+            <span>发布</span>
+          </div>
+          <div>
+            <strong>{{ operationsSemanticLabel }}</strong>
+            <span>语义</span>
+          </div>
+          <div>
+            <strong>{{ operationsSummary.summary?.manual_action_count || 0 }}</strong>
+            <span>人工项</span>
+          </div>
+        </div>
+      </div>
+
       <div class="next-actions" data-testid="workspace-next-actions">
         <button
           v-for="action in nextActions"
@@ -109,6 +140,7 @@ const selectedNovelId = ref('')
 const tasks = ref([])
 const checkpoints = ref([])
 const readiness = ref(null)
+const operationsSummary = ref(null)
 const loading = ref(false)
 const readinessLoading = ref(false)
 
@@ -133,6 +165,21 @@ const failedTaskCount = computed(() =>
 )
 
 const checkpointCount = computed(() => selectedCheckpoints.value.length)
+
+const operationsHealthLevel = computed(() => operationsSummary.value?.health?.level || 'unknown')
+
+const operationsHealthLevelLabel = computed(() => {
+  const level = operationsHealthLevel.value
+  if (level === 'error') return '需要处理'
+  if (level === 'warning') return '需要关注'
+  if (level === 'active') return '运行中'
+  if (level === 'ok') return '稳定'
+  return '未检查'
+})
+
+const operationsTaskLabel = computed(() => levelLabel(operationsSummary.value?.summary?.task_health_level))
+const operationsReadinessLabel = computed(() => readinessStatusLabel(operationsSummary.value?.summary?.readiness_status))
+const operationsSemanticLabel = computed(() => semanticStatusLabel(operationsSummary.value?.summary?.semantic_status))
 
 const taskHint = computed(() => {
   if (activeTaskCount.value > 0) return '有后台任务需要关注，可进入作品详情处理暂停、继续、取消或修订恢复。'
@@ -188,12 +235,17 @@ async function loadReadiness() {
 async function refreshWorkspace() {
   loading.value = true
   try {
-    const [taskRes, checkpointRes] = await Promise.all([
+    const operationsUrl = selectedNovelId.value
+      ? `/generator/operations-summary?novel_id=${encodeURIComponent(selectedNovelId.value)}`
+      : '/generator/operations-summary'
+    const [taskRes, checkpointRes, operationsRes] = await Promise.all([
       axios.get('/generator/task-snapshots', { silent: true }),
       axios.get('/generator/checkpoints', { silent: true }),
+      axios.get(operationsUrl, { silent: true }),
     ])
     tasks.value = normalizeTasksPayload(taskRes.data.data || [])
     checkpoints.value = checkpointRes.data.data || []
+    operationsSummary.value = operationsRes.data.data || null
     await loadReadiness()
   } catch (error) {
     showToast('工作台刷新失败', 'warning')
@@ -208,6 +260,31 @@ function normalizeTasksPayload(payload) {
     ...task,
     is_done: task.is_done ?? task.is_terminal,
   }))
+}
+
+function levelLabel(level) {
+  if (level === 'error') return '异常'
+  if (level === 'warning') return '关注'
+  if (level === 'active') return '运行'
+  if (level === 'ok') return '稳定'
+  return '未知'
+}
+
+function readinessStatusLabel(status) {
+  if (status === 'passed') return '通过'
+  if (status === 'blocked') return '阻断'
+  if (status === 'warning') return '警告'
+  if (status === 'needs_review') return '待审'
+  if (status === 'not_selected') return '未选'
+  return '未检'
+}
+
+function semanticStatusLabel(status) {
+  if (status === 'ready') return '可用'
+  if (status === 'degraded') return '降级'
+  if (status === 'unavailable') return '异常'
+  if (status === 'not_checked') return '未检'
+  return '未知'
 }
 
 watch(() => props.novels, novels => {
@@ -274,6 +351,40 @@ watch(() => props.novels, novels => {
 .task-metrics div { display: grid; gap: 4px; text-align: center; }
 .task-metrics strong { color: var(--gold-light); font-size: 22px; }
 .task-metrics span { color: var(--ink-light); font-size: 12px; }
+.operations-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(320px, 1fr);
+  gap: 14px;
+  align-items: center;
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--border-ink);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.16);
+}
+.operations-summary.error { border-color: rgba(244, 67, 54, 0.34); background: rgba(244, 67, 54, 0.07); }
+.operations-summary.warning { border-color: rgba(255, 193, 7, 0.32); background: rgba(255, 193, 7, 0.07); }
+.operations-summary.active { border-color: rgba(76, 175, 80, 0.28); background: rgba(76, 175, 80, 0.06); }
+.operations-summary.ok { border-color: rgba(143, 226, 143, 0.28); background: rgba(143, 226, 143, 0.06); }
+.operations-main { display: grid; gap: 5px; }
+.operations-main strong { color: var(--paper-white); font-size: 17px; }
+.operations-main p { margin: 0; color: var(--ink-light); font-size: 13px; line-height: 1.45; }
+.operations-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.operations-metrics div {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  text-align: center;
+  border: 1px solid rgba(212, 168, 67, 0.18);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.12);
+}
+.operations-metrics strong { color: var(--gold-light); font-size: 16px; }
+.operations-metrics span { color: var(--ink-light); font-size: 12px; }
 .next-actions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -301,7 +412,9 @@ watch(() => props.novels, novels => {
 @media (max-width: 900px) {
   .workspace-header,
   .workspace-grid,
+  .operations-summary,
   .next-actions { grid-template-columns: 1fr; }
+  .operations-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workspace-header { align-items: flex-start; }
 }
 </style>

@@ -259,11 +259,38 @@ Remaining technical risks:
 
 ## Next Recommended Slice
 
-M111 should move from operations instrumentation into product hardening:
+## M111 Result: Web Operations Summary
 
-1. Add a Web-facing operations summary for the latest live drill / readiness
-   report metadata, so the primary product surface can show whether the newest
-   longform run is blocked by provider latency, content quality, semantic
-   retrieval, or manual action.
-2. Keep the response metadata-only and avoid surfacing manuscript text, prompts,
-   provider payloads, or credentials.
+Date: 2026-05-12
+
+Completed:
+
+- Added `GET /api/generator/operations-summary`, a metadata-only Web-facing
+  operations summary that aggregates task-monitor health, publish-readiness
+  status, semantic retrieval health, and manual action categories.
+- The Product Workspace now shows the operations summary on the main dashboard:
+  task health, publish status, semantic retrieval status, and manual action
+  count.
+- The summary keeps manuscript text, prompt payloads, provider payloads, event
+  payloads, configs, local reports, and credentials out of the response.
+- Browser verification on `http://127.0.0.1:8765/` confirmed the workspace
+  rendered the real local summary: task warning, publish passed, semantic
+  degraded, and two manual action items.
+
+Verification:
+
+- `python -m py_compile web/api/services/task_snapshot.py web/api/routes/generator.py tests/test_task_snapshot.py`
+- `pytest -q tests/test_task_snapshot.py tests/test_api_smoke.py --basetemp=.tmp\pytest_m111_ops_summary -p no:cacheprovider` = 8 passed
+- `npm test -- --run src/tests/product-workspace.test.js` = 2 passed
+- `npm run build` from `web/frontend` passed
+- Browser check with the in-app browser passed after dismissing onboarding.
+
+## Next Recommended Slice
+
+M112 should turn the new operations summary into an actionable control surface:
+
+1. Add direct Web actions or links from each operations-summary manual action
+   to the relevant task center, publish-readiness panel, or semantic retrieval
+   diagnostics page.
+2. Keep all action payloads metadata-only; do not expose manuscript text,
+   prompts, provider payloads, local live reports, or credentials.

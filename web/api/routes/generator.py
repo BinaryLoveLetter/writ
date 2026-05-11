@@ -349,6 +349,31 @@ async def get_task_monitoring_summary(
         raise HTTPException(status_code=500, detail="获取任务监控摘要失败")
 
 
+@router.get("/operations-summary")
+async def get_operations_summary(
+    novel_id: Optional[str] = None,
+    limit: int = 100,
+    event_limit: int = 100,
+):
+    """Return a metadata-only Web operations summary for the product workspace."""
+    try:
+        from web.api.services.task_snapshot import build_operations_summary
+
+        data = await build_operations_summary(
+            task_manager,
+            novel_id=novel_id,
+            limit=limit,
+            event_limit=event_limit,
+        )
+        return {
+            "success": True,
+            "data": data,
+        }
+    except Exception as e:
+        logger.error(f"鑾峰彇杩愯惀鎽樿澶辫触: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="鑾峰彇杩愯惀鎽樿澶辫触")
+
+
 @router.get("/task-snapshots/{task_type}/{task_id}")
 async def get_task_snapshot_detail(task_type: str, task_id: str, event_limit: int = 20):
     """Return metadata-only detail for one unified task snapshot."""

@@ -583,6 +583,91 @@ async def test_task_snapshot_detail_reports_generation_events_metadata_only(monk
 
 
 @pytest.mark.asyncio
+async def test_operations_summary_aggregates_task_readiness_and_semantic_metadata_only(
+    tmp_path,
+    monkeypatch,
+):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.routes import generator
+    from web.api.services import vector_search
+
+    novel_id = str(uuid.uuid4())
+    manuscript_text = "operations summary must not leak manuscript content"
+    db.execute_query(
+        """INSERT INTO novels (id, title, target_chapters, chapter_length)
+           VALUES (?, ?, ?, ?)""",
+        (novel_id, "Operations Summary Test", 3, 1000),
+    )
+    db.execute_query(
+        """INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        ("chapter-operations", novel_id, 1, "Ops Chapter", manuscript_text, len(manuscript_text)),
+    )
+
+    class FakeTaskManager:
+        async def get_all_tasks(self):
+            return [
+                {
+                    "task_id": "operations-generation",
+                    "novel_id": novel_id,
+                    "status": "failed",
+                    "is_done": True,
+                    "can_control": False,
+                    "progress_percent": 33.3,
+                    "current_chapter": 2,
+                    "total_chapters": 3,
+                    "completed_chapters": 1,
+                    "failed_chapters": 1,
+                    "completed_chapter_numbers": [1],
+                    "failed_chapter_numbers": [2],
+                    "error_message": " ".join(["Bearer", "operations-token"]),
+                    "updated_at": "2026-05-11T00:15:00Z",
+                    "config": {"api_key": "should not be returned"},
+                }
+            ]
+
+    monkeypatch.setattr(generator, "task_manager", FakeTaskManager())
+    monkeypatch.setattr(
+        vector_search,
+        "get_vector_diagnostics",
+        lambda check_model=False: {
+            "total_vectors": 38120,
+            "semantic_search_ready": False,
+            "degraded_to_keyword": True,
+            "degrade_reason": "embedding model has not been runtime-checked",
+            "runtime": {
+                "model_status": "not_checked",
+                "operator_action": "Install compatible optional dependencies.",
+            },
+        },
+    )
+
+    response = await generator.get_operations_summary(novel_id=novel_id, limit=10, event_limit=10)
+    payload = json.dumps(response, ensure_ascii=False)
+    data = response["data"]
+    action_codes = {action["code"] for action in data["manual_actions"]}
+
+    assert response["success"] is True
+    assert data["content_included"] is False
+    assert data["health"]["level"] == "error"
+    assert data["task_monitor"]["summary"]["failed_tasks"] == 1
+    assert data["publish_readiness"]["status"] == "blocked"
+    assert data["publish_readiness"]["content_included"] is False
+    assert data["semantic_dependency_health"]["status"] == "degraded"
+    assert data["semantic_dependency_health"]["total_vectors"] == 38120
+    assert data["summary"]["manual_action_count"] >= 3
+    assert "inspect_background_tasks" in action_codes
+    assert "review_publish_readiness" in action_codes
+    assert "repair_semantic_retrieval_dependencies" in action_codes
+    assert data["safeguards"]["metadata_only"] is True
+    assert manuscript_text not in payload
+    assert "operations-token" not in payload
+    assert "should not be returned" not in payload
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
 async def test_task_snapshot_detail_reports_revision_batch_items_metadata_only(tmp_path, monkeypatch):
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.routes import generator

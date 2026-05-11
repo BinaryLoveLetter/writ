@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M111: Web operations summary
+- **Date**: 2026-05-12
+- **Summary**: Phase 13 M111 moved the longform operations diagnostics onto the Web primary product surface. The dashboard Product Workspace now shows a metadata-only operations summary that combines task health, publish-readiness status, semantic retrieval health, and manual action count.
+- **Changes**: Added `GET /api/generator/operations-summary`; added `build_operations_summary()` in `web/api/services/task_snapshot.py`; updated `ProductWorkspace.vue` to fetch and render the operations summary; added backend and frontend regression tests.
+- **Changed files**: `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `tests/test_task_snapshot.py`, `web/frontend/src/components/ProductWorkspace.vue`, `web/frontend/src/tests/product-workspace.test.js`, `PHASE13_LONGFORM_QUALITY_PLAN.md`, `DEV_PROGRESS.md`
+- **Verification**: `python -m py_compile web/api/services/task_snapshot.py web/api/routes/generator.py tests/test_task_snapshot.py` passed; `pytest -q tests/test_task_snapshot.py tests/test_api_smoke.py --basetemp=.tmp\pytest_m111_ops_summary -p no:cacheprovider` = 8 passed; `npm test -- --run src/tests/product-workspace.test.js` = 2 passed; `npm run build` from `web/frontend` passed; browser verification on `http://127.0.0.1:8765/` confirmed the dashboard rendered the operations summary after onboarding was dismissed.
+- **Self-review**: No real MiniMax call was made in this round. No API key, provider secret, manuscript text, prompt payload, event payload, config payload, `.env.local`, `.tmp` report, local SQLite database, backend log, screenshot, or build artifact is intended for commit.
+- **Current position / next step**: Phase 13 latest completed milestone is M111. Remaining planned follow-up: M112 make the operations-summary manual actions directly actionable from Web while keeping all payloads metadata-only.
+- **Commit**: Included in this round git commit after security scan.
+
 ### M110: Live retry decision and report separation
 - **Date**: 2026-05-12
 - **Summary**: Phase 13 M110 upgraded the live MiniMax E2E report from a flat status payload into a triage-oriented metadata report. Reports now separate provider latency, content-quality readiness, semantic dependency health, and manual intervention, and include a `live_retry_decision` field.
