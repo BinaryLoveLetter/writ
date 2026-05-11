@@ -203,6 +203,33 @@ Verification:
   `degraded_to_keyword=true`, and the `PreTrainedModel` import failure without
   recording any secrets or reference text.
 
+## M110 Result: Live Retry Decision And Report Separation
+
+Date: 2026-05-12
+
+Completed:
+
+- Upgraded `scripts/live_minimax_e2e_check.py` metadata reports with explicit
+  `report_sections` for provider latency, content-quality readiness, semantic
+  dependency health, and manual intervention.
+- Added `live_retry_decision` so the report states whether a small live
+  failed-chapter retry sample is recommended.
+- Current decision: do not spend another live MiniMax retry sample by default.
+  The synthetic failed-chapter retry drill is already covered by M107, and a
+  live retry is most useful only after a new live run exposes concrete
+  `failed_chapter_numbers` or during final release hardening.
+- Successful live runs now collect semantic reference diagnostics from
+  `/api/references/vector-index-stats?check_model=false` and keep the result
+  metadata-only.
+- Dry-run and failure reports keep `content_included=false`; they do not store
+  manuscript text, prompts, provider payloads, logs, databases, or API key
+  values.
+
+Verification:
+
+- `python -m py_compile scripts\live_minimax_e2e_check.py tests\test_live_minimax_e2e_check.py`
+- `pytest -q tests/test_live_minimax_e2e_check.py --basetemp=.tmp\pytest_m110_live_report -p no:cacheprovider` = 11 passed
+
 ## Engineering Follow-Up From M104
 
 Completed in M104:
@@ -227,13 +254,16 @@ Remaining technical risks:
   `torchvision` compatibility or `FlagEmbedding` for true semantic retrieval.
 - The failed live task is intentionally left in local ignored data for manual
   inspection; it is not a release artifact.
+- M110 makes live reports easier to triage, but it is not a substitute for a
+  final release-length manuscript calibration run.
 
 ## Next Recommended Slice
 
-M110 should close the remaining live-retry and reporting warnings:
+M111 should move from operations instrumentation into product hardening:
 
-1. Decide whether a small live failed-chapter retry sample is still useful now
-   that the synthetic retry state is covered.
-2. Continue separating provider latency, content-quality warnings, semantic
-   dependency health, and manual
-   operator intervention in task reports.
+1. Add a Web-facing operations summary for the latest live drill / readiness
+   report metadata, so the primary product surface can show whether the newest
+   longform run is blocked by provider latency, content quality, semantic
+   retrieval, or manual action.
+2. Keep the response metadata-only and avoid surfacing manuscript text, prompts,
+   provider payloads, or credentials.

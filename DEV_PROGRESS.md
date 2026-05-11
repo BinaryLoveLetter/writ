@@ -3,9 +3,19 @@
 ## 项目信息
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
-- **最后更新**: 2026-05-11
+- **最后更新**: 2026-05-12
 
 ## 里程碑
+
+### M110: Live retry decision and report separation
+- **Date**: 2026-05-12
+- **Summary**: Phase 13 M110 upgraded the live MiniMax E2E report from a flat status payload into a triage-oriented metadata report. Reports now separate provider latency, content-quality readiness, semantic dependency health, and manual intervention, and include a `live_retry_decision` field.
+- **Changes**: Added structured `report_sections` and `manual_actions` to `scripts/live_minimax_e2e_check.py`; successful live runs now collect semantic health from `/api/references/vector-index-stats?check_model=false`; dry-run/failure reports stay metadata-only. Added tests covering report separation, semantic-health collection, manual action categorization, and the decision that another small live failed-chapter retry sample is not needed unless a new live run exposes concrete failed chapter numbers.
+- **Changed files**: `scripts/live_minimax_e2e_check.py`, `tests/test_live_minimax_e2e_check.py`, `PHASE13_LONGFORM_QUALITY_PLAN.md`, `MANUAL_ACTIONS.md`, `DEV_PROGRESS.md`
+- **Verification**: `python -m py_compile scripts\live_minimax_e2e_check.py tests\test_live_minimax_e2e_check.py` passed; `pytest -q tests/test_live_minimax_e2e_check.py --basetemp=.tmp\pytest_m110_live_report -p no:cacheprovider` = 11 passed.
+- **Self-review**: No real MiniMax call was made in this round. No API key, provider secret, manuscript text, prompt payload, `.env.local`, `.tmp` report, local SQLite database, backend log, screenshot, or build artifact is intended for commit.
+- **Current position / next step**: Phase 13 latest completed milestone is M110. Remaining planned follow-up: M111 add a Web-facing operations summary for latest live drill/readiness metadata, keeping it metadata-only.
+- **Commit**: Included in this round git commit after security scan.
 
 ### M109: Semantic retrieval dependency diagnostics
 - **Date**: 2026-05-12

@@ -83,6 +83,9 @@ def test_live_drill_dry_run_writes_stats_only_report(tmp_path):
     assert payload["chapter_timeout_seconds"] == 1200
     assert payload["wait_timeout_seconds"] == 1500
     assert payload["export_formats"] == ["json", "txt"]
+    assert payload["report_sections"]["provider_latency"]["status"] == "planned"
+    assert payload["report_sections"]["semantic_dependency_health"]["status"] == "not_checked"
+    assert payload["live_retry_decision"]["recommended"] is False
     assert "LLM_API_KEY" not in report.read_text(encoding="utf-8")
     assert "content" not in payload
 
@@ -138,6 +141,117 @@ def test_live_drill_writes_metadata_only_failure_report(tmp_path, monkeypatch):
     assert payload["last_status"]["failed_chapter_numbers"] == [2]
     assert "chapter body should not appear" not in rendered
     assert "LLM_API_KEY" not in rendered
+
+
+def test_live_drill_report_sections_separate_runtime_quality_semantic_and_manual_actions():
+    runner = LiveE2E(
+        "http://127.0.0.1:8000",
+        4,
+        1000,
+        breakpoint_chapters=[2],
+        export_formats=["json"],
+        chapter_timeout_seconds=1200,
+    )
+    runner.last_status = {
+        "status": "running",
+        "completed_chapters": 1,
+        "failed_chapters": 1,
+        "completed_chapter_numbers": [1],
+        "failed_chapter_numbers": [2],
+        "unsafe_content": "chapter body should not appear",
+    }
+    runner.status_poll_count = 5
+    runner.chapter_observations = {
+        1: {
+            "chapter_number": 1,
+            "outcome": "completed",
+            "observed_at": "2026-05-12T00:00:00+00:00",
+            "elapsed_seconds": 90.0,
+        },
+        2: {
+            "chapter_number": 2,
+            "outcome": "failed",
+            "observed_at": "2026-05-12T00:10:00+00:00",
+            "elapsed_seconds": 700.0,
+        },
+    }
+    readiness = {
+        "passed": False,
+        "score": 74,
+        "issues": [
+            {"severity": "warning", "code": "short_chapter"},
+            {"severity": "blocker", "code": "missing_chapter"},
+        ],
+    }
+    semantic_health = {
+        "checked": True,
+        "status": "degraded",
+        "semantic_search_ready": False,
+        "degraded_to_keyword": True,
+        "total_vectors": 38120,
+        "runtime_model_status": "not_checked",
+        "degrade_reason": "embedding model has not been runtime-checked",
+        "operator_action": "Install compatible optional dependencies.",
+    }
+
+    result = runner._result_payload(
+        completed=False,
+        readiness=readiness,
+        semantic_health=semantic_health,
+    )
+    rendered = json.dumps(result, ensure_ascii=False)
+    sections = result["report_sections"]
+    action_codes = {action["code"] for action in result["manual_actions"]}
+
+    assert sections["provider_latency"]["status"] == "failed_chapters_observed"
+    assert sections["provider_latency"]["failed_chapter_numbers"] == [2]
+    assert sections["content_quality"]["status"] == "blocked"
+    assert sections["content_quality"]["issue_counts"]["blocker"] == 1
+    assert sections["semantic_dependency_health"]["status"] == "degraded"
+    assert sections["manual_intervention"]["required"] is True
+    assert result["live_retry_decision"]["recommended"] is True
+    assert "retry_failed_chapters" in action_codes
+    assert "review_publish_readiness" in action_codes
+    assert "repair_semantic_retrieval_dependencies" in action_codes
+    assert "chapter body should not appear" not in rendered
+
+
+def test_live_drill_collects_semantic_dependency_health_metadata_only(monkeypatch):
+    runner = LiveE2E(
+        "http://127.0.0.1:8000",
+        2,
+        1000,
+    )
+    captured = {}
+
+    def fake_call(method, path, **kwargs):
+        captured["method"] = method
+        captured["path"] = path
+        captured["kwargs"] = kwargs
+        return {
+            "data": {
+                "total_vectors": 38120,
+                "semantic_search_ready": False,
+                "degraded_to_keyword": True,
+                "degrade_reason": "embedding model has not been runtime-checked",
+                "runtime": {
+                    "model_status": "not_checked",
+                    "operator_action": "Install compatible optional dependencies.",
+                },
+            }
+        }
+
+    monkeypatch.setattr(runner, "call", fake_call)
+
+    result = runner._semantic_dependency_health()
+
+    assert captured["method"] == "GET"
+    assert captured["path"] == "/references/vector-index-stats?check_model=false"
+    assert captured["kwargs"]["expect_success"] is False
+    assert result["checked"] is True
+    assert result["status"] == "degraded"
+    assert result["total_vectors"] == 38120
+    assert result["runtime_model_status"] == "not_checked"
 
 
 def test_live_drill_report_writes_ascii_safe_status_metadata(tmp_path):

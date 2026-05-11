@@ -210,10 +210,12 @@ class LiveE2E:
             self._wait_for_status({"completed"})
             exports = self._export_formats()
             readiness = self._run_publish_readiness()
+            semantic_health = self._semantic_dependency_health()
             result = self._result_payload(
                 completed=True,
                 exports=exports,
                 readiness=readiness,
+                semantic_health=semantic_health,
             )
         except Exception as exc:
             result = self._failure_result(exc)
@@ -453,7 +455,19 @@ class LiveE2E:
         completed: bool,
         exports: dict[str, dict[str, Any]] | None = None,
         readiness: dict[str, Any] | None = None,
+        semantic_health: dict[str, Any] | None = None,
+        error: Exception | None = None,
     ) -> dict[str, Any]:
+        if semantic_health is None:
+            semantic_health = self._semantic_dependency_not_checked("not_collected")
+        live_retry_decision = self._live_retry_decision(completed=completed, error=error)
+        report_sections = self._build_report_sections(
+            completed=completed,
+            readiness=readiness,
+            semantic_health=semantic_health,
+            live_retry_decision=live_retry_decision,
+            error=error,
+        )
         return {
             "dry_run": False,
             "completed": completed,
@@ -476,16 +490,331 @@ class LiveE2E:
             "last_status": self._safe_status(self.last_status),
             "status_poll_count": self.status_poll_count,
             "chapter_observations": list(self._safe_chapter_observations()),
+            "report_sections": report_sections,
+            "manual_actions": report_sections["manual_intervention"]["actions"],
+            "live_retry_decision": live_retry_decision,
             "llm_calls": True,
             "content_included": False,
         }
 
     def _failure_result(self, exc: Exception) -> dict[str, Any]:
         return {
-            **self._result_payload(completed=False),
+            **self._result_payload(completed=False, error=exc),
             "error_type": type(exc).__name__,
             "error_message": self._redact_text(str(exc))[:500],
         }
+
+    def _build_report_sections(
+        self,
+        *,
+        completed: bool,
+        readiness: dict[str, Any] | None,
+        semantic_health: dict[str, Any],
+        live_retry_decision: dict[str, Any],
+        error: Exception | None = None,
+    ) -> dict[str, Any]:
+        content_quality = self._content_quality_summary(readiness)
+        manual_intervention = self._manual_intervention_summary(
+            completed=completed,
+            content_quality=content_quality,
+            semantic_health=semantic_health,
+            live_retry_decision=live_retry_decision,
+            error=error,
+        )
+        return {
+            "provider_latency": self._provider_latency_summary(completed=completed, error=error),
+            "content_quality": content_quality,
+            "semantic_dependency_health": semantic_health,
+            "manual_intervention": manual_intervention,
+        }
+
+    def _provider_latency_summary(self, *, completed: bool, error: Exception | None = None) -> dict[str, Any]:
+        observations = list(self._safe_chapter_observations())
+        completed_observations = [item for item in observations if item.get("outcome") == "completed"]
+        failed_observations = [item for item in observations if item.get("outcome") == "failed"]
+        elapsed_values = [
+            float(item["elapsed_seconds"])
+            for item in observations
+            if isinstance(item.get("elapsed_seconds"), (int, float))
+        ]
+        completed_elapsed = [
+            float(item["elapsed_seconds"])
+            for item in completed_observations
+            if isinstance(item.get("elapsed_seconds"), (int, float))
+        ]
+        failed_chapter_numbers = self._failed_chapter_numbers()
+        if isinstance(error, TimeoutError):
+            status = "timeout"
+        elif failed_chapter_numbers or failed_observations:
+            status = "failed_chapters_observed"
+        elif completed:
+            status = "completed"
+        elif observations:
+            status = "incomplete"
+        else:
+            status = "not_observed"
+        remaining_chapters = max(1, self.chapters - len(completed_observations))
+        return {
+            "status": status,
+            "chapter_timeout_seconds": self.chapter_timeout_seconds,
+            "single_wait_budget_seconds": self._wait_budget_seconds(),
+            "remaining_wait_budget_seconds": self._wait_budget_seconds(remaining_chapters),
+            "status_poll_count": self.status_poll_count,
+            "observed_chapters": len(observations),
+            "completed_observations": len(completed_observations),
+            "failed_observations": len(failed_observations),
+            "failed_chapter_numbers": failed_chapter_numbers,
+            "first_completion_seconds": min(completed_elapsed) if completed_elapsed else None,
+            "last_observed_seconds": max(elapsed_values) if elapsed_values else None,
+        }
+
+    def _content_quality_summary(self, readiness: dict[str, Any] | None) -> dict[str, Any]:
+        if not readiness:
+            return {
+                "status": "not_checked",
+                "passed": None,
+                "score": None,
+                "issue_counts": {"blocker": 0, "warning": 0, "info": 0},
+                "issue_codes": [],
+            }
+
+        issues = readiness.get("issues") or []
+        issue_counts: dict[str, int] = {"blocker": 0, "warning": 0, "info": 0}
+        issue_codes: list[dict[str, str]] = []
+        for issue in issues:
+            if not isinstance(issue, dict):
+                continue
+            severity = str(issue.get("severity") or "info")
+            issue_counts[severity] = issue_counts.get(severity, 0) + 1
+            code = issue.get("code")
+            if code and len(issue_codes) < 12:
+                issue_codes.append(
+                    {
+                        "severity": severity,
+                        "code": self._redact_text(code)[:120],
+                    }
+                )
+
+        passed = bool(readiness.get("passed"))
+        if passed:
+            status = "passed"
+        elif issue_counts.get("blocker", 0):
+            status = "blocked"
+        elif issue_counts.get("warning", 0):
+            status = "warning"
+        else:
+            status = "needs_review"
+
+        return {
+            "status": status,
+            "passed": passed,
+            "score": readiness.get("score"),
+            "issue_counts": issue_counts,
+            "issue_codes": issue_codes,
+        }
+
+    def _semantic_dependency_health(self) -> dict[str, Any]:
+        try:
+            body = self.call(
+                "GET",
+                "/references/vector-index-stats?check_model=false",
+                timeout=FAST_TIMEOUT,
+                expect_success=False,
+            )
+            data = body.get("data") if isinstance(body, dict) else {}
+            if not isinstance(data, dict):
+                data = {}
+            runtime = data.get("runtime") or {}
+            if not isinstance(runtime, dict):
+                runtime = {}
+
+            semantic_ready = data.get("semantic_search_ready")
+            degraded = data.get("degraded_to_keyword")
+            if semantic_ready is True:
+                status = "ready"
+            elif degraded is True or semantic_ready is False:
+                status = "degraded"
+            else:
+                status = "unknown"
+
+            return {
+                "checked": True,
+                "status": status,
+                "semantic_search_ready": semantic_ready,
+                "degraded_to_keyword": degraded,
+                "total_vectors": data.get("total_vectors"),
+                "runtime_model_status": runtime.get("model_status"),
+                "degrade_reason": self._redact_text(
+                    data.get("degrade_reason") or runtime.get("error") or ""
+                )[:300],
+                "operator_action": self._redact_text(
+                    data.get("operator_action") or runtime.get("operator_action") or ""
+                )[:300],
+            }
+        except Exception as exc:
+            return {
+                "checked": False,
+                "status": "unavailable",
+                "semantic_search_ready": None,
+                "degraded_to_keyword": None,
+                "error_type": type(exc).__name__,
+                "error_message": self._redact_text(str(exc))[:300],
+            }
+
+    @staticmethod
+    def _semantic_dependency_not_checked(reason: str) -> dict[str, Any]:
+        return {
+            "checked": False,
+            "status": "not_checked",
+            "semantic_search_ready": None,
+            "degraded_to_keyword": None,
+            "reason": reason,
+        }
+
+    def _manual_intervention_summary(
+        self,
+        *,
+        completed: bool,
+        content_quality: dict[str, Any],
+        semantic_health: dict[str, Any],
+        live_retry_decision: dict[str, Any],
+        error: Exception | None = None,
+    ) -> dict[str, Any]:
+        actions: list[dict[str, Any]] = []
+
+        if error is not None:
+            actions.append(
+                {
+                    "code": "inspect_live_run_failure",
+                    "severity": "blocker",
+                    "reason": type(error).__name__,
+                }
+            )
+
+        failed_chapter_numbers = self._failed_chapter_numbers()
+        failed_count = self._failed_chapter_count()
+        if failed_count:
+            actions.append(
+                {
+                    "code": "retry_failed_chapters",
+                    "severity": "warning",
+                    "chapter_numbers": failed_chapter_numbers,
+                    "reason": live_retry_decision.get("reason", ""),
+                }
+            )
+
+        if content_quality.get("status") in {"blocked", "warning", "needs_review"}:
+            actions.append(
+                {
+                    "code": "review_publish_readiness",
+                    "severity": "blocker" if content_quality.get("status") == "blocked" else "warning",
+                    "issue_counts": content_quality.get("issue_counts", {}),
+                    "score": content_quality.get("score"),
+                }
+            )
+
+        if semantic_health.get("semantic_search_ready") is False or semantic_health.get("status") in {
+            "degraded",
+            "unavailable",
+        }:
+            actions.append(
+                {
+                    "code": "repair_semantic_retrieval_dependencies",
+                    "severity": "warning",
+                    "reason": (
+                        semantic_health.get("degrade_reason")
+                        or semantic_health.get("error_message")
+                        or semantic_health.get("status")
+                        or ""
+                    ),
+                }
+            )
+
+        if not completed and not actions:
+            actions.append(
+                {
+                    "code": "inspect_incomplete_live_run",
+                    "severity": "warning",
+                    "reason": "Live run did not complete but no specific failure category was observed.",
+                }
+            )
+
+        return {
+            "required": bool(actions),
+            "action_count": len(actions),
+            "actions": self._safe_report_value(actions),
+        }
+
+    def _live_retry_decision(self, *, completed: bool, error: Exception | None = None) -> dict[str, Any]:
+        failed_chapter_numbers = self._failed_chapter_numbers()
+        failed_count = self._failed_chapter_count()
+        if failed_count:
+            return {
+                "status": "recommended",
+                "recommended": True,
+                "synthetic_retry_covered": True,
+                "failed_chapter_numbers": failed_chapter_numbers,
+                "reason": (
+                    "A live generation has failed chapter state; run a small failed-chapter retry sample "
+                    "or inspect the kept local task before increasing chapter counts."
+                ),
+            }
+        if error is not None:
+            return {
+                "status": "not_first_choice",
+                "recommended": False,
+                "synthetic_retry_covered": True,
+                "failed_chapter_numbers": [],
+                "reason": (
+                    "Synthetic failed-chapter retry is covered; this live failure does not expose "
+                    "failed chapter numbers, so inspect provider latency or backend failure first."
+                ),
+            }
+        if completed:
+            status = "not_needed"
+            reason = (
+                "Synthetic failed-chapter retry is covered and this live run completed; run a live retry "
+                "sample only after a new live run produces failed chapter numbers or before release hardening."
+            )
+        else:
+            status = "defer"
+            reason = "No failed chapter state is available yet; keep the synthetic retry drill as the current baseline."
+        return {
+            "status": status,
+            "recommended": False,
+            "synthetic_retry_covered": True,
+            "failed_chapter_numbers": [],
+            "reason": reason,
+        }
+
+    def _failed_chapter_numbers(self) -> list[int]:
+        raw_numbers = self.last_status.get("failed_chapter_numbers")
+        numbers: list[int] = []
+        if isinstance(raw_numbers, list):
+            for item in raw_numbers:
+                try:
+                    chapter_number = int(item)
+                except (TypeError, ValueError):
+                    continue
+                if chapter_number > 0:
+                    numbers.append(chapter_number)
+        for item in self.chapter_observations.values():
+            if item.get("outcome") != "failed":
+                continue
+            try:
+                chapter_number = int(item.get("chapter_number"))
+            except (TypeError, ValueError):
+                continue
+            if chapter_number > 0:
+                numbers.append(chapter_number)
+        return sorted(set(numbers))
+
+    def _failed_chapter_count(self) -> int:
+        try:
+            explicit_count = int(self.last_status.get("failed_chapters") or 0)
+        except (TypeError, ValueError):
+            explicit_count = 0
+        return max(explicit_count, len(self._failed_chapter_numbers()))
 
     def _safe_status(self, status: dict[str, Any]) -> dict[str, Any]:
         safe_keys = (
@@ -581,6 +910,41 @@ class LiveE2E:
         return result
 
     def _dry_run_result(self) -> dict[str, Any]:
+        live_retry_decision = {
+            "status": "defer",
+            "recommended": False,
+            "synthetic_retry_covered": True,
+            "failed_chapter_numbers": [],
+            "reason": "Dry run only; no live failed chapter state is available.",
+        }
+        report_sections = {
+            "provider_latency": {
+                "status": "planned",
+                "chapter_timeout_seconds": self.chapter_timeout_seconds,
+                "single_wait_budget_seconds": self._wait_budget_seconds(),
+                "remaining_wait_budget_seconds": self._wait_budget_seconds(self.chapters),
+                "status_poll_count": 0,
+                "observed_chapters": 0,
+                "completed_observations": 0,
+                "failed_observations": 0,
+                "failed_chapter_numbers": [],
+                "first_completion_seconds": None,
+                "last_observed_seconds": None,
+            },
+            "content_quality": self._content_quality_summary(None),
+            "semantic_dependency_health": {
+                "checked": False,
+                "status": "not_checked",
+                "semantic_search_ready": None,
+                "degraded_to_keyword": None,
+                "reason": "dry_run",
+            },
+            "manual_intervention": {
+                "required": False,
+                "action_count": 0,
+                "actions": [],
+            },
+        }
         return {
             "dry_run": True,
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -595,6 +959,9 @@ class LiveE2E:
             "breakpoint_chapters": self.breakpoint_chapters,
             "export_formats": self.export_formats,
             "report_output": str(self.report_output) if self.report_output else "",
+            "report_sections": report_sections,
+            "manual_actions": [],
+            "live_retry_decision": live_retry_decision,
             "llm_calls": False,
             "content_included": False,
         }

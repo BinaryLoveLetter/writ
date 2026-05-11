@@ -50,6 +50,12 @@ this file.
   - Secret handling: no API key is required for this dependency repair; do not commit downloaded model caches, vector index files, or environment-specific package artifacts.
   - Verify: call `/api/references/vector-index-stats?check_model=true` and confirm `semantic_search_ready=true`, then run a semantic reference search.
 
+- [ ] Run a small live failed-chapter retry sample only when it is useful.
+  - Why: M107 already covers the failed-chapter retry state synthetically; M110 live reports now mark whether a real retry sample is recommended.
+  - Trigger: run it when a new live MiniMax drill reports concrete `failed_chapter_numbers`, or during final release hardening when provider quota and time budget are acceptable.
+  - Secret handling: keep MiniMax credentials in `.env.local` or deployment secrets only; never commit keys, live reports, backend logs, local databases, manuscript exports, or provider payloads.
+  - Verify: run `scripts\live_minimax_e2e_check.py` with a small profile and metadata-only `--report-output` under `.tmp`, then inspect `live_retry_decision` and `report_sections.manual_intervention`.
+
 - [ ] Calibrate publish-readiness thresholds with a complete real manuscript.
   - Why: the current gate is deterministic and useful, but final thresholds should be checked against a full target-quality sample.
   - Where: local database containing a complete generated manuscript.
