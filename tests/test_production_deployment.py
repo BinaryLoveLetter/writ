@@ -52,15 +52,31 @@ def test_production_preflight_builds_expected_steps():
     assert "8811" in steps[-1].command
 
 
-def test_production_preflight_includes_failure_recovery_drill_by_default():
+def test_production_preflight_includes_failure_recovery_drill_by_default(monkeypatch):
     from scripts.production_preflight import build_preflight_steps
 
-    steps = build_preflight_steps(skip_frontend=True, skip_tests=True, skip_smoke=True)
+    monkeypatch.setenv("AUTH_TOKEN", "production-auth-token")
+    monkeypatch.setenv("ADMIN_TOKEN", "production-admin-token")
+    steps = build_preflight_steps(skip_frontend=True, skip_tests=False, skip_smoke=True)
     by_name = {step.name: step for step in steps}
 
-    assert [step.name for step in steps] == ["production-config", "failure-recovery-drill"]
+    assert [step.name for step in steps] == ["production-config", "backend-tests", "failure-recovery-drill"]
+    assert "--basetemp=.tmp/pytest_production_preflight" in by_name["backend-tests"].command
+    assert "no:cacheprovider" in by_name["backend-tests"].command
+    assert "AUTH_TOKEN" not in by_name["backend-tests"].env
+    assert "ADMIN_TOKEN" not in by_name["backend-tests"].env
     assert "scripts/failure_recovery_drill.py" in by_name["failure-recovery-drill"].command
     assert ".tmp/production_failure_recovery_drill_report.json" in by_name["failure-recovery-drill"].command
+
+
+def test_production_preflight_resolves_frontend_build_runner():
+    from scripts.production_preflight import build_preflight_steps
+
+    steps = build_preflight_steps(skip_tests=True, skip_recovery=True, skip_smoke=True)
+    by_name = {step.name: step for step in steps}
+
+    assert "frontend-build" in by_name
+    assert "npm" in by_name["frontend-build"].command[0].lower()
 
 
 def test_start_production_makes_repo_root_importable():

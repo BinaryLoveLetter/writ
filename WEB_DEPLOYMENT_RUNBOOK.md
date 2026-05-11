@@ -7,7 +7,7 @@ not contain real API keys, tokens, cookies, private URLs, or generated outputs.
 
 - Primary user surface: `web/frontend` built by Vite.
 - Primary API: `web.main:app` served by FastAPI/Uvicorn.
-- Support scripts: production preflight, smoke check, publish readiness, calibration report, and live MiniMax drill.
+- Support scripts: production preflight, smoke check, failure recovery drill, publish readiness, calibration report, release baseline, and live MiniMax drill.
 - CLI remains a support surface; new daily workflow should route through Web.
 
 ## Required Environment
@@ -49,6 +49,8 @@ For deployment automation:
 ```
 
 The preflight must not print secret values. Fix blockers before release.
+It also checks that `RELEASE_BASELINE.md` is present, so the deployed artifact
+keeps a reviewable snapshot of current release gates and verification results.
 
 ## Smoke Check
 

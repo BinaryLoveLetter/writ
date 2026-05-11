@@ -18,19 +18,22 @@
 - Web 发布就绪面板可保存 metadata-only 人工校准记录；`scripts/publish_calibration_report.py` 可导出不含正文的校准报告。
 - `scripts/phase10_delivery_report.py` 可把真实试运行、发布门槛、人工复核、校准和生产预检汇总为 metadata-only 交付报告。
 - 真实 MiniMax 演练已完成 6 章生成、2 次断点恢复、JSON/TXT/Markdown 导出和发布就绪检查，得分 `92`。
-- `scripts/production_config_check.py` 按 Blockers/Warnings/Info 分组检查认证、CORS、DB_DIR、密钥路径、前端构建和发布工具链。
-- `PRODUCTION_CHECKLIST.md` 汇总发布前回归命令、Live LLM 标注、截图路径和失败排查。
+- `scripts/production_config_check.py` 按 Blockers/Warnings/Info 分组检查认证、CORS、DB_DIR、密钥路径、前端构建、发布工具链和 release baseline。
+- `scripts/production_preflight.py` 可串联生产配置检查、后端回归、离线恢复演练、前端构建和 smoke check。
+- `PRODUCTION_CHECKLIST.md` 与 `RELEASE_BASELINE.md` 汇总发布前回归命令、Live LLM 标注、截图路径、基线数字和失败排查。
 
 ## 当前验证结果
 
-- Python 单测：`113 passed`。
-- 前端单测：`39 passed`。
+- Python 单测：`169 passed`。
+- 前端单测：`63 passed`。
 - 前端构建：通过。
 - 浏览器级 E2E：通过，截图路径 `.tmp/browser-e2e-next-actions.png`。
 - 生产配置预检：模拟生产环境变量下 `summary.ok=true`。
-- Phase 10 交付报告：`scripts/phase10_delivery_report.py` 已生成 metadata-only JSON；本地环境报告仍显示 1 个生产 blocker 和 4 个 warning，主要来自未配置的部署令牌与本地开发环境。
+- 离线故障恢复演练：通过，报告 `llm_calls=false`、`content_included=false`。
+- Phase 10 交付报告：`scripts/phase10_delivery_report.py` 可生成 metadata-only JSON；本地开发环境仍会因为未配置生产令牌、CORS 和持久化 `DB_DIR` 显示部署前风险。
 - MiniMax live 连通性：通过极短请求验证。
-- MiniMax 长样本生成：6 章真实生成，2 次中断恢复后导出成功，发布就绪得分 `92`。
+- MiniMax 小档真实链路：2 章真实生成，1 次取消/恢复后导出成功，发布就绪得分 `92`。
+- MiniMax 中档真实链路：8 章真实生成，2 次中断恢复后导出成功，报告仅保留元数据。
 
 ## 仍需人工处理
 

@@ -100,6 +100,7 @@ def _fake_release_root(tmp_path):
         (root / "web" / "frontend" / "dist" / name).write_text("", encoding="utf-8")
     (root / "MANUAL_ACTIONS.md").write_text("", encoding="utf-8")
     (root / "WEB_DEPLOYMENT_RUNBOOK.md").write_text("", encoding="utf-8")
+    (root / "RELEASE_BASELINE.md").write_text("", encoding="utf-8")
     (root / ".env.production.example").write_text("LLM_API_KEY=replace-with-provider-secret\n", encoding="utf-8")
     (root / "Dockerfile").write_text("FROM python:3.11-slim\n", encoding="utf-8")
     (root / "deploy" / "nginx-writ.example.conf").write_text("server {}\n", encoding="utf-8")

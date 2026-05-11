@@ -125,6 +125,7 @@ def test_production_config_check_reports_web_deployment_docs(tmp_path):
         (scripts / name).write_text("", encoding="utf-8")
     (tmp_path / "MANUAL_ACTIONS.md").write_text("", encoding="utf-8")
     (tmp_path / "WEB_DEPLOYMENT_RUNBOOK.md").write_text("runbook", encoding="utf-8")
+    (tmp_path / "RELEASE_BASELINE.md").write_text("baseline", encoding="utf-8")
     (tmp_path / ".env.production.example").write_text("LLM_API_KEY=replace-with-provider-secret\n", encoding="utf-8")
     (tmp_path / "Dockerfile").write_text("FROM python:3.11-slim\n", encoding="utf-8")
     (tmp_path / "scripts" / "start_production.py").write_text("", encoding="utf-8")
@@ -149,6 +150,7 @@ def test_production_config_check_reports_web_deployment_docs(tmp_path):
 
     by_id = {item.id: item for item in results}
     assert by_id["release.web_runbook"].status == PASS
+    assert by_id["release.release_baseline"].status == PASS
     assert by_id["release.phase10_delivery_report"].status == PASS
     assert by_id["release.failure_recovery_drill"].status == PASS
     assert by_id["release.env_template"].status == PASS

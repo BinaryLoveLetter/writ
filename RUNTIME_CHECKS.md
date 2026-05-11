@@ -1,7 +1,7 @@
 # Runtime Checks
 
-This project has three verification levels. Keep them separate so routine checks
-do not make real LLM calls or depend on a manually running server.
+This project has several verification layers. Keep routine checks separate from
+live provider drills so normal regression runs do not make real LLM calls.
 
 ## 1. Stable Unit Checks
 
@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-113 passed
+169 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -124,7 +124,8 @@ npm run e2e:browser
 Expected result at the current baseline:
 
 ```text
-39 frontend tests passed
+12 frontend test files passed
+63 frontend tests passed
 vite build completed
 browser E2E check completed
 ```
@@ -198,6 +199,16 @@ Use JSON output in deployment automation:
 .venv\Scripts\python.exe scripts\production_config_check.py --format json
 ```
 
+For the full one-command local release preflight, run:
+
+```bash
+.venv\Scripts\python.exe scripts\production_preflight.py --port 8800
+```
+
+This runs production config checks, backend tests with a stable Windows temp
+path, the offline failure recovery drill, frontend build, and smoke check. Use
+skip flags only when that step is already covered by CI.
+
 ## Manual Integration Checks
 
 Run these only when you explicitly want live API coverage:
@@ -269,10 +280,14 @@ Validate a drill plan without touching the backend or spending provider quota:
 .venv\Scripts\python.exe scripts\live_minimax_e2e_check.py --dry-run --chapters 8 --chapter-length 1000 --breakpoint-count 2 --export-formats json,txt,markdown --report-output .tmp\live_minimax_dry_report.json
 ```
 
-The latest Phase 7 MiniMax drill generated 6 chapters, cancelled and resumed
-twice after chapters 1 and 2, exported JSON/TXT/Markdown, and produced a
-relaxed publish-readiness score of 92. Its local report path was
-`.tmp\live_minimax_phase7_report.json`; do not commit that runtime report.
+The latest Phase 12 MiniMax small live drill generated 2 chapters, cancelled
+after chapter 1, resumed from checkpoint, exported JSON/TXT/Markdown, and
+produced a publish-readiness score of 92. Its local report path was
+`.tmp\m100_live_minimax_report.json`; do not commit that runtime report.
+
+An earlier medium live trial generated 8 chapters, cancelled and resumed twice,
+and exported JSON/TXT/Markdown as metadata-only reports. Treat all live reports
+under `.tmp` as local runtime artifacts.
 
 ## Offline Failure Recovery Drill
 

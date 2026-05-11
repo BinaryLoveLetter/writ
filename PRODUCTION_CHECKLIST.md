@@ -13,6 +13,7 @@ Routine checks below do not call real LLM providers unless marked `Live LLM`.
 | Browser E2E and screenshot | `npm run e2e:browser` from `web/frontend` | No | Passes and writes `.tmp\browser-e2e-next-actions.png` |
 | Smoke check | `.venv\Scripts\python.exe scripts\smoke_check.py` | No | `/health`, `/api`, and built frontend pass |
 | Offline failure recovery drill | `.venv\Scripts\python.exe scripts\failure_recovery_drill.py --output .tmp\failure_recovery_drill_report.json` | No | Metadata-only recovery drill passes |
+| Release baseline snapshot | Confirm `RELEASE_BASELINE.md` exists and matches current verification results | No | Current release gates and baselines are explicit |
 | Production preflight | `.venv\Scripts\python.exe scripts\production_config_check.py --strict` | No | No blockers or warnings for deployment env |
 | Secret scan | Run the tracked-file provider-key regex scan used in the project workflow | No | No tracked-file matches |
 

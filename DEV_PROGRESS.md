@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M103: 发布基线文档与最终回归收口 ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增 `RELEASE_BASELINE.md`，把 Web/API 主产品当前发布状态、Phase 12 完成项、routine/offline/live 验证基线、发布门禁、剩余非阻断项和手工生产事项收口成一个安全快照；生产配置检查新增 release baseline 存在性检查。同步 `RUNTIME_CHECKS.md`、`AUTOMATION_READINESS_REVIEW.md`、`PRODUCTION_CHECKLIST.md` 和 `WEB_DEPLOYMENT_RUNBOOK.md` 到当前 M103 基线；早期 `DELIVERY_CHECKLIST.md` 标注为 CLI 历史参考，避免误导当前 Web/API 发布判断。
+- **修复**: `scripts/production_preflight.py` 的后端测试步骤改用稳定 Windows pytest 参数，并在执行后端测试时隔离 `AUTH_TOKEN`/`ADMIN_TOKEN`，避免模拟生产认证变量污染测试进程；前端构建步骤在 Windows 下解析 `npm.cmd`，避免 Python 子进程找不到 `npm`。
+- **修改文件**: `RELEASE_BASELINE.md`, `scripts/production_preflight.py`, `scripts/production_config_check.py`, `tests/test_production_deployment.py`, `tests/test_production_config_check.py`, `tests/test_phase10_delivery_report.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `PRODUCTION_CHECKLIST.md`, `WEB_DEPLOYMENT_RUNBOOK.md`, `DELIVERY_CHECKLIST.md`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile scripts\\production_config_check.py scripts\\production_preflight.py tests\\test_production_config_check.py tests\\test_production_deployment.py tests\\test_phase10_delivery_report.py` 通过；`pytest -q tests/test_production_config_check.py tests/test_production_deployment.py tests/test_phase10_delivery_report.py --basetemp=.tmp\\pytest_m103_relevant2 -p no:cacheprovider` = 12 passed；`pytest -q tests/test_production_deployment.py --basetemp=.tmp\\pytest_m103_preflight_fix -p no:cacheprovider` = 5 passed；模拟生产变量执行 `python scripts\\production_preflight.py --port 8831` 全链路通过，包含生产配置检查、后端 169 passed、离线恢复演练、前端 build 和 smoke check；`npm test -- --run` = 63 passed；`npm run e2e:browser` 通过并刷新 `.tmp\\browser-e2e-next-actions.png`、`.tmp\\browser-e2e-self-check-plan.png`、`.tmp\\browser-e2e-task-center.png`；`git diff --check` 通过；新增 diff 密钥模式扫描无命中。
+- **自审**: M103 完成了 Phase 12 的发布基线闭环，后续可以用 `RELEASE_BASELINE.md` + `PRODUCTION_CHECKLIST.md` + `MANUAL_ACTIONS.md` 判断“当前能交付到哪里”。当前仍不是远程公网可直接发布状态，因为生产 `AUTH_TOKEN`、`ADMIN_TOKEN`、真实 `ALLOWED_ORIGINS`、持久化 `DB_DIR`、MiniMax 额度/有效期和完整成书人工校准仍属于用户/部署侧手工事项。
+- **发现与下一步**: 本轮未调用真实外部 API，未记录或提交任何真实 API Key，`.env.local`、`.tmp`、`data`、构建产物、截图和 live 报告不提交。Phase 12 计划 M98-M103 已全部完成；当前没有本阶段剩余计划项。下一阶段建议转入“长篇真实作品质量校准与发布后运营监控”或“云部署/备份自动化”。
+- **提交**: 本轮提交
+
 ### M102: 生产配置与安全收口 ✅
 - **日期**: 2026-05-11
 - **摘要**: 将 M101 的离线故障恢复演练纳入生产发布门禁：`scripts/production_config_check.py` 现在检查 `scripts/failure_recovery_drill.py` 是否存在，`scripts/production_preflight.py` 默认在生产配置检查和后续构建/烟雾检查之间运行 metadata-only 恢复演练，并提供 `--skip-recovery` 仅供 CI 已覆盖时跳过。发布清单、部署手册和手工事项同步说明该步骤不调用真实 LLM、报告写入 `.tmp`、失败时应阻断发布。
@@ -805,6 +815,7 @@
 ## 变更日志
 
 ### 2026-05-11
+- M103 新增 `RELEASE_BASELINE.md` 发布基线快照，并把生产预检、运行检查和成熟度评估同步到 Python 169 passed / 前端 63 passed / 浏览器 E2E / 全链路生产预检通过的当前状态。
 - M102 将离线故障恢复演练接入生产配置检查、一键生产预检、发布清单、部署手册和手工事项；模拟生产变量下预检通过并确认不调用真实 LLM。
 
 ### 2026-05-10

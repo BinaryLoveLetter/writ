@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -17,6 +19,7 @@ class PreflightStep:
     name: str
     command: list[str]
     cwd: Path
+    env: dict[str, str] | None = None
 
 
 def build_preflight_steps(
@@ -33,7 +36,25 @@ def build_preflight_steps(
         PreflightStep("production-config", [python, "scripts/production_config_check.py", "--format", "json"], root),
     ]
     if not skip_tests:
-        steps.append(PreflightStep("backend-tests", [python, "-m", "pytest", "-q"], root))
+        test_env = os.environ.copy()
+        test_env.pop("AUTH_TOKEN", None)
+        test_env.pop("ADMIN_TOKEN", None)
+        steps.append(
+            PreflightStep(
+                "backend-tests",
+                [
+                    python,
+                    "-m",
+                    "pytest",
+                    "-q",
+                    "--basetemp=.tmp/pytest_production_preflight",
+                    "-p",
+                    "no:cacheprovider",
+                ],
+                root,
+                test_env,
+            )
+        )
     if not skip_recovery:
         steps.append(
             PreflightStep(
@@ -48,7 +69,7 @@ def build_preflight_steps(
             )
         )
     if not skip_frontend:
-        steps.append(PreflightStep("frontend-build", ["npm", "run", "build"], root / "web" / "frontend"))
+        steps.append(PreflightStep("frontend-build", [_npm_executable(), "run", "build"], root / "web" / "frontend"))
     if not skip_smoke:
         steps.append(
             PreflightStep(
@@ -60,10 +81,16 @@ def build_preflight_steps(
     return steps
 
 
+def _npm_executable() -> str:
+    if os.name == "nt":
+        return shutil.which("npm.cmd") or shutil.which("npm") or "npm.cmd"
+    return shutil.which("npm") or "npm"
+
+
 def run_steps(steps: list[PreflightStep]) -> int:
     for step in steps:
         print(f"[preflight] {step.name}: {' '.join(step.command)}")
-        completed = subprocess.run(step.command, cwd=str(step.cwd), check=False)
+        completed = subprocess.run(step.command, cwd=str(step.cwd), check=False, env=step.env)
         if completed.returncode != 0:
             print(f"[preflight] failed: {step.name}", file=sys.stderr)
             return completed.returncode

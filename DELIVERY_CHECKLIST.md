@@ -1,5 +1,7 @@
 # 项目交付清单
 
+> 状态说明：本文是早期 CLI 交付清单，保留作历史参考。当前主产品已经切换为 Web/API；最新发布基线、验证命令和剩余手工事项以 `RELEASE_BASELINE.md`、`PRODUCTION_CHECKLIST.md`、`WEB_DEPLOYMENT_RUNBOOK.md` 和 `MANUAL_ACTIONS.md` 为准。
+
 ## 📦 交付内容
 
 ### ✅ 核心代码文件（8个）

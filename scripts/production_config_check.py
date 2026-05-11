@@ -262,6 +262,7 @@ def run_checks(root: Path | None = None, env: Mapping[str, str] | None = None) -
 
     deployment_docs = [
         ("WEB_DEPLOYMENT_RUNBOOK.md", "release.web_runbook", "Web/API deployment runbook"),
+        ("RELEASE_BASELINE.md", "release.release_baseline", "Release baseline snapshot"),
         (".env.production.example", "release.env_template", "Non-secret production environment template"),
         ("Dockerfile", "release.dockerfile", "Docker production image recipe"),
         ("scripts/start_production.py", "release.production_start", "Production start script"),
