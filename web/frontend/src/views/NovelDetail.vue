@@ -116,6 +116,7 @@
       </div>
     </div>
 
+    <div id="section-tasks"></div>
     <GenerationTaskCenter
       :novel-id="novelId"
       @open-chapter-number="openChapterByNumber"
@@ -758,8 +759,13 @@ function scrollToSection(section) {
   }
 }
 
-onMounted(() => {
-  loadNovelDetail()
+onMounted(async () => {
+  await loadNovelDetail()
+  if (route.hash === '#section-tasks') {
+    scrollToSection('tasks')
+  } else if (route.hash === '#section-readiness') {
+    scrollToSection('readiness')
+  }
 })
 </script>
 

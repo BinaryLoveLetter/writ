@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M112: Actionable operations summary
+- **Date**: 2026-05-12
+- **Summary**: Phase 13 M112 turned the Web Product Workspace operations summary into an actionable control surface. Manual operation actions now render as direct buttons and route to the task center, publish-readiness section, or References diagnostics surface.
+- **Changes**: Added operation action buttons in `ProductWorkspace.vue`; routed dashboard operation events to task/readiness/reference targets; added task and readiness hash anchors in `NovelDetail.vue`; refreshed operations summary when the selected novel changes to avoid stale action state; extended frontend regression coverage.
+- **Changed files**: `web/frontend/src/components/ProductWorkspace.vue`, `web/frontend/src/tests/product-workspace.test.js`, `web/frontend/src/views/Dashboard.vue`, `web/frontend/src/views/NovelDetail.vue`, `PHASE13_LONGFORM_QUALITY_PLAN.md`, `DEV_PROGRESS.md`
+- **Verification**: `npm test -- --run src/tests/product-workspace.test.js` = 4 passed; `npm run build` from `web/frontend` passed; browser verification on local FastAPI/Web confirmed `修复语义检索` opens `/references`, `处理任务` opens the selected novel task center hash, switching novels refreshes action buttons, and `查看发布` opens the selected novel publish-readiness hash.
+- **Self-review**: No real MiniMax call was made in this round. No API key, provider secret, manuscript text, prompt payload, provider payload, local report, `.env.local`, `.tmp` log, SQLite database, screenshot, or build artifact is intended for commit.
+- **Current position / next step**: Phase 13 latest completed milestone is M112. Remaining planned follow-up: M113 add a self-contained References semantic-retrieval diagnostics panel with safe runtime status and repair guidance.
+- **Commit**: Included in this round git commit after security scan.
+
 ### M111: Web operations summary
 - **Date**: 2026-05-12
 - **Summary**: Phase 13 M111 moved the longform operations diagnostics onto the Web primary product surface. The dashboard Product Workspace now shows a metadata-only operations summary that combines task health, publish-readiness status, semantic retrieval health, and manual action count.

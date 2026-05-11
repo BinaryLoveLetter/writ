@@ -283,12 +283,42 @@ Verification:
 - `npm run build` from `web/frontend` passed
 - Browser check with the in-app browser passed after dismissing onboarding.
 
+## M112 Result: Actionable Operations Summary
+
+Date: 2026-05-12
+
+Completed:
+
+- Turned Product Workspace operations-summary `manual_actions` into direct Web
+  controls.
+- Routed task-related actions to the novel detail task center, publish-readiness
+  actions to the publish readiness section, and semantic retrieval repair
+  actions to the References surface.
+- Added hash anchors for task and publish-readiness sections on the novel detail
+  page.
+- Fixed a self-review edge case: switching the selected novel now refreshes the
+  operations summary as well as publish readiness, so action buttons do not keep
+  stale action state from the previous novel.
+- Kept action payloads metadata-only; the UI uses safe action codes, severities,
+  counts, and route intent only.
+
+Verification:
+
+- `npm test -- --run src/tests/product-workspace.test.js` = 4 passed
+- `npm run build` from `web/frontend` passed
+- Browser verification against local FastAPI/Web confirmed:
+  - `修复语义检索` opens `/references`
+  - `处理任务` opens the selected novel task center hash
+  - switching novels refreshes operation actions
+  - `查看发布` opens the selected novel publish-readiness hash
+
 ## Next Recommended Slice
 
-M112 should turn the new operations summary into an actionable control surface:
+M113 should make the semantic retrieval repair path more self-contained in Web:
 
-1. Add direct Web actions or links from each operations-summary manual action
-   to the relevant task center, publish-readiness panel, or semantic retrieval
-   diagnostics page.
-2. Keep all action payloads metadata-only; do not expose manuscript text,
-   prompts, provider payloads, local live reports, or credentials.
+1. Add a References diagnostics panel fed by `/api/references/vector-index-stats`
+   with runtime check status, vector count, fallback state, and sanitized repair
+   guidance.
+2. Add focused frontend tests and one browser smoke check for the diagnostics
+   panel, keeping reference full text, local paths with private data, provider
+   payloads, and credentials out of UI logs and commits.

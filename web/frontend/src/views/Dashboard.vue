@@ -60,9 +60,10 @@
       @open-novel="openNovel"
       @open-editor="openEditor"
       @start-generation="startGenerate"
-      @open-readiness="openNovel"
-      @open-tasks="openNovel"
+      @open-readiness="openNovelReadiness"
+      @open-tasks="openNovelTasks"
       @open-export="openNovel"
+      @open-references="openReferences"
     />
 
     <div class="stats-row">
@@ -348,6 +349,18 @@ async function loadDashboard() {
 
 function openNovel(novelId) {
   router.push(`/novels/${novelId}`)
+}
+
+function openNovelTasks(novelId) {
+  router.push({ path: `/novels/${novelId}`, hash: '#section-tasks' })
+}
+
+function openNovelReadiness(novelId) {
+  router.push({ path: `/novels/${novelId}`, hash: '#section-readiness' })
+}
+
+function openReferences() {
+  router.push('/references')
 }
 
 function openEditor(novelId) {

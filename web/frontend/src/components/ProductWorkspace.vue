@@ -19,7 +19,7 @@
         <div class="novel-focus">
           <div class="focus-title-row">
             <span class="focus-label">当前作品</span>
-            <select v-model="selectedNovelId" data-testid="workspace-novel-select" @change="loadReadiness">
+            <select v-model="selectedNovelId" data-testid="workspace-novel-select">
               <option v-for="novel in novels" :key="novel.id" :value="novel.id">
                 {{ novel.title }}
               </option>
@@ -108,6 +108,18 @@
             <span>人工项</span>
           </div>
         </div>
+        <div v-if="operationActions.length" class="operation-actions" data-testid="workspace-operation-actions">
+          <button
+            v-for="action in operationActions"
+            :key="action.code"
+            class="operation-action"
+            :class="action.severity || 'info'"
+            @click="runOperationAction(action)"
+          >
+            <span>{{ operationActionTitle(action) }}</span>
+            <small>{{ operationActionHint(action) }}</small>
+          </button>
+        </div>
       </div>
 
       <div class="next-actions" data-testid="workspace-next-actions">
@@ -134,7 +146,23 @@ const props = defineProps({
   novels: { type: Array, default: () => [] },
 })
 
-defineEmits(['open-novel', 'open-editor', 'start-generation', 'open-readiness', 'open-tasks', 'open-export'])
+const emit = defineEmits([
+  'open-novel',
+  'open-editor',
+  'start-generation',
+  'open-readiness',
+  'open-tasks',
+  'open-export',
+  'open-references',
+])
+
+const OPERATION_ACTION_COPY = {
+  inspect_background_tasks: { label: '处理任务', hint: '打开任务中心' },
+  retry_failed_chapters: { label: '重试章节', hint: '打开任务中心' },
+  review_publish_readiness: { label: '查看发布', hint: '打开发布检查' },
+  repair_semantic_retrieval_dependencies: { label: '修复语义检索', hint: '打开参考资料诊断' },
+  inspect_live_run_failure: { label: '查看失败', hint: '打开任务中心' },
+}
 
 const selectedNovelId = ref('')
 const tasks = ref([])
@@ -180,6 +208,7 @@ const operationsHealthLevelLabel = computed(() => {
 const operationsTaskLabel = computed(() => levelLabel(operationsSummary.value?.summary?.task_health_level))
 const operationsReadinessLabel = computed(() => readinessStatusLabel(operationsSummary.value?.summary?.readiness_status))
 const operationsSemanticLabel = computed(() => semanticStatusLabel(operationsSummary.value?.summary?.semantic_status))
+const operationActions = computed(() => (operationsSummary.value?.manual_actions || []).slice(0, 4))
 
 const taskHint = computed(() => {
   if (activeTaskCount.value > 0) return '有后台任务需要关注，可进入作品详情处理暂停、继续、取消或修订恢复。'
@@ -287,12 +316,43 @@ function semanticStatusLabel(status) {
   return '未知'
 }
 
+function operationActionTitle(action) {
+  return OPERATION_ACTION_COPY[action?.code]?.label || '查看详情'
+}
+
+function operationActionHint(action) {
+  return OPERATION_ACTION_COPY[action?.code]?.hint || '打开作品'
+}
+
+function runOperationAction(action) {
+  const code = action?.code || ''
+  if (code === 'repair_semantic_retrieval_dependencies') {
+    emit('open-references', selectedNovelId.value)
+    return
+  }
+  if (code === 'review_publish_readiness') {
+    emit('open-readiness', selectedNovelId.value)
+    return
+  }
+  if (code === 'inspect_background_tasks' || code === 'retry_failed_chapters' || code === 'inspect_live_run_failure') {
+    emit('open-tasks', selectedNovelId.value)
+    return
+  }
+  emit('open-novel', selectedNovelId.value)
+}
+
 watch(() => props.novels, novels => {
   if (!selectedNovelId.value && novels.length > 0) {
     selectedNovelId.value = novels[0].id
     refreshWorkspace()
   }
 }, { immediate: true })
+
+watch(selectedNovelId, (novelId, previousNovelId) => {
+  if (previousNovelId && novelId && novelId !== previousNovelId) {
+    refreshWorkspace()
+  }
+})
 </script>
 
 <style scoped>
@@ -385,6 +445,29 @@ watch(() => props.novels, novels => {
 }
 .operations-metrics strong { color: var(--gold-light); font-size: 16px; }
 .operations-metrics span { color: var(--ink-light); font-size: 12px; }
+.operation-actions {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.operation-action {
+  display: grid;
+  gap: 3px;
+  min-height: 52px;
+  padding: 8px 10px;
+  text-align: left;
+  color: var(--paper-white);
+  border: 1px solid var(--border-gold);
+  border-radius: 6px;
+  background: rgba(212, 168, 67, 0.07);
+  cursor: pointer;
+}
+.operation-action:hover { border-color: var(--gold-accent); background: rgba(212, 168, 67, 0.13); }
+.operation-action.error { border-color: rgba(244, 67, 54, 0.45); background: rgba(244, 67, 54, 0.1); }
+.operation-action.warning { border-color: rgba(255, 193, 7, 0.4); background: rgba(255, 193, 7, 0.08); }
+.operation-action span { color: var(--gold-light); font-size: 13px; font-weight: 700; }
+.operation-action small { color: var(--ink-light); font-size: 12px; line-height: 1.35; }
 .next-actions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -415,6 +498,7 @@ watch(() => props.novels, novels => {
   .operations-summary,
   .next-actions { grid-template-columns: 1fr; }
   .operations-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .operation-actions { grid-template-columns: 1fr; }
   .workspace-header { align-items: flex-start; }
 }
 </style>
