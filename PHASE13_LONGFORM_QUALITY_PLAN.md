@@ -257,8 +257,6 @@ Remaining technical risks:
 - M110 makes live reports easier to triage, but it is not a substitute for a
   final release-length manuscript calibration run.
 
-## Next Recommended Slice
-
 ## M111 Result: Web Operations Summary
 
 Date: 2026-05-12
