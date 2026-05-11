@@ -1176,6 +1176,10 @@ async function semanticSearch() {
     })
     if (data.success && data.data) {
       referenceStore.references = data.data
+      if (data.meta?.degraded_to_keyword) {
+        showToast(`语义检索不可用，已降级关键词搜索：${data.data.length} 条结果`, 'warning')
+        return
+      }
       showToast(`语义搜索找到 ${data.data.length} 条结果`, 'success')
     }
   } catch (error) {

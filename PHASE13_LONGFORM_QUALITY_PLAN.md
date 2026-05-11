@@ -165,6 +165,44 @@ Verification:
 - `npm test -- --run src/tests/generator.test.js` from `web/frontend` = 8 passed
 - `npm run build` from `web/frontend` passed
 
+## M109 Result: Semantic Retrieval Dependency Diagnostics
+
+Date: 2026-05-12
+
+Completed:
+
+- Reproduced the semantic retrieval failure: the vector index is present
+  (`38120` vectors locally), but runtime embedding model loading fails with
+  `ModuleNotFoundError: Could not import module 'PreTrainedModel'`.
+- Added safe semantic dependency diagnostics to `vector_search.py`, separating
+  index availability from runtime embedding-model availability.
+- `/api/references/vector-index-stats` now returns diagnostic metadata and can
+  run an explicit model check with `check_model=true`.
+- `/api/references/semantic-search` now accepts the frontend POST body shape
+  (`query`, `top_k`) and returns keyword fallback results with structured
+  metadata when semantic search cannot load the embedding backend.
+- The References UI now warns when semantic search degraded to keyword search
+  instead of presenting it as a normal semantic result.
+
+Current local diagnosis:
+
+- `FlagEmbedding`: missing.
+- `sentence-transformers`: installed.
+- `transformers`: installed.
+- `torchvision`: missing.
+- Recommended operator action: install a `torchvision` build compatible with
+  the current `torch` build, or install `FlagEmbedding` and rebuild/recheck the
+  vector index.
+
+Verification:
+
+- `python -m py_compile web\api\services\vector_search.py web\api\routes\references.py tests\test_vector_search_diagnostics.py`
+- `pytest -q tests/test_vector_search_diagnostics.py tests/test_api_smoke.py --basetemp=.tmp\pytest_m109_vector_diag_final -p no:cacheprovider` = 4 passed
+- `npm run build` from `web/frontend` passed
+- Runtime diagnostic confirmed `semantic_search_ready=false`,
+  `degraded_to_keyword=true`, and the `PreTrainedModel` import failure without
+  recording any secrets or reference text.
+
 ## Engineering Follow-Up From M104
 
 Completed in M104:
@@ -184,18 +222,18 @@ Remaining technical risks:
 - Longer runs can still exceed the selected timeout with MiniMax-M2.7 at 1500
   target words and richer context; M106 calibrated the 6-chapter medium case,
   but it does not prove the best value for 10+ chapter unattended runs.
-- Reference style retrieval degraded to keyword search in this environment when
-  optional semantic dependencies failed to import.
+- Reference style retrieval now reports structured diagnostics when optional
+  semantic dependencies fail; the current local environment still needs
+  `torchvision` compatibility or `FlagEmbedding` for true semantic retrieval.
 - The failed live task is intentionally left in local ignored data for manual
   inspection; it is not a release artifact.
 
 ## Next Recommended Slice
 
-M109 should close the remaining retrieval and reporting warnings:
+M110 should close the remaining live-retry and reporting warnings:
 
-1. Investigate the optional semantic retrieval import failure that caused
-   reference search to degrade to keyword search in this environment.
-2. Decide whether a small live failed-chapter retry sample is still useful now
+1. Decide whether a small live failed-chapter retry sample is still useful now
    that the synthetic retry state is covered.
-3. Continue separating provider latency, content-quality warnings, and manual
+2. Continue separating provider latency, content-quality warnings, semantic
+   dependency health, and manual
    operator intervention in task reports.

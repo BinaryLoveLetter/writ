@@ -43,6 +43,13 @@ this file.
   - Secret handling: keep the key in `.env.local` for local development or deployment secrets for production; never commit it.
   - Verify: run `scripts\llm_connection_check.py --live --max-tokens 16 --timeout 45` when a tiny paid live call is acceptable.
 
+- [ ] Restore true semantic reference search in the Python environment.
+  - Why: the local vector index exists, but embedding model loading currently fails with a `PreTrainedModel` import error and semantic search degrades to keyword fallback.
+  - Current diagnosis: `sentence-transformers` and `transformers` are installed; `FlagEmbedding` and `torchvision` are missing.
+  - Options: install a `torchvision` build compatible with the current `torch` build, or install `FlagEmbedding` to use the preferred BGE-M3 backend.
+  - Secret handling: no API key is required for this dependency repair; do not commit downloaded model caches, vector index files, or environment-specific package artifacts.
+  - Verify: call `/api/references/vector-index-stats?check_model=true` and confirm `semantic_search_ready=true`, then run a semantic reference search.
+
 - [ ] Calibrate publish-readiness thresholds with a complete real manuscript.
   - Why: the current gate is deterministic and useful, but final thresholds should be checked against a full target-quality sample.
   - Where: local database containing a complete generated manuscript.

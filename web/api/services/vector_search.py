@@ -2,6 +2,9 @@ import logging
 import os
 import json
 import threading
+import importlib.metadata
+import importlib.util
+import re
 import numpy as np
 from pathlib import Path
 from typing import List, Dict, Optional, Any
@@ -48,6 +51,22 @@ BGE_MODEL_NAME = "BAAI/bge-m3"
 IVF_NLIST = 256
 IVF_NPROBE = 32
 IVF_THRESHOLD = 10000
+
+DEPENDENCY_CHECKS = [
+    {"name": "numpy", "module": "numpy", "package": "numpy", "required": True},
+    {"name": "faiss", "module": "faiss", "package": "faiss-cpu", "required": True},
+    {"name": "torch", "module": "torch", "package": "torch", "required": True},
+    {"name": "FlagEmbedding", "module": "FlagEmbedding", "package": "FlagEmbedding", "required": False},
+    {"name": "sentence_transformers", "module": "sentence_transformers", "package": "sentence-transformers", "required": False},
+    {"name": "transformers", "module": "transformers", "package": "transformers", "required": False},
+    {"name": "torchvision", "module": "torchvision", "package": "torchvision", "required": False},
+]
+
+SECRET_PATTERNS = [
+    re.compile(r"sk-(?:cp|ant|proj)-[A-Za-z0-9_\-]{12,}"),
+    re.compile(r"Bearer\s+\S+", re.IGNORECASE),
+    re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
+]
 
 
 def _get_bge_model():
@@ -108,6 +127,100 @@ def get_embeddings(texts: List[str]) -> List[List[float]]:
 
 def get_embedding(text: str) -> List[float]:
     return get_embeddings([text])[0]
+
+
+def _safe_error_summary(exc: BaseException) -> str:
+    message = f"{type(exc).__name__}: {exc}"
+    for pattern in SECRET_PATTERNS:
+        message = pattern.sub("[REDACTED]", message)
+    return message[:600]
+
+
+def _semantic_dependency_advice(error_text: str) -> str:
+    lowered = error_text.lower()
+    if "pretrainedmodel" in lowered or "torchvision" in lowered:
+        return (
+            "sentence-transformers/transformers is installed but cannot load its "
+            "runtime model class; install a torchvision build compatible with the "
+            "current torch build, or install FlagEmbedding to use the preferred BGE-M3 backend."
+        )
+    if "flagembedding" in lowered:
+        return "Install FlagEmbedding or keep sentence-transformers as the fallback embedding backend."
+    if "sentence_transformers" in lowered or "sentence-transformers" in lowered:
+        return "Install sentence-transformers, or install FlagEmbedding for the preferred BGE-M3 backend."
+    if "faiss" in lowered:
+        return "Install faiss-cpu/faiss-gpu and rebuild the vector index."
+    return "Check optional semantic-search dependencies, then rerun vector index stats with runtime checking."
+
+
+def get_semantic_dependency_status() -> list[dict[str, Any]]:
+    statuses: list[dict[str, Any]] = []
+    for item in DEPENDENCY_CHECKS:
+        module_name = item["module"]
+        package_name = item["package"]
+        available = importlib.util.find_spec(module_name) is not None
+        version = ""
+        if available:
+            try:
+                version = importlib.metadata.version(package_name)
+            except importlib.metadata.PackageNotFoundError:
+                try:
+                    version = importlib.metadata.version(module_name)
+                except importlib.metadata.PackageNotFoundError:
+                    version = ""
+        statuses.append(
+            {
+                "name": item["name"],
+                "module": module_name,
+                "package": package_name,
+                "available": available,
+                "version": version,
+                "required": bool(item["required"]),
+            }
+        )
+    return statuses
+
+
+def get_semantic_runtime_status(check_model: bool = False) -> dict[str, Any]:
+    dependencies = get_semantic_dependency_status()
+    backend = _bge_model.get("type", "unknown") if _bge_model is not None else "unknown"
+    status: dict[str, Any] = {
+        "model_checked": bool(check_model),
+        "model_status": "available" if _bge_model is not None else "not_checked",
+        "semantic_search_ready": _bge_model is not None,
+        "model_backend": backend,
+        "embedding_model": BGE_MODEL_NAME,
+        "dependencies": dependencies,
+        "error_type": "",
+        "error": "",
+        "operator_action": "",
+    }
+
+    if not check_model:
+        return status
+
+    try:
+        model_info = _get_bge_model()
+        status.update(
+            {
+                "model_status": "available",
+                "semantic_search_ready": True,
+                "model_backend": model_info.get("type", "unknown"),
+            }
+        )
+    except Exception as exc:
+        error = _safe_error_summary(exc)
+        status.update(
+            {
+                "model_status": "unavailable",
+                "semantic_search_ready": False,
+                "model_backend": "unknown",
+                "error_type": type(exc).__name__,
+                "error": error,
+                "operator_action": _semantic_dependency_advice(error),
+            }
+        )
+    return status
 
 
 def _migrate_old_index(faiss_index, old_id_map):
@@ -523,4 +636,23 @@ def get_index_stats() -> Dict:
         "model_backend": model_type,
         "device": "cuda" if cuda_available else "cpu",
         "gpu_name": gpu_name,
+        "runtime": get_semantic_runtime_status(check_model=False),
     }
+
+
+def get_vector_diagnostics(check_model: bool = False) -> Dict[str, Any]:
+    stats = get_index_stats()
+    runtime = get_semantic_runtime_status(check_model=check_model)
+    stats["runtime"] = runtime
+    stats["semantic_search_ready"] = (
+        stats.get("total_vectors", 0) > 0 and runtime.get("semantic_search_ready") is True
+    )
+    if stats["semantic_search_ready"]:
+        stats["degraded_to_keyword"] = False
+        stats["degrade_reason"] = ""
+    else:
+        stats["degraded_to_keyword"] = True
+        stats["degrade_reason"] = runtime.get("error") or (
+            "vector index is empty" if stats.get("total_vectors", 0) <= 0 else "embedding model has not been runtime-checked"
+        )
+    return stats

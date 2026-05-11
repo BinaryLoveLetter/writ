@@ -112,6 +112,14 @@ class SmartSearchRequest(BaseModel):
     limit: int = 20
 
 
+class SemanticSearchRequest(BaseModel):
+    query: str = ""
+    n_results: Optional[int] = None
+    top_k: Optional[int] = None
+    genre: Optional[str] = None
+    min_words: int = 0
+
+
 class BatchImportItem(BaseModel):
     title: str
     author: Optional[str] = ""
@@ -1050,16 +1058,17 @@ def build_vector_index():
 
 
 @router.get("/vector-index-stats")
-def vector_index_stats():
+def vector_index_stats(check_model: bool = Query(False, description="是否实际加载 embedding 模型做运行时诊断")):
     try:
-        from web.api.services.vector_search import get_index_stats
-        return {"success": True, "data": get_index_stats()}
+        from web.api.services.vector_search import get_vector_diagnostics
+        return {"success": True, "data": get_vector_diagnostics(check_model=check_model)}
     except Exception as e:
         raise HTTPException(status_code=500, detail="获取索引统计失败")
 
 
 @router.post("/semantic-search")
-def semantic_search_api(query: str = Query(..., description="搜索查询"),
+def semantic_search_api(request: Optional[SemanticSearchRequest] = None,
+                               query: str = Query("", description="搜索查询"),
                                n_results: int = Query(20, description="返回数量"),
                                genre: str = Query(None, description="题材过滤"),
                                min_words: int = Query(0, description="最低字数")):
@@ -1067,13 +1076,50 @@ def semantic_search_api(query: str = Query(..., description="搜索查询"),
 
     使用向量相似度搜索，支持语义匹配（如"废柴逆袭"能找到"弱者翻盘"）。
     """
+    if request:
+        query = request.query or query
+        n_results = request.n_results or request.top_k or n_results
+        genre = request.genre or genre
+        min_words = request.min_words if request.min_words is not None else min_words
+    query = (query or "").strip()
+    n_results = max(1, min(int(n_results or 20), 100))
+    min_words = max(0, int(min_words or 0))
+    if not query:
+        raise HTTPException(status_code=400, detail="搜索查询不能为空")
+
     try:
         from web.api.services.vector_search import semantic_search
         results = semantic_search(query=query, n_results=n_results,
                                   genre=genre, min_words=min_words)
-        return {"success": True, "data": results}
+        return {
+            "success": True,
+            "data": results,
+            "meta": {
+                "search_mode": "semantic",
+                "degraded_to_keyword": False,
+                "content_included": False,
+            },
+        }
     except Exception as e:
-        raise HTTPException(status_code=500, detail="语义搜索失败")
+        from web.api.services.vector_search import get_vector_diagnostics
+        diagnostics = get_vector_diagnostics(check_model=False)
+        fallback_results = smart_search_references(
+            query=query,
+            plot_types=[genre] if genre else None,
+            limit=n_results,
+            only_analyzed=False,
+        )
+        return {
+            "success": True,
+            "data": fallback_results,
+            "meta": {
+                "search_mode": "keyword",
+                "degraded_to_keyword": True,
+                "degrade_reason": str(e)[:200] or diagnostics.get("degrade_reason", ""),
+                "diagnostics": diagnostics,
+                "content_included": False,
+            },
+        }
 
 
 @router.get("/genre-taxonomy")

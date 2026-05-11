@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M109: Semantic retrieval dependency diagnostics
+- **Date**: 2026-05-12
+- **Summary**: Phase 13 M109 investigated and documented the semantic retrieval degradation. The local vector index exists with 38120 vectors, but runtime embedding model loading fails with `ModuleNotFoundError: Could not import module 'PreTrainedModel'` because the current sentence-transformers/transformers path needs a compatible `torchvision` installation or the preferred `FlagEmbedding` backend.
+- **Changes**: Added safe dependency/runtime diagnostics to `web/api/services/vector_search.py`; `/api/references/vector-index-stats` now exposes structured diagnostics and optional runtime model checking; `/api/references/semantic-search` now accepts the frontend POST body shape and returns metadata-marked keyword fallback results instead of a bare 500 when semantic search is unavailable. Updated the References UI to warn when fallback is used.
+- **Changed files**: `web/api/services/vector_search.py`, `web/api/routes/references.py`, `web/frontend/src/views/References.vue`, `tests/test_vector_search_diagnostics.py`, `PHASE13_LONGFORM_QUALITY_PLAN.md`, `MANUAL_ACTIONS.md`, `DEV_PROGRESS.md`
+- **Verification**: `python -m py_compile web\api\services\vector_search.py web\api\routes\references.py tests\test_vector_search_diagnostics.py` passed; `pytest -q tests/test_vector_search_diagnostics.py tests/test_api_smoke.py --basetemp=.tmp\pytest_m109_vector_diag_final -p no:cacheprovider` = 4 passed; `npm run build` from `web/frontend` passed; runtime diagnostic returned `semantic_search_ready=false` and `degraded_to_keyword=true` with a sanitized `PreTrainedModel` import failure.
+- **Self-review**: No real MiniMax call was made in this round. No API key, provider secret, reference full text, prompt payload, `.env.local`, `.tmp` report, local SQLite database, vector index file, backend log, screenshot, or build artifact is intended for commit.
+- **Current position / next step**: Phase 13 latest completed milestone is M109. Remaining planned follow-up: M110 decide whether to run a small live failed-chapter retry sample and continue separating provider latency, quality warnings, semantic dependency health, and manual operator intervention in reports.
+- **Commit**: Included in this round git commit after security scan.
+
 ### M108: Post-generation self-check queue follow-up
 - **Date**: 2026-05-12
 - **Summary**: Phase 13 M108 closed the main post-generation self-check coverage gap. Completed one-click pipelines now surface a `self_check_queue` follow-up before publish readiness when missing, invalid, or low-score self-check records still need attention.
