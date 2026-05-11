@@ -778,7 +778,12 @@ async def test_revision_batch_worker_schedules_once_and_recovers_pending_batches
     run_calls = []
     release_run = asyncio.Event()
 
-    async def fake_run_prepared(batch_id):
+    async def fake_run_prepared(batch_id, *, lease_owner=None):
+        if lease_owner:
+            chapter_self_check_plan.release_revision_batch_lease(
+                batch_id,
+                lease_owner=lease_owner,
+            )
         run_calls.append(batch_id)
         await release_run.wait()
         return chapter_self_check_plan.get_low_score_revision_batch(batch_id)
@@ -819,6 +824,110 @@ async def test_revision_batch_worker_schedules_once_and_recovers_pending_batches
 
 
 @pytest.mark.asyncio
+async def test_revision_batch_worker_lease_blocks_second_worker(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+    from web.api.services.revision_batch_worker import RevisionBatchWorker
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "worker lease original")
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+
+    run_calls = []
+    release_run = asyncio.Event()
+
+    async def fake_run_prepared(batch_id, *, lease_owner=None):
+        run_calls.append((batch_id, lease_owner))
+        await release_run.wait()
+        chapter_self_check_plan.release_revision_batch_lease(
+            batch_id,
+            lease_owner=lease_owner,
+        )
+        return chapter_self_check_plan.get_low_score_revision_batch(batch_id)
+
+    monkeypatch.setattr(chapter_self_check_plan, "run_prepared_low_score_revision_batch", fake_run_prepared)
+
+    started = chapter_self_check_plan.prepare_low_score_revision_batch(
+        novel_id,
+        limit=1,
+        confirm_llm=True,
+        max_llm_calls=2,
+    )
+    first_worker = RevisionBatchWorker()
+    second_worker = RevisionBatchWorker()
+
+    assert first_worker.schedule(started["batch_id"]) is True
+    assert second_worker.schedule(started["batch_id"]) is False
+    await asyncio.sleep(0)
+
+    leased = chapter_self_check_plan.get_low_score_revision_batch(started["batch_id"])
+    assert leased["lease"]["leased"] is True
+    assert len(run_calls) == 1
+    assert run_calls[0][0] == started["batch_id"]
+    assert run_calls[0][1]
+
+    release_run.set()
+    await first_worker.wait_for_idle()
+    released = chapter_self_check_plan.get_low_score_revision_batch(started["batch_id"])
+
+    assert released["lease"]["leased"] is False
+    assert first_worker.running_batch_ids() == []
+    assert second_worker.running_batch_ids() == []
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_revision_batch_worker_heartbeats_lease_during_long_run(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+    from web.api.services.revision_batch_worker import RevisionBatchWorker
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "worker heartbeat original")
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+
+    run_started = asyncio.Event()
+    release_run = asyncio.Event()
+    heartbeat_calls = []
+    original_refresh = chapter_self_check_plan.refresh_revision_batch_lease
+
+    def tracking_refresh(batch_id, *, lease_owner, ttl_seconds=chapter_self_check_plan.REVISION_BATCH_LEASE_SECONDS):
+        heartbeat_calls.append((batch_id, lease_owner))
+        return original_refresh(batch_id, lease_owner=lease_owner, ttl_seconds=ttl_seconds)
+
+    async def fake_run_prepared(batch_id, *, lease_owner=None):
+        run_started.set()
+        await release_run.wait()
+        return chapter_self_check_plan.get_low_score_revision_batch(batch_id)
+
+    monkeypatch.setattr(chapter_self_check_plan, "refresh_revision_batch_lease", tracking_refresh)
+    monkeypatch.setattr(chapter_self_check_plan, "run_prepared_low_score_revision_batch", fake_run_prepared)
+
+    started = chapter_self_check_plan.prepare_low_score_revision_batch(
+        novel_id,
+        limit=1,
+        confirm_llm=True,
+        max_llm_calls=2,
+    )
+    worker = RevisionBatchWorker(lease_heartbeat_interval=5)
+    worker._lease_heartbeat_interval = 0.01
+
+    assert worker.schedule(started["batch_id"]) is True
+    await run_started.wait()
+    await asyncio.sleep(0.04)
+
+    assert heartbeat_calls
+    assert heartbeat_calls[-1][0] == started["batch_id"]
+    assert heartbeat_calls[-1][1]
+
+    release_run.set()
+    await worker.wait_for_idle()
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
 async def test_revision_batch_worker_recovers_stale_running_batches(tmp_path, monkeypatch):
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.services import chapter_self_check_plan
@@ -830,7 +939,12 @@ async def test_revision_batch_worker_recovers_stale_running_batches(tmp_path, mo
 
     run_calls = []
 
-    async def fake_run_prepared(batch_id):
+    async def fake_run_prepared(batch_id, *, lease_owner=None):
+        if lease_owner:
+            chapter_self_check_plan.release_revision_batch_lease(
+                batch_id,
+                lease_owner=lease_owner,
+            )
         run_calls.append(batch_id)
         return chapter_self_check_plan.get_low_score_revision_batch(batch_id)
 
@@ -870,6 +984,69 @@ async def test_revision_batch_worker_recovers_stale_running_batches(tmp_path, mo
     assert loaded["status"] == "pending"
     assert loaded["results"][0]["execution_status"] == "pending"
 
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_revision_batch_worker_skips_active_lease_during_recovery(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+    from web.api.services.revision_batch_worker import RevisionBatchWorker
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "worker active lease original")
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+
+    run_calls = []
+
+    async def fake_run_prepared(batch_id, *, lease_owner=None):
+        run_calls.append((batch_id, lease_owner))
+        return chapter_self_check_plan.get_low_score_revision_batch(batch_id)
+
+    monkeypatch.setattr(chapter_self_check_plan, "run_prepared_low_score_revision_batch", fake_run_prepared)
+
+    started = chapter_self_check_plan.prepare_low_score_revision_batch(
+        novel_id,
+        limit=1,
+        confirm_llm=True,
+        max_llm_calls=2,
+    )
+    item = db.fetch_one(
+        "SELECT id FROM chapter_revision_batch_items WHERE batch_id = ?",
+        (started["batch_id"],),
+    )
+    old_timestamp = "2000-01-01T00:00:00Z"
+    db.execute_query(
+        """UPDATE chapter_revision_batches
+           SET status = 'running', updated_at = ?
+           WHERE id = ?""",
+        (old_timestamp, started["batch_id"]),
+    )
+    db.execute_query(
+        """UPDATE chapter_revision_batch_items
+           SET execution_status = 'running', updated_at = ?
+           WHERE id = ?""",
+        (old_timestamp, item["id"]),
+    )
+    assert chapter_self_check_plan.acquire_revision_batch_lease(
+        started["batch_id"],
+        lease_owner="active-worker",
+        ttl_seconds=120,
+    ) is True
+
+    worker = RevisionBatchWorker()
+    recovered = await worker.recover_pending_batches()
+    loaded = chapter_self_check_plan.get_low_score_revision_batch(started["batch_id"])
+
+    assert recovered == []
+    assert run_calls == []
+    assert loaded["recoverable"] is False
+    assert loaded["lease"]["leased"] is True
+
+    chapter_self_check_plan.release_revision_batch_lease(
+        started["batch_id"],
+        lease_owner="active-worker",
+    )
     _reset_db_connection(db)
 
 

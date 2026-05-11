@@ -372,6 +372,8 @@ def init_db():
             auto_apply INTEGER DEFAULT 1,
             rerun_self_check INTEGER DEFAULT 1,
             content_included INTEGER DEFAULT 0,
+            lease_owner TEXT DEFAULT '',
+            lease_expires_at TEXT DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
@@ -451,6 +453,7 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_chapter ON chapter_revision_snapshots(chapter_id, applied_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batches_novel ON chapter_revision_batches(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batches_status ON chapter_revision_batches(status, updated_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batches_lease ON chapter_revision_batches(status, lease_expires_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batch_items_batch ON chapter_revision_batch_items(batch_id, chapter_number)')
         conn.commit()
     except Exception as e:
@@ -607,6 +610,8 @@ def _migrate_db():
                     auto_apply INTEGER DEFAULT 1,
                     rerun_self_check INTEGER DEFAULT 1,
                     content_included INTEGER DEFAULT 0,
+                    lease_owner TEXT DEFAULT '',
+                    lease_expires_at TEXT DEFAULT '',
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
@@ -630,6 +635,10 @@ def _migrate_db():
                     FOREIGN KEY (batch_id) REFERENCES chapter_revision_batches(id) ON DELETE CASCADE,
                     FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
                 )""",
+            ]),
+            (12, "chapter_revision_batch_leases", [
+                "ALTER TABLE chapter_revision_batches ADD COLUMN lease_owner TEXT DEFAULT ''",
+                "ALTER TABLE chapter_revision_batches ADD COLUMN lease_expires_at TEXT DEFAULT ''",
             ]),
         ]
 

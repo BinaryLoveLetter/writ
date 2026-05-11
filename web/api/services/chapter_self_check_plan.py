@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -28,6 +28,7 @@ REVISION_BATCH_TERMINAL_STATUSES = {"completed", "completed_with_issues", "faile
 REVISION_BATCH_ACTIVE_STATUSES = {"pending", "running", "cancel_requested"}
 REVISION_BATCH_ACTIONABLE_STATUSES = REVISION_BATCH_ACTIVE_STATUSES | {"completed_with_issues", "failed"}
 REVISION_BATCH_STALE_AFTER_SECONDS = 300
+REVISION_BATCH_LEASE_SECONDS = 120
 
 
 async def _llm_generate(llm_client: Any, **kwargs: Any) -> str:
@@ -656,35 +657,50 @@ def prepare_low_score_revision_batch(
     )
 
 
-async def run_prepared_low_score_revision_batch(batch_id: str) -> dict[str, Any]:
+async def run_prepared_low_score_revision_batch(
+    batch_id: str,
+    *,
+    lease_owner: str | None = None,
+) -> dict[str, Any]:
     """Run a persisted low-score revision batch and update progress per item."""
 
     batch = fetch_one("SELECT * FROM chapter_revision_batches WHERE id = ?", (batch_id,))
     if not batch:
         raise LookupError("revision batch not found")
     if batch.get("status") in REVISION_BATCH_TERMINAL_STATUSES:
-        return _revision_batch_status_response(batch_id)
-    if batch.get("status") == "cancel_requested":
-        llm_calls_performed = int(batch.get("llm_calls_performed") or 0)
-        _skip_pending_revision_batch_items(batch_id, "cancelled_by_user")
-        _refresh_revision_batch_counts(batch_id, llm_calls_performed, status="cancelled")
+        if lease_owner:
+            release_revision_batch_lease(batch_id, lease_owner=lease_owner)
         return _revision_batch_status_response(batch_id)
 
-    _mark_revision_batch_running(batch_id)
-    novel_id = batch.get("novel_id") or ""
-    rerun_self_check = bool(batch.get("rerun_self_check"))
-    items = fetch_all(
-        """SELECT *
-           FROM chapter_revision_batch_items
-           WHERE batch_id = ?
-           ORDER BY chapter_number""",
-        (batch_id,),
-    )
-
+    active_lease_owner = lease_owner or f"runner-{uuid4().hex}"
+    if not acquire_revision_batch_lease(batch_id, lease_owner=active_lease_owner):
+        raise RuntimeError("revision batch is already leased")
+    batch = fetch_one("SELECT * FROM chapter_revision_batches WHERE id = ?", (batch_id,))
+    if not batch:
+        release_revision_batch_lease(batch_id, lease_owner=active_lease_owner)
+        raise LookupError("revision batch not found")
     llm_calls_performed = int(batch.get("llm_calls_performed") or 0)
     results: list[dict[str, Any]] = []
     try:
+        if batch.get("status") == "cancel_requested":
+            _skip_pending_revision_batch_items(batch_id, "cancelled_by_user")
+            _refresh_revision_batch_counts(batch_id, llm_calls_performed, status="cancelled")
+            return _revision_batch_status_response(batch_id)
+
+        _mark_revision_batch_running(batch_id)
+        refresh_revision_batch_lease(batch_id, lease_owner=active_lease_owner)
+        novel_id = batch.get("novel_id") or ""
+        rerun_self_check = bool(batch.get("rerun_self_check"))
+        items = fetch_all(
+            """SELECT *
+               FROM chapter_revision_batch_items
+               WHERE batch_id = ?
+               ORDER BY chapter_number""",
+            (batch_id,),
+        )
+
         for item in items:
+            refresh_revision_batch_lease(batch_id, lease_owner=active_lease_owner)
             latest_batch = fetch_one("SELECT status FROM chapter_revision_batches WHERE id = ?", (batch_id,))
             if latest_batch and latest_batch.get("status") == "cancel_requested":
                 _skip_pending_revision_batch_items(batch_id, "cancelled_by_user")
@@ -727,12 +743,81 @@ async def run_prepared_low_score_revision_batch(batch_id: str) -> dict[str, Any]
     except Exception as exc:
         _refresh_revision_batch_counts(batch_id, llm_calls_performed, status="failed")
         return _revision_batch_status_response(batch_id)
+    finally:
+        release_revision_batch_lease(batch_id, lease_owner=active_lease_owner)
 
 
 def get_low_score_revision_batch(batch_id: str) -> dict[str, Any]:
     """Return metadata-only status for a low-score revision batch."""
 
     return _revision_batch_status_response(batch_id)
+
+
+def acquire_revision_batch_lease(
+    batch_id: str,
+    *,
+    lease_owner: str,
+    ttl_seconds: int = REVISION_BATCH_LEASE_SECONDS,
+) -> bool:
+    """Claim a batch lease so only one worker process runs it at a time."""
+
+    if not lease_owner:
+        raise ValueError("lease_owner is required")
+    now = _utc_now()
+    conn = get_connection()
+    cursor = conn.execute(
+        """UPDATE chapter_revision_batches
+           SET lease_owner = ?, lease_expires_at = ?
+           WHERE id = ?
+             AND status NOT IN ('completed', 'completed_with_issues', 'failed', 'cancelled')
+             AND (
+               lease_owner = ''
+               OR lease_owner = ?
+               OR lease_expires_at = ''
+               OR lease_expires_at IS NULL
+               OR lease_expires_at <= ?
+             )""",
+        (lease_owner, _utc_after(ttl_seconds), batch_id, lease_owner, now),
+    )
+    conn.commit()
+    return cursor.rowcount == 1
+
+
+def refresh_revision_batch_lease(
+    batch_id: str,
+    *,
+    lease_owner: str,
+    ttl_seconds: int = REVISION_BATCH_LEASE_SECONDS,
+) -> bool:
+    """Extend an existing batch lease owned by this worker."""
+
+    if not lease_owner:
+        raise ValueError("lease_owner is required")
+    conn = get_connection()
+    cursor = conn.execute(
+        """UPDATE chapter_revision_batches
+           SET lease_expires_at = ?
+           WHERE id = ? AND lease_owner = ?""",
+        (_utc_after(ttl_seconds), batch_id, lease_owner),
+    )
+    conn.commit()
+    return cursor.rowcount == 1
+
+
+def release_revision_batch_lease(batch_id: str, *, lease_owner: str) -> bool:
+    """Release a batch lease owned by this worker."""
+
+    if not lease_owner:
+        raise ValueError("lease_owner is required")
+    conn = get_connection()
+    cursor = conn.execute(
+        """UPDATE chapter_revision_batches
+           SET lease_owner = '', lease_expires_at = ''
+           WHERE id = ? AND lease_owner = ?""",
+        (batch_id, lease_owner),
+    )
+    conn.commit()
+    return cursor.rowcount == 1
 
 
 def get_latest_low_score_revision_batch(novel_id: str) -> dict[str, Any] | None:
@@ -1248,8 +1333,8 @@ def _create_revision_batch_record(
     conn.execute(
         """INSERT INTO chapter_revision_batches
            (id, novel_id, status, total_items, max_llm_calls, auto_apply, rerun_self_check,
-            content_included, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            content_included, lease_owner, lease_expires_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             batch_id,
             novel_id,
@@ -1259,6 +1344,8 @@ def _create_revision_batch_record(
             1 if auto_apply else 0,
             1 if rerun_self_check else 0,
             0,
+            "",
+            "",
             created_at,
             created_at,
         ),
@@ -1564,6 +1651,10 @@ def _revision_batch_status_response(
         "check_result_included": False,
         "created_at": batch.get("created_at") or "",
         "updated_at": batch.get("updated_at") or "",
+        "lease": {
+            "leased": _is_revision_batch_lease_active(batch),
+            "expires_at": batch.get("lease_expires_at") or "",
+        },
         "recoverable": recoverable,
         "summary": {
             "total_items": total_items,
@@ -1592,6 +1683,8 @@ def _revision_batch_status_response(
             "failed_item_retry_supported": True,
             "resume_supported": True,
             "stale_after_seconds": REVISION_BATCH_STALE_AFTER_SECONDS,
+            "lease_supported": True,
+            "lease_seconds": REVISION_BATCH_LEASE_SECONDS,
         },
     }
 
@@ -1671,11 +1764,20 @@ def _is_revision_batch_recoverable(batch: dict[str, Any]) -> bool:
     status = batch.get("status") or ""
     if status not in {"pending", "running"}:
         return False
+    if _is_revision_batch_lease_active(batch):
+        return False
     updated_at = _parse_timestamp(batch.get("updated_at") or batch.get("created_at") or "")
     if not updated_at:
         return False
     elapsed = datetime.now(timezone.utc) - updated_at
     return elapsed.total_seconds() >= REVISION_BATCH_STALE_AFTER_SECONDS
+
+
+def _is_revision_batch_lease_active(batch: dict[str, Any]) -> bool:
+    lease_expires_at = _parse_timestamp(batch.get("lease_expires_at") or "")
+    if not lease_expires_at:
+        return False
+    return lease_expires_at > datetime.now(timezone.utc)
 
 
 def _parse_timestamp(value: str) -> datetime | None:
@@ -1698,6 +1800,13 @@ def _parse_timestamp(value: str) -> datetime | None:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _utc_after(seconds: int) -> str:
+    safe_seconds = max(1, int(seconds or REVISION_BATCH_LEASE_SECONDS))
+    return (datetime.now(timezone.utc) + timedelta(seconds=safe_seconds)).isoformat(
+        timespec="seconds"
+    ).replace("+00:00", "Z")
 
 
 def _score_from_result(parsed: dict[str, Any], rating: Any) -> float | None:

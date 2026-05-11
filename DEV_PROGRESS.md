@@ -7,6 +7,15 @@
 
 ## 里程碑
 
+### M92: 低分修订批次租约锁与心跳 ✅
+- **日期**: 2026-05-11
+- **摘要**: 为低分章节批量修订后台任务补齐 SQLite 持久租约：`chapter_revision_batches` 新增 `lease_owner` 与 `lease_expires_at`，worker 调度前先抢租约，抢不到直接跳过，运行中通过心跳定期续租，完成、异常或 shutdown 时释放租约。批次状态响应新增安全 lease 元数据，stale 恢复会避开仍有活跃租约的 running 批次，降低多进程/重复恢复时同一批次被并发执行的风险。
+- **修改文件**: `web/database.py`, `web/api/services/chapter_self_check_plan.py`, `web/api/services/revision_batch_worker.py`, `tests/test_chapter_self_check_plan.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\database.py web\\api\\services\\chapter_self_check_plan.py web\\api\\services\\revision_batch_worker.py tests\\test_chapter_self_check_plan.py` 通过；`pytest -q tests/test_chapter_self_check_plan.py --basetemp=.tmp\\pytest_m92_chapter_plan_final -p no:cacheprovider` = 24 passed；`pytest -q tests/test_chapter_self_check_plan.py tests/test_api_smoke.py tests/test_task_snapshot.py --basetemp=.tmp\\pytest_m92_relevant_final -p no:cacheprovider` = 28 passed；`pytest -q --basetemp=.tmp\\pytest_m92_full_final -p no:cacheprovider` = 156 passed；`npm test -- --run` = 60 passed；`npm run build` 通过。
+- **自审**: 本轮无前端 UI 变更，未截图；新增单测覆盖第二个 worker 被租约阻止、长任务心跳续租、活跃租约下 stale 恢复跳过三类边界。仍属于 SQLite 级轻量租约，不是独立队列系统；进程崩溃后需要等待 lease 过期再恢复。
+- **发现与下一步**: 本轮只使用本地 SQLite、mock LLM/worker 路径和前端本地构建，未调用真实外部 API，未记录或提交任何真实 API Key。下一步可继续把生成任务也纳入同类持久租约/心跳，或为任务可靠性补统一事件表视图。
+- **提交**: 本轮提交
+
 ### M91: 任务中心 metadata-only 详情展开 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增 `GET /api/generator/task-snapshots/{task_type}/{task_id}`，为统一任务快照补齐单任务 metadata-only 详情。生成任务详情只返回脱敏事件摘要、事件列表和成功/失败章节编号；低分批量修订详情只返回批次汇总、逐项章节编号/标题/状态/分数/安全错误摘要和恢复标记，不返回章节正文、修订草稿、原始自检结果、事件 payload 或配置。Web 任务中心新增“查看详情/收起详情”，可在同一面板展开生成事件或修订批次失败项，并支持从失败项直接打开章节。
