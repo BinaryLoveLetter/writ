@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M105: Configurable longform chapter timeout
+- **Date**: 2026-05-11
+- **Summary**: Phase 13 now has a configurable per-chapter generation timeout instead of relying only on the hard-coded 600 second guard. This directly follows the M104 MiniMax 10-chapter drill, where chapter 3 exceeded the previous backend timeout.
+- **Changes**: Added `GenerationConfig.chapter_timeout_seconds` with a 60-3600 second range and 600 second default; passed the setting through `/api/generator/start`, the one-click pipeline, the Web generator config UI, and `scripts/live_minimax_e2e_check.py`; updated sequential, concurrent, and volume generation paths to use the configured value; added timeout metadata to task start/running/failure diagnostic events; extended dry-run/live/failure reports to include the selected timeout.
+- **Changed files**: `web/api/services/novel_generator.py`, `web/api/services/task_manager.py`, `web/api/routes/generator.py`, `scripts/live_minimax_e2e_check.py`, `web/frontend/src/composables/useGenerator.js`, `web/frontend/src/components/GeneratorConfig.vue`, `tests/test_generation_resume.py`, `tests/test_live_minimax_e2e_check.py`, `web/frontend/src/tests/generator.test.js`, `PHASE13_LONGFORM_QUALITY_PLAN.md`, `DEV_PROGRESS.md`
+- **Verification**: `python -m py_compile web\api\services\task_manager.py web\api\services\novel_generator.py web\api\routes\generator.py scripts\live_minimax_e2e_check.py tests\test_generation_resume.py tests\test_live_minimax_e2e_check.py` passed; `pytest -q tests/test_generation_resume.py tests/test_live_minimax_e2e_check.py tests/test_api_smoke.py --basetemp=.tmp\pytest_m105_relevant2 -p no:cacheprovider` = 26 passed; `pytest -q --basetemp=.tmp\pytest_m105_full -p no:cacheprovider` = 173 passed; `npm test -- --run` = 63 passed; `npm run build` passed; dry-run live drill with `--chapter-timeout-seconds 1200` passed with `llm_calls=false` and `content_included=false`.
+- **Self-review**: No real API key, provider secret, manuscript text, live payload, `.env.local`, `.tmp` report, local SQLite database, logs, screenshot, or build artifact is intended for commit. This round did not call the real MiniMax API; the live drill was dry-run only.
+- **Current position / next step**: Phase 13 latest completed milestone is M105. Remaining planned follow-up: M106 real MiniMax 6-10 chapter calibration with `chapter_timeout_seconds` set to 1200 or 1800.
+- **Commit**: Included in this round git commit after security scan.
+
 ### M104: 长样本 MiniMax 受控失败与报告硬化 ✅
 - **日期**: 2026-05-11
 - **摘要**: 启动 Phase 13「长篇真实作品质量校准与运营验证」，先用真实 MiniMax 做一次受控 10 章 live 演练：dry-run 估算 10 章、1500 字/章、3 个断点、约 39,000 token；真实连通性检查通过。live 演练完成第 1 章后取消、写入 checkpoint、从第 2 章恢复成功，并完成第 2 章；第 3 章在长输出阶段触发后端 600 秒章节超时，任务停留在 `running`，本地忽略数据库中记录 2 章/5170 字、`completed_chapters=[1,2]`、`failed_chapters=[3]`、进度 20%。该结果证明 10+ 章无人值守长跑仍需 timeout/retry hardening，不能直接承诺生产级稳定。
@@ -825,6 +835,7 @@
 ## 变更日志
 
 ### 2026-05-11
+- M105 completed Phase 13 configurable chapter timeout: backend/API/Web/live drill script now accept and report `chapter_timeout_seconds`; full backend baseline is 173 passed, frontend remains 63 passed, build passed, and the 10-chapter MiniMax drill plan passed dry-run with no real LLM call.
 - M104 启动 Phase 13 长篇质量校准：真实 MiniMax 10 章受控演练在第 3 章触发章节超时，live 脚本补齐 metadata-only 失败报告和目标章节失败快速退出；后端基线更新为 170 passed。
 - M103 新增 `RELEASE_BASELINE.md` 发布基线快照，并把生产预检、运行检查和成熟度评估同步到 Python 169 passed / 前端 63 passed / 浏览器 E2E / 全链路生产预检通过的当前状态。
 - M102 将离线故障恢复演练接入生产配置检查、一键生产预检、发布清单、部署手册和手工事项；模拟生产变量下预检通过并确认不调用真实 LLM。

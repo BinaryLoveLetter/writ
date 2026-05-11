@@ -65,6 +65,7 @@ async def test_resume_from_checkpoint_uses_first_missing_chapter(monkeypatch):
                         "chapter_length": 1500,
                         "max_concurrent": 2,
                         "sequential_generation": False,
+                        "chapter_timeout_seconds": 1200,
                     },
                 },
             }
@@ -87,12 +88,39 @@ async def test_resume_from_checkpoint_uses_first_missing_chapter(monkeypatch):
     assert captured["config"].chapter_length == 1500
     assert captured["config"].max_concurrent == 2
     assert captured["config"].sequential_generation is False
+    assert captured["config"].chapter_timeout_seconds == 1200
     assert captured["kwargs"] == {
         "task_id": "task-1",
         "start_chapter": 2,
         "initial_completed_chapters": [1, 3],
         "initial_failed_chapters": [2],
     }
+
+
+@pytest.mark.asyncio
+async def test_start_generation_accepts_chapter_timeout(monkeypatch):
+    from web.api.routes import generator
+
+    captured = {}
+
+    async def fake_start(config):
+        captured["config"] = config
+        return "task-timeout"
+
+    monkeypatch.setattr(generator.task_manager, "start_full_novel_generation", fake_start)
+
+    response = await generator.start_full_novel_generation(
+        generator.StartGenerationRequest(
+            novel_id="novel-1",
+            total_chapters=2,
+            chapter_length=1200,
+            chapter_timeout_seconds=1200,
+        )
+    )
+
+    assert response["success"] is True
+    assert response["data"]["task_id"] == "task-timeout"
+    assert captured["config"].chapter_timeout_seconds == 1200
 
 
 @pytest.mark.asyncio
@@ -187,10 +215,76 @@ def test_checkpoint_interval_config_defaults_and_accepts_one():
 
     default_config = GenerationConfig(novel_id="novel-1", total_chapters=2)
     assert default_config.checkpoint_interval == 5
+    assert default_config.chapter_timeout_seconds == 600
 
     fast_config = GenerationConfig(novel_id="novel-1", total_chapters=2, checkpoint_interval=1)
     assert BackgroundTaskManager._should_save_checkpoint(1, fast_config) is True
     assert BackgroundTaskManager._should_save_checkpoint(2, fast_config) is True
+
+    slow_provider_config = GenerationConfig(
+        novel_id="novel-1",
+        total_chapters=2,
+        chapter_timeout_seconds=1200,
+    )
+    assert slow_provider_config.chapter_timeout_seconds == 1200
+
+
+@pytest.mark.asyncio
+async def test_configured_chapter_timeout_marks_failed_chapter(monkeypatch):
+    import web.database as db
+    from web.api.services.novel_generator import GenerationConfig, progress_tracker
+    from web.api.services.task_manager import BackgroundTaskManager
+
+    manager = BackgroundTaskManager()
+    task_id = "configured-timeout-test"
+    db.execute_query(
+        "INSERT INTO novels (id, title, target_chapters, chapter_length) VALUES (?, ?, ?, ?)",
+        ("novel-timeout", "Timeout Test Novel", 1, 1000),
+    )
+    config = GenerationConfig(
+        novel_id="novel-timeout",
+        total_chapters=1,
+        chapter_length=1000,
+        sequential_generation=True,
+        checkpoint_interval=1,
+        chapter_timeout_seconds=600,
+    )
+
+    class SlowEngine:
+        def __init__(self, config):
+            self.config = config
+            self.quality_results = {}
+
+        async def generate_single_chapter(self, chapter_number, novel_id):
+            await asyncio.sleep(30)
+
+        def get_statistics(self):
+            return {"fake": True}
+
+    monkeypatch.setattr("web.api.services.task_manager.ChapterGenerationEngine", SlowEngine)
+    monkeypatch.setattr(manager._checkpoint_manager, "save_checkpoint", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        BackgroundTaskManager,
+        "_chapter_timeout_seconds",
+        staticmethod(lambda _config: 0.01),
+    )
+
+    await manager.start_full_novel_generation(config, task_id=task_id)
+    await manager._tasks[task_id]
+
+    status = await manager.get_task_status(task_id)
+    assert status["status"] == "completed"
+    assert status["failed_chapter_numbers"] == [1]
+
+    events = await manager.get_task_events(task_id, limit=10)
+    failed_events = [event for event in events["events"] if event["event_type"] == "chapter_failed"]
+    assert failed_events
+    assert failed_events[0]["payload"]["error_category"] == "timeout_or_empty_result"
+    assert failed_events[0]["payload"]["chapter_timeout_seconds"] == 0.01
+
+    async with progress_tracker._lock:
+        progress_tracker._progresses.pop(task_id, None)
+        progress_tracker._callbacks.pop(task_id, None)
 
 
 @pytest.mark.asyncio

@@ -157,6 +157,21 @@
       </div>
     </div>
 
+    <div class="form-group">
+      <label>单章超时保护</label>
+      <input
+        type="number"
+        :value="config.chapter_timeout_seconds"
+        @input="$emit('update:config', { ...config, chapter_timeout_seconds: Number($event.target.value) })"
+        min="60"
+        max="3600"
+        step="60"
+        placeholder="例如：600"
+        class="input-gothic"
+      />
+      <small>60-3600 秒；当前约 {{ Math.round((config.chapter_timeout_seconds || 600) / 60) }} 分钟</small>
+    </div>
+
     <div class="form-group checkbox-group">
       <label>
         <input type="checkbox" :checked="config.enable_quality_check" @change="$emit('update:config', { ...config, enable_quality_check: $event.target.checked })" />

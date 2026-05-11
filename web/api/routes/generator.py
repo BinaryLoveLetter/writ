@@ -102,6 +102,7 @@ class StartGenerationRequest(BaseModel):
     context_window: int = 5
     enable_volume_summary: bool = True
     checkpoint_interval: int = 5
+    chapter_timeout_seconds: int = 600
 
 
 @router.get("/presets")
@@ -131,6 +132,9 @@ async def start_full_novel_generation(request: StartGenerationRequest):
         
         if request.chapter_length < 1000 or request.chapter_length > 10000:
             raise HTTPException(status_code=400, detail="每章字数必须在1000-10000之间")
+
+        if request.chapter_timeout_seconds < 60 or request.chapter_timeout_seconds > 3600:
+            raise HTTPException(status_code=400, detail="单章生成超时必须在60-3600秒之间")
         
         scale = None
         if request.scale:
@@ -171,7 +175,8 @@ async def start_full_novel_generation(request: StartGenerationRequest):
             sequential_generation=sequential,
             context_window=request.context_window,
             enable_volume_summary=request.enable_volume_summary,
-            checkpoint_interval=request.checkpoint_interval
+            checkpoint_interval=request.checkpoint_interval,
+            chapter_timeout_seconds=request.chapter_timeout_seconds
         )
         
         task_id = await task_manager.start_full_novel_generation(config)
@@ -767,6 +772,7 @@ class OneClickRequest(BaseModel):
     sequential_generation: Optional[bool] = None
     context_window: int = 5
     enable_volume_summary: bool = True
+    chapter_timeout_seconds: int = 600
     selected_variant: Optional[dict] = None
     world_setting: Optional[str] = None
 
@@ -1217,7 +1223,8 @@ async def _pipeline_generate_outline_and_start(
             scale=scale,
             sequential_generation=sequential,
             context_window=request.context_window,
-            enable_volume_summary=request.enable_volume_summary
+            enable_volume_summary=request.enable_volume_summary,
+            chapter_timeout_seconds=request.chapter_timeout_seconds
         )
 
         task_id = await task_manager.start_full_novel_generation(config)

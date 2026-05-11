@@ -88,7 +88,8 @@ export function useGenerator(novelId) {
     api_rate_limit: 10,
     sequential_generation: true,
     context_window: 5,
-    enable_volume_summary: true
+    enable_volume_summary: true,
+    chapter_timeout_seconds: 600
   })
 
   const isGenerating = ref(false)
@@ -121,7 +122,9 @@ export function useGenerator(novelId) {
     config.value.total_chapters >= 1 &&
     config.value.total_chapters <= 1000 &&
     config.value.chapter_length >= 1000 &&
-    config.value.chapter_length <= 10000
+    config.value.chapter_length <= 10000 &&
+    config.value.chapter_timeout_seconds >= 60 &&
+    config.value.chapter_timeout_seconds <= 3600
   )
 
   const estimatedTime = computed(() => {
@@ -238,6 +241,7 @@ export function useGenerator(novelId) {
         sequential_generation: config.value.sequential_generation,
         context_window: config.value.context_window,
         enable_volume_summary: config.value.enable_volume_summary,
+        chapter_timeout_seconds: config.value.chapter_timeout_seconds,
       }
 
       if (selectedScale.value !== 'custom') payload.scale = selectedScale.value

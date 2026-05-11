@@ -66,6 +66,7 @@ def test_live_drill_dry_run_writes_stats_only_report(tmp_path):
         export_formats=["json", "txt"],
         report_output=str(report),
         dry_run=True,
+        chapter_timeout_seconds=1200,
     )
 
     result = runner.run()
@@ -75,7 +76,9 @@ def test_live_drill_dry_run_writes_stats_only_report(tmp_path):
     assert result["llm_calls"] is False
     assert result["content_included"] is False
     assert result["token_budget"]["estimated_total_tokens"] == 15600
+    assert result["chapter_timeout_seconds"] == 1200
     assert result["breakpoint_chapters"] == [1, 3]
+    assert payload["chapter_timeout_seconds"] == 1200
     assert payload["export_formats"] == ["json", "txt"]
     assert "LLM_API_KEY" not in report.read_text(encoding="utf-8")
     assert "content" not in payload
@@ -90,6 +93,7 @@ def test_live_drill_writes_metadata_only_failure_report(tmp_path, monkeypatch):
         breakpoint_chapters=[2],
         export_formats=["json", "txt"],
         report_output=str(report),
+        chapter_timeout_seconds=900,
     )
     runner.novel_id = "novel-failure"
     runner.task_id = "task-failure"
@@ -125,7 +129,34 @@ def test_live_drill_writes_metadata_only_failure_report(tmp_path, monkeypatch):
     assert payload["completed"] is False
     assert payload["llm_calls"] is True
     assert payload["content_included"] is False
+    assert payload["chapter_timeout_seconds"] == 900
     assert payload["error_type"] == "RuntimeError"
     assert payload["last_status"]["failed_chapter_numbers"] == [2]
     assert "chapter body should not appear" not in rendered
     assert "LLM_API_KEY" not in rendered
+
+
+def test_live_drill_start_generation_sends_chapter_timeout(monkeypatch):
+    runner = LiveE2E(
+        "http://127.0.0.1:8000",
+        3,
+        1000,
+        chapter_timeout_seconds=1200,
+    )
+    runner.novel_id = "novel-timeout"
+    captured = {}
+
+    def fake_call(method, path, *, data=None, **kwargs):
+        captured["method"] = method
+        captured["path"] = path
+        captured["data"] = data
+        return {"data": {"task_id": "task-timeout"}}
+
+    monkeypatch.setattr(runner, "call", fake_call)
+
+    runner._start_generation()
+
+    assert runner.task_id == "task-timeout"
+    assert captured["method"] == "POST"
+    assert captured["path"] == "/generator/start"
+    assert captured["data"]["chapter_timeout_seconds"] == 1200

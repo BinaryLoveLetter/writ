@@ -69,7 +69,8 @@ describe('useGenerator pipeline flow', () => {
     await generator.continueTask()
 
     expect(axios.post).toHaveBeenNthCalledWith(1, '/generator/start', expect.objectContaining({
-      novel_id: 'novel-1'
+      novel_id: 'novel-1',
+      chapter_timeout_seconds: 600
     }))
     expect(axios.post).toHaveBeenNthCalledWith(2, '/generator/pause/task-1')
     expect(axios.post).toHaveBeenNthCalledWith(3, '/generator/continue/task-1')

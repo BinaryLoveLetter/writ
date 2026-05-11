@@ -55,6 +55,16 @@ class BackgroundTaskManager:
         self._task_store = GenerationTaskStore()
         self._task_lease_owners: Dict[str, str] = {}
         self._task_lease_heartbeats: Dict[str, asyncio.Task] = {}
+
+    @staticmethod
+    def _chapter_timeout_seconds(config: GenerationConfig) -> float:
+        timeout = getattr(config, "chapter_timeout_seconds", CHAPTER_GENERATION_TIMEOUT)
+        try:
+            timeout_value = float(timeout)
+        except (TypeError, ValueError):
+            return float(CHAPTER_GENERATION_TIMEOUT)
+        timeout_value = max(1.0, timeout_value)
+        return int(timeout_value) if timeout_value.is_integer() else timeout_value
     
     async def start_full_novel_generation(
         self,
@@ -128,6 +138,7 @@ class BackgroundTaskManager:
                 "chapter_length": config.chapter_length,
                 "sequential_generation": config.sequential_generation,
                 "start_chapter": start_chapter,
+                "chapter_timeout_seconds": self._chapter_timeout_seconds(config),
             },
         )
 
@@ -189,7 +200,10 @@ class BackgroundTaskManager:
                 task_id,
                 "task_running",
                 message="生成任务进入运行状态。",
-                payload={"start_chapter": start_chapter},
+                payload={
+                    "start_chapter": start_chapter,
+                    "chapter_timeout_seconds": self._chapter_timeout_seconds(config),
+                },
             )
             
             if config.volumes:
@@ -255,6 +269,7 @@ class BackgroundTaskManager:
         total_failed = 0
         
         completed_chapters = await self._get_completed_chapters(task_id)
+        chapter_timeout = self._chapter_timeout_seconds(config)
 
         for volume in config.volumes:
             if not self._running:
@@ -283,10 +298,10 @@ class BackgroundTaskManager:
                             chapter_number=chapter_num,
                             novel_id=config.novel_id
                         ),
-                        timeout=CHAPTER_GENERATION_TIMEOUT
+                        timeout=chapter_timeout
                     )
                 except asyncio.TimeoutError:
-                    logger.error(f"第{chapter_num}章生成超时（{CHAPTER_GENERATION_TIMEOUT}秒），跳过")
+                    logger.error(f"第{chapter_num}章生成超时（{chapter_timeout:g}秒），跳过")
                     result = None
                 
                 if result:
@@ -316,6 +331,10 @@ class BackgroundTaskManager:
                         severity="warning",
                         chapter_number=chapter_num,
                         message=f"第{chapter_num}章生成失败。",
+                        payload={
+                            "error_category": "timeout_or_empty_result",
+                            "chapter_timeout_seconds": chapter_timeout,
+                        },
                     )
                 
                 if self._should_save_checkpoint(chapter_num, config):
@@ -360,6 +379,7 @@ class BackgroundTaskManager:
         total_failed = 0
         
         completed_chapters = await self._get_completed_chapters(task_id)
+        chapter_timeout = self._chapter_timeout_seconds(config)
 
         for chapter_num in range(start_chapter, config.total_chapters + 1):
             if chapter_num in completed_chapters:
@@ -376,10 +396,10 @@ class BackgroundTaskManager:
                         chapter_number=chapter_num,
                         novel_id=config.novel_id
                     ),
-                    timeout=CHAPTER_GENERATION_TIMEOUT
+                    timeout=chapter_timeout
                 )
             except asyncio.TimeoutError:
-                logger.error(f"第{chapter_num}章生成超时（{CHAPTER_GENERATION_TIMEOUT}秒），跳过")
+                logger.error(f"第{chapter_num}章生成超时（{chapter_timeout:g}秒），跳过")
                 result = None
             
             if result:
@@ -409,7 +429,10 @@ class BackgroundTaskManager:
                     severity="warning",
                     chapter_number=chapter_num,
                     message=f"第{chapter_num}章生成失败或超时。",
-                    payload={"error_category": "timeout_or_empty_result"},
+                    payload={
+                        "error_category": "timeout_or_empty_result",
+                        "chapter_timeout_seconds": chapter_timeout,
+                    },
                 )
             
             if self._should_save_checkpoint(chapter_num, config):
@@ -446,6 +469,7 @@ class BackgroundTaskManager:
         self._task_engines[task_id] = engine
         semaphore = asyncio.Semaphore(config.max_concurrent)
         completed_chapters = await self._get_completed_chapters(task_id)
+        chapter_timeout = self._chapter_timeout_seconds(config)
         
         async def generate_with_semaphore(chapter_num: int):
             async with semaphore:
@@ -463,9 +487,10 @@ class BackgroundTaskManager:
                             chapter_number=chapter_num,
                             novel_id=config.novel_id
                         ),
-                        timeout=CHAPTER_GENERATION_TIMEOUT
+                        timeout=chapter_timeout
                     )
                 except asyncio.TimeoutError:
+                    logger.error(f"第{chapter_num}章生成超时（{chapter_timeout:g}秒），跳过")
                     result = None
                 
                 if result:
@@ -493,7 +518,10 @@ class BackgroundTaskManager:
                         severity="warning",
                         chapter_number=chapter_num,
                         message=f"第{chapter_num}章生成失败或超时。",
-                        payload={"error_category": "timeout_or_empty_result"},
+                        payload={
+                            "error_category": "timeout_or_empty_result",
+                            "chapter_timeout_seconds": chapter_timeout,
+                        },
                     )
                 
                 if self._should_save_checkpoint(chapter_num, config):

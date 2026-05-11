@@ -155,6 +155,12 @@ class GenerationConfig(BaseModel):
     context_window: int = Field(ge=1, le=20, default=5, description="上下文窗口（最近N章摘要）")
     enable_volume_summary: bool = Field(default=True, description="启用卷级摘要（长篇推荐）")
     checkpoint_interval: int = Field(ge=1, le=100, default=5, description="每隔N章保存一次检查点")
+    chapter_timeout_seconds: int = Field(
+        ge=60,
+        le=3600,
+        default=600,
+        description="Per-chapter generation timeout in seconds",
+    )
 
 
 class TaskProgress(BaseModel):

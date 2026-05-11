@@ -128,6 +128,7 @@ class LiveE2E:
         dry_run: bool = False,
         profile: str = "custom",
         max_failures: int = 1,
+        chapter_timeout_seconds: int = 600,
     ):
         self.root_url = root_url.rstrip("/")
         self.api_url = f"{self.root_url}/api"
@@ -140,6 +141,7 @@ class LiveE2E:
         self.dry_run = dry_run
         self.profile = profile
         self.max_failures = max_failures
+        self.chapter_timeout_seconds = chapter_timeout_seconds
         self.session = requests.Session()
         self.session.trust_env = False
         self.novel_id = ""
@@ -313,6 +315,7 @@ class LiveE2E:
                 "context_window": 1,
                 "enable_volume_summary": False,
                 "checkpoint_interval": 1,
+                "chapter_timeout_seconds": self.chapter_timeout_seconds,
             },
         )
         self.task_id = body["data"]["task_id"]
@@ -393,6 +396,7 @@ class LiveE2E:
             "task_id": self.task_id,
             "chapters": self.chapters,
             "chapter_length": self.chapter_length,
+            "chapter_timeout_seconds": self.chapter_timeout_seconds,
             "token_budget": estimate_token_budget(self.chapters, self.chapter_length),
             "max_failures": self.max_failures,
             "breakpoint_chapters": self.breakpoint_chapters,
@@ -508,6 +512,7 @@ class LiveE2E:
             "root_url": self.root_url,
             "chapters": self.chapters,
             "chapter_length": self.chapter_length,
+            "chapter_timeout_seconds": self.chapter_timeout_seconds,
             "token_budget": estimate_token_budget(self.chapters, self.chapter_length),
             "max_failures": self.max_failures,
             "breakpoint_chapters": self.breakpoint_chapters,
@@ -538,6 +543,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-chapters", type=int, default=30)
     parser.add_argument("--max-estimated-tokens", type=int, default=200000)
     parser.add_argument("--max-failures", type=int, default=1)
+    parser.add_argument(
+        "--chapter-timeout-seconds",
+        type=int,
+        default=600,
+        help="Backend per-chapter generation timeout to request for this drill.",
+    )
     parser.add_argument("--allow-large", action="store_true", help="Allow runs beyond the default chapter/token guardrails.")
     parser.add_argument("--dry-run", action="store_true", help="Validate the drill plan without calling the backend or LLM.")
     parser.add_argument("--keep-data", action="store_true")
@@ -546,6 +557,8 @@ def main(argv: list[str] | None = None) -> int:
     chapters = args.chapters if args.chapters is not None else profile_defaults["chapters"]
     chapter_length = args.chapter_length if args.chapter_length is not None else profile_defaults["chapter_length"]
     breakpoint_count = args.breakpoint_count if args.breakpoint_count is not None else profile_defaults["breakpoint_count"]
+    if args.chapter_timeout_seconds < 60 or args.chapter_timeout_seconds > 3600:
+        raise ValueError("--chapter-timeout-seconds must be between 60 and 3600.")
     token_budget = estimate_token_budget(chapters, chapter_length)
     validate_cost_guards(
         chapters=chapters,
@@ -567,6 +580,7 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
         profile=args.profile,
         max_failures=args.max_failures,
+        chapter_timeout_seconds=args.chapter_timeout_seconds,
     )
     try:
         result = runner.run()

@@ -40,6 +40,35 @@ Observed live result:
 - No live report, local database, generated manuscript, backend logs, or API key
   values are committed.
 
+## M105 Result: Configurable Chapter Timeout
+
+Date: 2026-05-11
+
+Completed:
+
+- Added `GenerationConfig.chapter_timeout_seconds` with a default of 600
+  seconds and a guarded range of 60-3600 seconds.
+- `/api/generator/start` and the one-click pipeline now pass the configured
+  timeout into background generation tasks.
+- Sequential, concurrent, and volume generation paths now use the configured
+  timeout instead of the hard-coded 600 second value.
+- Task diagnostic events now include `chapter_timeout_seconds` in
+  `task_started`, `task_running`, and timeout/empty-result chapter failure
+  payloads.
+- The Web generator config exposes the timeout field and sends it with start
+  requests.
+- `scripts/live_minimax_e2e_check.py` accepts `--chapter-timeout-seconds` and
+  records the selected value in metadata-only dry-run/live/failure reports.
+
+Verification:
+
+- `python -m py_compile web\api\services\task_manager.py web\api\services\novel_generator.py web\api\routes\generator.py scripts\live_minimax_e2e_check.py tests\test_generation_resume.py tests\test_live_minimax_e2e_check.py`
+- `pytest -q tests/test_generation_resume.py tests/test_live_minimax_e2e_check.py tests/test_api_smoke.py --basetemp=.tmp\pytest_m105_relevant -p no:cacheprovider` = 26 passed
+- `pytest -q --basetemp=.tmp\pytest_m105_full -p no:cacheprovider` = 173 passed
+- `npm test -- --run` = 63 passed
+- `npm run build` passed
+- `python scripts\live_minimax_e2e_check.py --dry-run --profile medium --chapters 10 --chapter-length 1500 --chapter-timeout-seconds 1200 --breakpoint-chapters 1,3,6 --export-formats json,txt,markdown --report-output .tmp\m105_live_minimax_dry_report.json` passed with `llm_calls=false` and `content_included=false`
+
 ## Engineering Follow-Up From M104
 
 Completed in M104:
@@ -56,8 +85,9 @@ Completed in M104:
 
 Remaining technical risks:
 
-- Long chapter generation can exceed the current 600 second backend chapter
-  timeout with MiniMax-M2.7 at 1500 target words and richer context.
+- Long chapter generation can still exceed the selected timeout with
+  MiniMax-M2.7 at 1500 target words and richer context; M105 makes this
+  configurable and visible, but it does not prove the best production value.
 - Reference style retrieval degraded to keyword search in this environment when
   optional semantic dependencies failed to import.
 - The failed live task is intentionally left in local ignored data for manual
@@ -65,14 +95,13 @@ Remaining technical risks:
 
 ## Next Recommended Slice
 
-M105 should make long runs more tolerant without hiding quality failures:
+M106 should calibrate the new timeout setting with a controlled live run:
 
-1. Add a configurable per-chapter timeout for generation tasks, with a safe
-   production default and clear docs.
-2. Add a "failed chapter resume/retry" live drill path that can continue after a
-   chapter timeout without recreating the whole novel.
-3. Capture metadata-only timeout categories in the task center and release
-   reports, so operators can distinguish provider latency from content-quality
-   blockers.
-4. Re-run a controlled 6-10 chapter MiniMax trial after the timeout and retry
-   behavior is adjusted.
+1. Re-run a controlled 6-10 chapter MiniMax trial with
+   `--chapter-timeout-seconds 1200` or `1800`, keeping reports metadata-only.
+2. Decide the recommended longform timeout profile from observed chapter
+   latency rather than guessing.
+3. Add an explicit failed-chapter retry drill if the next live run still leaves
+   isolated failed chapters after timeout adjustment.
+4. Continue separating provider latency, content-quality blockers, and manual
+   operator intervention in task reports.
