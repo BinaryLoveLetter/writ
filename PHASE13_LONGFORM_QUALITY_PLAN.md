@@ -69,6 +69,54 @@ Verification:
 - `npm run build` passed
 - `python scripts\live_minimax_e2e_check.py --dry-run --profile medium --chapters 10 --chapter-length 1500 --chapter-timeout-seconds 1200 --breakpoint-chapters 1,3,6 --export-formats json,txt,markdown --report-output .tmp\m105_live_minimax_dry_report.json` passed with `llm_calls=false` and `content_included=false`
 
+## M106 Result: MiniMax Timeout Calibration
+
+Date: 2026-05-11
+
+Command shape:
+
+```powershell
+python scripts\live_minimax_e2e_check.py --root-url http://127.0.0.1:<port> --profile medium --chapters 6 --chapter-length 1500 --chapter-timeout-seconds 1200 --breakpoint-chapters 1,3 --export-formats json,txt,markdown --report-output .tmp\m106_live_minimax_report.json --keep-data --max-failures 2
+```
+
+Observed live result:
+
+- Real MiniMax connectivity passed before the calibration run.
+- The controlled run completed 6/6 chapters with 0 failed chapters.
+- Breakpoint cancellation and resume passed after chapters 1 and 3
+  (`resume_count=2`).
+- The run used `chapter_timeout_seconds=1200`; the live drill wait budget is
+  now derived from remaining chapters instead of one fixed outer timeout.
+- Estimated budget was 9000 target words and 23400 total tokens.
+- Export metadata: JSON 6 chapters / 13580 words; TXT 13948 chars; Markdown
+  13745 chars.
+- Backend publish-readiness API passed with score 92, 0 blockers, and 2
+  warnings: low conflict-rate metadata and missing self-check coverage.
+- The generated report and backend APIs continued to mark
+  `content_included=false`; `.tmp` reports, local database, logs, manuscript
+  output, and API key values are not committed.
+
+Script hardening completed in M106:
+
+- `scripts/live_minimax_e2e_check.py` now records `status_poll_count` and safe
+  per-chapter completed/failed observations in reports.
+- Completion observations preserve the first observed completion time instead
+  of being overwritten by later polling.
+- The live drill publish-readiness check now calls the active backend API so it
+  reads the same `DB_DIR` as the generation task. During this run, the old
+  local-readiness path returned a false score of 0 because it was pointed at a
+  different database; the backend API result was the reliable score of 92.
+- Metadata reports are written as ASCII-safe JSON and status strings are
+  redacted through the same safe text path used for errors.
+
+Calibration decision:
+
+- For the current medium longform profile (6 chapters, 1500 target words per
+  chapter, MiniMax-M2.7), `chapter_timeout_seconds=1200` is a workable default.
+- This does not yet prove full unattended stability for 10+ chapters or richer
+  context; it only closes the M104 timeout failure for a controlled 6-chapter
+  sample.
+
 ## Engineering Follow-Up From M104
 
 Completed in M104:
@@ -85,9 +133,9 @@ Completed in M104:
 
 Remaining technical risks:
 
-- Long chapter generation can still exceed the selected timeout with
-  MiniMax-M2.7 at 1500 target words and richer context; M105 makes this
-  configurable and visible, but it does not prove the best production value.
+- Longer runs can still exceed the selected timeout with MiniMax-M2.7 at 1500
+  target words and richer context; M106 calibrated the 6-chapter medium case,
+  but it does not prove the best value for 10+ chapter unattended runs.
 - Reference style retrieval degraded to keyword search in this environment when
   optional semantic dependencies failed to import.
 - The failed live task is intentionally left in local ignored data for manual
@@ -95,13 +143,14 @@ Remaining technical risks:
 
 ## Next Recommended Slice
 
-M106 should calibrate the new timeout setting with a controlled live run:
+M107 should close the remaining reliability and quality warnings:
 
-1. Re-run a controlled 6-10 chapter MiniMax trial with
-   `--chapter-timeout-seconds 1200` or `1800`, keeping reports metadata-only.
-2. Decide the recommended longform timeout profile from observed chapter
-   latency rather than guessing.
-3. Add an explicit failed-chapter retry drill if the next live run still leaves
-   isolated failed chapters after timeout adjustment.
-4. Continue separating provider latency, content-quality blockers, and manual
+1. Add an explicit failed-chapter retry drill using a synthetic failed chapter
+   state first, then reserve live MiniMax retry testing for a smaller follow-up
+   if the synthetic path exposes no issues.
+2. Add or document the post-generation self-check queue step so publish
+   readiness warnings can be cleared after a successful longform run.
+3. Investigate the optional semantic retrieval import failure that caused
+   reference search to degrade to keyword search in this environment.
+4. Continue separating provider latency, content-quality warnings, and manual
    operator intervention in task reports.

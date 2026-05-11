@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import requests
 
@@ -148,6 +149,9 @@ class LiveE2E:
         self.task_id = ""
         self.resume_count = 0
         self.last_status: dict[str, Any] = {}
+        self.status_poll_count = 0
+        self.generation_started_monotonic = 0.0
+        self.chapter_observations: dict[int, dict[str, Any]] = {}
 
     def _reset_session(self) -> None:
         self.session.close()
@@ -319,13 +323,17 @@ class LiveE2E:
             },
         )
         self.task_id = body["data"]["task_id"]
+        self.generation_started_monotonic = time.monotonic()
         print(f"Task started: {self.task_id}")
 
     def _cancel_after_chapter(self, chapter_number: int) -> None:
-        deadline = time.monotonic() + SLOW_TIMEOUT
+        already_completed = int(self.last_status.get("completed_chapters") or 0)
+        wait_seconds = self._wait_budget_seconds(chapter_number - already_completed)
+        deadline = time.monotonic() + wait_seconds
         while time.monotonic() < deadline:
             status = self.call("GET", f"/generator/status/{self.task_id}")["data"]
             self.last_status = status
+            self._observe_status(status)
             print(
                 f"Status: {status['status']} "
                 f"{status['completed_chapters']}/{status['total_chapters']} "
@@ -343,7 +351,9 @@ class LiveE2E:
                 raise RuntimeError(f"Cancellation target chapter {chapter_number} failed before checkpoint target: {status}")
             self._enforce_failure_guard(status)
             time.sleep(5)
-        raise TimeoutError(f"Timed out waiting for chapter {chapter_number} before cancellation.")
+        raise TimeoutError(
+            f"Timed out after {wait_seconds}s waiting for chapter {chapter_number} before cancellation."
+        )
 
     def _resume_generation(self) -> None:
         body = self.call("POST", f"/generator/resume/{self.task_id}")
@@ -351,12 +361,15 @@ class LiveE2E:
         print(f"Resumed from chapter {body['data']['resumed_from_chapter']}")
 
     def _wait_for_status(self, terminal_statuses: set[str]) -> dict[str, Any]:
-        deadline = time.monotonic() + SLOW_TIMEOUT
+        remaining_chapters = max(1, self.chapters - int(self.last_status.get("completed_chapters") or 0))
+        wait_seconds = self._wait_budget_seconds(remaining_chapters)
+        deadline = time.monotonic() + wait_seconds
         last_status = {}
         while time.monotonic() < deadline:
             status = self.call("GET", f"/generator/status/{self.task_id}")["data"]
             self.last_status = status
             last_status = status
+            self._observe_status(status)
             print(
                 f"Status: {status['status']} "
                 f"{status['completed_chapters']}/{status['total_chapters']} "
@@ -368,7 +381,61 @@ class LiveE2E:
                 return status
             self._enforce_failure_guard(status)
             time.sleep(5)
-        raise TimeoutError(f"Timed out waiting for {terminal_statuses}; last={last_status}")
+        raise TimeoutError(f"Timed out after {wait_seconds}s waiting for {terminal_statuses}; last={last_status}")
+
+    def _wait_budget_seconds(self, remaining_chapters: int = 1) -> int:
+        safe_remaining = max(1, int(remaining_chapters or 1))
+        return max(SLOW_TIMEOUT, int(self.chapter_timeout_seconds) * safe_remaining + 300)
+
+    def _observe_status(self, status: dict[str, Any]) -> None:
+        self.status_poll_count += 1
+        if not self.generation_started_monotonic:
+            self.generation_started_monotonic = time.monotonic()
+        elapsed = round(time.monotonic() - self.generation_started_monotonic, 2)
+        observed_at = datetime.now(timezone.utc).isoformat()
+
+        for chapter_number in self._status_chapter_numbers(status, "completed_chapter_numbers", "completed_chapters"):
+            existing = self.chapter_observations.get(chapter_number)
+            if not existing or existing.get("outcome") != "completed":
+                self.chapter_observations[chapter_number] = {
+                    "chapter_number": chapter_number,
+                    "outcome": "completed",
+                    "observed_at": observed_at,
+                    "elapsed_seconds": elapsed,
+                }
+
+        completed = set(self._status_chapter_numbers(status, "completed_chapter_numbers", "completed_chapters"))
+        for chapter_number in self._status_chapter_numbers(status, "failed_chapter_numbers", "failed_chapters"):
+            if chapter_number in completed:
+                continue
+            self.chapter_observations.setdefault(
+                chapter_number,
+                {
+                    "chapter_number": chapter_number,
+                    "outcome": "failed",
+                    "observed_at": observed_at,
+                    "elapsed_seconds": elapsed,
+                },
+            )
+
+    @staticmethod
+    def _status_chapter_numbers(status: dict[str, Any], numbers_key: str, count_key: str) -> list[int]:
+        raw_numbers = status.get(numbers_key)
+        if isinstance(raw_numbers, list):
+            numbers = []
+            for item in raw_numbers:
+                try:
+                    chapter_number = int(item)
+                except (TypeError, ValueError):
+                    continue
+                if chapter_number > 0:
+                    numbers.append(chapter_number)
+            return sorted(set(numbers))
+        try:
+            count = int(status.get(count_key) or 0)
+        except (TypeError, ValueError):
+            count = 0
+        return list(range(1, max(0, count) + 1))
 
     def _enforce_failure_guard(self, status: dict[str, Any]) -> None:
         failed = int(status.get("failed_chapters") or 0)
@@ -399,6 +466,7 @@ class LiveE2E:
             "chapter_timeout_seconds": self.chapter_timeout_seconds,
             "token_budget": estimate_token_budget(self.chapters, self.chapter_length),
             "max_failures": self.max_failures,
+            "wait_timeout_seconds": self._wait_budget_seconds(),
             "breakpoint_chapters": self.breakpoint_chapters,
             "resume_count": self.resume_count,
             "export_formats": self.export_formats,
@@ -406,6 +474,8 @@ class LiveE2E:
             "readiness_passed": readiness["passed"] if readiness else None,
             "readiness_score": readiness["score"] if readiness else None,
             "last_status": self._safe_status(self.last_status),
+            "status_poll_count": self.status_poll_count,
+            "chapter_observations": list(self._safe_chapter_observations()),
             "llm_calls": True,
             "content_included": False,
         }
@@ -417,9 +487,8 @@ class LiveE2E:
             "error_message": self._redact_text(str(exc))[:500],
         }
 
-    @staticmethod
-    def _safe_status(status: dict[str, Any]) -> dict[str, Any]:
-        safe_keys = {
+    def _safe_status(self, status: dict[str, Any]) -> dict[str, Any]:
+        safe_keys = (
             "task_id",
             "novel_id",
             "status",
@@ -436,8 +505,17 @@ class LiveE2E:
             "is_resumable",
             "recovery_hint",
             "error_message",
-        }
-        return {key: status.get(key) for key in safe_keys if key in status}
+        )
+        return {key: self._safe_report_value(status.get(key)) for key in safe_keys if key in status}
+
+    def _safe_report_value(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self._redact_text(value)
+        if isinstance(value, list):
+            return [self._safe_report_value(item) for item in value]
+        if isinstance(value, dict):
+            return {str(key): self._safe_report_value(item) for key, item in value.items()}
+        return value
 
     @staticmethod
     def _redact_text(text: object) -> str:
@@ -484,19 +562,17 @@ class LiveE2E:
         return exports
 
     def _run_publish_readiness(self) -> dict[str, Any]:
-        from web.api.services.publish_readiness import ReadinessOptions, evaluate_novel_publish_readiness
-
-        result = evaluate_novel_publish_readiness(
-            self.novel_id,
-            ReadinessOptions(
-                min_progress_pct=100.0,
-                min_overall_health=40.0,
-                min_chapter_word_ratio=0.25,
-                max_avg_slop_score=30.0,
-                max_chapter_slop_score=30.0,
-                require_self_checks=False,
-            ),
+        query = urlencode(
+            {
+                "min_progress_pct": 100.0,
+                "min_overall_health": 40.0,
+                "min_chapter_word_ratio": 0.25,
+                "max_avg_slop_score": 30.0,
+                "max_chapter_slop_score": 30.0,
+                "require_self_checks": "false",
+            }
         )
+        result = self.call("GET", f"/novels/{self.novel_id}/publish-readiness?{query}")["data"]
         print(f"Publish readiness: passed={result['passed']} score={result['score']}")
         if not result["passed"]:
             blockers = [i for i in result["issues"] if i["severity"] == "blocker"]
@@ -515,6 +591,7 @@ class LiveE2E:
             "chapter_timeout_seconds": self.chapter_timeout_seconds,
             "token_budget": estimate_token_budget(self.chapters, self.chapter_length),
             "max_failures": self.max_failures,
+            "wait_timeout_seconds": self._wait_budget_seconds(),
             "breakpoint_chapters": self.breakpoint_chapters,
             "export_formats": self.export_formats,
             "report_output": str(self.report_output) if self.report_output else "",
@@ -522,11 +599,17 @@ class LiveE2E:
             "content_included": False,
         }
 
+    def _safe_chapter_observations(self) -> list[dict[str, Any]]:
+        return [
+            self.chapter_observations[chapter_number]
+            for chapter_number in sorted(self.chapter_observations)
+        ]
+
     def _write_report(self, result: dict[str, Any]) -> None:
         if not self.report_output:
             return
         self.report_output.parent.mkdir(parents=True, exist_ok=True)
-        self.report_output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        self.report_output.write_text(json.dumps(result, ensure_ascii=True, indent=2) + "\n", encoding="utf-8")
         print(f"Report written: {self.report_output}")
 
 

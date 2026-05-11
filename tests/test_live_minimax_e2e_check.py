@@ -1,4 +1,5 @@
 import json
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -77,8 +78,10 @@ def test_live_drill_dry_run_writes_stats_only_report(tmp_path):
     assert result["content_included"] is False
     assert result["token_budget"]["estimated_total_tokens"] == 15600
     assert result["chapter_timeout_seconds"] == 1200
+    assert result["wait_timeout_seconds"] == 1500
     assert result["breakpoint_chapters"] == [1, 3]
     assert payload["chapter_timeout_seconds"] == 1200
+    assert payload["wait_timeout_seconds"] == 1500
     assert payload["export_formats"] == ["json", "txt"]
     assert "LLM_API_KEY" not in report.read_text(encoding="utf-8")
     assert "content" not in payload
@@ -130,10 +133,37 @@ def test_live_drill_writes_metadata_only_failure_report(tmp_path, monkeypatch):
     assert payload["llm_calls"] is True
     assert payload["content_included"] is False
     assert payload["chapter_timeout_seconds"] == 900
+    assert payload["wait_timeout_seconds"] == 1200
     assert payload["error_type"] == "RuntimeError"
     assert payload["last_status"]["failed_chapter_numbers"] == [2]
     assert "chapter body should not appear" not in rendered
     assert "LLM_API_KEY" not in rendered
+
+
+def test_live_drill_report_writes_ascii_safe_status_metadata(tmp_path):
+    report = tmp_path / "status-report.json"
+    runner = LiveE2E(
+        "http://127.0.0.1:8000",
+        2,
+        1000,
+        report_output=str(report),
+    )
+    runner.last_status = {
+        "status": "completed",
+        "completed_chapters": 2,
+        "failed_chapters": 0,
+        "recovery_hint": "存在断点，可作为恢复保险。",
+        "unsafe_content": "chapter body should not appear",
+    }
+
+    runner._write_report(runner._result_payload(completed=True))
+    raw = report.read_text(encoding="utf-8")
+    payload = json.loads(raw)
+
+    assert "\\u5b58\\u5728\\u65ad\\u70b9" in raw
+    assert payload["last_status"]["recovery_hint"] == "存在断点，可作为恢复保险。"
+    assert "unsafe_content" not in payload["last_status"]
+    assert "chapter body should not appear" not in raw
 
 
 def test_live_drill_start_generation_sends_chapter_timeout(monkeypatch):
@@ -160,3 +190,73 @@ def test_live_drill_start_generation_sends_chapter_timeout(monkeypatch):
     assert captured["method"] == "POST"
     assert captured["path"] == "/generator/start"
     assert captured["data"]["chapter_timeout_seconds"] == 1200
+
+
+def test_live_drill_publish_readiness_uses_backend_api(monkeypatch):
+    runner = LiveE2E(
+        "http://127.0.0.1:8000",
+        3,
+        1000,
+    )
+    runner.novel_id = "novel-ready"
+    captured = {}
+
+    def fake_call(method, path, **kwargs):
+        captured["method"] = method
+        captured["path"] = path
+        captured["kwargs"] = kwargs
+        return {
+            "data": {
+                "passed": True,
+                "score": 92,
+                "issues": [],
+            }
+        }
+
+    monkeypatch.setattr(runner, "call", fake_call)
+
+    result = runner._run_publish_readiness()
+    parsed = urlsplit(captured["path"])
+    params = parse_qs(parsed.query)
+
+    assert result["passed"] is True
+    assert captured["method"] == "GET"
+    assert parsed.path == "/novels/novel-ready/publish-readiness"
+    assert params["min_progress_pct"] == ["100.0"]
+    assert params["min_overall_health"] == ["40.0"]
+    assert params["min_chapter_word_ratio"] == ["0.25"]
+    assert params["max_avg_slop_score"] == ["30.0"]
+    assert params["max_chapter_slop_score"] == ["30.0"]
+    assert params["require_self_checks"] == ["false"]
+
+
+def test_live_drill_wait_budget_and_chapter_observations_are_metadata_only():
+    runner = LiveE2E(
+        "http://127.0.0.1:8000",
+        6,
+        1000,
+        chapter_timeout_seconds=1200,
+    )
+    runner.generation_started_monotonic = 100.0
+    monkey_status = {
+        "status": "running",
+        "completed_chapters": 2,
+        "failed_chapters": 1,
+        "completed_chapter_numbers": [1, 2],
+        "failed_chapter_numbers": [3],
+        "unsafe_content": "chapter body should not appear",
+    }
+
+    runner._observe_status(monkey_status)
+    first_elapsed = runner.chapter_observations[1]["elapsed_seconds"]
+    runner._observe_status(monkey_status)
+    result = runner._result_payload(completed=False)
+    rendered = json.dumps(result, ensure_ascii=False)
+
+    assert runner._wait_budget_seconds(2) == 2700
+    assert result["status_poll_count"] == 2
+    assert [item["chapter_number"] for item in result["chapter_observations"]] == [1, 2, 3]
+    assert result["chapter_observations"][0]["outcome"] == "completed"
+    assert result["chapter_observations"][0]["elapsed_seconds"] == first_elapsed
+    assert result["chapter_observations"][2]["outcome"] == "failed"
+    assert "chapter body should not appear" not in rendered

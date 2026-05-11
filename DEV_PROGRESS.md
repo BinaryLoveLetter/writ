@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M106: MiniMax timeout calibration and live drill reporting
+- **Date**: 2026-05-11
+- **Summary**: Phase 13 M106 completed a real MiniMax medium calibration run with `chapter_timeout_seconds=1200`: 6/6 chapters completed, 0 failed chapters, breakpoint cancel/resume passed after chapters 1 and 3, and JSON/TXT/Markdown export metadata was produced without committing content. Backend publish-readiness API returned passed=true, score 92, 0 blockers, and 2 warnings (`rhythm.low_conflict_rate`, `self_checks.incomplete`).
+- **Changes**: Extended `scripts/live_minimax_e2e_check.py` with adaptive remaining-chapter wait budgets, status poll counts, safe per-chapter observations, first-observed completion preservation, backend-API publish-readiness checks, and ASCII-safe metadata report writing. The backend API readiness check fixes the isolated `DB_DIR` mismatch found during the live run, where the old local-readiness path reported a false score of 0 while the active backend returned 92.
+- **Changed files**: `scripts/live_minimax_e2e_check.py`, `tests/test_live_minimax_e2e_check.py`, `PHASE13_LONGFORM_QUALITY_PLAN.md`, `DEV_PROGRESS.md`
+- **Verification**: Real MiniMax live run completed with 6/6 chapters, `resume_count=2`, JSON 6 chapters / 13580 words, TXT 13948 chars, Markdown 13745 chars, `llm_calls=true`, `content_included=false`; backend publish-readiness API passed with score 92. `python -m py_compile scripts\live_minimax_e2e_check.py tests\test_live_minimax_e2e_check.py` passed; `pytest -q tests/test_live_minimax_e2e_check.py tests/test_generation_resume.py --basetemp=.tmp\pytest_m106_relevant -p no:cacheprovider` = 28 passed.
+- **Self-review**: This round used the real MiniMax provider and may consume quota, but no real API key, provider secret, manuscript text, prompt payload, `.env.local`, `.tmp` report, local SQLite database, backend log, screenshot, or build artifact is intended for commit. Only safe metadata is recorded here.
+- **Current position / next step**: Phase 13 latest completed milestone is M106. Remaining planned follow-up: M107 failed-chapter retry drill, self-check queue/readiness warning closure, and semantic retrieval dependency investigation.
+- **Commit**: Included in this round git commit after security scan.
+
 ### M105: Configurable longform chapter timeout
 - **Date**: 2026-05-11
 - **Summary**: Phase 13 now has a configurable per-chapter generation timeout instead of relying only on the hard-coded 600 second guard. This directly follows the M104 MiniMax 10-chapter drill, where chapter 3 exceeded the previous backend timeout.
@@ -835,6 +845,7 @@
 ## 变更日志
 
 ### 2026-05-11
+- M106 completed Phase 13 MiniMax timeout calibration: real 6-chapter medium run passed with `chapter_timeout_seconds=1200`, 0 failed chapters, 2 breakpoint resumes, export metadata, backend publish-readiness score 92, and live drill reports now use adaptive wait budgets plus backend API readiness.
 - M105 completed Phase 13 configurable chapter timeout: backend/API/Web/live drill script now accept and report `chapter_timeout_seconds`; full backend baseline is 173 passed, frontend remains 63 passed, build passed, and the 10-chapter MiniMax drill plan passed dry-run with no real LLM call.
 - M104 启动 Phase 13 长篇质量校准：真实 MiniMax 10 章受控演练在第 3 章触发章节超时，live 脚本补齐 metadata-only 失败报告和目标章节失败快速退出；后端基线更新为 170 passed。
 - M103 新增 `RELEASE_BASELINE.md` 发布基线快照，并把生产预检、运行检查和成熟度评估同步到 Python 169 passed / 前端 63 passed / 浏览器 E2E / 全链路生产预检通过的当前状态。
