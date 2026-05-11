@@ -248,6 +248,31 @@ class GenerationTaskStore:
         )
         return [self._event_row_to_record(row) for row in rows]
 
+    def list_recent_events(
+        self,
+        *,
+        novel_id: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        self.ensure_schema()
+        safe_limit = max(1, min(int(limit or 100), 200))
+        if novel_id:
+            rows = db.fetch_all(
+                """SELECT * FROM generation_task_events
+                   WHERE novel_id = ?
+                   ORDER BY created_at DESC
+                   LIMIT ?""",
+                (novel_id, safe_limit),
+            )
+        else:
+            rows = db.fetch_all(
+                """SELECT * FROM generation_task_events
+                   ORDER BY created_at DESC
+                   LIMIT ?""",
+                (safe_limit,),
+            )
+        return [self._event_row_to_record(row) for row in rows]
+
     def event_summary(self, task_id: str) -> dict[str, Any]:
         self.ensure_schema()
         rows = db.fetch_all(

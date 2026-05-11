@@ -11,7 +11,7 @@ from web.api.services.chapter_self_check_plan import (
     REVISION_BATCH_TERMINAL_STATUSES,
     get_low_score_revision_batch,
 )
-from web.api.services.generation_task_store import redact_sensitive_text
+from web.api.services.generation_task_store import GenerationTaskStore, redact_sensitive_text
 from web.database import fetch_all, fetch_one
 
 
@@ -75,6 +75,41 @@ async def get_task_snapshot_detail(
     if normalized_type == "low_score_revision_batch":
         return _revision_batch_task_detail(task_id)
     raise ValueError("unsupported task snapshot type")
+
+
+async def build_unified_task_events(
+    task_manager: Any,
+    *,
+    novel_id: str | None = None,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Build a metadata-only timeline across generation and revision tasks."""
+
+    safe_limit = max(1, min(int(limit or 100), 200))
+    generation_events = _generation_timeline_events(novel_id=novel_id, limit=safe_limit)
+    revision_events = _revision_batch_timeline_events(novel_id=novel_id, limit=safe_limit)
+    events = [*generation_events, *revision_events]
+    events.sort(key=_event_sort_key, reverse=True)
+    events = events[:safe_limit]
+
+    return {
+        "events": events,
+        "summary": _event_timeline_summary(events),
+        "filters": {
+            "novel_id": novel_id,
+            "limit": safe_limit,
+        },
+        "content_included": False,
+        "safeguards": {
+            "metadata_only": True,
+            "manuscript_content_returned": False,
+            "draft_content_returned": False,
+            "raw_self_check_returned": False,
+            "event_payload_returned": False,
+            "config_returned": False,
+            "secret_values_redacted": True,
+        },
+    }
 
 
 async def _generation_task_detail(
@@ -142,6 +177,37 @@ def _list_revision_batches(*, novel_id: str | None, limit: int) -> list[dict[str
             ORDER BY updated_at DESC, created_at DESC
             LIMIT ?""",
         params,
+    )
+
+
+def _generation_timeline_events(*, novel_id: str | None, limit: int) -> list[dict[str, Any]]:
+    store = GenerationTaskStore()
+    events = store.list_recent_events(novel_id=novel_id, limit=limit)
+    return [_safe_generation_timeline_event(event) for event in events]
+
+
+def _revision_batch_timeline_events(*, novel_id: str | None, limit: int) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for batch in _list_revision_batches(novel_id=novel_id, limit=limit):
+        batch_id = str(batch.get("id") or "")
+        batch_event = _revision_batch_lifecycle_event(batch)
+        if batch_event:
+            events.append(batch_event)
+        for item in _list_revision_batch_event_items(batch_id=batch_id, limit=limit):
+            events.append(_revision_batch_item_event(batch, item))
+    events.sort(key=_event_sort_key, reverse=True)
+    return events[:limit]
+
+
+def _list_revision_batch_event_items(*, batch_id: str, limit: int) -> list[dict[str, Any]]:
+    return fetch_all(
+        """SELECT *
+           FROM chapter_revision_batch_items
+           WHERE batch_id = ?
+             AND execution_status IN ('completed', 'failed', 'skipped', 'running')
+           ORDER BY updated_at DESC, created_at DESC
+           LIMIT ?""",
+        (batch_id, max(1, min(limit, 200))),
     )
 
 
@@ -277,6 +343,116 @@ def _revision_batch_snapshot(batch: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _safe_generation_timeline_event(event: dict[str, Any]) -> dict[str, Any]:
+    task_id = str(event.get("task_id") or "")
+    return {
+        "id": f"generation:{event.get('id') or ''}",
+        "source": "generation_task_event",
+        "task_type": "generation",
+        "task_id": task_id,
+        "novel_id": event.get("novel_id"),
+        "event_type": event.get("event_type") or "",
+        "severity": event.get("severity") or "info",
+        "chapter_number": event.get("chapter_number"),
+        "message": _safe_text(event.get("message")),
+        "created_at": event.get("created_at") or "",
+        "routes": {
+            "task": f"/api/generator/status/{task_id}",
+            "detail": f"/api/generator/task-snapshots/generation/{task_id}",
+            "events": f"/api/generator/tasks/{task_id}/events",
+        },
+        "content_included": False,
+    }
+
+
+def _revision_batch_lifecycle_event(batch: dict[str, Any]) -> dict[str, Any] | None:
+    batch_id = str(batch.get("id") or "")
+    status = str(batch.get("status") or "")
+    if not batch_id:
+        return None
+    return {
+        "id": f"low_score_revision_batch:{batch_id}:status",
+        "source": "chapter_revision_batch",
+        "task_type": "low_score_revision_batch",
+        "task_id": batch_id,
+        "novel_id": batch.get("novel_id"),
+        "event_type": f"revision_batch_{status or 'unknown'}",
+        "severity": _revision_batch_status_severity(status),
+        "chapter_number": None,
+        "message": _revision_batch_status_message(batch),
+        "created_at": batch.get("updated_at") or batch.get("created_at") or "",
+        "routes": {
+            "status": f"/api/chapters/revision-batches/{batch_id}",
+            "detail": f"/api/generator/task-snapshots/low_score_revision_batch/{batch_id}",
+        },
+        "content_included": False,
+    }
+
+
+def _revision_batch_item_event(batch: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+    batch_id = str(batch.get("id") or item.get("batch_id") or "")
+    item_id = str(item.get("id") or "")
+    status = str(item.get("execution_status") or "unknown")
+    return {
+        "id": f"low_score_revision_batch:{batch_id}:{item_id}",
+        "source": "chapter_revision_batch_item",
+        "task_type": "low_score_revision_batch",
+        "task_id": batch_id,
+        "novel_id": item.get("novel_id") or batch.get("novel_id"),
+        "event_type": f"revision_item_{status}",
+        "severity": _revision_item_status_severity(status),
+        "chapter_number": item.get("chapter_number"),
+        "message": _revision_item_event_message(item),
+        "created_at": item.get("updated_at") or item.get("created_at") or "",
+        "routes": {
+            "status": f"/api/chapters/revision-batches/{batch_id}",
+            "detail": f"/api/generator/task-snapshots/low_score_revision_batch/{batch_id}",
+        },
+        "content_included": False,
+    }
+
+
+def _revision_batch_status_message(batch: dict[str, Any]) -> str:
+    status = str(batch.get("status") or "unknown")
+    total = _safe_int(batch.get("total_items"))
+    completed = _safe_int(batch.get("completed_count"))
+    failed = _safe_int(batch.get("failed_count"))
+    skipped = _safe_int(batch.get("skipped_count"))
+    return (
+        f"Revision batch {status}: total {total}, "
+        f"completed {completed}, failed {failed}, skipped {skipped}"
+    )
+
+
+def _revision_item_event_message(item: dict[str, Any]) -> str:
+    status = str(item.get("execution_status") or "unknown")
+    chapter_number = _safe_int(item.get("chapter_number"))
+    title = _safe_text(item.get("title"))
+    error = _safe_text(item.get("error"))
+    prefix = f"Chapter {chapter_number}" if chapter_number else "Chapter"
+    if title:
+        prefix = f"{prefix} {title}"
+    if error:
+        return f"{prefix} revision {status}: {error}"
+    return f"{prefix} revision {status}"
+
+
+def _revision_batch_status_severity(status: str) -> str:
+    if status in {"failed", "completed_with_issues"}:
+        return "warning"
+    if status == "cancelled":
+        return "warning"
+    return "info"
+
+
+def _revision_item_status_severity(status: str) -> str:
+    if status == "failed":
+        return "error"
+    if status == "skipped":
+        return "warning"
+    return "info"
+
+
 def _normalize_task_type(task_type: str) -> str:
     normalized = (task_type or "").strip().lower().replace("-", "_")
     aliases = {
@@ -301,6 +477,24 @@ def _safe_generation_events(events: list[dict[str, Any]]) -> list[dict[str, Any]
             }
         )
     return safe_events
+
+
+def _event_timeline_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
+    severities: dict[str, int] = {}
+    task_types: dict[str, int] = {}
+    for event in events:
+        severity = str(event.get("severity") or "info")
+        task_type = str(event.get("task_type") or "unknown")
+        severities[severity] = severities.get(severity, 0) + 1
+        task_types[task_type] = task_types.get(task_type, 0) + 1
+    return {
+        "event_count": len(events),
+        "generation_event_count": task_types.get("generation", 0),
+        "revision_batch_event_count": task_types.get("low_score_revision_batch", 0),
+        "error_count": severities.get("error", 0),
+        "warning_count": severities.get("warning", 0),
+        "content_included": False,
+    }
 
 
 def _safe_revision_batch_item(item: dict[str, Any]) -> dict[str, Any]:
@@ -365,6 +559,10 @@ def _snapshot_sort_key(snapshot: dict[str, Any]) -> datetime:
         if parsed:
             return parsed
     return datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _event_sort_key(event: dict[str, Any]) -> datetime:
+    return _parse_timestamp(event.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc)
 
 
 def _revision_batch_recoverable(batch: dict[str, Any]) -> bool:

@@ -7,6 +7,15 @@
 
 ## 里程碑
 
+### M94: 统一任务事件时间线 API ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增 `GET /api/generator/task-events`，聚合生成任务事件与低分章节修订批次事件，返回任务中心/后续监控视图可消费的 metadata-only 时间线。生成任务读取 `generation_task_events`，低分修订批次暂基于 `chapter_revision_batches` 与 `chapter_revision_batch_items` 合成批次状态和逐章节条目事件；统一事件包含任务类型、来源、状态、严重级别、章节编号、脱敏消息、时间戳和安全路由，不返回正文、草稿、原始自检、payload 或配置。
+- **修改文件**: `web/api/services/generation_task_store.py`, `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `tests/test_task_snapshot.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\api\\services\\generation_task_store.py web\\api\\services\\task_snapshot.py web\\api\\routes\\generator.py tests\\test_task_snapshot.py` 通过；`pytest -q tests/test_task_snapshot.py --basetemp=.tmp\\pytest_m94_task_events -p no:cacheprovider` = 4 passed；`pytest -q tests/test_task_snapshot.py tests/test_api_smoke.py tests/test_generation_resume.py --basetemp=.tmp\\pytest_m94_relevant -p no:cacheprovider` = 20 passed；`pytest -q --basetemp=.tmp\\pytest_m94_full -p no:cacheprovider` = 159 passed。
+- **自审**: 本轮无前端 UI 变更，未截图；新增测试覆盖生成任务事件与修订批次/条目合成事件的统一聚合、排序摘要、metadata-only 防泄漏和密钥形态脱敏。修订批次当前仍是从状态表合成事件，不是独立 append-only 事件表；如果后续要做更精确审计，应补修订批次事件持久表。
+- **发现与下一步**: 本轮只使用本地 SQLite 与合成/mock 数据，未调用真实外部 API，未记录或提交任何真实 API Key。任务可靠性阶段已完成 worker 恢复、统一快照、详情、两类长任务租约和统一事件后端；下一步建议把统一事件接入 Web 任务中心/生产监控摘要，或推进长真实工作流验证。
+- **提交**: 本轮提交
+
 ### M93: 生成任务租约锁与心跳 ✅
 - **日期**: 2026-05-11
 - **摘要**: 为长篇生成任务补齐与低分修订批次一致的 SQLite 持久租约：`generation_tasks` 新增 `lease_owner` 与 `lease_expires_at`，任务启动前会拒绝同进程重复运行和仍有活跃租约的持久化任务，启动后获取租约并由后台心跳定期续租，任务完成、失败、取消或异常退出时释放租约。任务状态和统一任务快照新增安全 lease 元数据，只返回是否被租约占用、过期时间与租约时长，不暴露租约 owner 或配置明文；任务快照写库时也修正为仅在作品真实存在时写入 `novel_id` 外键，避免测试/恢复路径因孤立作品 ID 触发外键失败。

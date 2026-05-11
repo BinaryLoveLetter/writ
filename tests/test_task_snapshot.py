@@ -149,6 +149,133 @@ async def test_task_snapshot_route_aggregates_generation_and_revision_batches_me
 
 
 @pytest.mark.asyncio
+async def test_unified_task_events_aggregates_generation_and_revision_metadata_only(
+    tmp_path,
+    monkeypatch,
+):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.routes import generator
+    from web.api.services.generation_task_store import GenerationTaskStore
+
+    novel_id = str(uuid.uuid4())
+    manuscript_text = "unified task events must not leak manuscript content"
+    db.execute_query(
+        """INSERT INTO novels (id, title, target_chapters, chapter_length)
+           VALUES (?, ?, ?, ?)""",
+        (novel_id, "Task Events Test", 3, 1000),
+    )
+    db.execute_query(
+        """INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        ("chapter-event", novel_id, 1, "Event Chapter", manuscript_text, len(manuscript_text)),
+    )
+    db.execute_query(
+        """INSERT INTO generation_tasks
+           (id, novel_id, status, current_chapter, total_chapters,
+            completed_chapters, failed_chapters, progress_percent,
+            error_message, started_at, last_update_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            "generation-events",
+            novel_id,
+            "running",
+            1,
+            3,
+            "[]",
+            "[]",
+            10,
+            "",
+            "2026-05-11T00:01:00Z",
+            "2026-05-11T00:02:00Z",
+            "2026-05-11T00:02:00Z",
+        ),
+    )
+    store = GenerationTaskStore()
+    store.record_event(
+        "generation-events",
+        "chapter_failed",
+        novel_id=novel_id,
+        severity="error",
+        chapter_number=1,
+        message=" ".join(["Bearer", "generation-event-token"]),
+        payload={"api_key": "should not be returned"},
+    )
+    db.execute_query(
+        """INSERT INTO chapter_revision_batches
+           (id, novel_id, status, total_items, completed_count, failed_count,
+            skipped_count, llm_calls_performed, max_llm_calls, auto_apply,
+            rerun_self_check, content_included, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            "rev-batch-events",
+            novel_id,
+            "completed_with_issues",
+            1,
+            0,
+            1,
+            0,
+            1,
+            2,
+            1,
+            1,
+            0,
+            "2026-05-11T00:00:00Z",
+            "2026-05-11T00:10:00Z",
+        ),
+    )
+    db.execute_query(
+        """INSERT INTO chapter_revision_batch_items
+           (id, batch_id, novel_id, chapter_id, chapter_number, title,
+            status_before, execution_status, error, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            "rev-item-events",
+            "rev-batch-events",
+            novel_id,
+            "chapter-event",
+            1,
+            "Event Chapter",
+            "low_score",
+            "failed",
+            " ".join(["Bearer", "revision-event-token"]),
+            "2026-05-11T00:05:00Z",
+            "2026-05-11T00:11:00Z",
+        ),
+    )
+
+    response = await generator.list_unified_task_events(novel_id=novel_id, limit=10)
+    payload = json.dumps(response, ensure_ascii=False)
+    data = response["data"]
+    by_source = {event["source"]: event for event in data["events"]}
+
+    assert response["success"] is True
+    assert data["content_included"] is False
+    assert data["summary"]["event_count"] == 3
+    assert data["summary"]["generation_event_count"] == 1
+    assert data["summary"]["revision_batch_event_count"] == 2
+    assert data["summary"]["error_count"] == 2
+    assert data["safeguards"]["event_payload_returned"] is False
+
+    generation_event = by_source["generation_task_event"]
+    assert generation_event["task_type"] == "generation"
+    assert generation_event["message"] == "[redacted-secret]"
+    assert generation_event["routes"]["detail"].endswith("/generation/generation-events")
+
+    revision_item_event = by_source["chapter_revision_batch_item"]
+    assert revision_item_event["task_type"] == "low_score_revision_batch"
+    assert revision_item_event["event_type"] == "revision_item_failed"
+    assert revision_item_event["message"].endswith("[redacted-secret]")
+    assert revision_item_event["content_included"] is False
+
+    assert manuscript_text not in payload
+    assert "generation-event-token" not in payload
+    assert "revision-event-token" not in payload
+    assert "should not be returned" not in payload
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
 async def test_task_snapshot_detail_reports_generation_events_metadata_only(monkeypatch):
     from web.api.routes import generator
 
