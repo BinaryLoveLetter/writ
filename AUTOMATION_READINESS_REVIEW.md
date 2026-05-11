@@ -24,7 +24,7 @@
 
 ## 当前验证结果
 
-- Python 单测：`169 passed`。
+- Python 单测：`170 passed`。
 - 前端单测：`63 passed`。
 - 前端构建：通过。
 - 浏览器级 E2E：通过，截图路径 `.tmp/browser-e2e-next-actions.png`。

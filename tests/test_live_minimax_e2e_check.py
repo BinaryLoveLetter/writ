@@ -79,3 +79,53 @@ def test_live_drill_dry_run_writes_stats_only_report(tmp_path):
     assert payload["export_formats"] == ["json", "txt"]
     assert "LLM_API_KEY" not in report.read_text(encoding="utf-8")
     assert "content" not in payload
+
+
+def test_live_drill_writes_metadata_only_failure_report(tmp_path, monkeypatch):
+    report = tmp_path / "failure-report.json"
+    runner = LiveE2E(
+        "http://127.0.0.1:8000",
+        4,
+        1000,
+        breakpoint_chapters=[2],
+        export_formats=["json", "txt"],
+        report_output=str(report),
+    )
+    runner.novel_id = "novel-failure"
+    runner.task_id = "task-failure"
+    runner.last_status = {
+        "task_id": "task-failure",
+        "novel_id": "novel-failure",
+        "status": "running",
+        "completed_chapters": 1,
+        "failed_chapters": 1,
+        "completed_chapter_numbers": [1],
+        "failed_chapter_numbers": [2],
+        "progress_percent": 25.0,
+        "unsafe_content": "chapter body should not appear",
+    }
+
+    monkeypatch.setattr(runner, "_check_provider", lambda: None)
+    monkeypatch.setattr(runner, "call", lambda *args, **kwargs: {"success": True})
+    monkeypatch.setattr(runner, "_create_novel", lambda: None)
+    monkeypatch.setattr(runner, "_create_characters", lambda: None)
+    monkeypatch.setattr(runner, "_save_outlines", lambda: None)
+    monkeypatch.setattr(runner, "_start_generation", lambda: None)
+
+    def fail_at_breakpoint(_chapter_number):
+        raise RuntimeError("chapter 2 timed out without manuscript content")
+
+    monkeypatch.setattr(runner, "_cancel_after_chapter", fail_at_breakpoint)
+
+    with pytest.raises(RuntimeError):
+        runner.run()
+
+    payload = json.loads(report.read_text(encoding="utf-8"))
+    rendered = json.dumps(payload, ensure_ascii=False)
+    assert payload["completed"] is False
+    assert payload["llm_calls"] is True
+    assert payload["content_included"] is False
+    assert payload["error_type"] == "RuntimeError"
+    assert payload["last_status"]["failed_chapter_numbers"] == [2]
+    assert "chapter body should not appear" not in rendered
+    assert "LLM_API_KEY" not in rendered

@@ -14,7 +14,7 @@ Run from the repository root:
 Expected result at the current baseline:
 
 ```text
-169 passed
+170 passed
 ```
 
 On Windows, if pytest reports a permission error under the default temp/cache
@@ -288,6 +288,12 @@ produced a publish-readiness score of 92. Its local report path was
 An earlier medium live trial generated 8 chapters, cancelled and resumed twice,
 and exported JSON/TXT/Markdown as metadata-only reports. Treat all live reports
 under `.tmp` as local runtime artifacts.
+
+The Phase 13 M104 10-chapter MiniMax trial is a known controlled failure sample:
+it completed chapters 1-2, resumed once from checkpoint, then hit the backend
+chapter timeout on chapter 3. Use `PHASE13_LONGFORM_QUALITY_PLAN.md` for the
+safe summary and follow-up plan; do not commit its `.tmp` reports, logs, local
+database, or generated text.
 
 ## Offline Failure Recovery Drill
 

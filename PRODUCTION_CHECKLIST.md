@@ -40,6 +40,10 @@ Run only when provider quota usage is intentional:
 | Provider connectivity | `.venv\Scripts\python.exe scripts\llm_connection_check.py --live --max-tokens 16 --timeout 45` | Redacted status output |
 | MiniMax production drill | `.venv\Scripts\python.exe scripts\live_minimax_e2e_check.py --root-url http://127.0.0.1:8000 --chapters 6 --chapter-length 1000 --breakpoint-count 2 --export-formats json,txt,markdown --report-output .tmp\live_minimax_report.json --keep-data` | Stats-only JSON report |
 
+For 10+ chapter unattended live runs, first review
+`PHASE13_LONGFORM_QUALITY_PLAN.md`; M104 showed that longer MiniMax chapters can
+hit the current backend chapter timeout and require retry/timeout hardening.
+
 ## Manual Production Settings
 
 - `AUTH_TOKEN`: required before the backend is reachable over a network.

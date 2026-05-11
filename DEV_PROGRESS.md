@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M104: 长样本 MiniMax 受控失败与报告硬化 ✅
+- **日期**: 2026-05-11
+- **摘要**: 启动 Phase 13「长篇真实作品质量校准与运营验证」，先用真实 MiniMax 做一次受控 10 章 live 演练：dry-run 估算 10 章、1500 字/章、3 个断点、约 39,000 token；真实连通性检查通过。live 演练完成第 1 章后取消、写入 checkpoint、从第 2 章恢复成功，并完成第 2 章；第 3 章在长输出阶段触发后端 600 秒章节超时，任务停留在 `running`，本地忽略数据库中记录 2 章/5170 字、`completed_chapters=[1,2]`、`failed_chapters=[3]`、进度 20%。该结果证明 10+ 章无人值守长跑仍需 timeout/retry hardening，不能直接承诺生产级稳定。
+- **修复**: `scripts/live_minimax_e2e_check.py` 现在在 live run 失败/超时时也会写 metadata-only 失败报告，包含 profile、章节数、token 估算、断点、resume 次数、最后任务状态、失败章节和错误类型/信息；错误文本会脱敏 key-like 字符串，报告继续标记 `content_included=false`。断点等待逻辑也会在目标章节已失败时立即报错，不再等到外层超时。
+- **修改文件**: `scripts/live_minimax_e2e_check.py`, `tests/test_live_minimax_e2e_check.py`, `PHASE13_LONGFORM_QUALITY_PLAN.md`, `RELEASE_BASELINE.md`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `PRODUCTION_CHECKLIST.md`, `DEV_PROGRESS.md`
+- **验证**: `python scripts\\live_minimax_e2e_check.py --dry-run --profile medium --chapters 10 --chapter-length 1500 --breakpoint-chapters 1,3,6 --export-formats json,txt,markdown --report-output .tmp\\m104_live_minimax_dry_report_after_fix.json` 通过且 `llm_calls=false`、`content_included=false`；`python scripts\\llm_connection_check.py --live --max-tokens 16 --timeout 45` 通过；真实 live 10 章演练调用 MiniMax，完成 1 次取消/恢复和 2 章生成后在第 3 章触发超时；`python -m py_compile scripts\\live_minimax_e2e_check.py tests\\test_live_minimax_e2e_check.py` 通过；`pytest -q tests/test_live_minimax_e2e_check.py tests/test_production_config_check.py tests/test_production_deployment.py --basetemp=.tmp\\pytest_m104_relevant -p no:cacheprovider` = 16 passed；`pytest -q --basetemp=.tmp\\pytest_m104_full -p no:cacheprovider` = 170 passed；`npm test -- --run` = 63 passed；本地 `production_config_check.py --format json` 仍按预期显示开发机缺少生产 `AUTH_TOKEN` blocker；新增 diff 密钥模式扫描无命中。
+- **自审**: 本轮没有把真实 Key、正文、live payload、`.tmp` 报告、后端日志或本地 SQLite 数据提交；真实 live 数据保留在被 `.gitignore` 覆盖的本地 `data\\m104_live_minimax` 中，仅用于后续人工排查。M104 的结论不是“长篇稳定可无人值守”，而是“当前长篇真实链路已找到下一个工程瓶颈：章节级超时与失败章节续跑/重试”。
+- **发现与下一步**: Phase 13 已完成 M104；下一步建议 M105：把章节生成 timeout 变为可配置项，补失败章节 resume/retry live drill，并在任务中心/报告中把 provider timeout、内容质量 blocker 和人工接管路径区分得更清楚。
+- **提交**: 本轮提交
+
 ### M103: 发布基线文档与最终回归收口 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增 `RELEASE_BASELINE.md`，把 Web/API 主产品当前发布状态、Phase 12 完成项、routine/offline/live 验证基线、发布门禁、剩余非阻断项和手工生产事项收口成一个安全快照；生产配置检查新增 release baseline 存在性检查。同步 `RUNTIME_CHECKS.md`、`AUTOMATION_READINESS_REVIEW.md`、`PRODUCTION_CHECKLIST.md` 和 `WEB_DEPLOYMENT_RUNBOOK.md` 到当前 M103 基线；早期 `DELIVERY_CHECKLIST.md` 标注为 CLI 历史参考，避免误导当前 Web/API 发布判断。
@@ -815,6 +825,7 @@
 ## 变更日志
 
 ### 2026-05-11
+- M104 启动 Phase 13 长篇质量校准：真实 MiniMax 10 章受控演练在第 3 章触发章节超时，live 脚本补齐 metadata-only 失败报告和目标章节失败快速退出；后端基线更新为 170 passed。
 - M103 新增 `RELEASE_BASELINE.md` 发布基线快照，并把生产预检、运行检查和成熟度评估同步到 Python 169 passed / 前端 63 passed / 浏览器 E2E / 全链路生产预检通过的当前状态。
 - M102 将离线故障恢复演练接入生产配置检查、一键生产预检、发布清单、部署手册和手工事项；模拟生产变量下预检通过并确认不调用真实 LLM。
 

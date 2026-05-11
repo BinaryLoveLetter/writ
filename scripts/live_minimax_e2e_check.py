@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 import uuid
@@ -28,6 +29,10 @@ from config import init_config  # noqa: E402
 
 FAST_TIMEOUT = 20
 SLOW_TIMEOUT = 900
+SECRET_PATTERNS = [
+    re.compile(r"s" r"k-[A-Za-z0-9_\-]{12,}"),
+    re.compile("Bearer" + r"\s+[A-Za-z0-9_\-\.]{12,}", re.IGNORECASE),
+]
 
 
 ALLOWED_EXPORT_FORMATS = {"json", "txt", "markdown"}
@@ -140,6 +145,7 @@ class LiveE2E:
         self.novel_id = ""
         self.task_id = ""
         self.resume_count = 0
+        self.last_status: dict[str, Any] = {}
 
     def _reset_session(self) -> None:
         self.session.close()
@@ -185,38 +191,28 @@ class LiveE2E:
             self._write_report(result)
             return result
 
-        self._check_provider()
-        self.call("GET", "/health", api=False)
-        self._create_novel()
-        self._create_characters()
-        self._save_outlines()
-        self._start_generation()
-        for chapter_number in self.breakpoint_chapters:
-            self._cancel_after_chapter(chapter_number)
-            self._resume_generation()
-        self._wait_for_status({"completed"})
-        exports = self._export_formats()
-        readiness = self._run_publish_readiness()
-        token_budget = estimate_token_budget(self.chapters, self.chapter_length)
-        result = {
-            "dry_run": False,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "profile": self.profile,
-            "novel_id": self.novel_id,
-            "task_id": self.task_id,
-            "chapters": self.chapters,
-            "chapter_length": self.chapter_length,
-            "token_budget": token_budget,
-            "max_failures": self.max_failures,
-            "breakpoint_chapters": self.breakpoint_chapters,
-            "resume_count": self.resume_count,
-            "export_formats": self.export_formats,
-            "exports": exports,
-            "readiness_passed": readiness["passed"],
-            "readiness_score": readiness["score"],
-            "llm_calls": True,
-            "content_included": False,
-        }
+        try:
+            self._check_provider()
+            self.call("GET", "/health", api=False)
+            self._create_novel()
+            self._create_characters()
+            self._save_outlines()
+            self._start_generation()
+            for chapter_number in self.breakpoint_chapters:
+                self._cancel_after_chapter(chapter_number)
+                self._resume_generation()
+            self._wait_for_status({"completed"})
+            exports = self._export_formats()
+            readiness = self._run_publish_readiness()
+            result = self._result_payload(
+                completed=True,
+                exports=exports,
+                readiness=readiness,
+            )
+        except Exception as exc:
+            result = self._failure_result(exc)
+            self._write_report(result)
+            raise
         self._write_report(result)
         return result
 
@@ -326,6 +322,7 @@ class LiveE2E:
         deadline = time.monotonic() + SLOW_TIMEOUT
         while time.monotonic() < deadline:
             status = self.call("GET", f"/generator/status/{self.task_id}")["data"]
+            self.last_status = status
             print(
                 f"Status: {status['status']} "
                 f"{status['completed_chapters']}/{status['total_chapters']} "
@@ -339,6 +336,8 @@ class LiveE2E:
                 return
             if status["status"] in {"completed", "failed", "cancelled"}:
                 raise RuntimeError(f"Task finished before cancellation target: {status}")
+            if chapter_number in set(status.get("failed_chapter_numbers") or []):
+                raise RuntimeError(f"Cancellation target chapter {chapter_number} failed before checkpoint target: {status}")
             self._enforce_failure_guard(status)
             time.sleep(5)
         raise TimeoutError(f"Timed out waiting for chapter {chapter_number} before cancellation.")
@@ -353,6 +352,7 @@ class LiveE2E:
         last_status = {}
         while time.monotonic() < deadline:
             status = self.call("GET", f"/generator/status/{self.task_id}")["data"]
+            self.last_status = status
             last_status = status
             print(
                 f"Status: {status['status']} "
@@ -376,6 +376,77 @@ class LiveE2E:
                 raise RuntimeError(
                     f"Failure guard tripped: failed_chapters={failed}, max_failures={self.max_failures}"
                 )
+
+    def _result_payload(
+        self,
+        *,
+        completed: bool,
+        exports: dict[str, dict[str, Any]] | None = None,
+        readiness: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "dry_run": False,
+            "completed": completed,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "profile": self.profile,
+            "novel_id": self.novel_id,
+            "task_id": self.task_id,
+            "chapters": self.chapters,
+            "chapter_length": self.chapter_length,
+            "token_budget": estimate_token_budget(self.chapters, self.chapter_length),
+            "max_failures": self.max_failures,
+            "breakpoint_chapters": self.breakpoint_chapters,
+            "resume_count": self.resume_count,
+            "export_formats": self.export_formats,
+            "exports": exports or {},
+            "readiness_passed": readiness["passed"] if readiness else None,
+            "readiness_score": readiness["score"] if readiness else None,
+            "last_status": self._safe_status(self.last_status),
+            "llm_calls": True,
+            "content_included": False,
+        }
+
+    def _failure_result(self, exc: Exception) -> dict[str, Any]:
+        return {
+            **self._result_payload(completed=False),
+            "error_type": type(exc).__name__,
+            "error_message": self._redact_text(str(exc))[:500],
+        }
+
+    @staticmethod
+    def _safe_status(status: dict[str, Any]) -> dict[str, Any]:
+        safe_keys = {
+            "task_id",
+            "novel_id",
+            "status",
+            "progress_percent",
+            "current_chapter",
+            "total_chapters",
+            "completed_chapters",
+            "failed_chapters",
+            "completed_chapter_numbers",
+            "failed_chapter_numbers",
+            "checkpoint_completed_chapters",
+            "checkpoint_total_chapters",
+            "has_checkpoint",
+            "is_resumable",
+            "recovery_hint",
+            "error_message",
+        }
+        return {key: status.get(key) for key in safe_keys if key in status}
+
+    @staticmethod
+    def _redact_text(text: object) -> str:
+        safe = str(text)
+        try:
+            api_key = init_config().llm_api_key
+        except Exception:
+            api_key = ""
+        if api_key:
+            safe = safe.replace(api_key, "***")
+        for pattern in SECRET_PATTERNS:
+            safe = pattern.sub("***", safe)
+        return safe
 
     def _require_checkpoint(self) -> None:
         checkpoints = self.call("GET", "/generator/checkpoints")["data"]
