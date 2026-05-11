@@ -285,7 +285,13 @@ async def list_task_snapshots(novel_id: Optional[str] = None, limit: int = 100):
 
 
 @router.get("/task-events")
-async def list_unified_task_events(novel_id: Optional[str] = None, limit: int = 100):
+async def list_unified_task_events(
+    novel_id: Optional[str] = None,
+    limit: int = 100,
+    task_type: Optional[str] = None,
+    severity: Optional[str] = None,
+    event_type: Optional[str] = None,
+):
     """Return a metadata-only event timeline across task types."""
     try:
         from web.api.services.task_snapshot import build_unified_task_events
@@ -294,11 +300,16 @@ async def list_unified_task_events(novel_id: Optional[str] = None, limit: int = 
             task_manager,
             novel_id=novel_id,
             limit=limit,
+            task_type=task_type,
+            severity=severity,
+            event_type=event_type,
         )
         return {
             "success": True,
             "data": data,
         }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as e:
         logger.error(f"获取统一任务事件失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="获取统一任务事件失败")

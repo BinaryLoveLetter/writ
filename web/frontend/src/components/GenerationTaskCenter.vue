@@ -12,11 +12,11 @@
 
     <div v-if="loading && filteredTasks.length === 0" class="task-empty">正在加载任务...</div>
 
-    <div v-else-if="filteredTasks.length === 0 && filteredCheckpoints.length === 0 && filteredTaskEvents.length === 0" class="task-empty">
+    <div v-else-if="filteredTasks.length === 0 && filteredCheckpoints.length === 0 && !showTaskTimeline" class="task-empty">
       当前小说暂无后台任务或可恢复断点。
     </div>
 
-    <div v-if="filteredTaskEvents.length > 0" class="task-event-timeline" data-testid="task-event-timeline">
+    <div v-if="showTaskTimeline" class="task-event-timeline" data-testid="task-event-timeline">
       <div class="timeline-header">
         <h4>任务事件时间线</h4>
         <div class="timeline-stats">
@@ -25,7 +25,34 @@
           <span v-if="timelineSummary.error_count">错误 {{ timelineSummary.error_count }}</span>
         </div>
       </div>
-      <div class="timeline-list">
+      <div class="timeline-controls">
+        <select v-model="eventTaskTypeFilter" @change="refreshTaskEvents" aria-label="筛选任务类型" data-testid="event-task-type-filter">
+          <option value="">全部任务</option>
+          <option value="generation">生成</option>
+          <option value="low_score_revision_batch">修订批次</option>
+        </select>
+        <select v-model="eventSeverityFilter" @change="refreshTaskEvents" aria-label="筛选事件级别" data-testid="event-severity-filter">
+          <option value="">全部级别</option>
+          <option value="info">信息</option>
+          <option value="warning">警告</option>
+          <option value="error">错误</option>
+        </select>
+        <select v-model="eventTypeFilter" @change="refreshTaskEvents" aria-label="筛选事件类型" data-testid="event-type-filter">
+          <option value="">全部事件</option>
+          <option v-for="type in eventTypeOptions" :key="type" :value="type">{{ eventTypeText(type) }}</option>
+        </select>
+        <button
+          v-if="hasEventFilters"
+          class="btn-gothic btn-small"
+          type="button"
+          @click="clearEventFilters"
+          aria-label="清空事件筛选"
+          data-testid="clear-event-filters"
+        >
+          清空
+        </button>
+      </div>
+      <div v-if="visibleTaskEvents.length > 0" class="timeline-list">
         <div
           v-for="event in visibleTaskEvents"
           :key="event.id || `${event.task_type}-${event.event_type}-${event.created_at}`"
@@ -39,6 +66,7 @@
           <time v-if="event.created_at">{{ formatDateTime(event.created_at) }}</time>
         </div>
       </div>
+      <div v-else class="timeline-empty">没有匹配事件</div>
     </div>
 
     <div v-if="filteredTasks.length > 0" class="task-list">
@@ -256,8 +284,39 @@ const loading = ref(false)
 const actionTaskId = ref('')
 const detailLoadingTaskId = ref('')
 const taskDetails = ref({})
+const eventTaskTypeFilter = ref('')
+const eventSeverityFilter = ref('')
+const eventTypeFilter = ref('')
 
 const terminalStatuses = new Set(['completed', 'completed_with_issues', 'failed', 'cancelled'])
+const eventTypeLabels = {
+  task_started: '启动',
+  task_running: '运行',
+  task_resumed: '断点恢复',
+  task_paused: '暂停',
+  task_continued: '继续',
+  task_cancel_requested: '取消请求',
+  task_cancelled: '取消',
+  task_failed: '失败',
+  task_completed: '完成',
+  chapter_completed: '章节完成',
+  chapter_failed: '章节失败',
+  revision_batch_pending: '修订等待',
+  revision_batch_prepared: '修订准备',
+  revision_batch_started: '修订启动',
+  revision_batch_running: '修订运行',
+  revision_batch_completed: '修订完成',
+  revision_batch_completed_with_issues: '修订有问题',
+  revision_batch_failed: '修订失败',
+  revision_batch_cancel_requested: '修订取消中',
+  revision_batch_cancelled: '修订取消',
+  revision_batch_retry_failed: '重试失败项',
+  revision_batch_resumed: '修订恢复',
+  revision_item_running: '章节修订中',
+  revision_item_completed: '章节修订完成',
+  revision_item_failed: '章节修订失败',
+  revision_item_skipped: '章节跳过',
+}
 
 const filteredTasks = computed(() =>
   tasks.value.filter(task => !props.novelId || !task.novel_id || task.novel_id === props.novelId)
@@ -268,10 +327,32 @@ const filteredCheckpoints = computed(() =>
 )
 
 const filteredTaskEvents = computed(() =>
-  taskEvents.value.filter(event => !props.novelId || !event.novel_id || event.novel_id === props.novelId)
+  taskEvents.value.filter(event => {
+    if (props.novelId && event.novel_id && event.novel_id !== props.novelId) return false
+    if (eventTaskTypeFilter.value && event.task_type !== eventTaskTypeFilter.value) return false
+    if (eventSeverityFilter.value && event.severity !== eventSeverityFilter.value) return false
+    if (eventTypeFilter.value && event.event_type !== eventTypeFilter.value) return false
+    return true
+  })
 )
 
 const visibleTaskEvents = computed(() => filteredTaskEvents.value.slice(0, 6))
+
+const hasEventFilters = computed(() =>
+  Boolean(eventTaskTypeFilter.value || eventSeverityFilter.value || eventTypeFilter.value)
+)
+
+const showTaskTimeline = computed(() =>
+  taskEvents.value.length > 0 || filteredTaskEvents.value.length > 0 || hasEventFilters.value
+)
+
+const eventTypeOptions = computed(() => {
+  const types = new Set(Object.keys(eventTypeLabels))
+  for (const event of taskEvents.value) {
+    if (event.event_type) types.add(event.event_type)
+  }
+  return Array.from(types)
+})
 
 const timelineSummary = computed(() => {
   const summary = {
@@ -385,35 +466,7 @@ function generationEvents(task) {
 }
 
 function eventTypeText(type) {
-  const labels = {
-    task_started: '启动',
-    task_running: '运行',
-    task_resumed: '断点恢复',
-    task_paused: '暂停',
-    task_continued: '继续',
-    task_cancel_requested: '取消请求',
-    task_cancelled: '取消',
-    task_failed: '失败',
-    task_completed: '完成',
-    chapter_completed: '章节完成',
-    chapter_failed: '章节失败',
-    revision_batch_pending: '修订等待',
-    revision_batch_prepared: '修订准备',
-    revision_batch_started: '修订启动',
-    revision_batch_running: '修订运行',
-    revision_batch_completed: '修订完成',
-    revision_batch_completed_with_issues: '修订有问题',
-    revision_batch_failed: '修订失败',
-    revision_batch_cancel_requested: '修订取消中',
-    revision_batch_cancelled: '修订取消',
-    revision_batch_retry_failed: '重试失败项',
-    revision_batch_resumed: '修订恢复',
-    revision_item_running: '章节修订中',
-    revision_item_completed: '章节修订完成',
-    revision_item_failed: '章节修订失败',
-    revision_item_skipped: '章节跳过',
-  }
-  return labels[type] || type || '事件'
+  return eventTypeLabels[type] || type || '事件'
 }
 
 function itemStatusText(status) {
@@ -545,13 +598,40 @@ function eventSortTime(event) {
   return Number.isNaN(date.getTime()) ? 0 : date.getTime()
 }
 
+function taskEventsRequestPath() {
+  const params = new URLSearchParams()
+  if (props.novelId) params.set('novel_id', props.novelId)
+  if (eventTaskTypeFilter.value) params.set('task_type', eventTaskTypeFilter.value)
+  if (eventSeverityFilter.value) params.set('severity', eventSeverityFilter.value)
+  if (eventTypeFilter.value) params.set('event_type', eventTypeFilter.value)
+  const query = params.toString()
+  return query ? `/generator/task-events?${query}` : '/generator/task-events'
+}
+
+async function refreshTaskEvents() {
+  try {
+    const eventRes = await axios.get(taskEventsRequestPath())
+    taskEvents.value = normalizeTaskEventsPayload(eventRes.data.data || [])
+  } catch (error) {
+    console.error('刷新任务事件失败:', error)
+    showToast('刷新任务事件失败', 'error')
+  }
+}
+
+async function clearEventFilters() {
+  eventTaskTypeFilter.value = ''
+  eventSeverityFilter.value = ''
+  eventTypeFilter.value = ''
+  await refreshTaskEvents()
+}
+
 async function refreshTasks() {
   loading.value = true
   try {
     const [taskRes, checkpointRes, eventRes] = await Promise.all([
       axios.get('/generator/task-snapshots'),
       axios.get('/generator/checkpoints'),
-      axios.get('/generator/task-events'),
+      axios.get(taskEventsRequestPath()),
     ])
     tasks.value = normalizeTasksPayload(taskRes.data.data || [])
     checkpoints.value = checkpointRes.data.data || []
@@ -676,6 +756,22 @@ onMounted(() => {
   color: var(--ink-light);
   font-size: 12px;
 }
+.timeline-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.timeline-controls select {
+  min-height: 32px;
+  max-width: 180px;
+  padding: 6px 28px 6px 9px;
+  color: var(--paper-white);
+  border: 1px solid rgba(144, 202, 249, 0.24);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.22);
+  font-size: 12px;
+}
 .timeline-list {
   display: grid;
   gap: 7px;
@@ -719,6 +815,14 @@ onMounted(() => {
 .timeline-event time {
   color: rgba(224, 224, 224, 0.68);
   white-space: nowrap;
+}
+.timeline-empty {
+  padding: 10px;
+  color: var(--ink-light);
+  text-align: center;
+  border: 1px dashed rgba(144, 202, 249, 0.22);
+  border-radius: 6px;
+  font-size: 12px;
 }
 
 .task-row,

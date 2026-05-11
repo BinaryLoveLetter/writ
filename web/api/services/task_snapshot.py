@@ -83,13 +83,31 @@ async def build_unified_task_events(
     *,
     novel_id: str | None = None,
     limit: int = 100,
+    task_type: str | None = None,
+    severity: str | None = None,
+    event_type: str | None = None,
 ) -> dict[str, Any]:
     """Build a metadata-only timeline across generation and revision tasks."""
 
     safe_limit = max(1, min(int(limit or 100), 200))
-    generation_events = _generation_timeline_events(novel_id=novel_id, limit=safe_limit)
-    revision_events = _revision_batch_timeline_events(novel_id=novel_id, limit=safe_limit)
+    event_filters = _normalize_event_filters(
+        task_type=task_type,
+        severity=severity,
+        event_type=event_type,
+    )
+    fetch_limit = 200 if any(event_filters.values()) else safe_limit
+    generation_events = (
+        _generation_timeline_events(novel_id=novel_id, limit=fetch_limit)
+        if _event_filter_allows_task_type(event_filters, "generation")
+        else []
+    )
+    revision_events = (
+        _revision_batch_timeline_events(novel_id=novel_id, limit=fetch_limit)
+        if _event_filter_allows_task_type(event_filters, "low_score_revision_batch")
+        else []
+    )
     events = [*generation_events, *revision_events]
+    events = _filter_timeline_events(events, event_filters)
     events.sort(key=_event_sort_key, reverse=True)
     events = events[:safe_limit]
 
@@ -99,6 +117,9 @@ async def build_unified_task_events(
         "filters": {
             "novel_id": novel_id,
             "limit": safe_limit,
+            "task_type": event_filters["task_type"],
+            "severity": event_filters["severity"],
+            "event_type": event_filters["event_type"],
         },
         "content_included": False,
         "safeguards": {
@@ -488,6 +509,47 @@ def _normalize_task_type(task_type: str) -> str:
         "low_score_revision": "low_score_revision_batch",
     }
     return aliases.get(normalized, normalized)
+
+
+def _normalize_event_filters(
+    *,
+    task_type: str | None,
+    severity: str | None,
+    event_type: str | None,
+) -> dict[str, str]:
+    normalized_task_type = _normalize_task_type(task_type or "") if task_type else ""
+    if normalized_task_type and normalized_task_type not in {"generation", "low_score_revision_batch"}:
+        raise ValueError("unsupported task event task_type")
+
+    normalized_severity = (severity or "").strip().lower()
+    if normalized_severity and normalized_severity not in {"info", "warning", "error"}:
+        raise ValueError("unsupported task event severity")
+
+    normalized_event_type = (event_type or "").strip().lower().replace("-", "_")
+    return {
+        "task_type": normalized_task_type,
+        "severity": normalized_severity,
+        "event_type": normalized_event_type,
+    }
+
+
+def _event_filter_allows_task_type(filters: dict[str, str], task_type: str) -> bool:
+    return not filters.get("task_type") or filters.get("task_type") == task_type
+
+
+def _filter_timeline_events(events: list[dict[str, Any]], filters: dict[str, str]) -> list[dict[str, Any]]:
+    filtered = events
+    if filters.get("task_type"):
+        filtered = [event for event in filtered if str(event.get("task_type") or "") == filters["task_type"]]
+    if filters.get("severity"):
+        filtered = [event for event in filtered if str(event.get("severity") or "info").lower() == filters["severity"]]
+    if filters.get("event_type"):
+        filtered = [
+            event
+            for event in filtered
+            if str(event.get("event_type") or "").strip().lower().replace("-", "_") == filters["event_type"]
+        ]
+    return filtered
 
 
 def _safe_generation_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:

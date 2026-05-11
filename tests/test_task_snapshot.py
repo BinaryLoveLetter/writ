@@ -200,6 +200,14 @@ async def test_unified_task_events_aggregates_generation_and_revision_metadata_o
         message=" ".join(["Bearer", "generation-event-token"]),
         payload={"api_key": "should not be returned"},
     )
+    store.record_event(
+        "generation-events",
+        "task_completed",
+        novel_id=novel_id,
+        severity="info",
+        chapter_number=1,
+        message="generation task completed",
+    )
     db.execute_query(
         """INSERT INTO chapter_revision_batches
            (id, novel_id, status, total_items, completed_count, failed_count,
@@ -260,13 +268,18 @@ async def test_unified_task_events_aggregates_generation_and_revision_metadata_o
         ),
     )
 
-    response = await generator.list_unified_task_events(novel_id=novel_id, limit=10)
+    response = await generator.list_unified_task_events(
+        novel_id=novel_id,
+        limit=10,
+        severity="error",
+    )
     payload = json.dumps(response, ensure_ascii=False)
     data = response["data"]
     by_source = {event["source"]: event for event in data["events"]}
 
     assert response["success"] is True
     assert data["content_included"] is False
+    assert data["filters"]["severity"] == "error"
     assert data["summary"]["event_count"] == 2
     assert data["summary"]["generation_event_count"] == 1
     assert data["summary"]["revision_batch_event_count"] == 1
@@ -290,7 +303,43 @@ async def test_unified_task_events_aggregates_generation_and_revision_metadata_o
     assert "persisted-revision-event-token" not in payload
     assert "should not be returned" not in payload
 
+    revision_only = await generator.list_unified_task_events(
+        novel_id=novel_id,
+        limit=10,
+        task_type="revision-batch",
+        event_type="revision_item_failed",
+    )
+    revision_data = revision_only["data"]
+    assert revision_data["filters"]["task_type"] == "low_score_revision_batch"
+    assert revision_data["filters"]["event_type"] == "revision_item_failed"
+    assert revision_data["summary"]["event_count"] == 1
+    assert revision_data["events"][0]["source"] == "chapter_revision_batch_event"
+
+    generation_info = await generator.list_unified_task_events(
+        novel_id=novel_id,
+        limit=10,
+        task_type="generation",
+        severity="info",
+        event_type="task-completed",
+    )
+    assert generation_info["data"]["summary"]["event_count"] == 1
+    assert generation_info["data"]["events"][0]["event_type"] == "task_completed"
+
     _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_unified_task_events_rejects_invalid_filters():
+    from fastapi import HTTPException
+    from web.api.routes import generator
+
+    with pytest.raises(HTTPException) as exc_info:
+        await generator.list_unified_task_events(task_type="unknown", limit=10)
+    assert exc_info.value.status_code == 400
+
+    with pytest.raises(HTTPException) as severity_exc:
+        await generator.list_unified_task_events(severity="critical", limit=10)
+    assert severity_exc.value.status_code == 400
 
 
 @pytest.mark.asyncio

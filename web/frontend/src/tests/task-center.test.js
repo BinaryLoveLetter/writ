@@ -155,7 +155,7 @@ describe('GenerationTaskCenter', () => {
 
     expect(axios.get).toHaveBeenNthCalledWith(1, '/generator/task-snapshots')
     expect(axios.get).toHaveBeenNthCalledWith(2, '/generator/checkpoints')
-    expect(axios.get).toHaveBeenNthCalledWith(3, '/generator/task-events')
+    expect(axios.get).toHaveBeenNthCalledWith(3, '/generator/task-events?novel_id=novel-1')
     expect(wrapper.text()).toContain('生成')
     expect(wrapper.text()).toContain('任务 task-1')
     expect(wrapper.text()).toContain('已暂停')
@@ -175,6 +175,53 @@ describe('GenerationTaskCenter', () => {
     expect(wrapper.get('[data-testid="task-event-timeline"]').text()).toContain('章节失败')
     expect(wrapper.get('[data-testid="task-event-timeline"]').text()).toContain('章节修订失败')
     expect(wrapper.text()).toContain('断点 3/6 章')
+  })
+
+  it('filters task timeline events through query params', async () => {
+    mockInitialLoad()
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          events: [
+            {
+              id: 'revision:event-filtered',
+              task_id: 'rev-batch-1',
+              task_type: 'low_score_revision_batch',
+              novel_id: 'novel-1',
+              event_type: 'revision_item_failed',
+              severity: 'error',
+              chapter_number: 2,
+              message: '第二章修订失败',
+              created_at: '2026-05-11T00:11:00Z',
+              content_included: false,
+            },
+          ],
+          summary: {
+            event_count: 1,
+            error_count: 1,
+            warning_count: 0,
+          },
+          filters: {
+            task_type: 'low_score_revision_batch',
+            severity: 'error',
+            event_type: '',
+          },
+          content_included: false,
+        }
+      }
+    })
+
+    const wrapper = mount(GenerationTaskCenter, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="event-task-type-filter"]').setValue('low_score_revision_batch')
+    await flushPromises()
+
+    expect(axios.get).toHaveBeenLastCalledWith('/generator/task-events?novel_id=novel-1&task_type=low_score_revision_batch')
+    expect(wrapper.get('.timeline-list').text()).toContain('章节修订失败')
+    expect(wrapper.get('.timeline-list').text()).not.toContain('章节失败，等待断点恢复')
   })
 
   it('continues paused tasks and refreshes snapshots', async () => {

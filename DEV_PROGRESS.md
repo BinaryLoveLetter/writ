@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M97: 任务事件时间线筛选闭环 ✅
+- **日期**: 2026-05-11
+- **摘要**: 为 `GET /api/generator/task-events` 新增 `task_type`、`severity`、`event_type` 查询过滤，支持生成任务、低分修订批次、错误/警告/信息级别和具体事件类型定位；非法任务类型或严重级别会返回 400，避免误导性的空结果。Web 任务中心的统一事件时间线新增任务类型、事件级别、事件类型三个筛选控件和清空按钮；刷新时会带当前作品与筛选条件只拉取事件流，不打扰任务列表、断点列表或任务详情展开。响应继续保持 metadata-only，不返回正文、草稿、原始自检、payload 或配置明文。
+- **修改文件**: `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `tests/test_task_snapshot.py`, `web/frontend/src/tests/task-center.test.js`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\api\\services\\task_snapshot.py web\\api\\routes\\generator.py tests\\test_task_snapshot.py` 通过；`pytest -q tests/test_task_snapshot.py --basetemp=.tmp\\pytest_m97_task_snapshot -p no:cacheprovider` = 5 passed；`pytest -q tests/test_task_snapshot.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m97_relevant -p no:cacheprovider` = 6 passed；`pytest -q --basetemp=.tmp\\pytest_m97_full -p no:cacheprovider` = 162 passed；`npm test -- src/tests/task-center.test.js --run` = 6 passed；`npm test -- --run` = 61 passed；`npm run build` 通过；`npm run e2e:browser` 通过。
+- **截图**: 已人工查看 `.tmp\\browser-e2e-task-center.png`，时间线筛选控件、事件列表、任务行、详情面板和操作按钮无明显遮挡、挤压或布局重叠。
+- **自审**: 当前筛选是任务中心级快速定位能力，事件类型下拉包含已知事件类型并兼容当前返回事件中的未知类型；后端过滤会在筛选时扩大读取窗口到最多 200 条，但还不是完整分页/游标查询。若后续事件量继续增长，应补独立分页、时间范围过滤和监控摘要页。
+- **发现与下一步**: 本轮只使用本地 SQLite、mock API、前端本地构建和浏览器 E2E，未调用真实外部 API，未记录或提交任何真实密钥。下一步建议在 M97 之上继续做生产监控摘要页，聚合活跃任务、失败事件、租约超时和可恢复批次。
+- **提交**: 本轮提交
+
 ### M96: 低分修订批次 append-only 事件表 ✅
 - **日期**: 2026-05-11
 - **摘要**: 为低分章节后台修订批次新增 `chapter_revision_batch_events` append-only 事件表，记录准备、启动、运行、取消请求、取消、恢复、重试失败项、逐章节运行/完成/失败/跳过和批次完成等 metadata-only 事件。统一任务事件时间线现在优先读取持久化修订批次事件；对旧批次仍保留从批次/条目状态合成事件的兼容 fallback，避免历史任务在任务中心消失。事件消息与 payload 会在写入和读取时脱敏密钥形态与敏感字段，不返回正文、修订草稿、原始自检或配置明文。
