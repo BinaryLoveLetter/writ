@@ -12,8 +12,33 @@
 
     <div v-if="loading && filteredTasks.length === 0" class="task-empty">正在加载任务...</div>
 
-    <div v-else-if="filteredTasks.length === 0 && filteredCheckpoints.length === 0" class="task-empty">
+    <div v-else-if="filteredTasks.length === 0 && filteredCheckpoints.length === 0 && filteredTaskEvents.length === 0" class="task-empty">
       当前小说暂无后台任务或可恢复断点。
+    </div>
+
+    <div v-if="filteredTaskEvents.length > 0" class="task-event-timeline" data-testid="task-event-timeline">
+      <div class="timeline-header">
+        <h4>任务事件时间线</h4>
+        <div class="timeline-stats">
+          <span>事件 {{ timelineSummary.event_count }}</span>
+          <span v-if="timelineSummary.warning_count">警告 {{ timelineSummary.warning_count }}</span>
+          <span v-if="timelineSummary.error_count">错误 {{ timelineSummary.error_count }}</span>
+        </div>
+      </div>
+      <div class="timeline-list">
+        <div
+          v-for="event in visibleTaskEvents"
+          :key="event.id || `${event.task_type}-${event.event_type}-${event.created_at}`"
+          class="timeline-event"
+          :class="event.severity"
+        >
+          <span class="timeline-type" :class="event.task_type">{{ taskTypeText(event.task_type) }}</span>
+          <span class="timeline-event-type">{{ eventTypeText(event.event_type) }}</span>
+          <span v-if="event.chapter_number" class="timeline-chapter">#{{ event.chapter_number }}</span>
+          <small>{{ event.message }}</small>
+          <time v-if="event.created_at">{{ formatDateTime(event.created_at) }}</time>
+        </div>
+      </div>
     </div>
 
     <div v-if="filteredTasks.length > 0" class="task-list">
@@ -226,6 +251,7 @@ const emit = defineEmits(['open-chapter-number', 'task-changed'])
 
 const tasks = ref([])
 const checkpoints = ref([])
+const taskEvents = ref([])
 const loading = ref(false)
 const actionTaskId = ref('')
 const detailLoadingTaskId = ref('')
@@ -241,6 +267,25 @@ const filteredCheckpoints = computed(() =>
   checkpoints.value.filter(checkpoint => !props.novelId || !checkpoint.novel_id || checkpoint.novel_id === props.novelId)
 )
 
+const filteredTaskEvents = computed(() =>
+  taskEvents.value.filter(event => !props.novelId || !event.novel_id || event.novel_id === props.novelId)
+)
+
+const visibleTaskEvents = computed(() => filteredTaskEvents.value.slice(0, 6))
+
+const timelineSummary = computed(() => {
+  const summary = {
+    event_count: filteredTaskEvents.value.length,
+    warning_count: 0,
+    error_count: 0,
+  }
+  for (const event of filteredTaskEvents.value) {
+    if (event.severity === 'warning') summary.warning_count += 1
+    if (event.severity === 'error') summary.error_count += 1
+  }
+  return summary
+})
+
 const orphanCheckpoints = computed(() =>
   filteredCheckpoints.value.filter(checkpoint =>
     !filteredTasks.value.some(task => task.task_id === checkpoint.task_id)
@@ -255,6 +300,23 @@ function normalizedProgress(task) {
 function normalizeTasksPayload(payload) {
   const rawTasks = Array.isArray(payload) ? payload : (payload?.items || [])
   return rawTasks.map(normalizeTask)
+}
+
+function normalizeTaskEventsPayload(payload) {
+  const rawEvents = Array.isArray(payload) ? payload : (payload?.events || [])
+  return rawEvents
+    .map(normalizeTaskEvent)
+    .sort((a, b) => eventSortTime(b) - eventSortTime(a))
+}
+
+function normalizeTaskEvent(event = {}) {
+  return {
+    ...event,
+    id: event.id || `${event.task_type || 'task'}:${event.task_id || ''}:${event.event_type || ''}:${event.created_at || ''}`,
+    task_type: event.task_type || 'generation',
+    severity: event.severity || 'info',
+    message: event.message || '',
+  }
 }
 
 function normalizeTask(task = {}) {
@@ -335,6 +397,16 @@ function eventTypeText(type) {
     task_completed: '完成',
     chapter_completed: '章节完成',
     chapter_failed: '章节失败',
+    revision_batch_pending: '修订等待',
+    revision_batch_running: '修订运行',
+    revision_batch_completed: '修订完成',
+    revision_batch_completed_with_issues: '修订有问题',
+    revision_batch_failed: '修订失败',
+    revision_batch_cancelled: '修订取消',
+    revision_item_running: '章节修订中',
+    revision_item_completed: '章节修订完成',
+    revision_item_failed: '章节修订失败',
+    revision_item_skipped: '章节跳过',
   }
   return labels[type] || type || '事件'
 }
@@ -463,15 +535,22 @@ function formatDateTime(value) {
   return date.toLocaleString()
 }
 
+function eventSortTime(event) {
+  const date = new Date(event.created_at || '')
+  return Number.isNaN(date.getTime()) ? 0 : date.getTime()
+}
+
 async function refreshTasks() {
   loading.value = true
   try {
-    const [taskRes, checkpointRes] = await Promise.all([
+    const [taskRes, checkpointRes, eventRes] = await Promise.all([
       axios.get('/generator/task-snapshots'),
       axios.get('/generator/checkpoints'),
+      axios.get('/generator/task-events'),
     ])
     tasks.value = normalizeTasksPayload(taskRes.data.data || [])
     checkpoints.value = checkpointRes.data.data || []
+    taskEvents.value = normalizeTaskEventsPayload(eventRes.data.data || [])
   } catch (error) {
     console.error('刷新生成任务失败:', error)
     showToast('刷新生成任务失败', 'error')
@@ -563,6 +642,79 @@ onMounted(() => {
 
 .task-list,
 .checkpoint-list { display: grid; gap: 12px; }
+
+.task-event-timeline {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid rgba(144, 202, 249, 0.24);
+  border-radius: 6px;
+  background: rgba(33, 150, 243, 0.06);
+}
+.timeline-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.timeline-header h4 {
+  margin: 0;
+  color: #90caf9;
+  font-size: 14px;
+}
+.timeline-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  color: var(--ink-light);
+  font-size: 12px;
+}
+.timeline-list {
+  display: grid;
+  gap: 7px;
+}
+.timeline-event {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 34px;
+  padding: 6px 8px;
+  color: var(--ink-light);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.16);
+  font-size: 12px;
+}
+.timeline-event.error { border-color: rgba(244, 67, 54, 0.32); color: #ff9b9b; }
+.timeline-event.warning { border-color: rgba(255, 193, 7, 0.3); color: #ffc107; }
+.timeline-type {
+  padding: 2px 6px;
+  color: var(--gold-light);
+  border: 1px solid rgba(212, 168, 67, 0.28);
+  border-radius: 4px;
+  background: rgba(212, 168, 67, 0.08);
+  white-space: nowrap;
+}
+.timeline-type.low_score_revision_batch {
+  color: #90caf9;
+  border-color: rgba(144, 202, 249, 0.28);
+  background: rgba(33, 150, 243, 0.08);
+}
+.timeline-event-type,
+.timeline-chapter { white-space: nowrap; }
+.timeline-event small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timeline-event time {
+  color: rgba(224, 224, 224, 0.68);
+  white-space: nowrap;
+}
 
 .task-row,
 .checkpoint-row {
@@ -724,6 +876,9 @@ onMounted(() => {
   .task-row,
   .checkpoint-row { grid-template-columns: 1fr; }
   .task-center-header { align-items: flex-start; }
+  .timeline-header,
+  .timeline-event { grid-template-columns: 1fr; align-items: flex-start; }
+  .timeline-stats { justify-content: flex-start; }
   .task-actions { justify-content: flex-start; }
   .detail-item { grid-template-columns: 1fr; }
 }

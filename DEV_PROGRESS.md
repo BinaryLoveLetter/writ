@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M95: Web 任务中心统一事件时间线 ✅
+- **日期**: 2026-05-11
+- **摘要**: 将 M94 的 `GET /api/generator/task-events` 接入 Web 生成任务中心，新增顶部“任务事件时间线”区块，统一展示生成任务事件与低分修订批次事件。时间线按事件时间倒序显示任务类型、事件类型、章节编号、脱敏消息、时间戳和错误/警告状态；刷新任务时同步拉取任务快照、断点与统一事件，仍保持 metadata-only，不展示正文、草稿、payload 或配置。
+- **修改文件**: `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/src/tests/task-center.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **验证**: `npm test -- src/tests/task-center.test.js --run` = 5 passed；`npm test -- --run` = 60 passed；`npm run build` 通过；`node --check web\\frontend\\scripts\\browser-e2e-check.mjs` 通过；`npm run e2e:browser` 通过并刷新 `.tmp\\browser-e2e-task-center.png`；`python -m py_compile web\\api\\services\\task_snapshot.py web\\api\\routes\\generator.py tests\\test_task_snapshot.py` 通过；`pytest -q tests/test_task_snapshot.py --basetemp=.tmp\\pytest_m95_task_snapshot -p no:cacheprovider` = 4 passed。
+- **截图**: 已人工查看 `.tmp\\browser-e2e-task-center.png`，任务事件时间线位于任务列表上方，生成事件和修订失败事件可读，任务详情按钮、重试按钮和失败项列表无明显遮挡或布局重叠。
+- **自审**: 本轮只做前端接入和浏览器 mock 验证，未新增后端数据模型。当前时间线展示最近 6 条事件，适合任务中心快速定位；后续如要做生产监控页，可加入分页/筛选、按严重级别过滤和修订批次独立 append-only 事件表。
+- **发现与下一步**: 本轮只使用 mock API/本地浏览器验证，未调用真实外部 API，未记录或提交任何真实 API Key。下一步建议继续补生产监控摘要页或长真实工作流验证。
+- **提交**: 本轮提交
+
 ### M94: 统一任务事件时间线 API ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增 `GET /api/generator/task-events`，聚合生成任务事件与低分章节修订批次事件，返回任务中心/后续监控视图可消费的 metadata-only 时间线。生成任务读取 `generation_task_events`，低分修订批次暂基于 `chapter_revision_batches` 与 `chapter_revision_batch_items` 合成批次状态和逐章节条目事件；统一事件包含任务类型、来源、状态、严重级别、章节编号、脱敏消息、时间戳和安全路由，不返回正文、草稿、原始自检、payload 或配置。

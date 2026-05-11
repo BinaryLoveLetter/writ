@@ -384,6 +384,49 @@ async function setupApiMocks(page) {
       }))
     }
 
+    if (method === 'GET' && endpoint === '/generator/task-events') {
+      const events = state.novels.length > 0 ? [
+        {
+          id: 'generation:event:completed',
+          source: 'generation_task_event',
+          task_type: 'generation',
+          task_id: 'browser-e2e-generation',
+          novel_id: TEST_NOVEL_ID,
+          event_type: 'task_completed',
+          severity: 'info',
+          chapter_number: 3,
+          message: 'Mock generation completed',
+          created_at: '2026-05-11T00:17:00Z',
+          content_included: false,
+        },
+        {
+          id: 'revision:event:item-failed',
+          source: 'chapter_revision_batch_item',
+          task_type: 'low_score_revision_batch',
+          task_id: 'browser-e2e-revision-batch-1',
+          novel_id: TEST_NOVEL_ID,
+          event_type: 'revision_item_failed',
+          severity: 'error',
+          chapter_number: 2,
+          message: 'Browser E2E Chapter 2 revision failed',
+          created_at: '2026-05-11T00:16:30Z',
+          content_included: false,
+        },
+      ] : []
+      return reply(success({
+        events,
+        summary: {
+          event_count: events.length,
+          generation_event_count: events.filter(event => event.task_type === 'generation').length,
+          revision_batch_event_count: events.filter(event => event.task_type === 'low_score_revision_batch').length,
+          error_count: events.filter(event => event.severity === 'error').length,
+          warning_count: events.filter(event => event.severity === 'warning').length,
+          content_included: false,
+        },
+        content_included: false,
+      }))
+    }
+
     if (method === 'GET' && endpoint === '/generator/task-snapshots/low_score_revision_batch/browser-e2e-revision-batch-1') {
       return reply(success({
         task_id: 'browser-e2e-revision-batch-1',
@@ -1453,6 +1496,8 @@ async function runBrowserFlow(baseUrl) {
     await page.locator('[aria-label="生成任务中心"]').waitFor({ state: 'visible', timeout: 10000 })
     const taskCenterText = await page.locator('[aria-label="生成任务中心"]').innerText()
     assert(taskCenterText.includes('修订批次'), 'unified task center did not display revision batch snapshots')
+    assert(taskCenterText.includes('任务事件时间线'), 'unified task center did not display the task event timeline')
+    assert(taskCenterText.includes('章节修订失败'), 'task event timeline did not display revision item failures')
     await page.locator('[aria-label="生成任务中心"]').getByRole('button', { name: '查看任务详情' }).nth(1).click()
     await page.locator('[data-testid="task-detail-panel"]').waitFor({ state: 'visible', timeout: 10000 })
     const taskDetailText = await page.locator('[data-testid="task-detail-panel"]').innerText()
@@ -1570,6 +1615,7 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Executed a mocked low-score revision batch and rolled back one item')
     console.log('- Restored a stale low-score revision batch from the self-check plan')
     console.log('- Displayed unified task snapshots for generation and low-score revision batches')
+    console.log('- Displayed the unified task event timeline in the task center')
     console.log('- Expanded metadata-only task-center detail for a failed revision batch item')
     console.log('- Previewed and opened an actionable low-score self-check queue target')
     console.log('- Displayed and exercised generation follow-up actions')

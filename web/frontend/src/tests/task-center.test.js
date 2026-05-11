@@ -105,6 +105,44 @@ describe('GenerationTaskCenter', () => {
           ]
         }
       })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            events: [
+              {
+                id: 'generation:event-1',
+                task_id: 'task-1',
+                task_type: 'generation',
+                novel_id: 'novel-1',
+                event_type: 'chapter_failed',
+                severity: 'error',
+                chapter_number: 4,
+                message: '章节失败，等待断点恢复',
+                created_at: '2026-05-11T00:12:00Z',
+                content_included: false,
+              },
+              {
+                id: 'revision:event-1',
+                task_id: 'rev-batch-1',
+                task_type: 'low_score_revision_batch',
+                novel_id: 'novel-1',
+                event_type: 'revision_item_failed',
+                severity: 'error',
+                chapter_number: 2,
+                message: '第二章修订失败',
+                created_at: '2026-05-11T00:11:00Z',
+                content_included: false,
+              },
+            ],
+            summary: {
+              event_count: 2,
+              error_count: 2,
+              warning_count: 0,
+            },
+            content_included: false,
+          }
+        }
+      })
   }
 
   it('renders filtered task snapshots and failed chapters', async () => {
@@ -117,6 +155,7 @@ describe('GenerationTaskCenter', () => {
 
     expect(axios.get).toHaveBeenNthCalledWith(1, '/generator/task-snapshots')
     expect(axios.get).toHaveBeenNthCalledWith(2, '/generator/checkpoints')
+    expect(axios.get).toHaveBeenNthCalledWith(3, '/generator/task-events')
     expect(wrapper.text()).toContain('生成')
     expect(wrapper.text()).toContain('任务 task-1')
     expect(wrapper.text()).toContain('已暂停')
@@ -132,6 +171,9 @@ describe('GenerationTaskCenter', () => {
     expect(wrapper.get('[data-testid="task-recovered-badge"]').text()).toContain('重启恢复')
     expect(wrapper.get('[data-testid="task-recovery-hint"]').text()).toContain('断点恢复')
     expect(wrapper.get('[data-testid="task-diagnostics"]').text()).toContain('事件 2')
+    expect(wrapper.get('[data-testid="task-event-timeline"]').text()).toContain('任务事件时间线')
+    expect(wrapper.get('[data-testid="task-event-timeline"]').text()).toContain('章节失败')
+    expect(wrapper.get('[data-testid="task-event-timeline"]').text()).toContain('章节修订失败')
     expect(wrapper.text()).toContain('断点 3/6 章')
   })
 
@@ -162,6 +204,7 @@ describe('GenerationTaskCenter', () => {
         }
       })
       .mockResolvedValueOnce({ data: { data: [] } })
+      .mockResolvedValueOnce({ data: { data: { events: [] } } })
 
     const wrapper = mount(GenerationTaskCenter, {
       props: { novelId: 'novel-1' }
@@ -182,6 +225,7 @@ describe('GenerationTaskCenter', () => {
     axios.get
       .mockResolvedValueOnce({ data: { data: [] } })
       .mockResolvedValueOnce({ data: { data: [] } })
+      .mockResolvedValueOnce({ data: { data: { events: [] } } })
 
     const wrapper = mount(GenerationTaskCenter, {
       props: { novelId: 'novel-1' }
@@ -200,6 +244,7 @@ describe('GenerationTaskCenter', () => {
     axios.get
       .mockResolvedValueOnce({ data: { data: { items: [] } } })
       .mockResolvedValueOnce({ data: { data: [] } })
+      .mockResolvedValueOnce({ data: { data: { events: [] } } })
 
     const wrapper = mount(GenerationTaskCenter, {
       props: { novelId: 'novel-1' }
