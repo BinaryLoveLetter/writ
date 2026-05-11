@@ -140,6 +140,31 @@ Verification:
 - `pytest -q tests/test_failure_recovery_drill.py tests/test_generation_resume.py --basetemp=.tmp\pytest_m107_final -p no:cacheprovider` = 21 passed
 - `python scripts\failure_recovery_drill.py --workspace .tmp\m107_failure_recovery_workspace_final --output .tmp\m107_failure_recovery_report_final.json` passed with `llm_calls=false` and `content_included=false`
 
+## M108 Result: Post-Generation Self-Check Queue Follow-Up
+
+Date: 2026-05-12
+
+Completed:
+
+- Added a post-generation `self_check_queue` follow-up action to the one-click
+  pipeline when the completed manuscript still has missing, invalid, or
+  low-score chapter self-check records.
+- The action targets the existing metadata-only dry-run queue endpoint:
+  `/api/chapters/self-check-queue/{novel_id}?action_type=all&limit=20`.
+- The pipeline keeps publish-readiness and export actions after the self-check
+  queue preview, so the intended order is now: preview/fill self-check coverage,
+  run publish readiness, then export.
+- The frontend generator follow-up action runner can execute the
+  `self_check_queue` preview, records only queue metadata, and does not execute
+  LLM calls or return chapter content.
+
+Verification:
+
+- `python -m py_compile web\api\routes\generator.py tests\test_pipeline_persistence.py`
+- `pytest -q tests/test_pipeline_persistence.py tests/test_chapter_self_check_plan.py tests/test_publish_readiness.py --basetemp=.tmp\pytest_m108_self_check_final -p no:cacheprovider` = 42 passed
+- `npm test -- --run src/tests/generator.test.js` from `web/frontend` = 8 passed
+- `npm run build` from `web/frontend` passed
+
 ## Engineering Follow-Up From M104
 
 Completed in M104:
@@ -166,13 +191,11 @@ Remaining technical risks:
 
 ## Next Recommended Slice
 
-M108 should close the remaining quality and retrieval warnings:
+M109 should close the remaining retrieval and reporting warnings:
 
-1. Add or document the post-generation self-check queue step so publish
-   readiness warnings can be cleared after a successful longform run.
-2. Investigate the optional semantic retrieval import failure that caused
+1. Investigate the optional semantic retrieval import failure that caused
    reference search to degrade to keyword search in this environment.
-3. Decide whether a small live failed-chapter retry sample is still useful now
+2. Decide whether a small live failed-chapter retry sample is still useful now
    that the synthetic retry state is covered.
-4. Continue separating provider latency, content-quality warnings, and manual
+3. Continue separating provider latency, content-quality warnings, and manual
    operator intervention in task reports.

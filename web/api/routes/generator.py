@@ -869,7 +869,11 @@ def _pipeline_has_step(info: dict, step_name: str) -> bool:
 
 def _pipeline_next_actions(status: str, novel_id: str | None) -> list[dict]:
     if status == "completed":
-        return [
+        actions = []
+        self_check_action = _pipeline_self_check_action(novel_id)
+        if self_check_action:
+            actions.append(self_check_action)
+        actions.extend([
             {
                 "action": "publish_readiness",
                 "method": "GET",
@@ -882,7 +886,8 @@ def _pipeline_next_actions(status: str, novel_id: str | None) -> list[dict]:
                 "target": f"/api/novels/{novel_id}/publish-export?format=txt",
                 "description": "发布检查通过后导出 TXT；未通过时不会下载半成品。",
             },
-        ]
+        ])
+        return actions
     if status == "completed_with_issues":
         return [
             {
@@ -908,6 +913,35 @@ def _pipeline_next_actions(status: str, novel_id: str | None) -> list[dict]:
             }
         ]
     return []
+
+
+def _pipeline_self_check_action(novel_id: str | None) -> dict | None:
+    if not novel_id:
+        return None
+    try:
+        from web.api.services.chapter_self_check_plan import build_self_check_plan
+
+        plan = build_self_check_plan(novel_id)
+    except Exception as exc:
+        logger.warning(f"生成后自检队列预览失败: {exc}")
+        return None
+
+    summary = plan.get("summary") or {}
+    if not summary.get("needs_action"):
+        return None
+
+    return {
+        "action": "self_check_queue",
+        "method": "GET",
+        "target": f"/api/chapters/self-check-queue/{novel_id}?action_type=all&limit=20",
+        "description": "发布检查前预览生成后自检队列；这里只做 dry-run，真正执行仍需显式确认 LLM。",
+        "summary": {
+            "missing_count": int(summary.get("missing_count") or 0),
+            "invalid_count": int(summary.get("invalid_count") or 0),
+            "low_score_count": int(summary.get("low_score_count") or 0),
+            "coverage_pct": float(summary.get("coverage_pct") or 0),
+        },
+    }
 
 
 async def _sync_pipeline_with_generation_task(pipeline_id: str, info: dict, task_status: dict | None) -> dict | None:

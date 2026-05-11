@@ -18,6 +18,35 @@ def _configure_temp_db(db, tmp_path, monkeypatch, name="data"):
     db.init_db()
 
 
+def _insert_pipeline_chapter(db, novel_id, number, *, with_self_check=False):
+    db.execute_query(
+        """INSERT INTO chapters
+           (id, novel_id, chapter_number, title, content, word_count)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (
+            f"chapter-{number}",
+            novel_id,
+            number,
+            f"Chapter {number}",
+            "A focused chapter with enough content for pipeline follow-up metadata.",
+            80,
+        ),
+    )
+    if with_self_check:
+        db.execute_query(
+            """INSERT INTO chapter_self_checks
+               (id, novel_id, chapter_number, check_result, overall_rating, checked_at)
+               VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)""",
+            (
+                f"check-{number}",
+                novel_id,
+                number,
+                '{"overall_score": 85}',
+                "good",
+            ),
+        )
+
+
 @pytest.mark.asyncio
 async def test_pipeline_status_survives_memory_store_clear(tmp_path, monkeypatch):
     import web.database as db
@@ -53,6 +82,54 @@ async def test_pipeline_status_survives_memory_store_clear(tmp_path, monkeypatch
     assert data["steps"] == [
         {"step": "create_novel", "status": "done", "novel_id": "novel-1"}
     ]
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_pipeline_completed_next_actions_prioritize_self_check_queue(tmp_path, monkeypatch):
+    import web.database as db
+    from web.api.routes import generator
+
+    _configure_temp_db(db, tmp_path, monkeypatch, name="data-self-check-action")
+    db.execute_query(
+        """INSERT INTO novels
+           (id, title, author, genre, target_chapters, quality_threshold)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        ("novel-self-check", "Pipeline Self Check", "Tester", "玄幻", 2, "标准模式"),
+    )
+    _insert_pipeline_chapter(db, "novel-self-check", 1, with_self_check=True)
+    _insert_pipeline_chapter(db, "novel-self-check", 2, with_self_check=False)
+
+    actions = generator._pipeline_next_actions("completed", "novel-self-check")
+
+    assert actions[0]["action"] == "self_check_queue"
+    assert actions[0]["method"] == "GET"
+    assert actions[0]["target"] == "/api/chapters/self-check-queue/novel-self-check?action_type=all&limit=20"
+    assert actions[0]["summary"]["missing_count"] == 1
+    assert [action["action"] for action in actions[1:]] == ["publish_readiness", "export"]
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_pipeline_completed_next_actions_skip_self_check_queue_when_ready(tmp_path, monkeypatch):
+    import web.database as db
+    from web.api.routes import generator
+
+    _configure_temp_db(db, tmp_path, monkeypatch, name="data-self-check-ready")
+    db.execute_query(
+        """INSERT INTO novels
+           (id, title, author, genre, target_chapters, quality_threshold)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        ("novel-self-check-ready", "Pipeline Self Check Ready", "Tester", "玄幻", 2, "标准模式"),
+    )
+    _insert_pipeline_chapter(db, "novel-self-check-ready", 1, with_self_check=True)
+    _insert_pipeline_chapter(db, "novel-self-check-ready", 2, with_self_check=True)
+
+    actions = generator._pipeline_next_actions("completed", "novel-self-check-ready")
+
+    assert [action["action"] for action in actions] == ["publish_readiness", "export"]
 
     _reset_db_connection(db)
 

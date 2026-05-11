@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M108: Post-generation self-check queue follow-up
+- **Date**: 2026-05-12
+- **Summary**: Phase 13 M108 closed the main post-generation self-check coverage gap. Completed one-click pipelines now surface a `self_check_queue` follow-up before publish readiness when missing, invalid, or low-score self-check records still need attention.
+- **Changes**: Added backend pipeline next-action detection using the existing metadata-only self-check plan; the new action points to the dry-run queue endpoint and includes safe counts only. Updated the frontend generator follow-up action runner to preview the self-check queue without executing LLM calls or returning chapter content. Added backend and frontend regression tests.
+- **Changed files**: `web/api/routes/generator.py`, `web/frontend/src/composables/useGenerator.js`, `tests/test_pipeline_persistence.py`, `web/frontend/src/tests/generator.test.js`, `PHASE13_LONGFORM_QUALITY_PLAN.md`, `DEV_PROGRESS.md`
+- **Verification**: `python -m py_compile web\api\routes\generator.py tests\test_pipeline_persistence.py` passed; `pytest -q tests/test_pipeline_persistence.py tests/test_chapter_self_check_plan.py tests/test_publish_readiness.py --basetemp=.tmp\pytest_m108_self_check_final -p no:cacheprovider` = 42 passed; `npm test -- --run src/tests/generator.test.js` from `web/frontend` = 8 passed; `npm run build` from `web/frontend` passed.
+- **Self-review**: No real MiniMax call was made in this round. The new queue action is a dry-run preview and does not include manuscript text, prompts, provider payloads, API key values, `.env.local`, `.tmp` reports, local SQLite databases, backend logs, screenshots, or build artifacts.
+- **Current position / next step**: Phase 13 latest completed milestone is M108. Remaining planned follow-up: M109 semantic retrieval dependency investigation and optional live failed-chapter retry decision.
+- **Commit**: Included in this round git commit after security scan.
+
 ### M107: Synthetic failed-chapter retry drill
 - **Date**: 2026-05-11
 - **Summary**: Phase 13 M107 added an offline metadata-only failed-chapter retry drill. The drill seeds a checkpoint with chapter 1 completed and chapter 2 failed, resumes from chapter 2 with a fake chapter engine, completes chapters 2 and 3, and verifies the failed chapter is cleared from task progress.

@@ -465,6 +465,12 @@ export function useGenerator(novelId) {
     if (status === 'completed') {
       return [
         {
+          action: 'self_check_queue',
+          method: 'GET',
+          target: `/api/chapters/self-check-queue/${id}?action_type=all&limit=20`,
+          description: '发布检查前预览生成后自检队列；这里只做 dry-run，真正执行仍需显式确认 LLM。'
+        },
+        {
           action: 'publish_readiness',
           method: 'GET',
           target: `/api/novels/${id}/publish-readiness`,
@@ -542,6 +548,18 @@ export function useGenerator(novelId) {
         addLog(`发布检查${readiness.passed ? '通过' : '未通过'}：${readiness.score ?? 0}/100，${issueText}`, readiness.passed ? 'success' : 'warning')
         showToast(readiness.passed ? '发布检查通过' : '发布检查未通过，请查看阻断项', readiness.passed ? 'success' : 'warning')
         return readiness
+      }
+
+      if (action.action === 'self_check_queue') {
+        const target = normalizeActionTarget(action.target || `/api/chapters/self-check-queue/${id}?action_type=all&limit=20`)
+        const queue = unwrapResponse(await axios.get(target))
+        const summary = queue.summary || {}
+        pipelineActionResult.value = { action: action.action, data: queue }
+        const total = summary.total_items || 0
+        const estimated = summary.estimated_total_llm_calls || 0
+        addLog(`自检队列预览完成：${total} 项待处理，预计 ${estimated} 次 LLM；执行仍需确认`, total > 0 ? 'warning' : 'success')
+        showToast(total > 0 ? '发现待处理自检队列' : '自检队列已清空', total > 0 ? 'warning' : 'success')
+        return queue
       }
 
       if (action.action === 'export') {
