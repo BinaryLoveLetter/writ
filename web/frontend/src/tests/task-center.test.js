@@ -24,43 +24,73 @@ describe('GenerationTaskCenter', () => {
     axios.get
       .mockResolvedValueOnce({
         data: {
-          data: [
-            {
-              task_id: 'task-1',
-              novel_id: 'novel-1',
-              status: 'paused',
-              is_done: false,
-              can_control: true,
-              persisted: true,
-              recovered_from_db: true,
-              progress_percent: 50,
-              current_chapter: 3,
-              total_chapters: 6,
-              completed_chapters: 3,
-              failed_chapters: 1,
-              failed_chapter_numbers: [4],
-              estimated_time_remaining: 120,
-              seconds_since_update: 980,
-              is_stale: true,
-              has_checkpoint: true,
-              checkpoint_completed_chapters: 3,
-              checkpoint_total_chapters: 6,
-              recovery_hint: '任务心跳超时，可优先使用最近断点恢复。',
-              event_count: 2,
-              warning_count: 1,
-              error_count: 0,
-              recent_events: [
-                {
-                  id: 'event-1',
-                  event_type: 'chapter_failed',
-                  severity: 'warning',
-                  chapter_number: 4,
-                  message: '第4章生成失败或超时。',
-                  created_at: '2026-05-11T00:00:00Z'
-                }
-              ]
-            }
-          ]
+          data: {
+            items: [
+              {
+                task_id: 'task-1',
+                task_type: 'generation',
+                novel_id: 'novel-1',
+                status: 'paused',
+                is_terminal: false,
+                persisted: true,
+                recovered_from_db: true,
+                progress_percent: 50,
+                summary: {
+                  current_chapter: 3,
+                  total_chapters: 6,
+                  completed_chapters: 3,
+                  failed_chapters: 1,
+                  failed_chapter_numbers: [4],
+                  estimated_time_remaining: 120,
+                  seconds_since_update: 980,
+                  is_stale: true,
+                  has_checkpoint: true,
+                  checkpoint_completed_chapters: 3,
+                  checkpoint_total_chapters: 6,
+                  event_count: 2,
+                  warning_count: 1,
+                  error_count: 0,
+                },
+                controls: {
+                  can_cancel: true,
+                  can_pause: false,
+                  can_resume: true,
+                  can_retry: true,
+                },
+                routes: {
+                  resume: '/api/generator/continue/task-1',
+                  retry: '/api/generator/resume/task-1',
+                  cancel: '/api/generator/cancel/task-1',
+                },
+                recovery_hint: '任务心跳超时，可优先使用最近断点恢复。',
+              },
+              {
+                task_id: 'rev-batch-1',
+                task_type: 'low_score_revision_batch',
+                novel_id: 'novel-1',
+                status: 'completed_with_issues',
+                is_terminal: true,
+                progress_percent: 50,
+                summary: {
+                  total_items: 2,
+                  completed_count: 1,
+                  failed_count: 1,
+                  pending_count: 0,
+                  skipped_count: 0,
+                  llm_calls_performed: 2,
+                  max_llm_calls: 4,
+                },
+                controls: {
+                  can_cancel: false,
+                  can_resume: false,
+                  can_retry: true,
+                },
+                routes: {
+                  retry: '/api/chapters/revision-batches/rev-batch-1/retry-failed',
+                },
+              },
+            ]
+          }
         }
       })
       .mockResolvedValueOnce({
@@ -85,18 +115,23 @@ describe('GenerationTaskCenter', () => {
     })
     await flushPromises()
 
-    expect(axios.get).toHaveBeenNthCalledWith(1, '/generator/tasks')
+    expect(axios.get).toHaveBeenNthCalledWith(1, '/generator/task-snapshots')
     expect(axios.get).toHaveBeenNthCalledWith(2, '/generator/checkpoints')
+    expect(wrapper.text()).toContain('生成')
     expect(wrapper.text()).toContain('任务 task-1')
     expect(wrapper.text()).toContain('已暂停')
     expect(wrapper.text()).toContain('50.0%')
     expect(wrapper.text()).toContain('#4')
+    expect(wrapper.text()).toContain('修订批次')
+    expect(wrapper.text()).toContain('任务 rev-batch-1')
+    expect(wrapper.text()).toContain('条目 1/2')
+    expect(wrapper.text()).toContain('LLM 2/4')
+    expect(wrapper.text()).toContain('重试失败项')
     expect(wrapper.get('[data-testid="task-stale-badge"]').text()).toContain('心跳超时')
     expect(wrapper.get('[data-testid="task-persisted-badge"]').text()).toContain('已落库')
     expect(wrapper.get('[data-testid="task-recovered-badge"]').text()).toContain('重启恢复')
     expect(wrapper.get('[data-testid="task-recovery-hint"]').text()).toContain('断点恢复')
     expect(wrapper.get('[data-testid="task-diagnostics"]').text()).toContain('事件 2')
-    expect(wrapper.get('[data-testid="task-diagnostics"]').text()).toContain('章节失败')
     expect(wrapper.text()).toContain('断点 3/6 章')
   })
 
@@ -106,19 +141,24 @@ describe('GenerationTaskCenter', () => {
     axios.get
       .mockResolvedValueOnce({
         data: {
-          data: [
-            {
-              task_id: 'task-1',
-              novel_id: 'novel-1',
-              status: 'running',
-              is_done: false,
-              progress_percent: 55,
-              total_chapters: 6,
-              completed_chapters: 3,
-              failed_chapters: 0,
-              failed_chapter_numbers: []
-            }
-          ]
+          data: {
+            items: [
+              {
+                task_id: 'task-1',
+                task_type: 'generation',
+                novel_id: 'novel-1',
+                status: 'running',
+                is_terminal: false,
+                progress_percent: 55,
+                summary: {
+                  total_chapters: 6,
+                  completed_chapters: 3,
+                  failed_chapters: 0,
+                  failed_chapter_numbers: []
+                }
+              }
+            ]
+          }
         }
       })
       .mockResolvedValueOnce({ data: { data: [] } })
@@ -152,5 +192,23 @@ describe('GenerationTaskCenter', () => {
     await flushPromises()
 
     expect(axios.post).toHaveBeenCalledWith('/generator/resume/task-1')
+  })
+
+  it('retries failed low-score revision batches through snapshot routes', async () => {
+    mockInitialLoad()
+    axios.post.mockResolvedValueOnce({ data: { success: true } })
+    axios.get
+      .mockResolvedValueOnce({ data: { data: { items: [] } } })
+      .mockResolvedValueOnce({ data: { data: [] } })
+
+    const wrapper = mount(GenerationTaskCenter, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    await wrapper.findAll('button').find(button => button.text() === '重试失败项').trigger('click')
+    await flushPromises()
+
+    expect(axios.post).toHaveBeenCalledWith('/chapters/revision-batches/rev-batch-1/retry-failed')
   })
 })

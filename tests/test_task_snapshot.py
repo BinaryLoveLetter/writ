@@ -83,9 +83,13 @@ async def test_task_snapshot_route_aggregates_generation_and_revision_batches_me
                     "total_chapters": 3,
                     "completed_chapters": 1,
                     "failed_chapters": 0,
+                    "completed_chapter_numbers": [1],
+                    "failed_chapter_numbers": [],
                     "is_stale": False,
                     "has_checkpoint": True,
                     "is_resumable": True,
+                    "checkpoint_completed_chapters": 1,
+                    "checkpoint_total_chapters": 3,
                     "event_count": 2,
                     "error_count": 0,
                     "warning_count": 1,
@@ -117,6 +121,9 @@ async def test_task_snapshot_route_aggregates_generation_and_revision_batches_me
     assert generation["controls"]["can_cancel"] is True
     assert generation["controls"]["can_pause"] is True
     assert generation["controls"]["can_retry"] is True
+    assert generation["persisted"] is False
+    assert generation["summary"]["completed_chapter_numbers"] == [1]
+    assert generation["summary"]["checkpoint_completed_chapters"] == 1
     assert generation["error_message"] == "[redacted-secret]"
     assert "config" not in generation
     assert "recent_events" not in generation

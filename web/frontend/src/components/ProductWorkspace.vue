@@ -135,10 +135,10 @@ const failedTaskCount = computed(() =>
 const checkpointCount = computed(() => selectedCheckpoints.value.length)
 
 const taskHint = computed(() => {
-  if (activeTaskCount.value > 0) return '有生成任务需要关注，可进入作品详情处理暂停、继续或取消。'
+  if (activeTaskCount.value > 0) return '有后台任务需要关注，可进入作品详情处理暂停、继续、取消或修订恢复。'
   if (checkpointCount.value > 0) return '存在可恢复断点，建议优先恢复后再继续生成。'
-  if (failedTaskCount.value > 0) return '存在异常任务，建议查看失败章节和任务日志。'
-  return '当前作品暂无后台生成风险。'
+  if (failedTaskCount.value > 0) return '存在异常任务，建议查看失败章节、修订批次和任务日志。'
+  return '当前作品暂无后台任务风险。'
 })
 
 const nextActions = computed(() => {
@@ -147,7 +147,7 @@ const nextActions = computed(() => {
       type: 'tasks',
       event: 'open-tasks',
       label: checkpointCount.value > 0 ? '恢复断点' : '查看任务',
-      description: checkpointCount.value > 0 ? '继续未完成生成' : '检查后台任务状态',
+      description: checkpointCount.value > 0 ? '继续未完成生成' : '检查生成与修订状态',
     },
     {
       type: 'readiness',
@@ -189,10 +189,10 @@ async function refreshWorkspace() {
   loading.value = true
   try {
     const [taskRes, checkpointRes] = await Promise.all([
-      axios.get('/generator/tasks', { silent: true }),
+      axios.get('/generator/task-snapshots', { silent: true }),
       axios.get('/generator/checkpoints', { silent: true }),
     ])
-    tasks.value = taskRes.data.data || []
+    tasks.value = normalizeTasksPayload(taskRes.data.data || [])
     checkpoints.value = checkpointRes.data.data || []
     await loadReadiness()
   } catch (error) {
@@ -200,6 +200,14 @@ async function refreshWorkspace() {
   } finally {
     loading.value = false
   }
+}
+
+function normalizeTasksPayload(payload) {
+  const rawTasks = Array.isArray(payload) ? payload : (payload?.items || [])
+  return rawTasks.map(task => ({
+    ...task,
+    is_done: task.is_done ?? task.is_terminal,
+  }))
 }
 
 watch(() => props.novels, novels => {

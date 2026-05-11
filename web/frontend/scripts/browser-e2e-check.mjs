@@ -18,6 +18,7 @@ const GENERATED_CONTENT = 'Generated browser E2E chapter content.'
 const REVISION_CONTENT = `${GENERATED_CONTENT}\n\nManual revision saved by browser E2E.`
 const ACTION_PANEL_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-next-actions.png')
 const SELF_CHECK_PLAN_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-self-check-plan.png')
+const TASK_CENTER_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-task-center.png')
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -299,6 +300,88 @@ async function setupApiMocks(page) {
 
     if (method === 'GET' && endpoint === '/generator/checkpoints') {
       return reply(success([]))
+    }
+
+    if (method === 'GET' && endpoint === '/generator/task-snapshots') {
+      const items = state.novels.length > 0 ? [
+        {
+          task_id: 'browser-e2e-generation',
+          task_type: 'generation',
+          source: 'generation_task',
+          novel_id: TEST_NOVEL_ID,
+          status: 'completed',
+          is_terminal: true,
+          persisted: true,
+          recovered_from_db: false,
+          progress_percent: 100,
+          summary: {
+            current_chapter: 3,
+            total_chapters: 3,
+            completed_chapters: 3,
+            failed_chapters: 0,
+            completed_chapter_numbers: [1, 2, 3],
+            failed_chapter_numbers: [],
+            event_count: 2,
+            warning_count: 0,
+            error_count: 0,
+          },
+          controls: {
+            can_cancel: false,
+            can_pause: false,
+            can_resume: false,
+            can_retry: false,
+          },
+          timestamps: {
+            updated_at: '2026-05-11T00:15:00Z',
+          },
+          routes: {
+            status: '/api/generator/status/browser-e2e-generation',
+          },
+          content_included: false,
+        },
+        {
+          task_id: 'browser-e2e-revision-batch-1',
+          task_type: 'low_score_revision_batch',
+          source: 'chapter_revision_batch',
+          novel_id: TEST_NOVEL_ID,
+          status: 'completed_with_issues',
+          is_terminal: true,
+          progress_percent: 50,
+          summary: {
+            total_items: 2,
+            completed_count: 1,
+            failed_count: 1,
+            skipped_count: 0,
+            pending_count: 0,
+            llm_calls_performed: 2,
+            max_llm_calls: 4,
+          },
+          controls: {
+            can_cancel: false,
+            can_pause: false,
+            can_resume: false,
+            can_retry: true,
+          },
+          timestamps: {
+            updated_at: '2026-05-11T00:16:00Z',
+          },
+          routes: {
+            status: '/api/chapters/revision-batches/browser-e2e-revision-batch-1',
+            retry: '/api/chapters/revision-batches/browser-e2e-revision-batch-1/retry-failed',
+          },
+          content_included: false,
+        },
+      ] : []
+      return reply(success({
+        items,
+        summary: {
+          total: items.length,
+          generation_count: items.filter(item => item.task_type === 'generation').length,
+          revision_batch_count: items.filter(item => item.task_type === 'low_score_revision_batch').length,
+          content_included: false,
+        },
+        content_included: false,
+      }))
     }
 
     if (method === 'POST' && endpoint === '/generator/start') {
@@ -1332,6 +1415,10 @@ async function runBrowserFlow(baseUrl) {
 
     await page.goto(`${baseUrl}/novels/${TEST_NOVEL_ID}`)
     await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
+    await page.locator('[aria-label="生成任务中心"]').waitFor({ state: 'visible', timeout: 10000 })
+    const taskCenterText = await page.locator('[aria-label="生成任务中心"]').innerText()
+    assert(taskCenterText.includes('修订批次'), 'unified task center did not display revision batch snapshots')
+    await page.locator('[aria-label="生成任务中心"]').screenshot({ path: TASK_CENTER_SCREENSHOT })
     await page.locator('[data-testid="self-check-plan"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
     await page.locator('[data-testid="self-check-action-run_missing_self_checks"]').click()
@@ -1443,10 +1530,12 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Applied a mocked revision draft, reran self-check, and rolled it back')
     console.log('- Executed a mocked low-score revision batch and rolled back one item')
     console.log('- Restored a stale low-score revision batch from the self-check plan')
+    console.log('- Displayed unified task snapshots for generation and low-score revision batches')
     console.log('- Previewed and opened an actionable low-score self-check queue target')
     console.log('- Displayed and exercised generation follow-up actions')
     console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)
     console.log(`- Screenshot: ${SELF_CHECK_PLAN_SCREENSHOT}`)
+    console.log(`- Screenshot: ${TASK_CENTER_SCREENSHOT}`)
   } finally {
     await context.close()
     await browser.close()

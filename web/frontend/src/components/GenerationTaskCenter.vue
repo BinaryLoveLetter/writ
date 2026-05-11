@@ -3,7 +3,7 @@
     <div class="task-center-header">
       <div>
         <h3 class="cinnabar-text">生成任务中心</h3>
-        <p>后台任务、断点恢复和失败章节</p>
+        <p>后台生成、批量修订、断点恢复和失败章节</p>
       </div>
       <button class="btn-gothic btn-small" @click="refreshTasks" :disabled="loading" aria-label="刷新任务">
         {{ loading ? '刷新中...' : '刷新' }}
@@ -13,13 +13,14 @@
     <div v-if="loading && filteredTasks.length === 0" class="task-empty">正在加载任务...</div>
 
     <div v-else-if="filteredTasks.length === 0 && filteredCheckpoints.length === 0" class="task-empty">
-      当前小说暂无后台生成任务或可恢复断点。
+      当前小说暂无后台任务或可恢复断点。
     </div>
 
     <div v-if="filteredTasks.length > 0" class="task-list">
       <div v-for="task in filteredTasks" :key="task.task_id" class="task-row">
         <div class="task-main">
           <div class="task-title-line">
+            <span class="task-type" :class="task.task_type">{{ taskTypeText(task.task_type) }}</span>
             <span class="task-title">任务 {{ shortTaskId(task.task_id) }}</span>
             <span class="task-status" :class="task.status">{{ statusText(task.status) }}</span>
             <span v-if="task.persisted" class="task-status persisted" data-testid="task-persisted-badge">已落库</span>
@@ -31,12 +32,15 @@
             <span>{{ normalizedProgress(task).toFixed(1) }}%</span>
           </div>
           <div class="task-meta">
-            <span>章节 {{ task.completed_chapters || 0 }}/{{ task.total_chapters || 0 }}</span>
+            <span>{{ progressLabel(task) }} {{ task.completed_chapters || 0 }}/{{ task.total_chapters || 0 }}</span>
             <span v-if="task.failed_chapters > 0" class="task-error">失败 {{ task.failed_chapters }}</span>
+            <span v-if="task.skipped_count > 0">跳过 {{ task.skipped_count }}</span>
+            <span v-if="task.pending_count > 0">待处理 {{ task.pending_count }}</span>
             <span v-if="task.current_chapter">当前第 {{ task.current_chapter }} 章</span>
             <span v-if="task.estimated_time_remaining">剩余 {{ formatTime(task.estimated_time_remaining) }}</span>
             <span v-if="task.seconds_since_update !== null && task.seconds_since_update !== undefined">更新 {{ formatTime(task.seconds_since_update) }}前</span>
             <span v-if="task.has_checkpoint" class="task-checkpoint">断点 {{ task.checkpoint_completed_chapters || 0 }}/{{ task.checkpoint_total_chapters || task.total_chapters || 0 }} 章</span>
+            <span v-if="task.llm_calls_performed" class="task-checkpoint">LLM {{ task.llm_calls_performed }}/{{ task.max_llm_calls || task.llm_calls_performed }}</span>
           </div>
           <div v-if="task.error_message" class="task-error-message">{{ task.error_message }}</div>
           <div v-if="task.recovery_hint" class="task-recovery-hint" data-testid="task-recovery-hint">{{ task.recovery_hint }}</div>
@@ -72,7 +76,7 @@
           <button
             v-if="canPause(task)"
             class="btn-gothic btn-small"
-            @click="postTaskAction('pause', task.task_id)"
+            @click="postTaskAction('pause', task)"
             :disabled="actionTaskId === task.task_id"
             aria-label="暂停任务"
           >
@@ -81,7 +85,7 @@
           <button
             v-if="canContinue(task)"
             class="btn-gothic btn-small btn-primary"
-            @click="postTaskAction('continue', task.task_id)"
+            @click="postTaskAction('continue', task)"
             :disabled="actionTaskId === task.task_id"
             aria-label="继续任务"
           >
@@ -90,14 +94,32 @@
           <button
             v-if="canCancel(task)"
             class="btn-gothic btn-small btn-danger"
-            @click="postTaskAction('cancel', task.task_id)"
+            @click="postTaskAction('cancel', task)"
             :disabled="actionTaskId === task.task_id"
             aria-label="取消任务"
           >
             取消
           </button>
           <button
-            v-if="checkpointForTask(task.task_id)"
+            v-if="canResumeTask(task)"
+            class="btn-gothic btn-small btn-primary"
+            @click="postTaskAction('resume', task)"
+            :disabled="actionTaskId === task.task_id"
+            aria-label="恢复任务"
+          >
+            恢复任务
+          </button>
+          <button
+            v-if="canRetryTask(task)"
+            class="btn-gothic btn-small"
+            @click="postTaskAction('retry', task)"
+            :disabled="actionTaskId === task.task_id"
+            :aria-label="retryActionText(task)"
+          >
+            {{ retryActionText(task) }}
+          </button>
+          <button
+            v-else-if="checkpointForTask(task.task_id)"
             class="btn-gothic btn-small"
             @click="resumeCheckpoint(task.task_id)"
             :disabled="actionTaskId === task.task_id"
@@ -150,6 +172,8 @@ const checkpoints = ref([])
 const loading = ref(false)
 const actionTaskId = ref('')
 
+const terminalStatuses = new Set(['completed', 'completed_with_issues', 'failed', 'cancelled'])
+
 const filteredTasks = computed(() =>
   tasks.value.filter(task => !props.novelId || !task.novel_id || task.novel_id === props.novelId)
 )
@@ -167,6 +191,48 @@ const orphanCheckpoints = computed(() =>
 function normalizedProgress(task) {
   const value = Number(task.progress_percent || 0)
   return Math.max(0, Math.min(100, value))
+}
+
+function normalizeTasksPayload(payload) {
+  const rawTasks = Array.isArray(payload) ? payload : (payload?.items || [])
+  return rawTasks.map(normalizeTask)
+}
+
+function normalizeTask(task = {}) {
+  const summary = task.summary || {}
+  const controls = task.controls || {}
+  const isRevisionBatch = task.task_type === 'low_score_revision_batch'
+  return {
+    ...task,
+    task_type: task.task_type || 'generation',
+    is_done: task.is_done ?? task.is_terminal ?? terminalStatuses.has(task.status),
+    controls,
+    completed_chapters: isRevisionBatch
+      ? Number(summary.completed_count || 0)
+      : Number(summary.completed_chapters ?? task.completed_chapters ?? 0),
+    total_chapters: isRevisionBatch
+      ? Number(summary.total_items || 0)
+      : Number(summary.total_chapters ?? task.total_chapters ?? 0),
+    failed_chapters: isRevisionBatch
+      ? Number(summary.failed_count || 0)
+      : Number(summary.failed_chapters ?? task.failed_chapters ?? 0),
+    skipped_count: Number(summary.skipped_count || 0),
+    pending_count: Number(summary.pending_count || 0),
+    current_chapter: summary.current_chapter ?? task.current_chapter,
+    estimated_time_remaining: summary.estimated_time_remaining ?? task.estimated_time_remaining,
+    seconds_since_update: summary.seconds_since_update ?? task.seconds_since_update,
+    is_stale: Boolean(summary.is_stale ?? task.is_stale),
+    has_checkpoint: Boolean(summary.has_checkpoint ?? task.has_checkpoint),
+    checkpoint_completed_chapters: Number(summary.checkpoint_completed_chapters ?? task.checkpoint_completed_chapters ?? 0),
+    checkpoint_total_chapters: Number(summary.checkpoint_total_chapters ?? task.checkpoint_total_chapters ?? 0),
+    event_count: Number(summary.event_count ?? task.event_count ?? 0),
+    warning_count: Number(summary.warning_count ?? task.warning_count ?? 0),
+    error_count: Number(summary.error_count ?? task.error_count ?? 0),
+    failed_chapter_numbers: summary.failed_chapter_numbers ?? task.failed_chapter_numbers ?? [],
+    recent_events: task.recent_events ?? [],
+    llm_calls_performed: Number(summary.llm_calls_performed || 0),
+    max_llm_calls: Number(summary.max_llm_calls || 0),
+  }
 }
 
 function failedNumbers(task) {
@@ -199,11 +265,24 @@ function shortTaskId(taskId = '') {
   return `${taskId.slice(0, 8)}...${taskId.slice(-4)}`
 }
 
+function taskTypeText(taskType) {
+  const labels = {
+    generation: '生成',
+    low_score_revision_batch: '修订批次',
+  }
+  return labels[taskType] || '任务'
+}
+
+function progressLabel(task) {
+  return task.task_type === 'low_score_revision_batch' ? '条目' : '章节'
+}
+
 function statusText(status) {
   const labels = {
     pending: '等待中',
     running: '运行中',
     paused: '已暂停',
+    cancel_requested: '取消中',
     completed: '已完成',
     completed_with_issues: '带问题完成',
     failed: '失败',
@@ -213,19 +292,57 @@ function statusText(status) {
 }
 
 function canPause(task) {
+  if (task.controls && 'can_pause' in task.controls) return Boolean(task.controls.can_pause)
   return task.can_control !== false && !task.is_done && ['running', 'pending'].includes(task.status)
 }
 
 function canContinue(task) {
+  if (task.controls && 'can_resume' in task.controls && task.task_type !== 'low_score_revision_batch') {
+    return Boolean(task.controls.can_resume)
+  }
   return task.can_control !== false && !task.is_done && task.status === 'paused'
 }
 
 function canCancel(task) {
-  return task.can_control !== false && !task.is_done && !['completed', 'failed', 'cancelled'].includes(task.status)
+  if (task.controls && 'can_cancel' in task.controls) return Boolean(task.controls.can_cancel)
+  return task.can_control !== false && !task.is_done && !terminalStatuses.has(task.status)
+}
+
+function canResumeTask(task) {
+  return task.task_type === 'low_score_revision_batch' && Boolean(task.controls?.can_resume)
+}
+
+function canRetryTask(task) {
+  if (task.task_type === 'low_score_revision_batch') return Boolean(task.controls?.can_retry)
+  return Boolean(task.controls?.can_retry)
+}
+
+function retryActionText(task) {
+  return task.task_type === 'low_score_revision_batch' ? '重试失败项' : '恢复断点'
 }
 
 function checkpointForTask(taskId) {
   return filteredCheckpoints.value.find(checkpoint => checkpoint.task_id === taskId)
+}
+
+function normalizeApiPath(path = '') {
+  if (!path) return ''
+  return path.startsWith('/api/') ? path.slice(4) : path
+}
+
+function routeForAction(action, task) {
+  const routes = task.routes || {}
+  if (action === 'continue') return normalizeApiPath(routes.resume || routes.continue || `/api/generator/continue/${task.task_id}`)
+  if (action === 'retry') return normalizeApiPath(routes.retry || routes.resume || `/api/generator/resume/${task.task_id}`)
+  if (action === 'resume') return normalizeApiPath(routes.resume)
+  return normalizeApiPath(routes[action] || `/api/generator/${action}/${task.task_id}`)
+}
+
+function bodyForAction(action, task) {
+  if (task.task_type !== 'low_score_revision_batch') return undefined
+  if (action === 'cancel') return { confirm_cancel: true }
+  if (action === 'resume') return { confirm_resume: true }
+  return undefined
 }
 
 function formatTime(seconds) {
@@ -247,10 +364,10 @@ async function refreshTasks() {
   loading.value = true
   try {
     const [taskRes, checkpointRes] = await Promise.all([
-      axios.get('/generator/tasks'),
+      axios.get('/generator/task-snapshots'),
       axios.get('/generator/checkpoints'),
     ])
-    tasks.value = taskRes.data.data || []
+    tasks.value = normalizeTasksPayload(taskRes.data.data || [])
     checkpoints.value = checkpointRes.data.data || []
   } catch (error) {
     console.error('刷新生成任务失败:', error)
@@ -260,10 +377,18 @@ async function refreshTasks() {
   }
 }
 
-async function postTaskAction(action, taskId) {
+async function postTaskAction(action, task) {
+  const taskId = task.task_id
+  const route = routeForAction(action, task)
+  const body = bodyForAction(action, task)
+  if (!route) return
   actionTaskId.value = taskId
   try {
-    await axios.post(`/generator/${action}/${taskId}`)
+    if (body) {
+      await axios.post(route, body)
+    } else {
+      await axios.post(route)
+    }
     showToast('任务状态已更新', 'success')
     await refreshTasks()
     emit('task-changed')
@@ -326,11 +451,27 @@ onMounted(() => {
 
 .task-title-line { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .task-title { color: var(--paper-white); font-weight: 600; }
+.task-type {
+  padding: 2px 7px;
+  color: var(--gold-light);
+  border: 1px solid rgba(212, 168, 67, 0.28);
+  border-radius: 4px;
+  background: rgba(212, 168, 67, 0.08);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.task-type.low_score_revision_batch {
+  color: #90caf9;
+  border-color: rgba(144, 202, 249, 0.28);
+  background: rgba(33, 150, 243, 0.08);
+}
 .task-status { padding: 2px 8px; border-radius: 12px; font-size: 12px; color: var(--paper-white); background: rgba(255, 255, 255, 0.1); }
 .task-status.running { background: rgba(76, 175, 80, 0.22); color: #8fe28f; }
 .task-status.paused { background: rgba(255, 193, 7, 0.2); color: #ffc107; }
+.task-status.cancel_requested,
 .task-status.failed,
 .task-status.cancelled { background: rgba(244, 67, 54, 0.2); color: #ef5350; }
+.task-status.completed_with_issues { background: rgba(255, 152, 0, 0.18); color: #ffbd6b; }
 .task-status.completed { background: rgba(33, 150, 243, 0.2); color: #90caf9; }
 .task-status.stale { background: rgba(244, 67, 54, 0.22); color: #ff9b9b; }
 .task-status.persisted { background: rgba(33, 150, 243, 0.16); color: #90caf9; }

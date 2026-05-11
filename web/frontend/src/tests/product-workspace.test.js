@@ -23,20 +23,24 @@ describe('ProductWorkspace', () => {
     axios.get
       .mockResolvedValueOnce({
         data: {
-          data: [
-            {
-              task_id: 'task-1',
-              novel_id: 'novel-1',
-              status: 'paused',
-              is_done: false,
-            },
-            {
-              task_id: 'task-2',
-              novel_id: 'novel-1',
-              status: 'failed',
-              is_done: true,
-            }
-          ]
+          data: {
+            items: [
+              {
+                task_id: 'task-1',
+                task_type: 'generation',
+                novel_id: 'novel-1',
+                status: 'paused',
+                is_terminal: false,
+              },
+              {
+                task_id: 'rev-batch-1',
+                task_type: 'low_score_revision_batch',
+                novel_id: 'novel-1',
+                status: 'completed_with_issues',
+                is_terminal: true,
+              }
+            ]
+          }
         }
       })
       .mockResolvedValueOnce({
@@ -83,12 +87,13 @@ describe('ProductWorkspace', () => {
     })
     await flushPromises()
 
-    expect(axios.get).toHaveBeenNthCalledWith(1, '/generator/tasks', { silent: true })
+    expect(axios.get).toHaveBeenNthCalledWith(1, '/generator/task-snapshots', { silent: true })
     expect(axios.get).toHaveBeenNthCalledWith(2, '/generator/checkpoints', { silent: true })
     expect(axios.get).toHaveBeenNthCalledWith(3, '/novels/novel-1/publish-readiness', { silent: true })
     expect(wrapper.get('[data-testid="workspace-readiness"]').text()).toContain('76')
     expect(wrapper.text()).toContain('1.2 万字')
     expect(wrapper.text()).toContain('恢复断点')
+    expect(wrapper.text()).toContain('异常')
   })
 
   it('emits workspace actions with the selected novel id', async () => {

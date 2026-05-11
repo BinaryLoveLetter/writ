@@ -92,15 +92,23 @@ def _generation_task_snapshot(task: dict[str, Any]) -> dict[str, Any]:
         "novel_id": task.get("novel_id"),
         "status": status,
         "is_terminal": is_terminal,
+        "persisted": bool(task.get("persisted")),
+        "recovered_from_db": bool(task.get("recovered_from_db")),
         "progress_percent": _safe_float(task.get("progress_percent")),
         "summary": {
             "current_chapter": _safe_int(task.get("current_chapter")),
             "total_chapters": _safe_int(task.get("total_chapters")),
             "completed_chapters": _safe_int(task.get("completed_chapters")),
             "failed_chapters": _safe_int(task.get("failed_chapters")),
+            "completed_chapter_numbers": _safe_int_list(task.get("completed_chapter_numbers")),
+            "failed_chapter_numbers": _safe_int_list(task.get("failed_chapter_numbers")),
+            "estimated_time_remaining": task.get("estimated_time_remaining"),
+            "seconds_since_update": task.get("seconds_since_update"),
             "is_stale": bool(task.get("is_stale")),
             "has_checkpoint": bool(task.get("has_checkpoint")),
             "is_resumable": bool(task.get("is_resumable")),
+            "checkpoint_completed_chapters": _safe_int(task.get("checkpoint_completed_chapters")),
+            "checkpoint_total_chapters": _safe_int(task.get("checkpoint_total_chapters")),
             "event_count": _safe_int(task.get("event_count")),
             "error_count": _safe_int(task.get("error_count")),
             "warning_count": _safe_int(task.get("warning_count")),
@@ -276,3 +284,17 @@ def _safe_float(value: Any) -> float:
         return round(float(value or 0.0), 1)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _safe_int_list(value: Any) -> list[int]:
+    if not isinstance(value, list):
+        return []
+    items: list[int] = []
+    for item in value:
+        try:
+            number = int(item)
+        except (TypeError, ValueError):
+            continue
+        if number > 0:
+            items.append(number)
+    return sorted(set(items))
