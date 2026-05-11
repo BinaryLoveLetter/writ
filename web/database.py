@@ -403,6 +403,22 @@ def init_db():
             FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
         )
     """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS chapter_revision_batch_events (
+            id TEXT PRIMARY KEY,
+            batch_id TEXT NOT NULL,
+            novel_id TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            severity TEXT DEFAULT 'info',
+            chapter_number INTEGER,
+            message TEXT DEFAULT '',
+            payload_json TEXT DEFAULT '{}',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (batch_id) REFERENCES chapter_revision_batches(id) ON DELETE CASCADE,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+        )
+    """)
     
     conn.commit()
     
@@ -458,6 +474,9 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batches_status ON chapter_revision_batches(status, updated_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batches_lease ON chapter_revision_batches(status, lease_expires_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batch_items_batch ON chapter_revision_batch_items(batch_id, chapter_number)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batch_events_batch ON chapter_revision_batch_events(batch_id, created_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batch_events_novel ON chapter_revision_batch_events(novel_id, created_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batch_events_type ON chapter_revision_batch_events(event_type)')
         conn.commit()
     except Exception as e:
         logger.warning(f"创建索引失败（可忽略）: {e}")
@@ -648,6 +667,21 @@ def _migrate_db():
             (13, "generation_task_leases", [
                 "ALTER TABLE generation_tasks ADD COLUMN lease_owner TEXT DEFAULT ''",
                 "ALTER TABLE generation_tasks ADD COLUMN lease_expires_at TEXT DEFAULT ''",
+            ]),
+            (14, "chapter_revision_batch_events", [
+                """CREATE TABLE IF NOT EXISTS chapter_revision_batch_events (
+                    id TEXT PRIMARY KEY,
+                    batch_id TEXT NOT NULL,
+                    novel_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    severity TEXT DEFAULT 'info',
+                    chapter_number INTEGER,
+                    message TEXT DEFAULT '',
+                    payload_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (batch_id) REFERENCES chapter_revision_batches(id) ON DELETE CASCADE,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
             ]),
         ]
 

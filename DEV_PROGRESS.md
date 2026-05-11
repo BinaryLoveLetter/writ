@@ -7,6 +7,15 @@
 
 ## 里程碑
 
+### M96: 低分修订批次 append-only 事件表 ✅
+- **日期**: 2026-05-11
+- **摘要**: 为低分章节后台修订批次新增 `chapter_revision_batch_events` append-only 事件表，记录准备、启动、运行、取消请求、取消、恢复、重试失败项、逐章节运行/完成/失败/跳过和批次完成等 metadata-only 事件。统一任务事件时间线现在优先读取持久化修订批次事件；对旧批次仍保留从批次/条目状态合成事件的兼容 fallback，避免历史任务在任务中心消失。事件消息与 payload 会在写入和读取时脱敏密钥形态与敏感字段，不返回正文、修订草稿、原始自检或配置明文。
+- **修改文件**: `web/database.py`, `web/api/services/chapter_self_check_plan.py`, `web/api/services/task_snapshot.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `tests/test_chapter_self_check_plan.py`, `tests/test_task_snapshot.py`, `DEV_PROGRESS.md`
+- **验证**: `pytest -q tests/test_chapter_self_check_plan.py tests/test_task_snapshot.py --basetemp=.tmp\\pytest_m96_focused -p no:cacheprovider` = 30 passed；`python -m py_compile web\\database.py web\\api\\services\\chapter_self_check_plan.py web\\api\\services\\task_snapshot.py tests\\test_chapter_self_check_plan.py tests\\test_task_snapshot.py` 通过；`pytest -q tests/test_chapter_self_check_plan.py tests/test_task_snapshot.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m96_relevant -p no:cacheprovider` = 31 passed；`npm test -- src/tests/task-center.test.js --run` = 5 passed；`pytest -q --basetemp=.tmp\\pytest_m96_full -p no:cacheprovider` = 161 passed；`npm test -- --run` = 60 passed；`npm run build` 通过。
+- **自审**: 本轮新增修订批次真实持久事件源，覆盖事件写入、脱敏和统一时间线优先级；前端只补充事件类型文案，无新增页面布局，未截图。当前任务中心仍只展示最近少量事件，未做事件分页、筛选和生产监控摘要页；如后续要做长期运行监控，应继续补过滤、分页和按严重级别汇总。
+- **发现与下一步**: 本轮只使用本地 SQLite、mock/合成数据和前端本地测试/构建，未调用真实外部 API，未记录或提交任何真实 API Key。任务可靠性阶段 M92-M96 已完成低分修订和生成任务的 worker/租约/心跳/统一快照/详情/统一事件链路；下一步建议做生产监控摘要页、事件分页筛选或长真实工作流验证。
+- **提交**: 本轮提交
+
 ### M95: Web 任务中心统一事件时间线 ✅
 - **日期**: 2026-05-11
 - **摘要**: 将 M94 的 `GET /api/generator/task-events` 接入 Web 生成任务中心，新增顶部“任务事件时间线”区块，统一展示生成任务事件与低分修订批次事件。时间线按事件时间倒序显示任务类型、事件类型、章节编号、脱敏消息、时间戳和错误/警告状态；刷新任务时同步拉取任务快照、断点与统一事件，仍保持 metadata-only，不展示正文、草稿、payload 或配置。

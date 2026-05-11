@@ -242,6 +242,23 @@ async def test_unified_task_events_aggregates_generation_and_revision_metadata_o
             "2026-05-11T00:11:00Z",
         ),
     )
+    db.execute_query(
+        """INSERT INTO chapter_revision_batch_events
+           (id, batch_id, novel_id, event_type, severity, chapter_number,
+            message, payload_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            "rev-event-persisted",
+            "rev-batch-events",
+            novel_id,
+            "revision_item_failed",
+            "error",
+            1,
+            " ".join(["Bearer", "persisted-revision-event-token"]),
+            json.dumps({"api_key": "should not be returned"}, ensure_ascii=False),
+            "2026-05-11T00:12:00Z",
+        ),
+    )
 
     response = await generator.list_unified_task_events(novel_id=novel_id, limit=10)
     payload = json.dumps(response, ensure_ascii=False)
@@ -250,9 +267,9 @@ async def test_unified_task_events_aggregates_generation_and_revision_metadata_o
 
     assert response["success"] is True
     assert data["content_included"] is False
-    assert data["summary"]["event_count"] == 3
+    assert data["summary"]["event_count"] == 2
     assert data["summary"]["generation_event_count"] == 1
-    assert data["summary"]["revision_batch_event_count"] == 2
+    assert data["summary"]["revision_batch_event_count"] == 1
     assert data["summary"]["error_count"] == 2
     assert data["safeguards"]["event_payload_returned"] is False
 
@@ -261,15 +278,16 @@ async def test_unified_task_events_aggregates_generation_and_revision_metadata_o
     assert generation_event["message"] == "[redacted-secret]"
     assert generation_event["routes"]["detail"].endswith("/generation/generation-events")
 
-    revision_item_event = by_source["chapter_revision_batch_item"]
+    revision_item_event = by_source["chapter_revision_batch_event"]
     assert revision_item_event["task_type"] == "low_score_revision_batch"
     assert revision_item_event["event_type"] == "revision_item_failed"
-    assert revision_item_event["message"].endswith("[redacted-secret]")
+    assert revision_item_event["message"] == "[redacted-secret]"
     assert revision_item_event["content_included"] is False
 
     assert manuscript_text not in payload
     assert "generation-event-token" not in payload
     assert "revision-event-token" not in payload
+    assert "persisted-revision-event-token" not in payload
     assert "should not be returned" not in payload
 
     _reset_db_connection(db)

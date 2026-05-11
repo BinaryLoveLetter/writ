@@ -115,6 +115,106 @@ def test_self_check_plan_api_is_metadata_only(tmp_path, monkeypatch):
     _reset_db_connection(db)
 
 
+def test_revision_batch_event_store_redacts_sensitive_metadata(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    db.execute_query(
+        """INSERT INTO chapter_revision_batches
+           (id, novel_id, status, total_items, content_included)
+           VALUES (?, ?, ?, ?, ?)""",
+        ("rev-batch-events", novel_id, "running", 1, 0),
+    )
+
+    event = chapter_self_check_plan.record_revision_batch_event(
+        "rev-batch-events",
+        "revision_item_failed",
+        novel_id=novel_id,
+        severity="error",
+        chapter_number=1,
+        message=" ".join(["Bearer", "revision-batch-token"]),
+        payload={"api_key": "fake-key", "reason": "timeout"},
+    )
+    events = chapter_self_check_plan.list_revision_batch_events(novel_id=novel_id, limit=5)
+    payload = json.dumps(events, ensure_ascii=False)
+
+    assert event["message"] == "[redacted-secret]"
+    assert events[0]["event_type"] == "revision_item_failed"
+    assert events[0]["severity"] == "error"
+    assert events[0]["chapter_number"] == 1
+    assert events[0]["message"] == "[redacted-secret]"
+    assert events[0]["payload"]["api_key"] == "[redacted-secret]"
+    assert "revision-batch-token" not in payload
+    assert "fake-key" not in payload
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_prepared_revision_batch_records_append_only_events(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services import chapter_self_check_plan
+
+    novel_id = _insert_novel(db)
+    _insert_chapter(db, novel_id, 1, "append-only original")
+    _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
+
+    async def fake_create_revision_draft(_novel_id, *, chapter_number, confirm_llm):
+        return {
+            "chapter_number": chapter_number,
+            "draft_content": "append-only revised content",
+        }
+
+    async def fake_apply_revision_draft(
+        _novel_id,
+        *,
+        chapter_number,
+        draft_content,
+        confirm_apply,
+        rerun_self_check,
+        confirm_llm,
+    ):
+        return {
+            "chapter_id": f"chapter-{chapter_number}",
+            "chapter_number": chapter_number,
+            "title": f"Chapter {chapter_number}",
+            "revision_id": f"revision-{chapter_number}",
+            "saved": True,
+            "snapshot_created": True,
+            "rollback_available": True,
+            "passed_after_apply": True,
+            "self_check_status": "completed",
+            "self_check": {
+                "overall_score": 92,
+                "overall_rating": "PASS",
+            },
+        }
+
+    monkeypatch.setattr(chapter_self_check_plan, "create_low_score_revision_draft", fake_create_revision_draft)
+    monkeypatch.setattr(chapter_self_check_plan, "apply_low_score_revision_draft", fake_apply_revision_draft)
+
+    started = chapter_self_check_plan.prepare_low_score_revision_batch(
+        novel_id,
+        limit=1,
+        confirm_llm=True,
+        max_llm_calls=2,
+    )
+    completed = await chapter_self_check_plan.run_prepared_low_score_revision_batch(started["batch_id"])
+    events = chapter_self_check_plan.list_revision_batch_events(batch_id=started["batch_id"], limit=20)
+    event_types = [event["event_type"] for event in events]
+
+    assert completed["status"] == "completed"
+    assert "revision_batch_prepared" in event_types
+    assert "revision_batch_running" in event_types
+    assert "revision_item_running" in event_types
+    assert "revision_item_completed" in event_types
+    assert "revision_batch_completed" in event_types
+    assert all("draft_content" not in json.dumps(event, ensure_ascii=False) for event in events)
+
+    _reset_db_connection(db)
+
+
 def test_self_check_queue_is_dry_run_and_metadata_only(tmp_path, monkeypatch):
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.services.chapter_self_check_plan import build_self_check_queue

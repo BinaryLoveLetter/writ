@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
@@ -29,6 +30,12 @@ REVISION_BATCH_ACTIVE_STATUSES = {"pending", "running", "cancel_requested"}
 REVISION_BATCH_ACTIONABLE_STATUSES = REVISION_BATCH_ACTIVE_STATUSES | {"completed_with_issues", "failed"}
 REVISION_BATCH_STALE_AFTER_SECONDS = 300
 REVISION_BATCH_LEASE_SECONDS = 120
+
+SECRET_PATTERNS = [
+    re.compile(r"sk-(?:cp|ant|proj)-[A-Za-z0-9_\-]{12,}"),
+    re.compile(r"Bearer\s+\S+", re.IGNORECASE),
+    re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
+]
 
 
 async def _llm_generate(llm_client: Any, **kwargs: Any) -> str:
@@ -534,12 +541,31 @@ async def execute_low_score_revision_batch(
         rerun_self_check=rerun_self_check,
         created_at=started_at,
     )
+    record_revision_batch_event(
+        batch_id,
+        "revision_batch_started",
+        novel_id=novel_id,
+        message=f"Revision batch started: total {len(items)}",
+        payload={
+            "total_items": len(items),
+            "max_llm_calls": max_llm_calls,
+            "auto_apply": auto_apply,
+            "rerun_self_check": rerun_self_check,
+        },
+    )
 
     results: list[dict[str, Any]] = []
     llm_calls_performed = 0
     for item in items:
         batch_item_id = f"rev_batch_item_{uuid4().hex}"
         _create_revision_batch_item(batch_item_id, batch_id, novel_id, item)
+        record_revision_batch_event(
+            batch_id,
+            "revision_item_running",
+            novel_id=novel_id,
+            chapter_number=int(item.get("chapter_number") or 0),
+            message=_revision_item_event_message("running", item),
+        )
         try:
             draft = await create_low_score_revision_draft(
                 novel_id,
@@ -558,10 +584,27 @@ async def execute_low_score_revision_batch(
             llm_calls_performed += 1 if rerun_self_check else 0
             result = _batch_completed_item(item, apply_result)
             _update_revision_batch_item(batch_item_id, result)
+            record_revision_batch_event(
+                batch_id,
+                "revision_item_completed",
+                novel_id=novel_id,
+                chapter_number=int(item.get("chapter_number") or 0),
+                message=_revision_item_event_message("completed", result),
+                payload=_revision_item_event_payload(result),
+            )
             results.append(result)
         except Exception as exc:
             result = _batch_failed_item(item, exc)
             _update_revision_batch_item(batch_item_id, result)
+            record_revision_batch_event(
+                batch_id,
+                "revision_item_failed",
+                novel_id=novel_id,
+                severity="error",
+                chapter_number=int(item.get("chapter_number") or 0),
+                message=_revision_item_event_message("failed", result),
+                payload=_revision_item_event_payload(result),
+            )
             results.append(result)
 
     completed_count = sum(1 for item in results if item["execution_status"] == "completed")
@@ -575,6 +618,20 @@ async def execute_low_score_revision_batch(
         failed_count=failed_count,
         skipped_count=skipped_count,
         llm_calls_performed=llm_calls_performed,
+    )
+    record_revision_batch_event(
+        batch_id,
+        f"revision_batch_{batch_status}",
+        novel_id=novel_id,
+        severity="warning" if batch_status == "completed_with_issues" else "info",
+        message=_revision_batch_event_message(batch_status, len(results), completed_count, failed_count, skipped_count),
+        payload={
+            "total_items": len(results),
+            "completed_count": completed_count,
+            "failed_count": failed_count,
+            "skipped_count": skipped_count,
+            "llm_calls_performed": llm_calls_performed,
+        },
     )
 
     return {
@@ -650,6 +707,19 @@ def prepare_low_score_revision_batch(
             item,
             execution_status="pending",
         )
+    record_revision_batch_event(
+        batch_id,
+        "revision_batch_prepared",
+        novel_id=novel_id,
+        message=f"Revision batch prepared: total {len(items)}",
+        payload={
+            "total_items": len(items),
+            "estimated_llm_calls": estimated_llm_calls,
+            "max_llm_calls": max_llm_calls,
+            "auto_apply": auto_apply,
+            "rerun_self_check": rerun_self_check,
+        },
+    )
     return _revision_batch_status_response(
         batch_id,
         estimated_llm_calls=estimated_llm_calls,
@@ -685,9 +755,22 @@ async def run_prepared_low_score_revision_batch(
         if batch.get("status") == "cancel_requested":
             _skip_pending_revision_batch_items(batch_id, "cancelled_by_user")
             _refresh_revision_batch_counts(batch_id, llm_calls_performed, status="cancelled")
+            record_revision_batch_event(
+                batch_id,
+                "revision_batch_cancelled",
+                novel_id=batch.get("novel_id") or "",
+                severity="warning",
+                message="Revision batch cancelled before running",
+            )
             return _revision_batch_status_response(batch_id)
 
         _mark_revision_batch_running(batch_id)
+        record_revision_batch_event(
+            batch_id,
+            "revision_batch_running",
+            novel_id=batch.get("novel_id") or "",
+            message="Revision batch runner started",
+        )
         refresh_revision_batch_lease(batch_id, lease_owner=active_lease_owner)
         novel_id = batch.get("novel_id") or ""
         rerun_self_check = bool(batch.get("rerun_self_check"))
@@ -705,11 +788,25 @@ async def run_prepared_low_score_revision_batch(
             if latest_batch and latest_batch.get("status") == "cancel_requested":
                 _skip_pending_revision_batch_items(batch_id, "cancelled_by_user")
                 _refresh_revision_batch_counts(batch_id, llm_calls_performed, status="cancelled")
+                record_revision_batch_event(
+                    batch_id,
+                    "revision_batch_cancelled",
+                    novel_id=novel_id,
+                    severity="warning",
+                    message="Revision batch cancelled while running",
+                )
                 return _revision_batch_status_response(batch_id)
             if item.get("execution_status") not in {"pending", "running"}:
                 results.append(_batch_item_response(item))
                 continue
             _mark_revision_batch_item_running(item.get("id") or "")
+            record_revision_batch_event(
+                batch_id,
+                "revision_item_running",
+                novel_id=novel_id,
+                chapter_number=int(item.get("chapter_number") or 0),
+                message=_revision_item_event_message("running", item),
+            )
             queue_item = _batch_db_item_to_queue_item(item)
             try:
                 draft = await create_low_score_revision_draft(
@@ -729,19 +826,59 @@ async def run_prepared_low_score_revision_batch(
                 llm_calls_performed += 1 if rerun_self_check else 0
                 result = _batch_completed_item(queue_item, apply_result)
                 _update_revision_batch_item(item.get("id") or "", result)
+                record_revision_batch_event(
+                    batch_id,
+                    "revision_item_completed",
+                    novel_id=novel_id,
+                    chapter_number=int(item.get("chapter_number") or 0),
+                    message=_revision_item_event_message("completed", result),
+                    payload=_revision_item_event_payload(result),
+                )
                 results.append(result)
             except Exception as exc:
                 result = _batch_failed_item(queue_item, exc)
                 _update_revision_batch_item(item.get("id") or "", result)
+                record_revision_batch_event(
+                    batch_id,
+                    "revision_item_failed",
+                    novel_id=novel_id,
+                    severity="error",
+                    chapter_number=int(item.get("chapter_number") or 0),
+                    message=_revision_item_event_message("failed", result),
+                    payload=_revision_item_event_payload(result),
+                )
                 results.append(result)
 
             _refresh_revision_batch_counts(batch_id, llm_calls_performed)
 
         status = _status_from_batch_results(results)
         _refresh_revision_batch_counts(batch_id, llm_calls_performed, status=status)
+        counts = _revision_batch_counts(batch_id)
+        record_revision_batch_event(
+            batch_id,
+            f"revision_batch_{status}",
+            novel_id=novel_id,
+            severity="warning" if status == "completed_with_issues" else "info",
+            message=_revision_batch_event_message(
+                status,
+                counts["total_items"],
+                counts["completed_count"],
+                counts["failed_count"],
+                counts["skipped_count"],
+            ),
+            payload={**counts, "llm_calls_performed": llm_calls_performed},
+        )
         return _revision_batch_status_response(batch_id)
     except Exception as exc:
         _refresh_revision_batch_counts(batch_id, llm_calls_performed, status="failed")
+        record_revision_batch_event(
+            batch_id,
+            "revision_batch_failed",
+            novel_id=batch.get("novel_id") or "",
+            severity="error",
+            message=_safe_error_summary(exc),
+            payload={"llm_calls_performed": llm_calls_performed},
+        )
         return _revision_batch_status_response(batch_id)
     finally:
         release_revision_batch_lease(batch_id, lease_owner=active_lease_owner)
@@ -751,6 +888,117 @@ def get_low_score_revision_batch(batch_id: str) -> dict[str, Any]:
     """Return metadata-only status for a low-score revision batch."""
 
     return _revision_batch_status_response(batch_id)
+
+
+def record_revision_batch_event(
+    batch_id: str,
+    event_type: str,
+    *,
+    novel_id: str | None = None,
+    severity: str = "info",
+    chapter_number: int | None = None,
+    message: str = "",
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Persist a metadata-only append-only event for revision batch diagnostics."""
+
+    batch = fetch_one("SELECT novel_id FROM chapter_revision_batches WHERE id = ?", (batch_id,))
+    resolved_novel_id = novel_id or (batch.get("novel_id") if batch else "")
+    if not batch_id or not resolved_novel_id:
+        return None
+    event_id = f"rev_batch_event_{uuid4().hex}"
+    created_at = _utc_now()
+    clean_message = _redact_sensitive_text(message or "")[:500]
+    clean_payload = _sanitize_event_payload(payload or {})
+    conn = get_connection()
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS chapter_revision_batch_events (
+            id TEXT PRIMARY KEY,
+            batch_id TEXT NOT NULL,
+            novel_id TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            severity TEXT DEFAULT 'info',
+            chapter_number INTEGER,
+            message TEXT DEFAULT '',
+            payload_json TEXT DEFAULT '{}',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (batch_id) REFERENCES chapter_revision_batches(id) ON DELETE CASCADE,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+        )"""
+    )
+    conn.execute(
+        """INSERT INTO chapter_revision_batch_events
+           (id, batch_id, novel_id, event_type, severity, chapter_number,
+            message, payload_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            event_id,
+            batch_id,
+            resolved_novel_id,
+            event_type,
+            severity,
+            chapter_number,
+            clean_message,
+            json.dumps(clean_payload, ensure_ascii=False),
+            created_at,
+        ),
+    )
+    conn.commit()
+    return {
+        "id": event_id,
+        "batch_id": batch_id,
+        "novel_id": resolved_novel_id,
+        "event_type": event_type,
+        "severity": severity,
+        "chapter_number": chapter_number,
+        "message": clean_message,
+        "payload": clean_payload,
+        "created_at": created_at,
+    }
+
+
+def list_revision_batch_events(
+    *,
+    novel_id: str | None = None,
+    batch_id: str | None = None,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    safe_limit = max(1, min(int(limit or 100), 200))
+    conn = get_connection()
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS chapter_revision_batch_events (
+            id TEXT PRIMARY KEY,
+            batch_id TEXT NOT NULL,
+            novel_id TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            severity TEXT DEFAULT 'info',
+            chapter_number INTEGER,
+            message TEXT DEFAULT '',
+            payload_json TEXT DEFAULT '{}',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (batch_id) REFERENCES chapter_revision_batches(id) ON DELETE CASCADE,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+        )"""
+    )
+    conn.commit()
+    where: list[str] = []
+    params: list[Any] = []
+    if novel_id:
+        where.append("novel_id = ?")
+        params.append(novel_id)
+    if batch_id:
+        where.append("batch_id = ?")
+        params.append(batch_id)
+    clause = f"WHERE {' AND '.join(where)}" if where else ""
+    rows = fetch_all(
+        f"""SELECT *
+            FROM chapter_revision_batch_events
+            {clause}
+            ORDER BY created_at DESC
+            LIMIT ?""",
+        (*params, safe_limit),
+    )
+    return [_revision_batch_event_row(row) for row in rows]
 
 
 def acquire_revision_batch_lease(
@@ -864,13 +1112,27 @@ def cancel_low_score_revision_batch(
     )
     if running_items:
         _set_revision_batch_status(batch_id, "cancel_requested")
+        record_revision_batch_event(
+            batch_id,
+            "revision_batch_cancel_requested",
+            novel_id=batch.get("novel_id") or "",
+            severity="warning",
+            message="Revision batch cancel requested",
+        )
     else:
         _skip_pending_revision_batch_items(batch_id, "cancelled_by_user")
         _refresh_revision_batch_counts(
             batch_id,
             int(batch.get("llm_calls_performed") or 0),
             status="cancelled",
-    )
+        )
+        record_revision_batch_event(
+            batch_id,
+            "revision_batch_cancelled",
+            novel_id=batch.get("novel_id") or "",
+            severity="warning",
+            message="Revision batch cancelled",
+        )
     return _revision_batch_status_response(batch_id)
 
 
@@ -903,6 +1165,12 @@ def resume_interrupted_low_score_revision_batch(
         int(batch.get("llm_calls_performed") or 0),
         status="pending",
     )
+    record_revision_batch_event(
+        batch_id,
+        "revision_batch_resumed",
+        novel_id=batch.get("novel_id") or "",
+        message="Revision batch reset for resume",
+    )
     return _revision_batch_status_response(batch_id)
 
 
@@ -929,6 +1197,13 @@ def retry_failed_low_score_revision_batch(batch_id: str) -> dict[str, Any]:
         batch_id,
         int(batch.get("llm_calls_performed") or 0),
         status="pending",
+    )
+    record_revision_batch_event(
+        batch_id,
+        "revision_batch_retry_failed",
+        novel_id=batch.get("novel_id") or "",
+        message=f"Revision batch retry requested: failed {len(failed_items)}",
+        payload={"failed_items": len(failed_items)},
     )
     return _revision_batch_status_response(batch_id)
 
@@ -1435,6 +1710,12 @@ def _set_revision_batch_status(batch_id: str, status: str) -> None:
 
 
 def _skip_pending_revision_batch_items(batch_id: str, reason: str) -> None:
+    items = fetch_all(
+        """SELECT novel_id, chapter_number, title
+           FROM chapter_revision_batch_items
+           WHERE batch_id = ? AND execution_status IN ('pending', 'running')""",
+        (batch_id,),
+    )
     conn = get_connection()
     conn.execute(
         """UPDATE chapter_revision_batch_items
@@ -1443,6 +1724,16 @@ def _skip_pending_revision_batch_items(batch_id: str, reason: str) -> None:
         (reason, _utc_now(), batch_id),
     )
     conn.commit()
+    for item in items:
+        record_revision_batch_event(
+            batch_id,
+            "revision_item_skipped",
+            novel_id=item.get("novel_id") or "",
+            severity="warning",
+            chapter_number=int(item.get("chapter_number") or 0),
+            message=_revision_item_event_message("skipped", {**item, "error": reason}),
+            payload={"reason": reason},
+        )
 
 
 def _reset_failed_revision_batch_items(batch_id: str) -> None:
@@ -1522,6 +1813,96 @@ def _refresh_revision_batch_counts(
         skipped_count=skipped_count,
         llm_calls_performed=llm_calls_performed,
     )
+
+
+def _revision_batch_counts(batch_id: str) -> dict[str, int]:
+    batch = fetch_one("SELECT total_items, completed_count, failed_count, skipped_count FROM chapter_revision_batches WHERE id = ?", (batch_id,))
+    if not batch:
+        return {"total_items": 0, "completed_count": 0, "failed_count": 0, "skipped_count": 0}
+    return {
+        "total_items": int(batch.get("total_items") or 0),
+        "completed_count": int(batch.get("completed_count") or 0),
+        "failed_count": int(batch.get("failed_count") or 0),
+        "skipped_count": int(batch.get("skipped_count") or 0),
+    }
+
+
+def _revision_batch_event_message(
+    status: str,
+    total_items: int,
+    completed_count: int,
+    failed_count: int,
+    skipped_count: int,
+) -> str:
+    return (
+        f"Revision batch {status}: total {total_items}, "
+        f"completed {completed_count}, failed {failed_count}, skipped {skipped_count}"
+    )
+
+
+def _revision_item_event_message(status: str, item: dict[str, Any]) -> str:
+    chapter_number = int(item.get("chapter_number") or 0)
+    title = _redact_sensitive_text(str(item.get("title") or ""))[:120]
+    error = _redact_sensitive_text(str(item.get("error") or ""))[:160]
+    prefix = f"Chapter {chapter_number}" if chapter_number else "Chapter"
+    if title:
+        prefix = f"{prefix} {title}"
+    if error:
+        return f"{prefix} revision {status}: {error}"
+    return f"{prefix} revision {status}"
+
+
+def _revision_item_event_payload(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "execution_status": item.get("execution_status") or "",
+        "revision_id": item.get("revision_id") or "",
+        "overall_score_before": item.get("overall_score_before"),
+        "overall_score_after": item.get("overall_score_after"),
+        "overall_rating_after": item.get("overall_rating_after") or "",
+        "saved": bool(item.get("saved")),
+        "snapshot_created": bool(item.get("snapshot_created")),
+        "rollback_available": bool(item.get("rollback_available")),
+        "passed_after_apply": bool(item.get("passed_after_apply")),
+        "error": item.get("error") or "",
+    }
+
+
+def _revision_batch_event_row(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row.get("id") or "",
+        "batch_id": row.get("batch_id") or "",
+        "novel_id": row.get("novel_id") or "",
+        "event_type": row.get("event_type") or "",
+        "severity": row.get("severity") or "info",
+        "chapter_number": row.get("chapter_number"),
+        "message": _redact_sensitive_text(row.get("message") or ""),
+        "payload": _load_json_dict(row.get("payload_json")),
+        "created_at": row.get("created_at") or "",
+    }
+
+
+def _redact_sensitive_text(value: str) -> str:
+    cleaned = value
+    for pattern in SECRET_PATTERNS:
+        cleaned = pattern.sub("[redacted-secret]", cleaned)
+    return cleaned
+
+
+def _sanitize_event_payload(value: Any) -> Any:
+    if isinstance(value, str):
+        return _redact_sensitive_text(value)
+    if isinstance(value, list):
+        return [_sanitize_event_payload(item) for item in value]
+    if isinstance(value, dict):
+        sanitized: dict[str, Any] = {}
+        for key, item in value.items():
+            lowered = str(key).lower()
+            if any(token in lowered for token in ("api_key", "apikey", "secret", "token", "password")):
+                sanitized[key] = "[redacted-secret]"
+            else:
+                sanitized[key] = _sanitize_event_payload(item)
+        return sanitized
+    return value
 
 
 def _batch_completed_item(item: dict[str, Any], apply_result: dict[str, Any]) -> dict[str, Any]:

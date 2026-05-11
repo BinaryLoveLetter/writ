@@ -10,6 +10,7 @@ from web.api.services.chapter_self_check_plan import (
     REVISION_BATCH_STALE_AFTER_SECONDS,
     REVISION_BATCH_TERMINAL_STATUSES,
     get_low_score_revision_batch,
+    list_revision_batch_events,
 )
 from web.api.services.generation_task_store import GenerationTaskStore, redact_sensitive_text
 from web.database import fetch_all, fetch_one
@@ -188,8 +189,13 @@ def _generation_timeline_events(*, novel_id: str | None, limit: int) -> list[dic
 
 def _revision_batch_timeline_events(*, novel_id: str | None, limit: int) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
+    persisted_events = list_revision_batch_events(novel_id=novel_id, limit=limit)
+    batch_ids_with_events = {str(event.get("batch_id") or "") for event in persisted_events}
+    events.extend(_safe_revision_batch_persisted_event(event) for event in persisted_events)
     for batch in _list_revision_batches(novel_id=novel_id, limit=limit):
         batch_id = str(batch.get("id") or "")
+        if batch_id in batch_ids_with_events:
+            continue
         batch_event = _revision_batch_lifecycle_event(batch)
         if batch_event:
             events.append(batch_event)
@@ -404,6 +410,27 @@ def _revision_batch_item_event(batch: dict[str, Any], item: dict[str, Any]) -> d
         "chapter_number": item.get("chapter_number"),
         "message": _revision_item_event_message(item),
         "created_at": item.get("updated_at") or item.get("created_at") or "",
+        "routes": {
+            "status": f"/api/chapters/revision-batches/{batch_id}",
+            "detail": f"/api/generator/task-snapshots/low_score_revision_batch/{batch_id}",
+        },
+        "content_included": False,
+    }
+
+
+def _safe_revision_batch_persisted_event(event: dict[str, Any]) -> dict[str, Any]:
+    batch_id = str(event.get("batch_id") or "")
+    return {
+        "id": f"low_score_revision_batch_event:{event.get('id') or ''}",
+        "source": "chapter_revision_batch_event",
+        "task_type": "low_score_revision_batch",
+        "task_id": batch_id,
+        "novel_id": event.get("novel_id"),
+        "event_type": event.get("event_type") or "",
+        "severity": event.get("severity") or "info",
+        "chapter_number": event.get("chapter_number"),
+        "message": _safe_text(event.get("message")),
+        "created_at": event.get("created_at") or "",
         "routes": {
             "status": f"/api/chapters/revision-batches/{batch_id}",
             "detail": f"/api/generator/task-snapshots/low_score_revision_batch/{batch_id}",
