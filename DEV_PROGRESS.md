@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M100: 真实 MiniMax 小档长流程回归 ✅
+- **日期**: 2026-05-11
+- **摘要**: 使用本地 `.env.local` 中的 MiniMax 配置完成 Phase 12 真实小档回归：先执行极短 live 连通性检查，再通过本地 FastAPI 后端跑通 2 章真实生成、第一章后取消、检查点恢复、继续生成、JSON/TXT/Markdown 导出和离线发布就绪检查。回归报告只保留作品 ID、任务 ID、章节数、导出统计、预估 token、断点章节、恢复次数和发布检查分数等元数据，明确 `content_included=false`，不记录正文、提示词、payload、账号信息或任何真实 API Key。真实任务中心 API 抽查显示该任务快照为 `completed`，24h 事件总数 10、首屏返回 6、`has_more=true`，验证了 M99 分页在真实任务上的表现。
+- **修复**: 真实取消/恢复窗口暴露出检查点文件并发读写竞态，列表接口可能在 JSON 半写入时读到解析错误。`CheckpointManager.save_checkpoint()` 改为临时文件写入后 `os.replace()` 原子替换；`GET /api/generator/checkpoints` 遇到半写入/消失的检查点文件时低噪声跳过，避免把正常竞态刷成业务警告。
+- **修改文件**: `web/api/services/novel_generator.py`, `web/api/routes/generator.py`, `tests/test_generation_resume.py`, `DEV_PROGRESS.md`
+- **验证**: `python scripts\\llm_connection_check.py --live --max-tokens 16 --timeout 45` 通过；`python scripts\\live_minimax_e2e_check.py --root-url http://127.0.0.1:8820 --profile small --export-formats json,txt,markdown --report-output .tmp\\m100_live_minimax_report.json --keep-data` 通过，生成 2/2 章、`resume_count=1`、JSON 导出 2 章/3619 字、TXT 3806 chars、Markdown 3715 chars、发布就绪通过且分数 92；真实任务中心 API 抽查通过；报告/日志密钥模式扫描无命中；`python -m py_compile web\\api\\services\\novel_generator.py web\\api\\routes\\generator.py tests\\test_generation_resume.py scripts\\live_minimax_e2e_check.py scripts\\llm_connection_check.py` 通过；`pytest -q tests/test_generation_resume.py tests/test_task_snapshot.py tests/test_api_smoke.py tests/test_live_minimax_e2e_check.py --basetemp=.tmp\\pytest_m100_relevant -p no:cacheprovider` = 28 passed；`pytest -q tests/test_generation_resume.py tests/test_task_snapshot.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m100_checkpoint_final -p no:cacheprovider` = 24 passed；`pytest -q --basetemp=.tmp\\pytest_m100_full_final -p no:cacheprovider` = 165 passed；`npm test -- --run` = 63 passed；`npm run build` 通过。
+- **自审**: M100 已证明当前真实 MiniMax 小档链路可跑通，并顺手修掉一个真实运行才容易出现的 checkpoint 原子性问题。当前仍只是小档 2 章回归，不等价于中/长篇稳定性压测；Phase 12 下一步应推进 M101 故障恢复演练，重点覆盖进程中断、stale lease、任务中心恢复提示和低分修订批次恢复。
+- **发现与下一步**: 本轮调用了真实 MiniMax，会消耗少量额度；未提交 `.env.local`、`.tmp` 报告、日志、数据库、截图或构建产物，也未记录/提交任何真实 API Key。Phase 12 已完成 M98-M100；剩余 M101 故障恢复演练、M102 生产配置/安全收口、M103 发布基线文档。
+- **提交**: 本轮提交
+
 ### M99: 任务事件分页与时间范围过滤 ✅
 - **日期**: 2026-05-11
 - **摘要**: 为 `GET /api/generator/task-events` 新增 `offset` 与 `time_range` 查询参数，返回 `pagination` 元数据，支持 `all`、`1h`、`24h` 及常用别名；统一事件时间线会先按任务类型、严重级别、事件类型和时间范围过滤，再按 `limit/offset` 返回当前页。Web 任务中心新增时间范围筛选、事件 `当前页 / 总数` 计数和“查看更多事件”按钮，加载更多时会带 `offset` 追加事件，不刷新任务列表、断点或任务详情。响应继续保持 metadata-only，不返回正文、草稿、原始自检、payload、配置明文或任何真实密钥。

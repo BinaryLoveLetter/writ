@@ -14,7 +14,10 @@ import asyncio
 import inspect
 import json
 import logging
+import os
+import time
 from datetime import datetime
+from pathlib import Path
 from typing import Optional, Dict, List, Callable
 from enum import Enum
 from pydantic import BaseModel, Field
@@ -313,7 +316,8 @@ class CheckpointManager:
     
     def save_checkpoint(self, task_id: str, progress: TaskProgress, context: Dict):
         """保存检查点"""
-        checkpoint_file = f"{self.checkpoint_dir}/{task_id}.json"
+        checkpoint_file = Path(self.checkpoint_dir) / f"{task_id}.json"
+        tmp_file = checkpoint_file.with_name(f".{checkpoint_file.name}.{uuid.uuid4().hex}.tmp")
         
         checkpoint_data = {
             "task_id": task_id,
@@ -322,8 +326,22 @@ class CheckpointManager:
             "saved_at": datetime.now().isoformat()
         }
         
-        with open(checkpoint_file, 'w', encoding='utf-8') as f:
-            json.dump(checkpoint_data, f, ensure_ascii=False, indent=2)
+        try:
+            with open(tmp_file, 'w', encoding='utf-8') as f:
+                json.dump(checkpoint_data, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            for attempt in range(5):
+                try:
+                    os.replace(tmp_file, checkpoint_file)
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.05)
+        finally:
+            if tmp_file.exists():
+                tmp_file.unlink()
         
         logger.info(f"Checkpoint saved: {checkpoint_file}")
     

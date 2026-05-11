@@ -225,6 +225,52 @@ async def test_list_checkpoints_includes_checkpoint_novel_id(tmp_path, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_list_checkpoints_skips_partial_json_files(tmp_path, monkeypatch):
+    from web.api.routes import generator
+
+    checkpoint_dir = tmp_path / "data" / "checkpoints"
+    checkpoint_dir.mkdir(parents=True)
+    (checkpoint_dir / "partial.json").write_text('{"task_id": ', encoding="utf-8")
+    (checkpoint_dir / "task-valid.json").write_text(
+        json.dumps({
+            "task_id": "task-valid",
+            "saved_at": "2026-05-10T10:00:00",
+            "progress": {
+                "completed_chapters": [1],
+                "total_chapters": 3,
+                "status": "cancelled",
+            },
+            "context": {
+                "novel_id": "novel-valid",
+            },
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    response = await generator.list_checkpoints()
+
+    assert [checkpoint["task_id"] for checkpoint in response["data"]] == ["task-valid"]
+
+
+def test_checkpoint_manager_writes_checkpoint_atomically(tmp_path):
+    from web.api.services.novel_generator import CheckpointManager, TaskProgress, TaskStatus
+
+    checkpoint_dir = tmp_path / "checkpoints"
+    progress = TaskProgress(task_id="task-atomic", status=TaskStatus.CANCELLED, total_chapters=2)
+    progress.completed_chapters = [1]
+
+    manager = CheckpointManager(str(checkpoint_dir))
+    manager.save_checkpoint("task-atomic", progress, {"novel_id": "novel-atomic"})
+
+    checkpoint_path = checkpoint_dir / "task-atomic.json"
+    payload = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+    assert payload["task_id"] == "task-atomic"
+    assert payload["context"]["novel_id"] == "novel-atomic"
+    assert list(checkpoint_dir.glob("*.tmp")) == []
+
+
+@pytest.mark.asyncio
 async def test_pause_and_resume_update_reported_task_status():
     from web.api.services.novel_generator import TaskStatus, progress_tracker
     from web.api.services.task_manager import BackgroundTaskManager

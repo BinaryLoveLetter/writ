@@ -551,8 +551,10 @@ async def list_checkpoints():
                         "total_chapters": progress.get("total_chapters", 0),
                         "status": progress.get("status", "unknown")
                     })
+            except (FileNotFoundError, json.JSONDecodeError) as e:
+                logger.debug("跳过不可读取的检查点文件 %s: %s", f, e)
             except Exception as e:
-                logger.warning(f"操作失败: {e}")
+                logger.warning(f"读取检查点失败: {e}")
     
     return {"success": True, "data": checkpoints}
 
