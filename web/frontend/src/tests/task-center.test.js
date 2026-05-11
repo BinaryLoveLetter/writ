@@ -58,7 +58,55 @@ describe('GenerationTaskCenter', () => {
     }
   }
 
-  function mockInitialLoad() {
+  function taskEventsPayload(overrides = {}) {
+    return {
+      events: [
+        {
+          id: 'generation:event-1',
+          task_id: 'task-1',
+          task_type: 'generation',
+          novel_id: 'novel-1',
+          event_type: 'chapter_failed',
+          severity: 'error',
+          chapter_number: 4,
+          message: '章节失败，等待断点恢复',
+          created_at: '2026-05-11T00:12:00Z',
+          content_included: false,
+        },
+        {
+          id: 'revision:event-1',
+          task_id: 'rev-batch-1',
+          task_type: 'low_score_revision_batch',
+          novel_id: 'novel-1',
+          event_type: 'revision_item_failed',
+          severity: 'error',
+          chapter_number: 2,
+          message: '第二章修订失败',
+          created_at: '2026-05-11T00:11:00Z',
+          content_included: false,
+        },
+      ],
+      summary: {
+        event_count: 2,
+        total_event_count: 2,
+        error_count: 2,
+        warning_count: 0,
+      },
+      pagination: {
+        limit: 6,
+        offset: 0,
+        returned_count: 2,
+        total_count: 2,
+        has_more: false,
+        next_offset: null,
+      },
+      content_included: false,
+      ...overrides,
+    }
+  }
+
+  function mockInitialLoad(options = {}) {
+    const initialEvents = options.eventsPayload || taskEventsPayload()
     axios.get
       .mockResolvedValueOnce({
         data: {
@@ -145,40 +193,7 @@ describe('GenerationTaskCenter', () => {
       })
       .mockResolvedValueOnce({
         data: {
-          data: {
-            events: [
-              {
-                id: 'generation:event-1',
-                task_id: 'task-1',
-                task_type: 'generation',
-                novel_id: 'novel-1',
-                event_type: 'chapter_failed',
-                severity: 'error',
-                chapter_number: 4,
-                message: '章节失败，等待断点恢复',
-                created_at: '2026-05-11T00:12:00Z',
-                content_included: false,
-              },
-              {
-                id: 'revision:event-1',
-                task_id: 'rev-batch-1',
-                task_type: 'low_score_revision_batch',
-                novel_id: 'novel-1',
-                event_type: 'revision_item_failed',
-                severity: 'error',
-                chapter_number: 2,
-                message: '第二章修订失败',
-                created_at: '2026-05-11T00:11:00Z',
-                content_included: false,
-              },
-            ],
-            summary: {
-              event_count: 2,
-              error_count: 2,
-              warning_count: 0,
-            },
-            content_included: false,
-          }
+          data: initialEvents
         }
       })
       .mockResolvedValueOnce({
@@ -198,7 +213,7 @@ describe('GenerationTaskCenter', () => {
 
     expect(axios.get).toHaveBeenNthCalledWith(1, '/generator/task-snapshots')
     expect(axios.get).toHaveBeenNthCalledWith(2, '/generator/checkpoints')
-    expect(axios.get).toHaveBeenNthCalledWith(3, '/generator/task-events?novel_id=novel-1')
+    expect(axios.get).toHaveBeenNthCalledWith(3, '/generator/task-events?novel_id=novel-1&limit=6&offset=0&time_range=all')
     expect(axios.get).toHaveBeenNthCalledWith(4, '/generator/task-monitor?novel_id=novel-1')
     expect(wrapper.get('[data-testid="task-monitor"]').text()).toContain('任务监控摘要')
     expect(wrapper.get('[data-testid="task-monitor"]').text()).toContain('需要处理')
@@ -228,7 +243,7 @@ describe('GenerationTaskCenter', () => {
     mockInitialLoad()
     axios.get.mockResolvedValueOnce({
       data: {
-        data: {
+        data: taskEventsPayload({
           events: [
             {
               id: 'revision:event-filtered',
@@ -245,16 +260,24 @@ describe('GenerationTaskCenter', () => {
           ],
           summary: {
             event_count: 1,
+            total_event_count: 1,
             error_count: 1,
             warning_count: 0,
+          },
+          pagination: {
+            limit: 6,
+            offset: 0,
+            returned_count: 1,
+            total_count: 1,
+            has_more: false,
+            next_offset: null,
           },
           filters: {
             task_type: 'low_score_revision_batch',
             severity: 'error',
             event_type: '',
           },
-          content_included: false,
-        }
+        })
       }
     })
 
@@ -266,9 +289,109 @@ describe('GenerationTaskCenter', () => {
     await wrapper.get('[data-testid="event-task-type-filter"]').setValue('low_score_revision_batch')
     await flushPromises()
 
-    expect(axios.get).toHaveBeenLastCalledWith('/generator/task-events?novel_id=novel-1&task_type=low_score_revision_batch')
+    expect(axios.get).toHaveBeenLastCalledWith('/generator/task-events?novel_id=novel-1&limit=6&offset=0&task_type=low_score_revision_batch&time_range=all')
     expect(wrapper.get('.timeline-list').text()).toContain('章节修订失败')
     expect(wrapper.get('.timeline-list').text()).not.toContain('章节失败，等待断点恢复')
+  })
+
+  it('filters task timeline events by time range', async () => {
+    mockInitialLoad()
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: taskEventsPayload({
+          events: [],
+          summary: {
+            event_count: 0,
+            total_event_count: 0,
+            error_count: 0,
+            warning_count: 0,
+          },
+          pagination: {
+            limit: 6,
+            offset: 0,
+            returned_count: 0,
+            total_count: 0,
+            has_more: false,
+            next_offset: null,
+          },
+          filters: {
+            time_range: '24h',
+          },
+        })
+      }
+    })
+
+    const wrapper = mount(GenerationTaskCenter, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="event-time-range-filter"]').setValue('24h')
+    await flushPromises()
+
+    expect(axios.get).toHaveBeenLastCalledWith('/generator/task-events?novel_id=novel-1&limit=6&offset=0&time_range=24h')
+    expect(wrapper.get('[data-testid="task-event-timeline"]').text()).toContain('没有匹配事件')
+  })
+
+  it('loads more timeline events with offset pagination', async () => {
+    mockInitialLoad({
+      eventsPayload: taskEventsPayload({
+        pagination: {
+          limit: 6,
+          offset: 0,
+          returned_count: 2,
+          total_count: 3,
+          has_more: true,
+          next_offset: 2,
+        },
+      })
+    })
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: taskEventsPayload({
+          events: [
+            {
+              id: 'generation:event-older',
+              task_id: 'task-1',
+              task_type: 'generation',
+              novel_id: 'novel-1',
+              event_type: 'task_completed',
+              severity: 'info',
+              chapter_number: 6,
+              message: '全书生成完成',
+              created_at: '2026-05-11T00:10:00Z',
+              content_included: false,
+            },
+          ],
+          summary: {
+            event_count: 1,
+            total_event_count: 3,
+            error_count: 0,
+            warning_count: 0,
+          },
+          pagination: {
+            limit: 6,
+            offset: 2,
+            returned_count: 1,
+            total_count: 3,
+            has_more: false,
+            next_offset: null,
+          },
+        })
+      }
+    })
+
+    const wrapper = mount(GenerationTaskCenter, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="load-more-events"]').trigger('click')
+    await flushPromises()
+
+    expect(axios.get).toHaveBeenLastCalledWith('/generator/task-events?novel_id=novel-1&limit=6&offset=2&time_range=all')
+    expect(wrapper.get('.timeline-list').text()).toContain('全书生成完成')
+    expect(wrapper.text()).toContain('事件 3 / 3')
   })
 
   it('continues paused tasks and refreshes snapshots', async () => {

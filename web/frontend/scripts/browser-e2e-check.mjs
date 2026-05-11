@@ -385,7 +385,9 @@ async function setupApiMocks(page) {
     }
 
     if (method === 'GET' && endpoint === '/generator/task-events') {
-      const events = state.novels.length > 0 ? [
+      const limit = Number(url.searchParams.get('limit') || 6)
+      const offset = Number(url.searchParams.get('offset') || 0)
+      const allEvents = state.novels.length > 0 ? [
         {
           id: 'generation:event:completed',
           source: 'generation_task_event',
@@ -412,16 +414,89 @@ async function setupApiMocks(page) {
           created_at: '2026-05-11T00:16:30Z',
           content_included: false,
         },
+        {
+          id: 'generation:event:chapter-2',
+          source: 'generation_task_event',
+          task_type: 'generation',
+          task_id: 'browser-e2e-generation',
+          novel_id: TEST_NOVEL_ID,
+          event_type: 'chapter_completed',
+          severity: 'info',
+          chapter_number: 2,
+          message: 'Mock chapter 2 completed',
+          created_at: '2026-05-11T00:16:00Z',
+          content_included: false,
+        },
+        {
+          id: 'generation:event:chapter-1',
+          source: 'generation_task_event',
+          task_type: 'generation',
+          task_id: 'browser-e2e-generation',
+          novel_id: TEST_NOVEL_ID,
+          event_type: 'chapter_completed',
+          severity: 'info',
+          chapter_number: 1,
+          message: 'Mock chapter 1 completed',
+          created_at: '2026-05-11T00:15:30Z',
+          content_included: false,
+        },
+        {
+          id: 'revision:event:running',
+          source: 'chapter_revision_batch_event',
+          task_type: 'low_score_revision_batch',
+          task_id: 'browser-e2e-revision-batch-1',
+          novel_id: TEST_NOVEL_ID,
+          event_type: 'revision_item_running',
+          severity: 'info',
+          chapter_number: 2,
+          message: 'Browser E2E Chapter 2 revision running',
+          created_at: '2026-05-11T00:15:00Z',
+          content_included: false,
+        },
+        {
+          id: 'revision:event:prepared',
+          source: 'chapter_revision_batch_event',
+          task_type: 'low_score_revision_batch',
+          task_id: 'browser-e2e-revision-batch-1',
+          novel_id: TEST_NOVEL_ID,
+          event_type: 'revision_batch_prepared',
+          severity: 'info',
+          message: 'Browser E2E revision batch prepared',
+          created_at: '2026-05-11T00:14:30Z',
+          content_included: false,
+        },
+        {
+          id: 'generation:event:started',
+          source: 'generation_task_event',
+          task_type: 'generation',
+          task_id: 'browser-e2e-generation',
+          novel_id: TEST_NOVEL_ID,
+          event_type: 'task_started',
+          severity: 'info',
+          message: 'Mock generation started',
+          created_at: '2026-05-11T00:14:00Z',
+          content_included: false,
+        },
       ] : []
+      const events = allEvents.slice(offset, offset + limit)
       return reply(success({
         events,
         summary: {
           event_count: events.length,
+          total_event_count: allEvents.length,
           generation_event_count: events.filter(event => event.task_type === 'generation').length,
           revision_batch_event_count: events.filter(event => event.task_type === 'low_score_revision_batch').length,
           error_count: events.filter(event => event.severity === 'error').length,
           warning_count: events.filter(event => event.severity === 'warning').length,
           content_included: false,
+        },
+        pagination: {
+          limit,
+          offset,
+          returned_count: events.length,
+          total_count: allEvents.length,
+          has_more: offset + limit < allEvents.length,
+          next_offset: offset + limit < allEvents.length ? offset + events.length : null,
         },
         content_included: false,
       }))
@@ -1547,6 +1622,7 @@ async function runBrowserFlow(baseUrl) {
     assert(taskCenterText.includes('错误事件'), 'task monitoring summary did not display error event counts')
     assert(taskCenterText.includes('任务事件时间线'), 'unified task center did not display the task event timeline')
     assert(taskCenterText.includes('章节修订失败'), 'task event timeline did not display revision item failures')
+    assert(taskCenterText.includes('查看更多事件'), 'task event timeline did not display pagination controls')
     await page.locator('[aria-label="生成任务中心"]').getByRole('button', { name: '查看任务详情' }).nth(1).click()
     await page.locator('[data-testid="task-detail-panel"]').waitFor({ state: 'visible', timeout: 10000 })
     const taskDetailText = await page.locator('[data-testid="task-detail-panel"]').innerText()

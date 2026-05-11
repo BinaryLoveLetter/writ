@@ -288,9 +288,11 @@ async def list_task_snapshots(novel_id: Optional[str] = None, limit: int = 100):
 async def list_unified_task_events(
     novel_id: Optional[str] = None,
     limit: int = 100,
+    offset: int = 0,
     task_type: Optional[str] = None,
     severity: Optional[str] = None,
     event_type: Optional[str] = None,
+    time_range: Optional[str] = None,
 ):
     """Return a metadata-only event timeline across task types."""
     try:
@@ -300,9 +302,11 @@ async def list_unified_task_events(
             task_manager,
             novel_id=novel_id,
             limit=limit,
+            offset=offset,
             task_type=task_type,
             severity=severity,
             event_type=event_type,
+            time_range=time_range,
         )
         return {
             "success": True,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from web.api.services.chapter_self_check_plan import (
@@ -84,19 +84,25 @@ async def build_unified_task_events(
     *,
     novel_id: str | None = None,
     limit: int = 100,
+    offset: int = 0,
     task_type: str | None = None,
     severity: str | None = None,
     event_type: str | None = None,
+    time_range: str | None = None,
 ) -> dict[str, Any]:
     """Build a metadata-only timeline across generation and revision tasks."""
 
     safe_limit = max(1, min(int(limit or 100), 200))
+    safe_offset = max(0, min(int(offset or 0), 1000))
     event_filters = _normalize_event_filters(
         task_type=task_type,
         severity=severity,
         event_type=event_type,
+        time_range=time_range,
     )
-    fetch_limit = 200 if any(event_filters.values()) else safe_limit
+    fetch_limit = min(200, max(safe_limit + safe_offset, safe_limit))
+    if any(value for key, value in event_filters.items() if key != "time_range") or event_filters["time_range"] != "all":
+        fetch_limit = 200
     generation_events = (
         _generation_timeline_events(novel_id=novel_id, limit=fetch_limit)
         if _event_filter_allows_task_type(event_filters, "generation")
@@ -110,17 +116,28 @@ async def build_unified_task_events(
     events = [*generation_events, *revision_events]
     events = _filter_timeline_events(events, event_filters)
     events.sort(key=_event_sort_key, reverse=True)
-    events = events[:safe_limit]
+    total_count = len(events)
+    paged_events = events[safe_offset:safe_offset + safe_limit]
 
     return {
-        "events": events,
-        "summary": _event_timeline_summary(events),
+        "events": paged_events,
+        "summary": _event_timeline_summary(paged_events, total_count=total_count),
+        "pagination": {
+            "limit": safe_limit,
+            "offset": safe_offset,
+            "returned_count": len(paged_events),
+            "total_count": total_count,
+            "has_more": safe_offset + safe_limit < total_count,
+            "next_offset": safe_offset + len(paged_events) if safe_offset + safe_limit < total_count else None,
+        },
         "filters": {
             "novel_id": novel_id,
             "limit": safe_limit,
+            "offset": safe_offset,
             "task_type": event_filters["task_type"],
             "severity": event_filters["severity"],
             "event_type": event_filters["event_type"],
+            "time_range": event_filters["time_range"],
         },
         "content_included": False,
         "safeguards": {
@@ -581,6 +598,7 @@ def _normalize_event_filters(
     task_type: str | None,
     severity: str | None,
     event_type: str | None,
+    time_range: str | None = None,
 ) -> dict[str, str]:
     normalized_task_type = _normalize_task_type(task_type or "") if task_type else ""
     if normalized_task_type and normalized_task_type not in {"generation", "low_score_revision_batch"}:
@@ -591,11 +609,30 @@ def _normalize_event_filters(
         raise ValueError("unsupported task event severity")
 
     normalized_event_type = (event_type or "").strip().lower().replace("-", "_")
+    normalized_time_range = _normalize_time_range(time_range)
     return {
         "task_type": normalized_task_type,
         "severity": normalized_severity,
         "event_type": normalized_event_type,
+        "time_range": normalized_time_range,
     }
+
+
+def _normalize_time_range(value: str | None) -> str:
+    normalized = (value or "all").strip().lower().replace("_", "-")
+    aliases = {
+        "": "all",
+        "all": "all",
+        "1h": "1h",
+        "hour": "1h",
+        "last-hour": "1h",
+        "24h": "24h",
+        "day": "24h",
+        "last-day": "24h",
+    }
+    if normalized not in aliases:
+        raise ValueError("unsupported task event time_range")
+    return aliases[normalized]
 
 
 def _event_filter_allows_task_type(filters: dict[str, str], task_type: str) -> bool:
@@ -614,7 +651,19 @@ def _filter_timeline_events(events: list[dict[str, Any]], filters: dict[str, str
             for event in filtered
             if str(event.get("event_type") or "").strip().lower().replace("-", "_") == filters["event_type"]
         ]
+    if filters.get("time_range") and filters["time_range"] != "all":
+        cutoff = _event_time_range_cutoff(filters["time_range"])
+        filtered = [event for event in filtered if _event_sort_key(event) >= cutoff]
     return filtered
+
+
+def _event_time_range_cutoff(time_range: str) -> datetime:
+    now = datetime.now(timezone.utc)
+    if time_range == "1h":
+        return now - timedelta(hours=1)
+    if time_range == "24h":
+        return now - timedelta(hours=24)
+    return datetime.min.replace(tzinfo=timezone.utc)
 
 
 def _safe_generation_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -633,7 +682,7 @@ def _safe_generation_events(events: list[dict[str, Any]]) -> list[dict[str, Any]
     return safe_events
 
 
-def _event_timeline_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
+def _event_timeline_summary(events: list[dict[str, Any]], *, total_count: int | None = None) -> dict[str, Any]:
     severities: dict[str, int] = {}
     task_types: dict[str, int] = {}
     for event in events:
@@ -643,6 +692,7 @@ def _event_timeline_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         task_types[task_type] = task_types.get(task_type, 0) + 1
     return {
         "event_count": len(events),
+        "total_event_count": len(events) if total_count is None else total_count,
         "generation_event_count": task_types.get("generation", 0),
         "revision_batch_event_count": task_types.get("low_score_revision_batch", 0),
         "error_count": severities.get("error", 0),

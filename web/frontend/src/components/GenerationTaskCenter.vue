@@ -57,12 +57,17 @@
       <div class="timeline-header">
         <h4>任务事件时间线</h4>
         <div class="timeline-stats">
-          <span>事件 {{ timelineSummary.event_count }}</span>
+          <span>事件 {{ timelineSummary.event_count }} / {{ timelineSummary.total_event_count }}</span>
           <span v-if="timelineSummary.warning_count">警告 {{ timelineSummary.warning_count }}</span>
           <span v-if="timelineSummary.error_count">错误 {{ timelineSummary.error_count }}</span>
         </div>
       </div>
       <div class="timeline-controls">
+        <select v-model="eventTimeRangeFilter" @change="refreshTaskEvents" aria-label="筛选事件时间范围" data-testid="event-time-range-filter">
+          <option value="1h">最近1小时</option>
+          <option value="24h">最近24小时</option>
+          <option value="all">全部时间</option>
+        </select>
         <select v-model="eventTaskTypeFilter" @change="refreshTaskEvents" aria-label="筛选任务类型" data-testid="event-task-type-filter">
           <option value="">全部任务</option>
           <option value="generation">生成</option>
@@ -104,6 +109,18 @@
         </div>
       </div>
       <div v-else class="timeline-empty">没有匹配事件</div>
+      <div v-if="taskEventPagination.has_more" class="timeline-footer">
+        <button
+          class="btn-gothic btn-small"
+          type="button"
+          @click="loadMoreTaskEvents"
+          :disabled="eventLoading"
+          data-testid="load-more-events"
+        >
+          {{ eventLoading ? '加载中...' : '查看更多事件' }}
+        </button>
+        <span>已显示 {{ taskEvents.length }} / {{ taskEventPagination.total_count }}</span>
+      </div>
     </div>
 
     <div v-if="filteredTasks.length > 0" class="task-list">
@@ -317,14 +334,19 @@ const emit = defineEmits(['open-chapter-number', 'task-changed'])
 const tasks = ref([])
 const checkpoints = ref([])
 const taskEvents = ref([])
+const taskEventPagination = ref({ limit: 6, offset: 0, returned_count: 0, total_count: 0, has_more: false, next_offset: null })
 const monitorSummary = ref(null)
 const loading = ref(false)
+const eventLoading = ref(false)
 const actionTaskId = ref('')
 const detailLoadingTaskId = ref('')
 const taskDetails = ref({})
+const eventTimeRangeFilter = ref('all')
 const eventTaskTypeFilter = ref('')
 const eventSeverityFilter = ref('')
 const eventTypeFilter = ref('')
+
+const EVENT_PAGE_SIZE = 6
 
 const terminalStatuses = new Set(['completed', 'completed_with_issues', 'failed', 'cancelled'])
 const eventTypeLabels = {
@@ -374,10 +396,10 @@ const filteredTaskEvents = computed(() =>
   })
 )
 
-const visibleTaskEvents = computed(() => filteredTaskEvents.value.slice(0, 6))
+const visibleTaskEvents = computed(() => filteredTaskEvents.value)
 
 const hasEventFilters = computed(() =>
-  Boolean(eventTaskTypeFilter.value || eventSeverityFilter.value || eventTypeFilter.value)
+  Boolean(eventTaskTypeFilter.value || eventSeverityFilter.value || eventTypeFilter.value || eventTimeRangeFilter.value !== 'all')
 )
 
 const showTaskTimeline = computed(() =>
@@ -395,6 +417,7 @@ const eventTypeOptions = computed(() => {
 const timelineSummary = computed(() => {
   const summary = {
     event_count: filteredTaskEvents.value.length,
+    total_event_count: Number(taskEventPagination.value.total_count || filteredTaskEvents.value.length),
     warning_count: 0,
     error_count: 0,
   }
@@ -434,6 +457,24 @@ function normalizeTaskEventsPayload(payload) {
   return rawEvents
     .map(normalizeTaskEvent)
     .sort((a, b) => eventSortTime(b) - eventSortTime(a))
+}
+
+function normalizeTaskEventPagination(payload, eventCount = 0) {
+  const pagination = payload?.pagination || {}
+  return {
+    limit: Number(pagination.limit || EVENT_PAGE_SIZE),
+    offset: Number(pagination.offset || 0),
+    returned_count: Number(pagination.returned_count ?? eventCount),
+    total_count: Number(pagination.total_count ?? eventCount),
+    has_more: Boolean(pagination.has_more),
+    next_offset: pagination.next_offset ?? null,
+  }
+}
+
+function applyTaskEventsPayload(payload, { append = false } = {}) {
+  const nextEvents = normalizeTaskEventsPayload(payload)
+  taskEvents.value = append ? [...taskEvents.value, ...nextEvents] : nextEvents
+  taskEventPagination.value = normalizeTaskEventPagination(payload, taskEvents.value.length)
 }
 
 function normalizeTaskEvent(event = {}) {
@@ -663,12 +704,15 @@ function eventSortTime(event) {
   return Number.isNaN(date.getTime()) ? 0 : date.getTime()
 }
 
-function taskEventsRequestPath() {
+function taskEventsRequestPath(offset = 0) {
   const params = new URLSearchParams()
   if (props.novelId) params.set('novel_id', props.novelId)
+  params.set('limit', String(EVENT_PAGE_SIZE))
+  params.set('offset', String(offset))
   if (eventTaskTypeFilter.value) params.set('task_type', eventTaskTypeFilter.value)
   if (eventSeverityFilter.value) params.set('severity', eventSeverityFilter.value)
   if (eventTypeFilter.value) params.set('event_type', eventTypeFilter.value)
+  params.set('time_range', eventTimeRangeFilter.value || 'all')
   const query = params.toString()
   return query ? `/generator/task-events?${query}` : '/generator/task-events'
 }
@@ -681,16 +725,35 @@ function taskMonitorRequestPath() {
 }
 
 async function refreshTaskEvents() {
+  eventLoading.value = true
   try {
-    const eventRes = await axios.get(taskEventsRequestPath())
-    taskEvents.value = normalizeTaskEventsPayload(eventRes.data.data || [])
+    const eventRes = await axios.get(taskEventsRequestPath(0))
+    applyTaskEventsPayload(eventRes.data.data || {})
   } catch (error) {
     console.error('刷新任务事件失败:', error)
     showToast('刷新任务事件失败', 'error')
+  } finally {
+    eventLoading.value = false
+  }
+}
+
+async function loadMoreTaskEvents() {
+  if (!taskEventPagination.value.has_more || eventLoading.value) return
+  const nextOffset = Number(taskEventPagination.value.next_offset ?? taskEvents.value.length)
+  eventLoading.value = true
+  try {
+    const eventRes = await axios.get(taskEventsRequestPath(nextOffset))
+    applyTaskEventsPayload(eventRes.data.data || {}, { append: true })
+  } catch (error) {
+    console.error('加载更多任务事件失败:', error)
+    showToast('加载更多任务事件失败', 'error')
+  } finally {
+    eventLoading.value = false
   }
 }
 
 async function clearEventFilters() {
+  eventTimeRangeFilter.value = 'all'
   eventTaskTypeFilter.value = ''
   eventSeverityFilter.value = ''
   eventTypeFilter.value = ''
@@ -703,12 +766,12 @@ async function refreshTasks() {
     const [taskRes, checkpointRes, eventRes, monitorRes] = await Promise.all([
       axios.get('/generator/task-snapshots'),
       axios.get('/generator/checkpoints'),
-      axios.get(taskEventsRequestPath()),
+      axios.get(taskEventsRequestPath(0)),
       axios.get(taskMonitorRequestPath()),
     ])
     tasks.value = normalizeTasksPayload(taskRes.data.data || [])
     checkpoints.value = checkpointRes.data.data || []
-    taskEvents.value = normalizeTaskEventsPayload(eventRes.data.data || [])
+    applyTaskEventsPayload(eventRes.data.data || {})
     monitorSummary.value = normalizeMonitorPayload(monitorRes.data.data || {})
   } catch (error) {
     console.error('刷新生成任务失败:', error)
@@ -972,6 +1035,15 @@ onMounted(() => {
 .timeline-event time {
   color: rgba(224, 224, 224, 0.68);
   white-space: nowrap;
+}
+.timeline-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-light);
+  font-size: 12px;
 }
 .timeline-empty {
   padding: 10px;

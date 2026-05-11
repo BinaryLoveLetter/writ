@@ -200,6 +200,18 @@ async def test_unified_task_events_aggregates_generation_and_revision_metadata_o
         message=" ".join(["Bearer", "generation-event-token"]),
         payload={"api_key": "should not be returned"},
     )
+    old_info_event = store.record_event(
+        "generation-events",
+        "task_started",
+        novel_id=novel_id,
+        severity="info",
+        chapter_number=1,
+        message="old generation task started",
+    )
+    db.execute_query(
+        "UPDATE generation_task_events SET created_at = datetime('now', '-2 hours') WHERE id = ?",
+        (old_info_event["id"],),
+    )
     store.record_event(
         "generation-events",
         "task_completed",
@@ -280,7 +292,12 @@ async def test_unified_task_events_aggregates_generation_and_revision_metadata_o
     assert response["success"] is True
     assert data["content_included"] is False
     assert data["filters"]["severity"] == "error"
+    assert data["filters"]["offset"] == 0
+    assert data["filters"]["time_range"] == "all"
+    assert data["pagination"]["total_count"] == 2
+    assert data["pagination"]["has_more"] is False
     assert data["summary"]["event_count"] == 2
+    assert data["summary"]["total_event_count"] == 2
     assert data["summary"]["generation_event_count"] == 1
     assert data["summary"]["revision_batch_event_count"] == 1
     assert data["summary"]["error_count"] == 2
@@ -325,6 +342,29 @@ async def test_unified_task_events_aggregates_generation_and_revision_metadata_o
     assert generation_info["data"]["summary"]["event_count"] == 1
     assert generation_info["data"]["events"][0]["event_type"] == "task_completed"
 
+    paged_errors = await generator.list_unified_task_events(
+        novel_id=novel_id,
+        limit=1,
+        offset=1,
+        severity="error",
+    )
+    assert paged_errors["data"]["pagination"]["offset"] == 1
+    assert paged_errors["data"]["pagination"]["returned_count"] == 1
+    assert paged_errors["data"]["pagination"]["total_count"] == 2
+    assert paged_errors["data"]["pagination"]["has_more"] is False
+
+    recent_info = await generator.list_unified_task_events(
+        novel_id=novel_id,
+        limit=10,
+        task_type="generation",
+        severity="info",
+        time_range="1h",
+    )
+    recent_event_types = {event["event_type"] for event in recent_info["data"]["events"]}
+    assert recent_info["data"]["filters"]["time_range"] == "1h"
+    assert "task_completed" in recent_event_types
+    assert "task_started" not in recent_event_types
+
     _reset_db_connection(db)
 
 
@@ -340,6 +380,10 @@ async def test_unified_task_events_rejects_invalid_filters():
     with pytest.raises(HTTPException) as severity_exc:
         await generator.list_unified_task_events(severity="critical", limit=10)
     assert severity_exc.value.status_code == 400
+
+    with pytest.raises(HTTPException) as time_range_exc:
+        await generator.list_unified_task_events(time_range="forever", limit=10)
+    assert time_range_exc.value.status_code == 400
 
 
 @pytest.mark.asyncio

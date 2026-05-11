@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M99: 任务事件分页与时间范围过滤 ✅
+- **日期**: 2026-05-11
+- **摘要**: 为 `GET /api/generator/task-events` 新增 `offset` 与 `time_range` 查询参数，返回 `pagination` 元数据，支持 `all`、`1h`、`24h` 及常用别名；统一事件时间线会先按任务类型、严重级别、事件类型和时间范围过滤，再按 `limit/offset` 返回当前页。Web 任务中心新增时间范围筛选、事件 `当前页 / 总数` 计数和“查看更多事件”按钮，加载更多时会带 `offset` 追加事件，不刷新任务列表、断点或任务详情。响应继续保持 metadata-only，不返回正文、草稿、原始自检、payload、配置明文或任何真实密钥。
+- **修改文件**: `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/scripts/browser-e2e-check.mjs`, `tests/test_task_snapshot.py`, `web/frontend/src/tests/task-center.test.js`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\api\\services\\task_snapshot.py web\\api\\routes\\generator.py tests\\test_task_snapshot.py tests\\test_api_smoke.py` 通过；`pytest -q tests/test_task_snapshot.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m99_relevant -p no:cacheprovider` = 7 passed；`npm test -- src/tests/task-center.test.js --run` = 8 passed；`node --check web\\frontend\\scripts\\browser-e2e-check.mjs` 通过；`pytest -q --basetemp=.tmp\\pytest_m99_full -p no:cacheprovider` = 163 passed；`npm test -- --run` = 63 passed；`npm run build` 通过；`npm run e2e:browser` 通过。
+- **截图**: 已人工查看 `.tmp\\browser-e2e-task-center.png`，任务监控摘要、时间范围筛选、事件计数 `6 / 7`、分页按钮、任务列表和详情区域可读，无明显遮挡、挤压或布局重叠。
+- **自审**: M99 已完成任务中心事件分页和时间窗口定位的最小闭环，适合长期任务排障时逐页查看最近事件。当前分页仍是在合并后的最多 200 条事件窗口内完成，不是数据库级历史游标分页；若后续事件量继续增大，应把 generation/revision 两类事件源下推为 DB 级分页和时间条件查询。
+- **发现与下一步**: 本轮只使用本地 SQLite、mock API、前端构建和浏览器 E2E，未调用真实外部 API，未记录或提交任何真实 API Key。Phase 12 已完成 M98-M99；下一步建议推进 M100：真实 MiniMax 长流程回归验证，随后做 M101 故障恢复演练、M102 生产配置/安全收口、M103 发布基线文档。
+- **提交**: 本轮提交
+
 ### M98: 任务生产监控摘要闭环 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增 `GET /api/generator/task-monitor` metadata-only 监控摘要 API，聚合统一任务快照与事件时间线，输出健康级别、活跃任务、失败任务、心跳超时、可恢复任务、租约占用、错误/警告事件、需要处理的任务项和最近问题事件。Web 任务中心顶部新增“任务监控摘要”区块，直接显示核心计数、健康状态和可查看的关注项；刷新任务时同步拉取监控摘要、任务快照、断点和事件流。低分修订批次快照补齐安全 lease 元数据，且 recoverable 判断会避开仍有活跃租约的批次。全链路继续保持 metadata-only，不返回正文、草稿、原始自检、payload、配置或任何真实密钥。
