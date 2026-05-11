@@ -117,6 +117,29 @@ Calibration decision:
   context; it only closes the M104 timeout failure for a controlled 6-chapter
   sample.
 
+## M107 Result: Synthetic Failed-Chapter Retry Drill
+
+Date: 2026-05-11
+
+Completed:
+
+- Extended `scripts/failure_recovery_drill.py` with a synthetic failed-chapter
+  retry segment that does not call a real LLM provider.
+- The drill creates an isolated checkpoint with chapter 1 completed and chapter
+  2 failed, resumes from chapter 2, runs a fake metadata-only chapter engine,
+  and verifies chapters 2 and 3 complete.
+- The retry result verifies `failed_chapter_numbers=[]`,
+  `completed_chapter_numbers=[1, 2, 3]`, `failure_cleared=true`, retry
+  completion events for chapters 2 and 3, and checkpoint removal after success.
+- The drill report remains metadata-only and records no manuscript text,
+  prompts, provider payloads, logs, databases, or API key values.
+
+Verification:
+
+- `python -m py_compile scripts\failure_recovery_drill.py tests\test_failure_recovery_drill.py`
+- `pytest -q tests/test_failure_recovery_drill.py tests/test_generation_resume.py --basetemp=.tmp\pytest_m107_final -p no:cacheprovider` = 21 passed
+- `python scripts\failure_recovery_drill.py --workspace .tmp\m107_failure_recovery_workspace_final --output .tmp\m107_failure_recovery_report_final.json` passed with `llm_calls=false` and `content_included=false`
+
 ## Engineering Follow-Up From M104
 
 Completed in M104:
@@ -143,14 +166,13 @@ Remaining technical risks:
 
 ## Next Recommended Slice
 
-M107 should close the remaining reliability and quality warnings:
+M108 should close the remaining quality and retrieval warnings:
 
-1. Add an explicit failed-chapter retry drill using a synthetic failed chapter
-   state first, then reserve live MiniMax retry testing for a smaller follow-up
-   if the synthetic path exposes no issues.
-2. Add or document the post-generation self-check queue step so publish
+1. Add or document the post-generation self-check queue step so publish
    readiness warnings can be cleared after a successful longform run.
-3. Investigate the optional semantic retrieval import failure that caused
+2. Investigate the optional semantic retrieval import failure that caused
    reference search to degrade to keyword search in this environment.
+3. Decide whether a small live failed-chapter retry sample is still useful now
+   that the synthetic retry state is covered.
 4. Continue separating provider latency, content-quality warnings, and manual
    operator intervention in task reports.

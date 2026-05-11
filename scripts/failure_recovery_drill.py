@@ -157,6 +157,136 @@ def _seed_generation_failure(db: Any, workspace: Path, novel_id: str):
     return manager, task_id
 
 
+async def _run_failed_chapter_retry_drill(db: Any, workspace: Path, novel_id: str) -> dict[str, Any]:
+    from web.api.routes.generator import _normalize_chapter_numbers
+    from web.api.services import task_manager as task_manager_module
+    from web.api.services.novel_generator import CheckpointManager, GenerationConfig, TaskProgress, TaskStatus, progress_tracker
+    from web.api.services.task_manager import BackgroundTaskManager
+
+    task_id = f"retry-generation-{uuid4().hex[:8]}"
+    config = GenerationConfig(
+        novel_id=novel_id,
+        total_chapters=3,
+        chapter_length=1000,
+        sequential_generation=True,
+        checkpoint_interval=1,
+        auto_retry=False,
+    )
+    checkpoint_progress = TaskProgress(
+        task_id=task_id,
+        status=TaskStatus.RUNNING,
+        current_chapter=2,
+        total_chapters=3,
+        completed_chapters=[1],
+        failed_chapters=[2],
+        progress_percent=33.3,
+        started_at=_utc_now() - timedelta(minutes=10),
+        last_update_at=_utc_now() - timedelta(minutes=5),
+    )
+    checkpoint_manager = CheckpointManager(str(workspace / "retry_checkpoints"))
+    checkpoint_manager.save_checkpoint(
+        task_id,
+        checkpoint_progress,
+        {"novel_id": novel_id, "config": config.model_dump(mode="json")},
+    )
+    checkpoint = checkpoint_manager.load_checkpoint(task_id)
+    _assert(checkpoint is not None, "failed-chapter retry checkpoint was not saved")
+
+    progress_data = checkpoint.get("progress", {})
+    completed = _normalize_chapter_numbers(progress_data.get("completed_chapters"))
+    failed = _normalize_chapter_numbers(progress_data.get("failed_chapters"))
+    completed_set = set(completed)
+    resume_from = next(
+        chapter_number for chapter_number in range(1, config.total_chapters + 1)
+        if chapter_number not in completed_set
+    )
+
+    attempted_chapters: list[int] = []
+
+    class FakeRetryEngine:
+        def __init__(self, generation_config: GenerationConfig):
+            self.config = generation_config
+            self.quality_results = {}
+
+        async def generate_single_chapter(self, chapter_number: int, novel_id: str):
+            _assert(novel_id == self.config.novel_id, "retry drill used the wrong novel")
+            attempted_chapters.append(chapter_number)
+            return {"chapter_number": chapter_number, "metadata_only": True}
+
+        def get_statistics(self):
+            return {
+                "attempted_chapters": list(attempted_chapters),
+                "metadata_only": True,
+            }
+
+    original_engine = task_manager_module.ChapterGenerationEngine
+    task_manager_module.ChapterGenerationEngine = FakeRetryEngine
+    manager = BackgroundTaskManager()
+    manager._checkpoint_manager = checkpoint_manager
+    saved_reports: list[dict[str, Any]] = []
+
+    async def fake_save_generation_report(report_task_id: str, report: dict[str, Any]):
+        saved_reports.append(
+            {
+                "task_id": report_task_id,
+                "success": bool(report.get("success")),
+                "chapters_generated": int(report.get("chapters_generated") or 0),
+                "chapters_failed": int(report.get("chapters_failed") or 0),
+            }
+        )
+
+    manager._save_generation_report = fake_save_generation_report
+    manager._save_checkpoint_sync = lambda *_args, **_kwargs: None
+
+    try:
+        await manager.start_full_novel_generation(
+            config,
+            task_id=task_id,
+            start_chapter=resume_from,
+            initial_completed_chapters=completed,
+            initial_failed_chapters=failed,
+        )
+        await manager._tasks[task_id]
+        status = await manager.get_task_status(task_id)
+        events = await manager.get_task_events(task_id, limit=50)
+    finally:
+        task_manager_module.ChapterGenerationEngine = original_engine
+
+    completed_after = status["completed_chapter_numbers"]
+    failed_after = status["failed_chapter_numbers"]
+    chapter_completed_events = sorted(
+        event["chapter_number"]
+        for event in events["events"]
+        if event.get("event_type") == "chapter_completed"
+    )
+    _assert(resume_from == 2, "retry drill did not resume from the failed chapter")
+    _assert(attempted_chapters == [2, 3], "retry drill did not regenerate the failed chapter and remaining chapter")
+    _assert(completed_after == [1, 2, 3], "retry drill did not complete all chapters")
+    _assert(failed_after == [], "retry drill did not clear failed chapters")
+    _assert(status["status"] == TaskStatus.COMPLETED.value, "retry drill task did not complete")
+    _assert(chapter_completed_events == [2, 3], "retry drill did not record completed retry events")
+
+    async with progress_tracker._lock:
+        progress_tracker._progresses.pop(task_id, None)
+        progress_tracker._callbacks.pop(task_id, None)
+
+    return {
+        "task_id": task_id,
+        "resumed_from_chapter": resume_from,
+        "initial_completed_chapters": completed,
+        "initial_failed_chapters": failed,
+        "attempted_chapters": attempted_chapters,
+        "completed_chapter_numbers": completed_after,
+        "failed_chapter_numbers": failed_after,
+        "failure_cleared": failed_after == [] and 2 in completed_after,
+        "status_after": status["status"],
+        "chapter_completed_events": chapter_completed_events,
+        "checkpoint_removed_after_success": checkpoint_manager.load_checkpoint(task_id) is None,
+        "generation_report": saved_reports[0] if saved_reports else {},
+        "content_included": False,
+    }
+
+
 async def _seed_and_recover_revision_batch(db: Any, novel_id: str) -> dict[str, Any]:
     from web.api.services import chapter_self_check_plan
     from web.api.services.revision_batch_worker import RevisionBatchWorker
@@ -230,6 +360,7 @@ async def _run_drill(workspace: Path, output: Path | None = None, keep_data: boo
         _insert_low_score_chapter(db, novel_id)
         manager, task_id = _seed_generation_failure(db, workspace, novel_id)
         revision = await _seed_and_recover_revision_batch(db, novel_id)
+        failed_chapter_retry = await _run_failed_chapter_retry_drill(db, workspace, novel_id)
 
         snapshots = await build_task_snapshot_index(manager, novel_id=novel_id, limit=10)
         monitor = await build_task_monitoring_summary(manager, novel_id=novel_id, limit=10, event_limit=10)
@@ -242,7 +373,8 @@ async def _run_drill(workspace: Path, output: Path | None = None, keep_data: boo
         )
 
         generation_snapshot = next(
-            item for item in snapshots["items"] if item["task_type"] == "generation"
+            item for item in snapshots["items"]
+            if item["task_type"] == "generation" and item["task_id"] == task_id
         )
         _assert(generation_snapshot["summary"]["is_stale"] is True, "generation task was not marked stale")
         _assert(generation_snapshot["summary"]["has_checkpoint"] is True, "generation checkpoint was not detected")
@@ -252,6 +384,7 @@ async def _run_drill(workspace: Path, output: Path | None = None, keep_data: boo
         _assert(revision["status_after"] == "pending", "revision batch was not reset to pending")
         _assert(revision["item_statuses_after"] == ["pending"], "revision batch item was not reset")
         _assert(revision["lease_after"]["leased"] is False, "revision batch lease was not released")
+        _assert(failed_chapter_retry["failure_cleared"] is True, "failed chapter retry did not clear failed state")
         _assert(monitor["summary"]["stale_tasks"] >= 1, "monitor summary did not flag stale tasks")
         _assert(monitor["summary"]["recoverable_tasks"] >= 1, "monitor summary did not flag recoverable tasks")
         _assert(events["pagination"]["total_count"] > events["pagination"]["returned_count"], "event pagination was not exercised")
@@ -273,6 +406,7 @@ async def _run_drill(workspace: Path, output: Path | None = None, keep_data: boo
                 "checkpoint_total_chapters": generation_snapshot["summary"]["checkpoint_total_chapters"],
             },
             "revision_batch": revision,
+            "failed_chapter_retry": failed_chapter_retry,
             "monitor": {
                 "health_level": monitor["health"]["level"],
                 "stale_tasks": monitor["summary"]["stale_tasks"],

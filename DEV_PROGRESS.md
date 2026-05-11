@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M107: Synthetic failed-chapter retry drill
+- **Date**: 2026-05-11
+- **Summary**: Phase 13 M107 added an offline metadata-only failed-chapter retry drill. The drill seeds a checkpoint with chapter 1 completed and chapter 2 failed, resumes from chapter 2 with a fake chapter engine, completes chapters 2 and 3, and verifies the failed chapter is cleared from task progress.
+- **Changes**: Extended `scripts/failure_recovery_drill.py` to include the synthetic retry path alongside stale generation recovery and revision-batch recovery; the new report section records only task ids, chapter numbers, event counts, status, and safe generation-report metadata. Updated `tests/test_failure_recovery_drill.py` to assert retry state transitions and content safety.
+- **Changed files**: `scripts/failure_recovery_drill.py`, `tests/test_failure_recovery_drill.py`, `PHASE13_LONGFORM_QUALITY_PLAN.md`, `DEV_PROGRESS.md`
+- **Verification**: `python -m py_compile scripts\failure_recovery_drill.py tests\test_failure_recovery_drill.py` passed; `pytest -q tests/test_failure_recovery_drill.py tests/test_generation_resume.py --basetemp=.tmp\pytest_m107_final -p no:cacheprovider` = 21 passed; `python scripts\failure_recovery_drill.py --workspace .tmp\m107_failure_recovery_workspace_final --output .tmp\m107_failure_recovery_report_final.json` passed with `llm_calls=false` and `content_included=false`.
+- **Self-review**: No real MiniMax call was made in this round. No API key, provider secret, manuscript text, prompt payload, `.env.local`, `.tmp` report, local SQLite database, backend log, screenshot, or build artifact is intended for commit.
+- **Current position / next step**: Phase 13 latest completed milestone is M107. Remaining planned follow-up: M108 post-generation self-check/readiness warning closure and semantic retrieval dependency investigation.
+- **Commit**: Included in this round git commit after security scan.
+
 ### M106: MiniMax timeout calibration and live drill reporting
 - **Date**: 2026-05-11
 - **Summary**: Phase 13 M106 completed a real MiniMax medium calibration run with `chapter_timeout_seconds=1200`: 6/6 chapters completed, 0 failed chapters, breakpoint cancel/resume passed after chapters 1 and 3, and JSON/TXT/Markdown export metadata was produced without committing content. Backend publish-readiness API returned passed=true, score 92, 0 blockers, and 2 warnings (`rhythm.low_conflict_rate`, `self_checks.incomplete`).

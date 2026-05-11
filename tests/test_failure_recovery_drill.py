@@ -21,6 +21,15 @@ def test_failure_recovery_drill_writes_metadata_only_report(tmp_path):
     assert result["revision_batch"]["status_after"] == "pending"
     assert result["revision_batch"]["item_statuses_after"] == ["pending"]
     assert result["revision_batch"]["lease_after"]["leased"] is False
+    assert result["failed_chapter_retry"]["resumed_from_chapter"] == 2
+    assert result["failed_chapter_retry"]["initial_completed_chapters"] == [1]
+    assert result["failed_chapter_retry"]["initial_failed_chapters"] == [2]
+    assert result["failed_chapter_retry"]["attempted_chapters"] == [2, 3]
+    assert result["failed_chapter_retry"]["completed_chapter_numbers"] == [1, 2, 3]
+    assert result["failed_chapter_retry"]["failed_chapter_numbers"] == []
+    assert result["failed_chapter_retry"]["failure_cleared"] is True
+    assert result["failed_chapter_retry"]["checkpoint_removed_after_success"] is True
+    assert result["failed_chapter_retry"]["content_included"] is False
     assert result["monitor"]["stale_tasks"] >= 1
     assert result["monitor"]["recoverable_tasks"] >= 1
     assert result["events"]["has_more"] is True
@@ -28,6 +37,7 @@ def test_failure_recovery_drill_writes_metadata_only_report(tmp_path):
     assert "LLM_API_KEY" not in rendered
     assert "APIKey" not in rendered
     assert "这段正文只存在于临时数据库" not in rendered
+    assert "retry batch revised content" not in rendered
 
 
 def test_failure_recovery_drill_cli_runs(tmp_path):
