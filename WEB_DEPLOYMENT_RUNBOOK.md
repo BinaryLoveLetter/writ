@@ -68,8 +68,10 @@ LLM providers.
 ```
 
 This runs production config checks, backend tests, frontend build, and smoke
-check in sequence. Use `--skip-tests`, `--skip-frontend`, or `--skip-smoke`
-only when that step is already covered by CI.
+check in sequence. It also runs the offline failure recovery drill and writes
+a stats-only report under `.tmp`. Use `--skip-tests`, `--skip-recovery`,
+`--skip-frontend`, or `--skip-smoke` only when that step is already covered by
+CI.
 
 ## Runtime
 

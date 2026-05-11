@@ -90,6 +90,7 @@ def _fake_release_root(tmp_path):
         "publish_calibration_report.py",
         "phase10_delivery_report.py",
         "live_minimax_e2e_check.py",
+        "failure_recovery_drill.py",
         "smoke_check.py",
         "start_production.py",
         "production_preflight.py",

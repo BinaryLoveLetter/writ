@@ -24,6 +24,7 @@ def build_preflight_steps(
     *,
     port: int = 8800,
     skip_frontend: bool = False,
+    skip_recovery: bool = False,
     skip_tests: bool = False,
     skip_smoke: bool = False,
 ) -> list[PreflightStep]:
@@ -33,6 +34,19 @@ def build_preflight_steps(
     ]
     if not skip_tests:
         steps.append(PreflightStep("backend-tests", [python, "-m", "pytest", "-q"], root))
+    if not skip_recovery:
+        steps.append(
+            PreflightStep(
+                "failure-recovery-drill",
+                [
+                    python,
+                    "scripts/failure_recovery_drill.py",
+                    "--output",
+                    ".tmp/production_failure_recovery_drill_report.json",
+                ],
+                root,
+            )
+        )
     if not skip_frontend:
         steps.append(PreflightStep("frontend-build", ["npm", "run", "build"], root / "web" / "frontend"))
     if not skip_smoke:
@@ -61,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run Writ production preflight checks.")
     parser.add_argument("--port", type=int, default=8800)
     parser.add_argument("--skip-frontend", action="store_true")
+    parser.add_argument("--skip-recovery", action="store_true")
     parser.add_argument("--skip-tests", action="store_true")
     parser.add_argument("--skip-smoke", action="store_true")
     args = parser.parse_args(argv)
@@ -69,6 +84,7 @@ def main(argv: list[str] | None = None) -> int:
             ROOT,
             port=args.port,
             skip_frontend=args.skip_frontend,
+            skip_recovery=args.skip_recovery,
             skip_tests=args.skip_tests,
             skip_smoke=args.skip_smoke,
         )

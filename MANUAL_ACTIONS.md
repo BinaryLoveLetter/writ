@@ -31,9 +31,9 @@ this file.
   - Verify: `scripts\production_config_check.py` reports the database directory as writable.
 
 - [ ] Run the production preflight before any remote exposure.
-  - Why: it groups blockers, warnings, and info for auth, CORS, DB_DIR, LLM provider config, ignored private paths, frontend build output, and release scripts.
+  - Why: it groups blockers, warnings, and info for auth, CORS, DB_DIR, LLM provider config, ignored private paths, frontend build output, release scripts, and offline failure recovery coverage.
   - Where: project root on the target machine or deployment artifact.
-  - Verify: `scripts\production_config_check.py --strict` exits successfully.
+  - Verify: `scripts\production_preflight.py --port <port>` exits successfully in the target environment, or run `scripts\production_config_check.py --strict` plus the checklist commands one by one.
 
 ## Provider And Content Operations
 

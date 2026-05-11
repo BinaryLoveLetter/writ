@@ -12,6 +12,7 @@ Routine checks below do not call real LLM providers unless marked `Live LLM`.
 | Frontend build | `npm run build` from `web/frontend` | No | `dist/` is generated |
 | Browser E2E and screenshot | `npm run e2e:browser` from `web/frontend` | No | Passes and writes `.tmp\browser-e2e-next-actions.png` |
 | Smoke check | `.venv\Scripts\python.exe scripts\smoke_check.py` | No | `/health`, `/api`, and built frontend pass |
+| Offline failure recovery drill | `.venv\Scripts\python.exe scripts\failure_recovery_drill.py --output .tmp\failure_recovery_drill_report.json` | No | Metadata-only recovery drill passes |
 | Production preflight | `.venv\Scripts\python.exe scripts\production_config_check.py --strict` | No | No blockers or warnings for deployment env |
 | Secret scan | Run the tracked-file provider-key regex scan used in the project workflow | No | No tracked-file matches |
 
@@ -57,4 +58,5 @@ Run only when provider quota usage is intentional:
 - If Python tests fail under the default temp/cache path on Windows, rerun with `--basetemp=.tmp\pytest_<unique> -p no:cacheprovider`.
 - If browser E2E fails to launch, set `BROWSER_EXECUTABLE_PATH` to local Chrome or Edge.
 - If `production_config_check.py --strict` fails locally because `AUTH_TOKEN` or production `DB_DIR` is missing, that is expected for local development; deployment environments must clear it.
+- If the offline failure recovery drill fails, do not release until stale generation tasks, checkpoint metadata, revision-batch recovery, and task event pagination are fixed.
 - If publish-gated export returns `ready=false`, fix the blockers from `/api/novels/{novel_id}/publish-readiness` before exporting.

@@ -86,6 +86,7 @@ def test_production_config_check_warns_when_db_dir_is_inside_repo(tmp_path):
         "publish_calibration_report.py",
         "phase10_delivery_report.py",
         "live_minimax_e2e_check.py",
+        "failure_recovery_drill.py",
         "smoke_check.py",
     ]:
         (scripts / name).write_text("", encoding="utf-8")
@@ -118,6 +119,7 @@ def test_production_config_check_reports_web_deployment_docs(tmp_path):
         "publish_calibration_report.py",
         "phase10_delivery_report.py",
         "live_minimax_e2e_check.py",
+        "failure_recovery_drill.py",
         "smoke_check.py",
     ]:
         (scripts / name).write_text("", encoding="utf-8")
@@ -148,6 +150,7 @@ def test_production_config_check_reports_web_deployment_docs(tmp_path):
     by_id = {item.id: item for item in results}
     assert by_id["release.web_runbook"].status == PASS
     assert by_id["release.phase10_delivery_report"].status == PASS
+    assert by_id["release.failure_recovery_drill"].status == PASS
     assert by_id["release.env_template"].status == PASS
     assert by_id["release.dockerfile"].status == PASS
     assert by_id["release.production_start"].status == PASS

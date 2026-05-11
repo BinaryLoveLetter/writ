@@ -236,6 +236,7 @@ def run_checks(root: Path | None = None, env: Mapping[str, str] | None = None) -
         ("publish_calibration_report.py", "release.calibration_report_cli", WARN, "Publish calibration report CLI"),
         ("phase10_delivery_report.py", "release.phase10_delivery_report", WARN, "Phase 10 delivery report CLI"),
         ("live_minimax_e2e_check.py", "release.live_minimax_drill", WARN, "Live MiniMax drill CLI"),
+        ("failure_recovery_drill.py", "release.failure_recovery_drill", WARN, "Offline failure recovery drill CLI"),
         ("smoke_check.py", "release.smoke_check", BLOCKER, "Smoke check CLI"),
     ]
     for filename, check_id, missing_status, label in release_scripts:

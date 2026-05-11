@@ -7,6 +7,15 @@
 
 ## 里程碑
 
+### M102: 生产配置与安全收口 ✅
+- **日期**: 2026-05-11
+- **摘要**: 将 M101 的离线故障恢复演练纳入生产发布门禁：`scripts/production_config_check.py` 现在检查 `scripts/failure_recovery_drill.py` 是否存在，`scripts/production_preflight.py` 默认在生产配置检查和后续构建/烟雾检查之间运行 metadata-only 恢复演练，并提供 `--skip-recovery` 仅供 CI 已覆盖时跳过。发布清单、部署手册和手工事项同步说明该步骤不调用真实 LLM、报告写入 `.tmp`、失败时应阻断发布。
+- **修改文件**: `scripts/production_config_check.py`, `scripts/production_preflight.py`, `tests/test_production_config_check.py`, `tests/test_production_deployment.py`, `tests/test_phase10_delivery_report.py`, `PRODUCTION_CHECKLIST.md`, `WEB_DEPLOYMENT_RUNBOOK.md`, `MANUAL_ACTIONS.md`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile scripts\\production_config_check.py scripts\\production_preflight.py tests\\test_production_config_check.py tests\\test_production_deployment.py tests\\test_phase10_delivery_report.py` 通过；`python scripts\\failure_recovery_drill.py --output .tmp\\m102_failure_recovery_drill_report.json` 通过且 `llm_calls=false`、`content_included=false`；模拟生产变量执行 `python scripts\\production_preflight.py --skip-tests --skip-frontend --skip-smoke` 通过，确认会运行 `failure-recovery-drill`；`pytest -q tests/test_production_config_check.py tests/test_production_deployment.py tests/test_phase10_delivery_report.py tests/test_failure_recovery_drill.py --basetemp=.tmp\\pytest_m102_relevant -p no:cacheprovider` = 14 passed；`pytest -q --basetemp=.tmp\\pytest_m102_full -p no:cacheprovider` = 168 passed；`npm test -- --run` = 63 passed；`npm run build` 通过；`git diff --check` 通过；新增 diff 密钥模式扫描无命中。
+- **自审**: M102 把恢复能力接入发布前自动化，降低“脚本存在但发布时忘跑”的风险；新增预检步骤仍为离线合成故障演练，不消耗 provider 额度，也不替代 M100 的真实 MiniMax 小档断点恢复验证。当前本地环境仍没有生产 `AUTH_TOKEN`、`ADMIN_TOKEN`、`ALLOWED_ORIGINS` 和持久化 `DB_DIR`，这属于部署前手动事项。
+- **发现与下一步**: 本轮未调用真实外部 API，未记录或提交任何真实 API Key，`.tmp` 预检报告和临时数据库不提交。Phase 12 已完成 M98-M102；剩余 M103：发布基线文档/最终回归收口。
+- **提交**: 本轮提交
+
 ### M101: 离线故障恢复演练闭环 ✅
 - **日期**: 2026-05-11
 - **摘要**: 新增 `scripts/failure_recovery_drill.py`，用隔离临时 SQLite 数据库构造可恢复故障态，串联验证生成任务 stale + checkpoint + resumable 元数据、低分修订批次 stale 恢复、任务监控摘要、统一事件时间线分页和 metadata-only 安全护栏。脚本不调用真实 LLM、不读取本地真实作品、不使用真实 API Key，输出 stats-only JSON 报告；`RUNTIME_CHECKS.md` 新增 routine 恢复演练命令，便于后续发布前复跑。演练实跑结果：生成任务被标记 `is_stale=true`、`has_checkpoint=true`、`is_resumable=true`；修订批次从 stale running 重置为 pending，lease 已释放；监控摘要 `health_level=warning`；事件分页返回 3/7 且 `has_more=true`。
@@ -794,6 +803,9 @@
 ---
 
 ## 变更日志
+
+### 2026-05-11
+- M102 将离线故障恢复演练接入生产配置检查、一键生产预检、发布清单、部署手册和手工事项；模拟生产变量下预检通过并确认不调用真实 LLM。
 
 ### 2026-05-10
 - 新增前端生成任务中心，当前小说可查看任务进度、暂停/继续/取消、断点恢复和失败章节编号；任务快照补充 `novel_id`、完成/失败章节编号和时间字段

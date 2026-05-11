@@ -38,12 +38,29 @@ def test_health_check_reports_runtime_checks(tmp_path, monkeypatch):
 def test_production_preflight_builds_expected_steps():
     from scripts.production_preflight import build_preflight_steps
 
-    steps = build_preflight_steps(port=8811, skip_frontend=True, skip_tests=True, skip_smoke=False)
+    steps = build_preflight_steps(
+        port=8811,
+        skip_frontend=True,
+        skip_recovery=True,
+        skip_tests=True,
+        skip_smoke=False,
+    )
     names = [step.name for step in steps]
 
     assert names == ["production-config", "smoke"]
     assert "--port" in steps[-1].command
     assert "8811" in steps[-1].command
+
+
+def test_production_preflight_includes_failure_recovery_drill_by_default():
+    from scripts.production_preflight import build_preflight_steps
+
+    steps = build_preflight_steps(skip_frontend=True, skip_tests=True, skip_smoke=True)
+    by_name = {step.name: step for step in steps}
+
+    assert [step.name for step in steps] == ["production-config", "failure-recovery-drill"]
+    assert "scripts/failure_recovery_drill.py" in by_name["failure-recovery-drill"].command
+    assert ".tmp/production_failure_recovery_drill_report.json" in by_name["failure-recovery-drill"].command
 
 
 def test_start_production_makes_repo_root_importable():
