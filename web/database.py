@@ -298,6 +298,8 @@ def init_db():
             started_at TEXT,
             last_update_at TEXT,
             completed_at TEXT,
+            lease_owner TEXT DEFAULT '',
+            lease_expires_at TEXT DEFAULT '',
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
@@ -445,6 +447,7 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_tasks_novel ON generation_tasks(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_tasks_status ON generation_tasks(status)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_tasks_updated ON generation_tasks(updated_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_tasks_lease ON generation_tasks(status, lease_expires_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_task ON generation_task_events(task_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_novel ON generation_task_events(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_type ON generation_task_events(event_type)')
@@ -555,6 +558,8 @@ def _migrate_db():
                     started_at TEXT,
                     last_update_at TEXT,
                     completed_at TEXT,
+                    lease_owner TEXT DEFAULT '',
+                    lease_expires_at TEXT DEFAULT '',
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
@@ -639,6 +644,10 @@ def _migrate_db():
             (12, "chapter_revision_batch_leases", [
                 "ALTER TABLE chapter_revision_batches ADD COLUMN lease_owner TEXT DEFAULT ''",
                 "ALTER TABLE chapter_revision_batches ADD COLUMN lease_expires_at TEXT DEFAULT ''",
+            ]),
+            (13, "generation_task_leases", [
+                "ALTER TABLE generation_tasks ADD COLUMN lease_owner TEXT DEFAULT ''",
+                "ALTER TABLE generation_tasks ADD COLUMN lease_expires_at TEXT DEFAULT ''",
             ]),
         ]
 

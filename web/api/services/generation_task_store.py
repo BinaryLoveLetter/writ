@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -25,6 +25,7 @@ SECRET_PATTERNS = [
 
 
 TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
+GENERATION_TASK_LEASE_SECONDS = 120
 
 
 def redact_sensitive_text(value: str) -> str:
@@ -100,6 +101,8 @@ class GenerationTaskStore:
                 started_at TEXT,
                 last_update_at TEXT,
                 completed_at TEXT,
+                lease_owner TEXT DEFAULT '',
+                lease_expires_at TEXT DEFAULT '',
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT DEFAULT CURRENT_TIMESTAMP
             )"""
@@ -120,6 +123,7 @@ class GenerationTaskStore:
         db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_tasks_novel ON generation_tasks(novel_id)")
         db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_tasks_status ON generation_tasks(status)")
         db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_tasks_updated ON generation_tasks(updated_at)")
+        db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_tasks_lease ON generation_tasks(status, lease_expires_at)")
         db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_task_events_task ON generation_task_events(task_id, created_at)")
         db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_task_events_novel ON generation_task_events(novel_id, created_at)")
         db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_task_events_type ON generation_task_events(event_type)")
@@ -134,6 +138,7 @@ class GenerationTaskStore:
         config_dict = _model_to_dict(config) if isinstance(config, GenerationConfig) else dict(config or {})
         progress_dict = _model_to_dict(progress)
         novel_id = config_dict.get("novel_id")
+        stored_novel_id = novel_id if _novel_exists(novel_id) else None
         status = progress.status.value if hasattr(progress.status, "value") else str(progress.status)
         now = _utc_now()
         db.execute_query(
@@ -159,7 +164,7 @@ class GenerationTaskStore:
                  updated_at = excluded.updated_at""",
             (
                 task_id,
-                novel_id,
+                stored_novel_id,
                 status,
                 _json_dumps(config_dict),
                 _json_dumps(progress_dict),
@@ -261,6 +266,75 @@ class GenerationTaskStore:
             "recent_events": recent,
         }
 
+    def acquire_task_lease(
+        self,
+        task_id: str,
+        *,
+        lease_owner: str,
+        ttl_seconds: int = GENERATION_TASK_LEASE_SECONDS,
+    ) -> bool:
+        """Claim a generation task lease for this process."""
+
+        self.ensure_schema()
+        if not lease_owner:
+            raise ValueError("lease_owner is required")
+        now = _utc_now()
+        conn = db.get_connection()
+        cursor = conn.execute(
+            """UPDATE generation_tasks
+               SET lease_owner = ?, lease_expires_at = ?
+               WHERE id = ?
+                 AND status NOT IN ('completed', 'failed', 'cancelled')
+                 AND (
+                   lease_owner = ''
+                   OR lease_owner = ?
+                   OR lease_expires_at = ''
+                   OR lease_expires_at IS NULL
+                   OR lease_expires_at <= ?
+                 )""",
+            (lease_owner, _utc_after(ttl_seconds), task_id, lease_owner, now),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+
+    def refresh_task_lease(
+        self,
+        task_id: str,
+        *,
+        lease_owner: str,
+        ttl_seconds: int = GENERATION_TASK_LEASE_SECONDS,
+    ) -> bool:
+        """Extend a generation task lease owned by this process."""
+
+        self.ensure_schema()
+        if not lease_owner:
+            raise ValueError("lease_owner is required")
+        conn = db.get_connection()
+        cursor = conn.execute(
+            """UPDATE generation_tasks
+               SET lease_expires_at = ?
+               WHERE id = ? AND lease_owner = ?""",
+            (_utc_after(ttl_seconds), task_id, lease_owner),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+
+    def release_task_lease(self, task_id: str, *, lease_owner: str) -> bool:
+        """Release a generation task lease owned by this process."""
+
+        self.ensure_schema()
+        if not lease_owner:
+            raise ValueError("lease_owner is required")
+        conn = db.get_connection()
+        cursor = conn.execute(
+            """UPDATE generation_tasks
+               SET lease_owner = '', lease_expires_at = ''
+               WHERE id = ? AND lease_owner = ?""",
+            (task_id, lease_owner),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+
     def _row_to_record(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
         if not row:
             return None
@@ -288,6 +362,10 @@ class GenerationTaskStore:
             "started_at": row.get("started_at"),
             "last_update_at": row.get("last_update_at"),
             "completed_at": row.get("completed_at"),
+            "lease": {
+                "leased": _is_lease_active(row),
+                "expires_at": row.get("lease_expires_at") or "",
+            },
             "error_message": row.get("error_message") or None,
             "config": config,
             "updated_at": row.get("updated_at"),
@@ -306,3 +384,39 @@ class GenerationTaskStore:
             "payload": payload if isinstance(payload, dict) else {},
             "created_at": row.get("created_at") or "",
         }
+
+
+def _utc_after(seconds: int) -> str:
+    safe_seconds = max(1, int(seconds or GENERATION_TASK_LEASE_SECONDS))
+    return (datetime.now(timezone.utc) + timedelta(seconds=safe_seconds)).isoformat()
+
+
+def _is_lease_active(row: dict[str, Any]) -> bool:
+    lease_expires_at = _parse_datetime(row.get("lease_expires_at") or "")
+    if not lease_expires_at:
+        return False
+    return lease_expires_at > datetime.now(timezone.utc)
+
+
+def _parse_datetime(value: str) -> datetime | None:
+    if not value:
+        return None
+    normalized = value.strip()
+    if normalized.endswith("Z"):
+        normalized = f"{normalized[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _novel_exists(novel_id: Any) -> bool:
+    if not novel_id:
+        return False
+    try:
+        return bool(db.fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,)))
+    except Exception:
+        return False

@@ -96,6 +96,11 @@ async def test_task_snapshot_route_aggregates_generation_and_revision_batches_me
                     "started_at": "2026-05-11T00:05:00Z",
                     "last_update_at": "2026-05-11T00:15:00Z",
                     "updated_at": "2026-05-11T00:15:00Z",
+                    "lease": {
+                        "leased": True,
+                        "expires_at": "2026-05-11T00:20:00Z",
+                    },
+                    "lease_seconds": 120,
                     "error_message": sample_error_message,
                     "recovery_hint": "checkpoint available",
                     "config": {"api_key": "should not be returned"},
@@ -122,6 +127,8 @@ async def test_task_snapshot_route_aggregates_generation_and_revision_batches_me
     assert generation["controls"]["can_pause"] is True
     assert generation["controls"]["can_retry"] is True
     assert generation["persisted"] is False
+    assert generation["lease"]["leased"] is True
+    assert generation["lease"]["lease_seconds"] == 120
     assert generation["summary"]["completed_chapter_numbers"] == [1]
     assert generation["summary"]["checkpoint_completed_chapters"] == 1
     assert generation["error_message"] == "[redacted-secret]"

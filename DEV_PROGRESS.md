@@ -7,6 +7,15 @@
 
 ## 里程碑
 
+### M93: 生成任务租约锁与心跳 ✅
+- **日期**: 2026-05-11
+- **摘要**: 为长篇生成任务补齐与低分修订批次一致的 SQLite 持久租约：`generation_tasks` 新增 `lease_owner` 与 `lease_expires_at`，任务启动前会拒绝同进程重复运行和仍有活跃租约的持久化任务，启动后获取租约并由后台心跳定期续租，任务完成、失败、取消或异常退出时释放租约。任务状态和统一任务快照新增安全 lease 元数据，只返回是否被租约占用、过期时间与租约时长，不暴露租约 owner 或配置明文；任务快照写库时也修正为仅在作品真实存在时写入 `novel_id` 外键，避免测试/恢复路径因孤立作品 ID 触发外键失败。
+- **修改文件**: `web/database.py`, `web/api/services/generation_task_store.py`, `web/api/services/task_manager.py`, `web/api/services/task_snapshot.py`, `tests/test_generation_resume.py`, `tests/test_task_snapshot.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\database.py web\\api\\services\\generation_task_store.py web\\api\\services\\task_manager.py web\\api\\services\\task_snapshot.py tests\\test_generation_resume.py tests\\test_task_snapshot.py` 通过；`pytest -q tests/test_generation_resume.py tests/test_task_snapshot.py --basetemp=.tmp\\pytest_m93_generation_lease_final -p no:cacheprovider` = 18 passed；`pytest -q tests/test_generation_resume.py tests/test_task_snapshot.py tests/test_api_smoke.py tests/test_pipeline_persistence.py --basetemp=.tmp\\pytest_m93_relevant_final -p no:cacheprovider` = 23 passed；`pytest -q --basetemp=.tmp\\pytest_m93_full_final -p no:cacheprovider` = 158 passed；`npm test -- --run` = 60 passed；`npm run build` 通过。
+- **自审**: 本轮无前端 UI 变更，未截图；新增单测覆盖生成任务运行中租约可见、任务结束释放租约、第二个 owner 无法抢占活跃租约、管理器拒绝已有活跃持久租约四类边界。当前仍是 SQLite 级轻量租约，不是独立队列系统；进程崩溃后需要等待 lease 过期再由恢复流程接手。
+- **发现与下一步**: 本轮只使用本地 SQLite、mock/合成任务路径和前端本地构建，未调用真实外部 API，未记录或提交任何真实 API Key。M92 与 M93 已把低分修订批次和生成任务两条长任务链路都纳入持久租约/心跳；下一步建议继续做统一事件视图、生产监控摘要或更长真实工作流验证。
+- **提交**: 本轮提交
+
 ### M92: 低分修订批次租约锁与心跳 ✅
 - **日期**: 2026-05-11
 - **摘要**: 为低分章节批量修订后台任务补齐 SQLite 持久租约：`chapter_revision_batches` 新增 `lease_owner` 与 `lease_expires_at`，worker 调度前先抢租约，抢不到直接跳过，运行中通过心跳定期续租，完成、异常或 shutdown 时释放租约。批次状态响应新增安全 lease 元数据，stale 恢复会避开仍有活跃租约的 running 批次，降低多进程/重复恢复时同一批次被并发执行的风险。

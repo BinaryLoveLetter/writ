@@ -160,11 +160,18 @@ async def test_cancelled_generation_saves_checkpoint(monkeypatch):
 
     assert await manager.cancel_task(task_id) is True
 
+    running_status = await manager.get_task_status(task_id)
+    assert running_status["lease"]["leased"] is True
+    assert running_status["lease"]["expires_at"]
+
     task = manager._tasks[task_id]
     try:
         await task
     except asyncio.CancelledError:
         pass
+
+    released_status = await manager.get_task_status(task_id)
+    assert released_status["lease"]["leased"] is False
 
     progress = await progress_tracker.get_progress(task_id)
     assert progress.status == TaskStatus.CANCELLED
@@ -425,6 +432,70 @@ async def test_persisted_task_snapshot_survives_manager_restart(tmp_path, monkey
     assert status["recovered_from_db"] is True
     assert status["persisted"] is True
 
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_generation_task_store_lease_blocks_other_owner(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services.generation_task_store import GenerationTaskStore
+    from web.api.services.novel_generator import GenerationConfig, TaskStatus, progress_tracker
+
+    task_id = "task-lease-store"
+    config = GenerationConfig(novel_id="novel-lease", total_chapters=2, chapter_length=1000)
+    await progress_tracker.create_progress(task_id, 2)
+    await progress_tracker.update_progress(task_id, 1, status=TaskStatus.RUNNING)
+    progress = await progress_tracker.get_progress(task_id)
+
+    store = GenerationTaskStore()
+    store.upsert_task_snapshot(task_id, config, progress)
+
+    assert store.acquire_task_lease(task_id, lease_owner="owner-a", ttl_seconds=60) is True
+    assert store.acquire_task_lease(task_id, lease_owner="owner-b", ttl_seconds=60) is False
+    leased = store.get_task(task_id)
+    assert leased["lease"]["leased"] is True
+    assert leased["lease"]["expires_at"]
+
+    assert store.refresh_task_lease(task_id, lease_owner="owner-a", ttl_seconds=60) is True
+    assert store.release_task_lease(task_id, lease_owner="owner-b") is False
+    assert store.release_task_lease(task_id, lease_owner="owner-a") is True
+    released = store.get_task(task_id)
+    assert released["lease"]["leased"] is False
+
+    async with progress_tracker._lock:
+        progress_tracker._progresses.pop(task_id, None)
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_generation_manager_refuses_active_persisted_lease(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services.generation_task_store import GenerationTaskStore
+    from web.api.services.novel_generator import GenerationConfig, TaskStatus, progress_tracker
+    from web.api.services.task_manager import BackgroundTaskManager
+
+    task_id = "task-active-lease"
+    config = GenerationConfig(novel_id="novel-active-lease", total_chapters=2, chapter_length=1000)
+    await progress_tracker.create_progress(task_id, 2)
+    await progress_tracker.update_progress(task_id, 1, status=TaskStatus.RUNNING)
+    progress = await progress_tracker.get_progress(task_id)
+
+    store = GenerationTaskStore()
+    store.upsert_task_snapshot(task_id, config, progress)
+    assert store.acquire_task_lease(task_id, lease_owner="owner-a", ttl_seconds=60) is True
+
+    manager = BackgroundTaskManager()
+    with pytest.raises(RuntimeError) as exc_info:
+        await manager.start_full_novel_generation(config, task_id=task_id)
+
+    assert "already leased" in str(exc_info.value)
+    leased = store.get_task(task_id)
+    assert leased["lease"]["leased"] is True
+    assert leased["status"] == "running"
+
+    store.release_task_lease(task_id, lease_owner="owner-a")
+    async with progress_tracker._lock:
+        progress_tracker._progresses.pop(task_id, None)
     _reset_db_connection(db)
 
 

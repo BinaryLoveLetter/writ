@@ -152,6 +152,7 @@ def _generation_task_snapshot(task: dict[str, Any]) -> dict[str, Any]:
     is_terminal = bool(task.get("is_done")) or status in GENERATION_TERMINAL_STATUSES
     error_message = _safe_text(task.get("error_message"))
     recovery_hint = _safe_text(task.get("recovery_hint"))
+    lease = task.get("lease") if isinstance(task.get("lease"), dict) else {}
     return {
         "id": f"generation:{task_id}",
         "task_id": task_id,
@@ -163,6 +164,11 @@ def _generation_task_snapshot(task: dict[str, Any]) -> dict[str, Any]:
         "persisted": bool(task.get("persisted")),
         "recovered_from_db": bool(task.get("recovered_from_db")),
         "progress_percent": _safe_float(task.get("progress_percent")),
+        "lease": {
+            "leased": bool(lease.get("leased")),
+            "expires_at": lease.get("expires_at") or "",
+            "lease_seconds": _safe_int(task.get("lease_seconds")),
+        },
         "summary": {
             "current_chapter": _safe_int(task.get("current_chapter")),
             "total_chapters": _safe_int(task.get("total_chapters")),

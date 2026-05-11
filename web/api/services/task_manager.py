@@ -12,6 +12,7 @@ import asyncio
 import logging
 from typing import Optional, Dict, List
 from datetime import datetime
+from uuid import uuid4
 
 from web.api.services.novel_generator import (
     TaskStatus,
@@ -27,7 +28,10 @@ from web.api.services.novel_generator import (
     _model_to_dict
 )
 from web.api.services.chapter_engine import ChapterGenerationEngine
-from web.api.services.generation_task_store import GenerationTaskStore
+from web.api.services.generation_task_store import (
+    GENERATION_TASK_LEASE_SECONDS,
+    GenerationTaskStore,
+)
 from web.api.services.websocket_service import websocket_manager
 
 logger = logging.getLogger(__name__)
@@ -35,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 CHAPTER_GENERATION_TIMEOUT = 600
 TASK_STALE_AFTER_SECONDS = 900
+TASK_LEASE_HEARTBEAT_SECONDS = 30
 
 
 class BackgroundTaskManager:
@@ -48,6 +53,8 @@ class BackgroundTaskManager:
         self._task_engines: Dict[str, ChapterGenerationEngine] = {}
         self._task_configs: Dict[str, GenerationConfig] = {}
         self._task_store = GenerationTaskStore()
+        self._task_lease_owners: Dict[str, str] = {}
+        self._task_lease_heartbeats: Dict[str, asyncio.Task] = {}
     
     async def start_full_novel_generation(
         self,
@@ -74,6 +81,21 @@ class BackgroundTaskManager:
         logger.info(f"   小说ID: {config.novel_id}")
         logger.info(f"   总章节数: {config.total_chapters}")
         logger.info(f"   并发数: {config.max_concurrent}")
+
+        existing_task = self._tasks.get(task_id)
+        if existing_task and not existing_task.done():
+            raise RuntimeError("generation task is already running in this process")
+        existing_snapshot = self._task_store.get_task(task_id)
+        if (
+            existing_snapshot
+            and existing_snapshot.get("status") not in {
+                TaskStatus.COMPLETED.value,
+                TaskStatus.FAILED.value,
+                TaskStatus.CANCELLED.value,
+            }
+            and (existing_snapshot.get("lease") or {}).get("leased")
+        ):
+            raise RuntimeError("generation task is already leased")
         
         self._task_configs[task_id] = config
 
@@ -86,6 +108,17 @@ class BackgroundTaskManager:
             lambda progress: self._on_progress_update(task_id, progress)
         )
         await self._persist_task_progress(task_id, progress)
+        lease_owner = f"generation-{uuid4().hex}"
+        if not self._task_store.acquire_task_lease(task_id, lease_owner=lease_owner):
+            self._task_configs.pop(task_id, None)
+            async with progress_tracker._lock:
+                progress_tracker._progresses.pop(task_id, None)
+                progress_tracker._callbacks.pop(task_id, None)
+            raise RuntimeError("generation task is already leased")
+        self._task_lease_owners[task_id] = lease_owner
+        self._task_lease_heartbeats[task_id] = asyncio.create_task(
+            self._heartbeat_task_lease(task_id, lease_owner)
+        )
         await self._record_task_event(
             task_id,
             "task_started",
@@ -202,6 +235,7 @@ class BackgroundTaskManager:
             })
         finally:
             self._task_engines.pop(task_id, None)
+            await self._release_task_lease(task_id)
 
     async def _wait_if_paused(self, task_id: str):
         pause_event = self._pause_events.get(task_id)
@@ -590,8 +624,35 @@ class BackgroundTaskManager:
                 self._task_configs.get(task_id),
                 progress,
             )
+            lease_owner = self._task_lease_owners.get(task_id)
+            if lease_owner:
+                self._task_store.refresh_task_lease(task_id, lease_owner=lease_owner)
         except Exception as exc:
             logger.warning(f"持久化生成任务快照失败: {task_id} {exc}")
+
+    async def _heartbeat_task_lease(self, task_id: str, lease_owner: str):
+        """Refresh a generation task lease while long LLM calls are in flight."""
+
+        while True:
+            await asyncio.sleep(TASK_LEASE_HEARTBEAT_SECONDS)
+            refreshed = self._task_store.refresh_task_lease(
+                task_id,
+                lease_owner=lease_owner,
+            )
+            if not refreshed:
+                return
+
+    async def _release_task_lease(self, task_id: str):
+        heartbeat = self._task_lease_heartbeats.pop(task_id, None)
+        if heartbeat:
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
+        lease_owner = self._task_lease_owners.pop(task_id, None)
+        if lease_owner:
+            try:
+                self._task_store.release_task_lease(task_id, lease_owner=lease_owner)
+            except Exception as exc:
+                logger.warning(f"释放生成任务租约失败: {task_id} {exc}")
 
     async def _record_task_event(
         self,
@@ -725,11 +786,14 @@ class BackgroundTaskManager:
         checkpoint_summary = self._checkpoint_summary(checkpoint)
         is_resumable = self._is_resumable_status(status, checkpoint_summary["has_checkpoint"])
         recovery_hint = self._recovery_hint(status, is_stale, checkpoint_summary["has_checkpoint"])
+        persisted = self._task_store.get_task(task_id) or {}
         return {
             "last_update_at": last_update.isoformat() if last_update else None,
             "seconds_since_update": seconds_since_update,
             "runtime_seconds": runtime_seconds,
             "stale_after_seconds": TASK_STALE_AFTER_SECONDS,
+            "lease": persisted.get("lease") or {"leased": False, "expires_at": ""},
+            "lease_seconds": GENERATION_TASK_LEASE_SECONDS,
             "is_stale": is_stale,
             "has_checkpoint": checkpoint_summary["has_checkpoint"],
             "is_resumable": is_resumable,
@@ -761,6 +825,7 @@ class BackgroundTaskManager:
             "seconds_since_update": seconds_since_update,
             "runtime_seconds": runtime_seconds,
             "stale_after_seconds": TASK_STALE_AFTER_SECONDS,
+            "lease_seconds": GENERATION_TASK_LEASE_SECONDS,
             "is_stale": is_stale,
             "has_checkpoint": checkpoint_summary["has_checkpoint"],
             "is_resumable": is_resumable,
