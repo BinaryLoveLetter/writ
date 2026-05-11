@@ -274,6 +274,21 @@ twice after chapters 1 and 2, exported JSON/TXT/Markdown, and produced a
 relaxed publish-readiness score of 92. Its local report path was
 `.tmp\live_minimax_phase7_report.json`; do not commit that runtime report.
 
+## Offline Failure Recovery Drill
+
+Run this as a routine recovery check. It creates an isolated temporary SQLite
+database, seeds stale generation and low-score revision batch states, verifies
+checkpoint recovery metadata, task monitoring, event pagination, worker recovery,
+and writes a stats-only JSON report. It does not call real LLM providers and
+does not include manuscript content.
+
+```bash
+.venv\Scripts\python.exe scripts\failure_recovery_drill.py --output .tmp\failure_recovery_drill_report.json
+```
+
+Use `--keep-data` only when you want to inspect the temporary drill database.
+Do not commit `.tmp` reports or drill databases.
+
 ## Publish Readiness Gate
 
 Run this after generation and before export/manual publishing review:

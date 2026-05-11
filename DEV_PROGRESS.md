@@ -7,6 +7,15 @@
 
 ## 里程碑
 
+### M101: 离线故障恢复演练闭环 ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增 `scripts/failure_recovery_drill.py`，用隔离临时 SQLite 数据库构造可恢复故障态，串联验证生成任务 stale + checkpoint + resumable 元数据、低分修订批次 stale 恢复、任务监控摘要、统一事件时间线分页和 metadata-only 安全护栏。脚本不调用真实 LLM、不读取本地真实作品、不使用真实 API Key，输出 stats-only JSON 报告；`RUNTIME_CHECKS.md` 新增 routine 恢复演练命令，便于后续发布前复跑。演练实跑结果：生成任务被标记 `is_stale=true`、`has_checkpoint=true`、`is_resumable=true`；修订批次从 stale running 重置为 pending，lease 已释放；监控摘要 `health_level=warning`；事件分页返回 3/7 且 `has_more=true`。
+- **修改文件**: `scripts/failure_recovery_drill.py`, `tests/test_failure_recovery_drill.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
+- **验证**: `python scripts\\failure_recovery_drill.py --output .tmp\\m101_failure_recovery_drill_report.json` 通过且 `llm_calls=false`、`content_included=false`；报告密钥模式扫描无命中；`python -m py_compile scripts\\failure_recovery_drill.py tests\\test_failure_recovery_drill.py` 通过；`pytest -q tests/test_failure_recovery_drill.py tests/test_generation_resume.py tests/test_chapter_self_check_plan.py tests/test_task_snapshot.py --basetemp=.tmp\\pytest_m101_relevant -p no:cacheprovider` = 51 passed；`pytest -q --basetemp=.tmp\\pytest_m101_full -p no:cacheprovider` = 167 passed；`npm test -- --run` = 63 passed；`npm run build` 通过。
+- **自审**: M101 已把恢复能力从分散单测提升为可重复执行的离线演练入口，适合作为 routine release check。当前演练是合成故障态，不模拟真实 OS 进程崩溃或真实 LLM 中途断线；真实 provider 断点恢复仍由 M100 小档 live 回归覆盖。
+- **发现与下一步**: 本轮未调用真实外部 API，未记录或提交任何真实 API Key，`.tmp` 演练报告和临时数据库不提交。Phase 12 已完成 M98-M101；剩余 M102 生产配置/安全收口、M103 发布基线文档。
+- **提交**: 本轮提交
+
 ### M100: 真实 MiniMax 小档长流程回归 ✅
 - **日期**: 2026-05-11
 - **摘要**: 使用本地 `.env.local` 中的 MiniMax 配置完成 Phase 12 真实小档回归：先执行极短 live 连通性检查，再通过本地 FastAPI 后端跑通 2 章真实生成、第一章后取消、检查点恢复、继续生成、JSON/TXT/Markdown 导出和离线发布就绪检查。回归报告只保留作品 ID、任务 ID、章节数、导出统计、预估 token、断点章节、恢复次数和发布检查分数等元数据，明确 `content_included=false`，不记录正文、提示词、payload、账号信息或任何真实 API Key。真实任务中心 API 抽查显示该任务快照为 `completed`，24h 事件总数 10、首屏返回 6、`has_more=true`，验证了 M99 分页在真实任务上的表现。
