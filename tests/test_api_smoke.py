@@ -373,6 +373,18 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert "Bearer" not in task_snapshots_payload
         assert "smoke-token" not in task_snapshots_payload
 
+        task_monitor_resp = client.get(f"/api/generator/task-monitor?novel_id={novel_id}")
+        assert task_monitor_resp.status_code == 200
+        task_monitor_data = task_monitor_resp.json()["data"]
+        task_monitor_payload = json.dumps(task_monitor_data, ensure_ascii=False)
+        assert task_monitor_data["content_included"] is False
+        assert task_monitor_data["summary"]["total_tasks"] >= 1
+        assert task_monitor_data["summary"]["failed_tasks"] >= 1
+        assert task_monitor_data["health"]["level"] in {"error", "warning", "active", "ok"}
+        assert task_monitor_data["safeguards"]["event_payload_returned"] is False
+        assert "Bearer" not in task_monitor_payload
+        assert "smoke-token" not in task_monitor_payload
+
         retry_batch = chapter_self_check_plan.prepare_low_score_revision_batch(
             novel_id,
             limit=1,

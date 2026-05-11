@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M98: 任务生产监控摘要闭环 ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增 `GET /api/generator/task-monitor` metadata-only 监控摘要 API，聚合统一任务快照与事件时间线，输出健康级别、活跃任务、失败任务、心跳超时、可恢复任务、租约占用、错误/警告事件、需要处理的任务项和最近问题事件。Web 任务中心顶部新增“任务监控摘要”区块，直接显示核心计数、健康状态和可查看的关注项；刷新任务时同步拉取监控摘要、任务快照、断点和事件流。低分修订批次快照补齐安全 lease 元数据，且 recoverable 判断会避开仍有活跃租约的批次。全链路继续保持 metadata-only，不返回正文、草稿、原始自检、payload、配置或任何真实密钥。
+- **修改文件**: `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/scripts/browser-e2e-check.mjs`, `tests/test_task_snapshot.py`, `tests/test_api_smoke.py`, `web/frontend/src/tests/task-center.test.js`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\api\\services\\task_snapshot.py web\\api\\routes\\generator.py tests\\test_task_snapshot.py tests\\test_api_smoke.py` 通过；`pytest -q tests/test_task_snapshot.py --basetemp=.tmp\\pytest_m98_task_snapshot -p no:cacheprovider` = 6 passed；`pytest -q tests/test_task_snapshot.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m98_relevant_final -p no:cacheprovider` = 7 passed；`pytest -q --basetemp=.tmp\\pytest_m98_full_final -p no:cacheprovider` = 163 passed；`npm test -- src/tests/task-center.test.js --run` = 6 passed；`npm test -- --run` = 61 passed；`npm run build` 通过；`node --check web\\frontend\\scripts\\browser-e2e-check.mjs` 通过；`npm run e2e:browser` 通过。
+- **截图**: 已人工查看 `.tmp\\browser-e2e-task-center.png`，监控摘要、事件筛选、任务列表、详情面板和操作按钮可读，无明显遮挡、挤压或布局重叠。
+- **自审**: M98 已完成监控摘要最小闭环，适合任务中心快速判断“有没有需要处理的后台任务”。当前仍是摘要级视图，没有独立监控页、时间范围过滤、历史趋势、分页或告警通知；事件量继续增长后，仍应推进 M99 的分页/时间范围过滤。
+- **发现与下一步**: 本轮只使用本地 SQLite、mock API、前端构建和浏览器 E2E，未调用真实外部 API，未记录或提交任何真实 API Key。下一步建议推进 M99：任务事件分页与时间范围过滤。
+- **提交**: 本轮提交
+
 ### M97: 任务事件时间线筛选闭环 ✅
 - **日期**: 2026-05-11
 - **摘要**: 为 `GET /api/generator/task-events` 新增 `task_type`、`severity`、`event_type` 查询过滤，支持生成任务、低分修订批次、错误/警告/信息级别和具体事件类型定位；非法任务类型或严重级别会返回 400，避免误导性的空结果。Web 任务中心的统一事件时间线新增任务类型、事件级别、事件类型三个筛选控件和清空按钮；刷新时会带当前作品与筛选条件只拉取事件流，不打扰任务列表、断点列表或任务详情展开。响应继续保持 metadata-only，不返回正文、草稿、原始自检、payload 或配置明文。

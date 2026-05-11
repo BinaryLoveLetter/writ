@@ -427,6 +427,53 @@ async function setupApiMocks(page) {
       }))
     }
 
+    if (method === 'GET' && endpoint === '/generator/task-monitor') {
+      const hasTasks = state.novels.length > 0
+      return reply(success({
+        health: hasTasks
+          ? {
+              level: 'error',
+              label: '需要处理',
+              message: '1 个任务异常，1 条错误事件',
+            }
+          : {
+              level: 'ok',
+              label: '稳定',
+              message: '暂无需要处理的后台任务',
+            },
+        summary: {
+          total_tasks: hasTasks ? 2 : 0,
+          active_tasks: 0,
+          terminal_tasks: hasTasks ? 2 : 0,
+          generation_tasks: hasTasks ? 1 : 0,
+          revision_batch_tasks: hasTasks ? 1 : 0,
+          failed_tasks: hasTasks ? 1 : 0,
+          stale_tasks: 0,
+          recoverable_tasks: 0,
+          leased_tasks: 0,
+          actionable_tasks: hasTasks ? 1 : 0,
+          error_events: hasTasks ? 1 : 0,
+          warning_events: 0,
+          recent_event_count: hasTasks ? 2 : 0,
+          content_included: false,
+        },
+        attention_items: hasTasks ? [
+          {
+            id: 'monitor:low_score_revision_batch:browser-e2e-revision-batch-1',
+            task_id: 'browser-e2e-revision-batch-1',
+            task_type: 'low_score_revision_batch',
+            status: 'completed_with_issues',
+            severity: 'error',
+            reasons: ['失败待处理', '可重试'],
+            message: 'Browser E2E revision batch needs retry',
+            content_included: false,
+          },
+        ] : [],
+        recent_problem_events: [],
+        content_included: false,
+      }))
+    }
+
     if (method === 'GET' && endpoint === '/generator/task-snapshots/low_score_revision_batch/browser-e2e-revision-batch-1') {
       return reply(success({
         task_id: 'browser-e2e-revision-batch-1',
@@ -1496,6 +1543,8 @@ async function runBrowserFlow(baseUrl) {
     await page.locator('[aria-label="生成任务中心"]').waitFor({ state: 'visible', timeout: 10000 })
     const taskCenterText = await page.locator('[aria-label="生成任务中心"]').innerText()
     assert(taskCenterText.includes('修订批次'), 'unified task center did not display revision batch snapshots')
+    assert(taskCenterText.includes('任务监控摘要'), 'task center did not display the monitoring summary')
+    assert(taskCenterText.includes('错误事件'), 'task monitoring summary did not display error event counts')
     assert(taskCenterText.includes('任务事件时间线'), 'unified task center did not display the task event timeline')
     assert(taskCenterText.includes('章节修订失败'), 'task event timeline did not display revision item failures')
     await page.locator('[aria-label="生成任务中心"]').getByRole('button', { name: '查看任务详情' }).nth(1).click()
@@ -1615,6 +1664,7 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Executed a mocked low-score revision batch and rolled back one item')
     console.log('- Restored a stale low-score revision batch from the self-check plan')
     console.log('- Displayed unified task snapshots for generation and low-score revision batches')
+    console.log('- Displayed the task monitoring summary in the task center')
     console.log('- Displayed the unified task event timeline in the task center')
     console.log('- Expanded metadata-only task-center detail for a failed revision batch item')
     console.log('- Previewed and opened an actionable low-score self-check queue target')

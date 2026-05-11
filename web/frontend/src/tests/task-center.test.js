@@ -20,6 +20,44 @@ describe('GenerationTaskCenter', () => {
     vi.clearAllMocks()
   })
 
+  function monitorPayload(overrides = {}) {
+    return {
+      health: {
+        level: 'error',
+        label: '需要处理',
+        message: '1 个任务异常，2 条错误事件',
+      },
+      summary: {
+        total_tasks: 2,
+        active_tasks: 1,
+        failed_tasks: 1,
+        stale_tasks: 1,
+        recoverable_tasks: 1,
+        leased_tasks: 1,
+        actionable_tasks: 2,
+        error_events: 2,
+        warning_events: 0,
+        recent_event_count: 2,
+        content_included: false,
+      },
+      attention_items: [
+        {
+          id: 'monitor:generation:task-1',
+          task_id: 'task-1',
+          task_type: 'generation',
+          status: 'paused',
+          severity: 'warning',
+          reasons: ['心跳超时', '可恢复'],
+          message: '任务心跳超时，可优先使用最近断点恢复。',
+          content_included: false,
+        },
+      ],
+      recent_problem_events: [],
+      content_included: false,
+      ...overrides,
+    }
+  }
+
   function mockInitialLoad() {
     axios.get
       .mockResolvedValueOnce({
@@ -143,6 +181,11 @@ describe('GenerationTaskCenter', () => {
           }
         }
       })
+      .mockResolvedValueOnce({
+        data: {
+          data: monitorPayload()
+        }
+      })
   }
 
   it('renders filtered task snapshots and failed chapters', async () => {
@@ -156,6 +199,10 @@ describe('GenerationTaskCenter', () => {
     expect(axios.get).toHaveBeenNthCalledWith(1, '/generator/task-snapshots')
     expect(axios.get).toHaveBeenNthCalledWith(2, '/generator/checkpoints')
     expect(axios.get).toHaveBeenNthCalledWith(3, '/generator/task-events?novel_id=novel-1')
+    expect(axios.get).toHaveBeenNthCalledWith(4, '/generator/task-monitor?novel_id=novel-1')
+    expect(wrapper.get('[data-testid="task-monitor"]').text()).toContain('任务监控摘要')
+    expect(wrapper.get('[data-testid="task-monitor"]').text()).toContain('需要处理')
+    expect(wrapper.get('[data-testid="task-monitor"]').text()).toContain('错误事件')
     expect(wrapper.text()).toContain('生成')
     expect(wrapper.text()).toContain('任务 task-1')
     expect(wrapper.text()).toContain('已暂停')
@@ -252,6 +299,7 @@ describe('GenerationTaskCenter', () => {
       })
       .mockResolvedValueOnce({ data: { data: [] } })
       .mockResolvedValueOnce({ data: { data: { events: [] } } })
+      .mockResolvedValueOnce({ data: { data: monitorPayload({ health: { level: 'active', label: '运行中', message: '1 个后台任务正在运行' } }) } })
 
     const wrapper = mount(GenerationTaskCenter, {
       props: { novelId: 'novel-1' }
@@ -273,6 +321,7 @@ describe('GenerationTaskCenter', () => {
       .mockResolvedValueOnce({ data: { data: [] } })
       .mockResolvedValueOnce({ data: { data: [] } })
       .mockResolvedValueOnce({ data: { data: { events: [] } } })
+      .mockResolvedValueOnce({ data: { data: monitorPayload({ summary: { total_tasks: 0, active_tasks: 0, failed_tasks: 0, stale_tasks: 0, recoverable_tasks: 0, leased_tasks: 0, actionable_tasks: 0, error_events: 0, warning_events: 0, recent_event_count: 0 } }) } })
 
     const wrapper = mount(GenerationTaskCenter, {
       props: { novelId: 'novel-1' }
@@ -292,6 +341,7 @@ describe('GenerationTaskCenter', () => {
       .mockResolvedValueOnce({ data: { data: { items: [] } } })
       .mockResolvedValueOnce({ data: { data: [] } })
       .mockResolvedValueOnce({ data: { data: { events: [] } } })
+      .mockResolvedValueOnce({ data: { data: monitorPayload({ summary: { total_tasks: 0, active_tasks: 0, failed_tasks: 0, stale_tasks: 0, recoverable_tasks: 0, leased_tasks: 0, actionable_tasks: 0, error_events: 0, warning_events: 0, recent_event_count: 0 } }) } })
 
     const wrapper = mount(GenerationTaskCenter, {
       props: { novelId: 'novel-1' }

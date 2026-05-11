@@ -343,6 +343,134 @@ async def test_unified_task_events_rejects_invalid_filters():
 
 
 @pytest.mark.asyncio
+async def test_task_monitoring_summary_flags_failures_and_recovery_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.routes import generator
+    from web.api.services.generation_task_store import GenerationTaskStore
+
+    novel_id = str(uuid.uuid4())
+    manuscript_text = "task monitor must not leak manuscript content"
+    db.execute_query(
+        """INSERT INTO novels (id, title, target_chapters, chapter_length)
+           VALUES (?, ?, ?, ?)""",
+        (novel_id, "Task Monitor Test", 3, 1000),
+    )
+    db.execute_query(
+        """INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        ("chapter-monitor", novel_id, 1, "Monitor Chapter", manuscript_text, len(manuscript_text)),
+    )
+    db.execute_query(
+        """INSERT INTO generation_tasks
+           (id, novel_id, status, current_chapter, total_chapters,
+            completed_chapters, failed_chapters, progress_percent,
+            error_message, started_at, last_update_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            "generation-monitor",
+            novel_id,
+            "running",
+            1,
+            3,
+            "[]",
+            "[1]",
+            10,
+            " ".join(["Bearer", "monitor-token"]),
+            "2026-05-11T00:01:00Z",
+            "2026-05-11T00:02:00Z",
+            "2026-05-11T00:02:00Z",
+        ),
+    )
+    store = GenerationTaskStore()
+    store.record_event(
+        "generation-monitor",
+        "chapter_failed",
+        novel_id=novel_id,
+        severity="error",
+        chapter_number=1,
+        message=" ".join(["Bearer", "monitor-event-token"]),
+        payload={"api_key": "should not be returned"},
+    )
+    db.execute_query(
+        """INSERT INTO chapter_revision_batches
+           (id, novel_id, status, total_items, completed_count, failed_count,
+            skipped_count, llm_calls_performed, max_llm_calls, auto_apply,
+            rerun_self_check, content_included, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '-10 minutes'))""",
+        (
+            "rev-batch-monitor",
+            novel_id,
+            "running",
+            2,
+            1,
+            0,
+            0,
+            2,
+            4,
+            1,
+            1,
+            0,
+            "2026-05-11T00:00:00Z",
+        ),
+    )
+
+    class FakeTaskManager:
+        async def get_all_tasks(self):
+            return [
+                {
+                    "task_id": "generation-monitor",
+                    "novel_id": novel_id,
+                    "status": "running",
+                    "is_done": False,
+                    "can_control": True,
+                    "progress_percent": 20,
+                    "current_chapter": 1,
+                    "total_chapters": 3,
+                    "completed_chapters": 0,
+                    "failed_chapters": 1,
+                    "failed_chapter_numbers": [1],
+                    "is_stale": True,
+                    "has_checkpoint": True,
+                    "is_resumable": True,
+                    "error_message": " ".join(["Bearer", "monitor-manager-token"]),
+                    "last_update_at": "2026-05-11T00:02:00Z",
+                    "lease": {
+                        "leased": True,
+                        "expires_at": "2026-05-11T00:20:00Z",
+                    },
+                    "lease_seconds": 120,
+                    "config": {"api_key": "should not be returned"},
+                }
+            ]
+
+    monkeypatch.setattr(generator, "task_manager", FakeTaskManager())
+
+    response = await generator.get_task_monitoring_summary(novel_id=novel_id, limit=10, event_limit=10)
+    payload = json.dumps(response, ensure_ascii=False)
+    data = response["data"]
+
+    assert response["success"] is True
+    assert data["content_included"] is False
+    assert data["health"]["level"] == "error"
+    assert data["summary"]["total_tasks"] == 2
+    assert data["summary"]["failed_tasks"] >= 1
+    assert data["summary"]["stale_tasks"] >= 2
+    assert data["summary"]["recoverable_tasks"] >= 2
+    assert data["summary"]["leased_tasks"] >= 1
+    assert data["summary"]["error_events"] == 1
+    assert data["attention_items"]
+    assert data["recent_problem_events"][0]["message"] == "[redacted-secret]"
+    assert data["safeguards"]["event_payload_returned"] is False
+    assert manuscript_text not in payload
+    assert "monitor-token" not in payload
+    assert "monitor-event-token" not in payload
+    assert "monitor-manager-token" not in payload
+    assert "should not be returned" not in payload
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
 async def test_task_snapshot_detail_reports_generation_events_metadata_only(monkeypatch):
     from web.api.routes import generator
 

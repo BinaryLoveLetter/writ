@@ -12,8 +12,45 @@
 
     <div v-if="loading && filteredTasks.length === 0" class="task-empty">正在加载任务...</div>
 
-    <div v-else-if="filteredTasks.length === 0 && filteredCheckpoints.length === 0 && !showTaskTimeline" class="task-empty">
+    <div v-else-if="filteredTasks.length === 0 && filteredCheckpoints.length === 0 && !showTaskTimeline && !monitorSummary" class="task-empty">
       当前小说暂无后台任务或可恢复断点。
+    </div>
+
+    <div v-if="monitorSummary" class="task-monitor" :class="monitorHealth.level" data-testid="task-monitor">
+      <div class="monitor-header">
+        <div>
+          <h4>任务监控摘要</h4>
+          <p>{{ monitorHealth.message }}</p>
+        </div>
+        <span class="monitor-health" :class="monitorHealth.level">{{ monitorHealth.label }}</span>
+      </div>
+      <div class="monitor-metrics">
+        <div><strong>{{ monitorMetric('active_tasks') }}</strong><span>活跃</span></div>
+        <div><strong>{{ monitorMetric('failed_tasks') }}</strong><span>失败</span></div>
+        <div><strong>{{ monitorMetric('stale_tasks') }}</strong><span>超时</span></div>
+        <div><strong>{{ monitorMetric('recoverable_tasks') }}</strong><span>可恢复</span></div>
+        <div><strong>{{ monitorMetric('error_events') }}</strong><span>错误事件</span></div>
+      </div>
+      <div v-if="monitorAttentionItems.length > 0" class="monitor-attention">
+        <div
+          v-for="item in monitorAttentionItems"
+          :key="item.id || `${item.task_type}-${item.task_id}`"
+          class="monitor-attention-item"
+          :class="item.severity"
+        >
+          <span>{{ taskTypeText(item.task_type) }}</span>
+          <span>{{ statusText(item.status) }}</span>
+          <small>{{ item.reasons.join(' / ') }}</small>
+          <button
+            v-if="attentionTask(item)"
+            class="btn-gothic btn-small"
+            type="button"
+            @click="toggleTaskDetail(attentionTask(item))"
+          >
+            查看
+          </button>
+        </div>
+      </div>
     </div>
 
     <div v-if="showTaskTimeline" class="task-event-timeline" data-testid="task-event-timeline">
@@ -280,6 +317,7 @@ const emit = defineEmits(['open-chapter-number', 'task-changed'])
 const tasks = ref([])
 const checkpoints = ref([])
 const taskEvents = ref([])
+const monitorSummary = ref(null)
 const loading = ref(false)
 const actionTaskId = ref('')
 const detailLoadingTaskId = ref('')
@@ -367,6 +405,14 @@ const timelineSummary = computed(() => {
   return summary
 })
 
+const monitorHealth = computed(() =>
+  monitorSummary.value?.health || { level: 'ok', label: '稳定', message: '暂无监控数据' }
+)
+
+const monitorAttentionItems = computed(() =>
+  Array.isArray(monitorSummary.value?.attention_items) ? monitorSummary.value.attention_items.slice(0, 4) : []
+)
+
 const orphanCheckpoints = computed(() =>
   filteredCheckpoints.value.filter(checkpoint =>
     !filteredTasks.value.some(task => task.task_id === checkpoint.task_id)
@@ -397,6 +443,17 @@ function normalizeTaskEvent(event = {}) {
     task_type: event.task_type || 'generation',
     severity: event.severity || 'info',
     message: event.message || '',
+  }
+}
+
+function normalizeMonitorPayload(payload) {
+  const data = payload || {}
+  return {
+    health: data.health || { level: 'ok', label: '稳定', message: '暂无需要处理的后台任务' },
+    summary: data.summary || {},
+    attention_items: Array.isArray(data.attention_items) ? data.attention_items : [],
+    recent_problem_events: Array.isArray(data.recent_problem_events) ? data.recent_problem_events : [],
+    content_included: false,
   }
 }
 
@@ -439,6 +496,14 @@ function normalizeTask(task = {}) {
 
 function failedNumbers(task) {
   return Array.isArray(task.failed_chapter_numbers) ? task.failed_chapter_numbers : []
+}
+
+function monitorMetric(key) {
+  return Number(monitorSummary.value?.summary?.[key] || 0)
+}
+
+function attentionTask(item) {
+  return filteredTasks.value.find(task => task.task_type === item.task_type && task.task_id === item.task_id)
 }
 
 function recentEvents(task) {
@@ -608,6 +673,13 @@ function taskEventsRequestPath() {
   return query ? `/generator/task-events?${query}` : '/generator/task-events'
 }
 
+function taskMonitorRequestPath() {
+  const params = new URLSearchParams()
+  if (props.novelId) params.set('novel_id', props.novelId)
+  const query = params.toString()
+  return query ? `/generator/task-monitor?${query}` : '/generator/task-monitor'
+}
+
 async function refreshTaskEvents() {
   try {
     const eventRes = await axios.get(taskEventsRequestPath())
@@ -628,14 +700,16 @@ async function clearEventFilters() {
 async function refreshTasks() {
   loading.value = true
   try {
-    const [taskRes, checkpointRes, eventRes] = await Promise.all([
+    const [taskRes, checkpointRes, eventRes, monitorRes] = await Promise.all([
       axios.get('/generator/task-snapshots'),
       axios.get('/generator/checkpoints'),
       axios.get(taskEventsRequestPath()),
+      axios.get(taskMonitorRequestPath()),
     ])
     tasks.value = normalizeTasksPayload(taskRes.data.data || [])
     checkpoints.value = checkpointRes.data.data || []
     taskEvents.value = normalizeTaskEventsPayload(eventRes.data.data || [])
+    monitorSummary.value = normalizeMonitorPayload(monitorRes.data.data || {})
   } catch (error) {
     console.error('刷新生成任务失败:', error)
     showToast('刷新生成任务失败', 'error')
@@ -727,6 +801,89 @@ onMounted(() => {
 
 .task-list,
 .checkpoint-list { display: grid; gap: 12px; }
+
+.task-monitor {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid rgba(212, 168, 67, 0.22);
+  border-radius: 6px;
+  background: rgba(212, 168, 67, 0.06);
+}
+.task-monitor.error { border-color: rgba(244, 67, 54, 0.34); background: rgba(244, 67, 54, 0.07); }
+.task-monitor.warning { border-color: rgba(255, 193, 7, 0.32); background: rgba(255, 193, 7, 0.07); }
+.task-monitor.active { border-color: rgba(76, 175, 80, 0.28); background: rgba(76, 175, 80, 0.06); }
+.monitor-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.monitor-header h4 {
+  margin: 0 0 4px 0;
+  color: var(--gold-light);
+  font-size: 14px;
+}
+.monitor-header p {
+  margin: 0;
+  color: var(--ink-light);
+  font-size: 12px;
+}
+.monitor-health {
+  padding: 3px 9px;
+  border-radius: 12px;
+  color: var(--paper-white);
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.monitor-health.error { color: #ff9b9b; background: rgba(244, 67, 54, 0.18); }
+.monitor-health.warning { color: #ffc107; background: rgba(255, 193, 7, 0.16); }
+.monitor-health.active { color: #8fe28f; background: rgba(76, 175, 80, 0.16); }
+.monitor-health.ok { color: #90caf9; background: rgba(33, 150, 243, 0.16); }
+.monitor-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  color: var(--ink-light);
+}
+.monitor-metrics div {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 70px;
+}
+.monitor-metrics strong {
+  color: var(--paper-white);
+  font-size: 18px;
+}
+.monitor-metrics span { font-size: 12px; }
+.monitor-attention {
+  display: grid;
+  gap: 7px;
+}
+.monitor-attention-item {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  padding: 6px 8px;
+  color: var(--ink-light);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.14);
+  font-size: 12px;
+}
+.monitor-attention-item.error { color: #ff9b9b; border-color: rgba(244, 67, 54, 0.3); }
+.monitor-attention-item.warning { color: #ffc107; border-color: rgba(255, 193, 7, 0.3); }
+.monitor-attention-item small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .task-event-timeline {
   display: grid;
@@ -985,6 +1142,8 @@ onMounted(() => {
   .task-row,
   .checkpoint-row { grid-template-columns: 1fr; }
   .task-center-header { align-items: flex-start; }
+  .monitor-header { display: grid; grid-template-columns: 1fr; align-items: flex-start; }
+  .monitor-attention-item,
   .timeline-header,
   .timeline-event { grid-template-columns: 1fr; align-items: flex-start; }
   .timeline-stats { justify-content: flex-start; }

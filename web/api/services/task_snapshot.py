@@ -7,6 +7,7 @@ from typing import Any
 
 from web.api.services.chapter_self_check_plan import (
     REVISION_BATCH_ACTIVE_STATUSES,
+    REVISION_BATCH_LEASE_SECONDS,
     REVISION_BATCH_STALE_AFTER_SECONDS,
     REVISION_BATCH_TERMINAL_STATUSES,
     get_low_score_revision_batch,
@@ -120,6 +121,59 @@ async def build_unified_task_events(
             "task_type": event_filters["task_type"],
             "severity": event_filters["severity"],
             "event_type": event_filters["event_type"],
+        },
+        "content_included": False,
+        "safeguards": {
+            "metadata_only": True,
+            "manuscript_content_returned": False,
+            "draft_content_returned": False,
+            "raw_self_check_returned": False,
+            "event_payload_returned": False,
+            "config_returned": False,
+            "secret_values_redacted": True,
+        },
+    }
+
+
+async def build_task_monitoring_summary(
+    task_manager: Any,
+    *,
+    novel_id: str | None = None,
+    limit: int = 100,
+    event_limit: int = 100,
+) -> dict[str, Any]:
+    """Return a compact metadata-only production monitoring summary."""
+
+    safe_limit = max(1, min(int(limit or 100), 200))
+    safe_event_limit = max(1, min(int(event_limit or 100), 200))
+    snapshot_index = await build_task_snapshot_index(
+        task_manager,
+        novel_id=novel_id,
+        limit=safe_limit,
+    )
+    event_index = await build_unified_task_events(
+        task_manager,
+        novel_id=novel_id,
+        limit=safe_event_limit,
+    )
+    snapshots = snapshot_index.get("items") or []
+    events = event_index.get("events") or []
+    problem_events = [
+        _monitor_problem_event(event)
+        for event in events
+        if str(event.get("severity") or "info") in {"error", "warning"}
+    ][:8]
+    summary = _monitoring_summary(snapshots, events)
+
+    return {
+        "health": _monitoring_health(summary),
+        "summary": summary,
+        "attention_items": _monitor_attention_items(snapshots)[:8],
+        "recent_problem_events": problem_events,
+        "filters": {
+            "novel_id": novel_id,
+            "limit": safe_limit,
+            "event_limit": safe_event_limit,
         },
         "content_included": False,
         "safeguards": {
@@ -319,6 +373,7 @@ def _revision_batch_snapshot(batch: dict[str, Any]) -> dict[str, Any]:
     pending_count = max(total_items - processed_count, 0)
     is_terminal = status in REVISION_BATCH_TERMINAL_STATUSES
     recoverable = _revision_batch_recoverable(batch)
+    lease = _revision_batch_lease(batch)
     return {
         "id": f"low_score_revision_batch:{batch_id}",
         "task_id": batch_id,
@@ -328,6 +383,7 @@ def _revision_batch_snapshot(batch: dict[str, Any]) -> dict[str, Any]:
         "status": status,
         "is_terminal": is_terminal,
         "progress_percent": _batch_progress_percent(status, processed_count, total_items),
+        "lease": lease,
         "summary": {
             "total_items": total_items,
             "completed_count": completed_count,
@@ -367,6 +423,15 @@ def _revision_batch_snapshot(batch: dict[str, Any]) -> dict[str, Any]:
             "resume": f"/api/chapters/revision-batches/{batch_id}/resume",
         },
         "content_included": False,
+    }
+
+
+def _revision_batch_lease(batch: dict[str, Any]) -> dict[str, Any]:
+    expires_at = batch.get("lease_expires_at") or ""
+    return {
+        "leased": _lease_is_active(expires_at),
+        "expires_at": expires_at,
+        "lease_seconds": REVISION_BATCH_LEASE_SECONDS,
     }
 
 
@@ -586,6 +651,145 @@ def _event_timeline_summary(events: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _monitoring_summary(snapshots: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[str, Any]:
+    active_statuses = {"pending", "running", "paused", "cancel_requested"}
+    terminal_statuses = GENERATION_TERMINAL_STATUSES | REVISION_BATCH_TERMINAL_STATUSES
+    error_events = [event for event in events if str(event.get("severity") or "info") == "error"]
+    warning_events = [event for event in events if str(event.get("severity") or "info") == "warning"]
+    return {
+        "total_tasks": len(snapshots),
+        "active_tasks": sum(1 for item in snapshots if str(item.get("status") or "") in active_statuses),
+        "terminal_tasks": sum(1 for item in snapshots if str(item.get("status") or "") in terminal_statuses),
+        "generation_tasks": sum(1 for item in snapshots if item.get("task_type") == "generation"),
+        "revision_batch_tasks": sum(1 for item in snapshots if item.get("task_type") == "low_score_revision_batch"),
+        "failed_tasks": sum(1 for item in snapshots if _snapshot_has_failure(item)),
+        "stale_tasks": sum(1 for item in snapshots if _snapshot_is_stale(item)),
+        "recoverable_tasks": sum(1 for item in snapshots if _snapshot_is_recoverable(item)),
+        "leased_tasks": sum(1 for item in snapshots if ((item.get("lease") or {}).get("leased"))),
+        "actionable_tasks": sum(1 for item in snapshots if _snapshot_is_actionable(item)),
+        "error_events": len(error_events),
+        "warning_events": len(warning_events),
+        "recent_event_count": len(events),
+        "content_included": False,
+    }
+
+
+def _monitoring_health(summary: dict[str, Any]) -> dict[str, str]:
+    if summary["failed_tasks"] > 0 or summary["error_events"] > 0:
+        return {
+            "level": "error",
+            "label": "需要处理",
+            "message": f"{summary['failed_tasks']} 个任务异常，{summary['error_events']} 条错误事件",
+        }
+    if summary["stale_tasks"] > 0 or summary["recoverable_tasks"] > 0 or summary["warning_events"] > 0:
+        return {
+            "level": "warning",
+            "label": "需要关注",
+            "message": f"{summary['stale_tasks']} 个任务心跳异常，{summary['warning_events']} 条警告事件",
+        }
+    if summary["active_tasks"] > 0:
+        return {
+            "level": "active",
+            "label": "运行中",
+            "message": f"{summary['active_tasks']} 个后台任务正在运行",
+        }
+    return {
+        "level": "ok",
+        "label": "稳定",
+        "message": "暂无需要处理的后台任务",
+    }
+
+
+def _monitor_attention_items(snapshots: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    items = []
+    for snapshot in snapshots:
+        reasons = _monitor_attention_reasons(snapshot)
+        if not reasons:
+            continue
+        severity = "error" if _snapshot_has_failure(snapshot) else "warning"
+        task_id = str(snapshot.get("task_id") or "")
+        items.append(
+            {
+                "id": f"monitor:{snapshot.get('task_type') or 'task'}:{task_id}",
+                "task_id": task_id,
+                "task_type": snapshot.get("task_type") or "",
+                "status": snapshot.get("status") or "",
+                "severity": severity,
+                "reasons": reasons,
+                "message": _safe_text(snapshot.get("error_message") or snapshot.get("recovery_hint") or "; ".join(reasons)),
+                "updated_at": (snapshot.get("timestamps") or {}).get("updated_at") or "",
+                "routes": {
+                    "detail": (snapshot.get("routes") or {}).get("status") or "",
+                    "resume": (snapshot.get("routes") or {}).get("resume") or "",
+                    "retry": (snapshot.get("routes") or {}).get("retry") or "",
+                },
+                "content_included": False,
+            }
+        )
+    items.sort(key=lambda item: (item["severity"] == "error", _parse_timestamp(item["updated_at"]) or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
+    return items
+
+
+def _monitor_attention_reasons(snapshot: dict[str, Any]) -> list[str]:
+    reasons: list[str] = []
+    status = str(snapshot.get("status") or "")
+    summary = snapshot.get("summary") or {}
+    controls = snapshot.get("controls") or {}
+    if _snapshot_has_failure(snapshot):
+        reasons.append("失败待处理")
+    if summary.get("is_stale") or summary.get("recoverable"):
+        reasons.append("心跳超时")
+    if summary.get("is_resumable") or summary.get("recoverable") or controls.get("can_resume"):
+        reasons.append("可恢复")
+    if controls.get("can_retry"):
+        reasons.append("可重试")
+    if status == "cancel_requested":
+        reasons.append("取消中")
+    return reasons
+
+
+def _monitor_problem_event(event: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": event.get("id") or "",
+        "task_id": event.get("task_id") or "",
+        "task_type": event.get("task_type") or "",
+        "event_type": event.get("event_type") or "",
+        "severity": event.get("severity") or "info",
+        "chapter_number": event.get("chapter_number"),
+        "message": _safe_text(event.get("message")),
+        "created_at": event.get("created_at") or "",
+        "routes": event.get("routes") or {},
+        "content_included": False,
+    }
+
+
+def _snapshot_has_failure(snapshot: dict[str, Any]) -> bool:
+    summary = snapshot.get("summary") or {}
+    status = str(snapshot.get("status") or "")
+    return (
+        status in {"failed", "completed_with_issues"}
+        or _safe_int(summary.get("failed_chapters")) > 0
+        or _safe_int(summary.get("failed_count")) > 0
+        or bool(snapshot.get("error_message"))
+    )
+
+
+def _snapshot_is_stale(snapshot: dict[str, Any]) -> bool:
+    summary = snapshot.get("summary") or {}
+    return bool(summary.get("is_stale") or summary.get("recoverable"))
+
+
+def _snapshot_is_recoverable(snapshot: dict[str, Any]) -> bool:
+    summary = snapshot.get("summary") or {}
+    controls = snapshot.get("controls") or {}
+    return bool(summary.get("is_resumable") or summary.get("recoverable") or controls.get("can_resume"))
+
+
+def _snapshot_is_actionable(snapshot: dict[str, Any]) -> bool:
+    controls = snapshot.get("controls") or {}
+    return any(bool(controls.get(flag)) for flag in ("can_cancel", "can_resume", "can_retry"))
+
+
 def _safe_revision_batch_item(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "chapter_id": item.get("chapter_id") or "",
@@ -658,11 +862,18 @@ def _revision_batch_recoverable(batch: dict[str, Any]) -> bool:
     status = str(batch.get("status") or "")
     if status not in {"pending", "running"}:
         return False
+    if _lease_is_active(batch.get("lease_expires_at")):
+        return False
     updated_at = _parse_timestamp(batch.get("updated_at") or batch.get("created_at"))
     if not updated_at:
         return False
     elapsed = datetime.now(timezone.utc) - updated_at
     return elapsed.total_seconds() >= REVISION_BATCH_STALE_AFTER_SECONDS
+
+
+def _lease_is_active(value: Any) -> bool:
+    expires_at = _parse_timestamp(value)
+    return bool(expires_at and expires_at > datetime.now(timezone.utc))
 
 
 def _parse_timestamp(value: Any) -> datetime | None:
