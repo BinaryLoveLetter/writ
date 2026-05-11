@@ -211,4 +211,51 @@ describe('GenerationTaskCenter', () => {
 
     expect(axios.post).toHaveBeenCalledWith('/chapters/revision-batches/rev-batch-1/retry-failed')
   })
+
+  it('loads metadata-only revision batch detail from task snapshots', async () => {
+    mockInitialLoad()
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          task_id: 'rev-batch-1',
+          task_type: 'low_score_revision_batch',
+          content_included: false,
+          detail: {
+            summary: {
+              total_items: 2,
+              failed_count: 1,
+              pending_count: 0,
+            },
+            items: [
+              {
+                chapter_id: 'chapter-2',
+                chapter_number: 2,
+                title: '第二章',
+                execution_status: 'failed',
+                error: 'RuntimeError: details redacted',
+                content_included: false,
+                draft_content_included: false,
+                check_result_included: false,
+              }
+            ]
+          }
+        }
+      }
+    })
+
+    const wrapper = mount(GenerationTaskCenter, {
+      props: { novelId: 'novel-1' }
+    })
+    await flushPromises()
+
+    const detailButtons = wrapper.findAll('button').filter(button => button.text() === '查看详情')
+    await detailButtons[1].trigger('click')
+    await flushPromises()
+
+    expect(axios.get).toHaveBeenCalledWith('/generator/task-snapshots/low_score_revision_batch/rev-batch-1')
+    expect(wrapper.get('[data-testid="task-detail-panel"]').text()).toContain('第二章')
+    expect(wrapper.get('[data-testid="task-detail-panel"]').text()).toContain('失败')
+    expect(wrapper.get('[data-testid="task-detail-panel"]').text()).toContain('RuntimeError: details redacted')
+    expect(wrapper.get('[data-testid="task-detail-panel"]').text()).not.toContain('正文')
+  })
 })

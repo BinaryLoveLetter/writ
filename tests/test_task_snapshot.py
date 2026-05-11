@@ -139,3 +139,156 @@ async def test_task_snapshot_route_aggregates_generation_and_revision_batches_me
     assert "should not be returned" not in payload
 
     _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_task_snapshot_detail_reports_generation_events_metadata_only(monkeypatch):
+    from web.api.routes import generator
+
+    class FakeTaskManager:
+        async def get_task_status(self, task_id):
+            assert task_id == "generation-detail"
+            return {
+                "task_id": task_id,
+                "novel_id": "novel-detail",
+                "status": "failed",
+                "is_done": True,
+                "can_control": False,
+                "progress_percent": 60,
+                "current_chapter": 3,
+                "total_chapters": 5,
+                "completed_chapters": 2,
+                "failed_chapters": 1,
+                "completed_chapter_numbers": [1, 2],
+                "failed_chapter_numbers": [3],
+                "error_message": " ".join(["Bearer", "detail-token"]),
+                "config": {"api_key": "should not be returned"},
+            }
+
+        async def get_task_events(self, task_id, limit=20):
+            assert task_id == "generation-detail"
+            return {
+                "task_id": task_id,
+                "events": [
+                    {
+                        "id": "event-detail",
+                        "event_type": "task_failed",
+                        "severity": "error",
+                        "chapter_number": 3,
+                        "message": " ".join(["Bearer", "event-token"]),
+                        "payload": {"api_key": "should not be returned"},
+                        "created_at": "2026-05-11T00:00:00Z",
+                    }
+                ],
+                "summary": {
+                    "event_count": 1,
+                    "error_count": 1,
+                    "warning_count": 0,
+                    "recent_events": [{"message": "should not be returned"}],
+                },
+                "content_included": False,
+            }
+
+    monkeypatch.setattr(generator, "task_manager", FakeTaskManager())
+
+    response = await generator.get_task_snapshot_detail("generation", "generation-detail")
+    payload = json.dumps(response, ensure_ascii=False)
+    data = response["data"]
+
+    assert response["success"] is True
+    assert data["content_included"] is False
+    assert data["task_type"] == "generation"
+    assert data["snapshot"]["error_message"] == "[redacted-secret]"
+    assert data["detail"]["events"][0]["message"] == "[redacted-secret]"
+    assert data["detail"]["events"][0]["event_type"] == "task_failed"
+    assert data["detail"]["event_summary"]["event_count"] == 1
+    assert data["detail"]["failed_chapter_numbers"] == [3]
+    assert data["safeguards"]["event_payload_returned"] is False
+    assert "detail-token" not in payload
+    assert "event-token" not in payload
+    assert "should not be returned" not in payload
+
+
+@pytest.mark.asyncio
+async def test_task_snapshot_detail_reports_revision_batch_items_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.routes import generator
+
+    novel_id = str(uuid.uuid4())
+    manuscript_text = "revision detail must not leak chapter content"
+    db.execute_query(
+        """INSERT INTO novels (id, title, target_chapters, chapter_length)
+           VALUES (?, ?, ?, ?)""",
+        (novel_id, "Revision Detail Test", 2, 1000),
+    )
+    db.execute_query(
+        """INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        ("chapter-detail", novel_id, 1, "Chapter Detail", manuscript_text, len(manuscript_text)),
+    )
+    db.execute_query(
+        """INSERT INTO chapter_revision_batches
+           (id, novel_id, status, total_items, completed_count, failed_count,
+            skipped_count, llm_calls_performed, max_llm_calls, auto_apply,
+            rerun_self_check, content_included, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            "rev-batch-detail",
+            novel_id,
+            "completed_with_issues",
+            2,
+            1,
+            1,
+            0,
+            2,
+            4,
+            1,
+            1,
+            0,
+            "2026-05-11T00:00:00Z",
+            "2026-05-11T00:10:00Z",
+        ),
+    )
+    db.execute_query(
+        """INSERT INTO chapter_revision_batch_items
+           (id, batch_id, novel_id, chapter_id, chapter_number, title,
+            status_before, execution_status, revision_id, overall_score_before,
+            overall_score_after, overall_rating_after, error)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            "rev-batch-item-detail",
+            "rev-batch-detail",
+            novel_id,
+            "chapter-detail",
+            1,
+            "Chapter Detail",
+            "low_score",
+            "failed",
+            "",
+            62,
+            None,
+            "",
+            " ".join(["Bearer", "revision-token"]),
+        ),
+    )
+
+    response = await generator.get_task_snapshot_detail(
+        "low_score_revision_batch",
+        "rev-batch-detail",
+    )
+    payload = json.dumps(response, ensure_ascii=False)
+    data = response["data"]
+
+    assert response["success"] is True
+    assert data["task_type"] == "low_score_revision_batch"
+    assert data["content_included"] is False
+    assert data["detail"]["summary"]["failed_count"] == 1
+    assert data["detail"]["items"][0]["chapter_number"] == 1
+    assert data["detail"]["items"][0]["execution_status"] == "failed"
+    assert data["detail"]["items"][0]["error"] == "[redacted-secret]"
+    assert data["detail"]["items"][0]["content_included"] is False
+    assert data["safeguards"]["draft_content_returned"] is False
+    assert manuscript_text not in payload
+    assert "revision-token" not in payload
+
+    _reset_db_connection(db)

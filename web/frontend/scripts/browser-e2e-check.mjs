@@ -384,6 +384,41 @@ async function setupApiMocks(page) {
       }))
     }
 
+    if (method === 'GET' && endpoint === '/generator/task-snapshots/low_score_revision_batch/browser-e2e-revision-batch-1') {
+      return reply(success({
+        task_id: 'browser-e2e-revision-batch-1',
+        task_type: 'low_score_revision_batch',
+        content_included: false,
+        detail: {
+          summary: {
+            total_items: 2,
+            completed_count: 1,
+            failed_count: 1,
+            pending_count: 0,
+          },
+          items: [
+            {
+              chapter_id: 'browser-e2e-chapter-2',
+              chapter_number: 2,
+              title: 'Browser E2E Chapter 2',
+              execution_status: 'failed',
+              error: 'RuntimeError: details redacted',
+              retryable: true,
+              content_included: false,
+              draft_content_included: false,
+              check_result_included: false,
+            },
+          ],
+        },
+        safeguards: {
+          metadata_only: true,
+          manuscript_content_returned: false,
+          draft_content_returned: false,
+          raw_self_check_returned: false,
+        },
+      }))
+    }
+
     if (method === 'POST' && endpoint === '/generator/start') {
       return reply(success({
         task_id: 'browser-e2e-generation',
@@ -1418,6 +1453,10 @@ async function runBrowserFlow(baseUrl) {
     await page.locator('[aria-label="生成任务中心"]').waitFor({ state: 'visible', timeout: 10000 })
     const taskCenterText = await page.locator('[aria-label="生成任务中心"]').innerText()
     assert(taskCenterText.includes('修订批次'), 'unified task center did not display revision batch snapshots')
+    await page.locator('[aria-label="生成任务中心"]').getByRole('button', { name: '查看任务详情' }).nth(1).click()
+    await page.locator('[data-testid="task-detail-panel"]').waitFor({ state: 'visible', timeout: 10000 })
+    const taskDetailText = await page.locator('[data-testid="task-detail-panel"]').innerText()
+    assert(taskDetailText.includes('Browser E2E Chapter 2'), 'task detail did not display revision batch failed item')
     await page.locator('[aria-label="生成任务中心"]').screenshot({ path: TASK_CENTER_SCREENSHOT })
     await page.locator('[data-testid="self-check-plan"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
@@ -1531,6 +1570,7 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Executed a mocked low-score revision batch and rolled back one item')
     console.log('- Restored a stale low-score revision batch from the self-check plan')
     console.log('- Displayed unified task snapshots for generation and low-score revision batches')
+    console.log('- Expanded metadata-only task-center detail for a failed revision batch item')
     console.log('- Previewed and opened an actionable low-score self-check queue target')
     console.log('- Displayed and exercised generation follow-up actions')
     console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)

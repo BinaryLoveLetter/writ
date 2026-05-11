@@ -7,6 +7,15 @@
 
 ## 里程碑
 
+### M91: 任务中心 metadata-only 详情展开 ✅
+- **日期**: 2026-05-11
+- **摘要**: 新增 `GET /api/generator/task-snapshots/{task_type}/{task_id}`，为统一任务快照补齐单任务 metadata-only 详情。生成任务详情只返回脱敏事件摘要、事件列表和成功/失败章节编号；低分批量修订详情只返回批次汇总、逐项章节编号/标题/状态/分数/安全错误摘要和恢复标记，不返回章节正文、修订草稿、原始自检结果、事件 payload 或配置。Web 任务中心新增“查看详情/收起详情”，可在同一面板展开生成事件或修订批次失败项，并支持从失败项直接打开章节。
+- **修改文件**: `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `tests/test_task_snapshot.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/src/tests/task-center.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\\api\\services\\task_snapshot.py web\\api\\routes\\generator.py tests\\test_task_snapshot.py` 通过；`pytest -q tests/test_task_snapshot.py --basetemp=.tmp\\pytest_m91_task_snapshot -p no:cacheprovider` = 3 passed；`pytest -q tests/test_task_snapshot.py tests/test_api_smoke.py --basetemp=.tmp\\pytest_m91_smoke -p no:cacheprovider` = 4 passed；`pytest -q --basetemp=.tmp\\pytest_m91_full -p no:cacheprovider` = 153 passed；`npm test -- src/tests/task-center.test.js src/tests/product-workspace.test.js --run` = 7 passed；`npm test -- --run` = 60 passed；`npm run build` 通过；`node --check web\\frontend\\scripts\\browser-e2e-check.mjs` 通过；`npm run e2e:browser` 通过。
+- **截图**: 已人工查看 `.tmp\\browser-e2e-task-center.png`，任务中心展开失败修订批次详情后，章节标题、失败状态、安全错误摘要和“打开”按钮可读，无明显遮挡或布局重叠。
+- **发现与下一步**: 本轮只使用 mock API/本地 SQLite/前端浏览器验证，未调用真实外部 API，未记录或提交任何真实 API Key。任务中心已经能从统一快照进入安全详情；下一步可继续补任务锁/事件表，增强多进程部署下的任务可靠性。
+- **提交**: 本轮提交
+
 ### M90: Web 任务中心接入统一任务快照 ✅
 - **日期**: 2026-05-11
 - **摘要**: 将 Web 任务中心与创作工作台从旧 `/api/generator/tasks` 迁移到 `GET /api/generator/task-snapshots`，统一展示生成任务和低分章节批量修订批次。任务中心现在识别 `task_type`，按生成/修订批次显示不同进度标签、LLM 调用计数、失败/待处理条目和操作按钮，并通过后端返回的 `routes` + `controls` 调用继续、取消、恢复、重试失败项等动作。工作台任务摘要也改为读取统一快照，避免低分修订批次只在章节面板可见。

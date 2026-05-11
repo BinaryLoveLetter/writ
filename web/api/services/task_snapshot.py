@@ -9,9 +9,10 @@ from web.api.services.chapter_self_check_plan import (
     REVISION_BATCH_ACTIVE_STATUSES,
     REVISION_BATCH_STALE_AFTER_SECONDS,
     REVISION_BATCH_TERMINAL_STATUSES,
+    get_low_score_revision_batch,
 )
 from web.api.services.generation_task_store import redact_sensitive_text
-from web.database import fetch_all
+from web.database import fetch_all, fetch_one
 
 
 GENERATION_TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
@@ -56,6 +57,73 @@ async def build_task_snapshot_index(
             "config_returned": False,
             "secret_values_redacted": True,
         },
+    }
+
+
+async def get_task_snapshot_detail(
+    task_manager: Any,
+    task_type: str,
+    task_id: str,
+    *,
+    event_limit: int = 20,
+) -> dict[str, Any]:
+    """Return metadata-only detail for one unified task snapshot."""
+
+    normalized_type = _normalize_task_type(task_type)
+    if normalized_type == "generation":
+        return await _generation_task_detail(task_manager, task_id, event_limit=event_limit)
+    if normalized_type == "low_score_revision_batch":
+        return _revision_batch_task_detail(task_id)
+    raise ValueError("unsupported task snapshot type")
+
+
+async def _generation_task_detail(
+    task_manager: Any,
+    task_id: str,
+    *,
+    event_limit: int,
+) -> dict[str, Any]:
+    status = await task_manager.get_task_status(task_id)
+    if not status:
+        raise LookupError("task snapshot not found")
+
+    events_payload = await task_manager.get_task_events(task_id, limit=event_limit)
+    events = _safe_generation_events((events_payload or {}).get("events") or [])
+    event_summary = dict((events_payload or {}).get("summary") or {})
+    event_summary.pop("recent_events", None)
+
+    return {
+        "task_id": task_id,
+        "task_type": "generation",
+        "snapshot": _generation_task_snapshot(status),
+        "detail": {
+            "events": events,
+            "event_summary": event_summary,
+            "failed_chapter_numbers": _safe_int_list(status.get("failed_chapter_numbers")),
+            "completed_chapter_numbers": _safe_int_list(status.get("completed_chapter_numbers")),
+        },
+        "content_included": False,
+        "safeguards": _detail_safeguards(),
+    }
+
+
+def _revision_batch_task_detail(batch_id: str) -> dict[str, Any]:
+    batch_row = fetch_one("SELECT * FROM chapter_revision_batches WHERE id = ?", (batch_id,))
+    if not batch_row:
+        raise LookupError("task snapshot not found")
+
+    batch = get_low_score_revision_batch(batch_id)
+    return {
+        "task_id": batch_id,
+        "task_type": "low_score_revision_batch",
+        "snapshot": _revision_batch_snapshot(batch_row),
+        "detail": {
+            "summary": batch.get("summary") or {},
+            "items": [_safe_revision_batch_item(item) for item in batch.get("results") or []],
+            "recoverable": bool(batch.get("recoverable")),
+        },
+        "content_included": False,
+        "safeguards": _detail_safeguards(),
     }
 
 
@@ -200,6 +268,67 @@ def _revision_batch_snapshot(batch: dict[str, Any]) -> dict[str, Any]:
             "resume": f"/api/chapters/revision-batches/{batch_id}/resume",
         },
         "content_included": False,
+    }
+
+
+def _normalize_task_type(task_type: str) -> str:
+    normalized = (task_type or "").strip().lower().replace("-", "_")
+    aliases = {
+        "revision_batch": "low_score_revision_batch",
+        "chapter_revision_batch": "low_score_revision_batch",
+        "low_score_revision": "low_score_revision_batch",
+    }
+    return aliases.get(normalized, normalized)
+
+
+def _safe_generation_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    safe_events = []
+    for event in events[:50]:
+        safe_events.append(
+            {
+                "id": event.get("id") or "",
+                "event_type": event.get("event_type") or "",
+                "severity": event.get("severity") or "info",
+                "chapter_number": event.get("chapter_number"),
+                "message": _safe_text(event.get("message")),
+                "created_at": event.get("created_at") or "",
+            }
+        )
+    return safe_events
+
+
+def _safe_revision_batch_item(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "chapter_id": item.get("chapter_id") or "",
+        "chapter_number": _safe_int(item.get("chapter_number")),
+        "title": _safe_text(item.get("title")),
+        "status_before": item.get("status_before") or "",
+        "execution_status": item.get("execution_status") or "",
+        "revision_id": item.get("revision_id") or "",
+        "saved": bool(item.get("saved")),
+        "snapshot_created": bool(item.get("snapshot_created")),
+        "rollback_available": bool(item.get("rollback_available")),
+        "passed_after_apply": bool(item.get("passed_after_apply")),
+        "overall_score_before": item.get("overall_score_before"),
+        "overall_score_after": item.get("overall_score_after"),
+        "overall_rating_after": item.get("overall_rating_after") or "",
+        "error": _safe_text(item.get("error")),
+        "retryable": bool(item.get("retryable")),
+        "content_included": False,
+        "draft_content_included": False,
+        "check_result_included": False,
+    }
+
+
+def _detail_safeguards() -> dict[str, bool]:
+    return {
+        "metadata_only": True,
+        "manuscript_content_returned": False,
+        "draft_content_returned": False,
+        "raw_self_check_returned": False,
+        "event_payload_returned": False,
+        "config_returned": False,
+        "secret_values_redacted": True,
     }
 
 

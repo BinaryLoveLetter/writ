@@ -70,9 +70,66 @@
               #{{ chapterNumber }}
             </button>
           </div>
+          <div v-if="detailFor(task)" class="task-detail-panel" data-testid="task-detail-panel">
+            <template v-if="task.task_type === 'low_score_revision_batch'">
+              <div class="detail-summary">
+                <span>批次条目 {{ detailItems(task).length }}</span>
+                <span v-if="detailSummary(task).failed_count">失败 {{ detailSummary(task).failed_count }}</span>
+                <span v-if="detailSummary(task).pending_count">待处理 {{ detailSummary(task).pending_count }}</span>
+              </div>
+              <div class="detail-items">
+                <div
+                  v-for="item in detailItems(task)"
+                  :key="`${task.task_id}-${item.chapter_number}-${item.execution_status}`"
+                  class="detail-item"
+                  :class="item.execution_status"
+                >
+                  <span>#{{ item.chapter_number }}</span>
+                  <span>{{ item.title || '未命名章节' }}</span>
+                  <span>{{ itemStatusText(item.execution_status) }}</span>
+                  <small v-if="item.error">{{ item.error }}</small>
+                  <button
+                    v-if="item.chapter_number"
+                    class="chapter-pill"
+                    @click="$emit('open-chapter-number', item.chapter_number)"
+                    :aria-label="`打开第${item.chapter_number}章`"
+                  >
+                    打开
+                  </button>
+                </div>
+              </div>
+            </template>
+            <template v-else>
+              <div class="detail-summary">
+                <span>事件 {{ generationEvents(task).length }}</span>
+                <span v-if="detailSummary(task).error_count">错误 {{ detailSummary(task).error_count }}</span>
+                <span v-if="detailSummary(task).warning_count">警告 {{ detailSummary(task).warning_count }}</span>
+              </div>
+              <div class="detail-items">
+                <div
+                  v-for="event in generationEvents(task)"
+                  :key="event.id || `${event.event_type}-${event.created_at}`"
+                  class="detail-item"
+                  :class="event.severity"
+                >
+                  <span>{{ eventTypeText(event.event_type) }}</span>
+                  <span v-if="event.chapter_number">#{{ event.chapter_number }}</span>
+                  <small>{{ event.message }}</small>
+                </div>
+              </div>
+            </template>
+          </div>
         </div>
 
         <div class="task-actions">
+          <button
+            class="btn-gothic btn-small"
+            @click="toggleTaskDetail(task)"
+            :disabled="detailLoadingTaskId === task.task_id"
+            aria-label="查看任务详情"
+          >
+            {{ detailButtonText(task) }}
+          </button>
           <button
             v-if="canPause(task)"
             class="btn-gothic btn-small"
@@ -171,6 +228,8 @@ const tasks = ref([])
 const checkpoints = ref([])
 const loading = ref(false)
 const actionTaskId = ref('')
+const detailLoadingTaskId = ref('')
+const taskDetails = ref({})
 
 const terminalStatuses = new Set(['completed', 'completed_with_issues', 'failed', 'cancelled'])
 
@@ -243,6 +302,26 @@ function recentEvents(task) {
   return Array.isArray(task.recent_events) ? task.recent_events : []
 }
 
+function detailFor(task) {
+  return taskDetails.value[taskDetailKey(task)] || null
+}
+
+function detailSummary(task) {
+  const detail = detailFor(task)
+  if (!detail) return {}
+  return detail.detail?.summary || detail.detail?.event_summary || {}
+}
+
+function detailItems(task) {
+  const detail = detailFor(task)
+  return Array.isArray(detail?.detail?.items) ? detail.detail.items : []
+}
+
+function generationEvents(task) {
+  const detail = detailFor(task)
+  return Array.isArray(detail?.detail?.events) ? detail.detail.events : []
+}
+
 function eventTypeText(type) {
   const labels = {
     task_started: '启动',
@@ -258,6 +337,17 @@ function eventTypeText(type) {
     chapter_failed: '章节失败',
   }
   return labels[type] || type || '事件'
+}
+
+function itemStatusText(status) {
+  const labels = {
+    pending: '待处理',
+    running: '运行中',
+    completed: '已完成',
+    failed: '失败',
+    skipped: '已跳过',
+  }
+  return labels[status] || status || '未知'
 }
 
 function shortTaskId(taskId = '') {
@@ -330,6 +420,19 @@ function normalizeApiPath(path = '') {
   return path.startsWith('/api/') ? path.slice(4) : path
 }
 
+function taskDetailKey(task) {
+  return `${task.task_type || 'generation'}:${task.task_id}`
+}
+
+function detailButtonText(task) {
+  if (detailLoadingTaskId.value === task.task_id) return '加载中...'
+  return detailFor(task) ? '收起详情' : '查看详情'
+}
+
+function detailTaskType(task) {
+  return encodeURIComponent(task.task_type || 'generation')
+}
+
 function routeForAction(action, task) {
   const routes = task.routes || {}
   if (action === 'continue') return normalizeApiPath(routes.resume || routes.continue || `/api/generator/continue/${task.task_id}`)
@@ -397,6 +500,30 @@ async function postTaskAction(action, task) {
     showToast('任务操作失败', 'error')
   } finally {
     actionTaskId.value = ''
+  }
+}
+
+async function toggleTaskDetail(task) {
+  const key = taskDetailKey(task)
+  if (taskDetails.value[key]) {
+    const next = { ...taskDetails.value }
+    delete next[key]
+    taskDetails.value = next
+    return
+  }
+
+  detailLoadingTaskId.value = task.task_id
+  try {
+    const response = await axios.get(`/generator/task-snapshots/${detailTaskType(task)}/${encodeURIComponent(task.task_id)}`)
+    taskDetails.value = {
+      ...taskDetails.value,
+      [key]: response.data.data || response.data,
+    }
+  } catch (error) {
+    console.error('获取任务详情失败:', error)
+    showToast('获取任务详情失败', 'error')
+  } finally {
+    detailLoadingTaskId.value = ''
   }
 }
 
@@ -532,6 +659,39 @@ onMounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.task-detail-panel {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid rgba(212, 168, 67, 0.22);
+  border-radius: 6px;
+  background: rgba(212, 168, 67, 0.06);
+}
+.detail-summary,
+.detail-items { display: flex; flex-wrap: wrap; gap: 8px; }
+.detail-summary { margin-bottom: 8px; color: var(--gold-light); font-size: 12px; }
+.detail-items { display: grid; }
+.detail-item {
+  display: grid;
+  grid-template-columns: auto minmax(120px, 1fr) auto minmax(0, 1.4fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  color: var(--ink-light);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.14);
+  font-size: 12px;
+}
+.detail-item.failed,
+.detail-item.error { border-color: rgba(244, 67, 54, 0.3); color: #ff9b9b; }
+.detail-item.completed { border-color: rgba(76, 175, 80, 0.28); color: #8fe28f; }
+.detail-item.warning { border-color: rgba(255, 193, 7, 0.3); color: #ffc107; }
+.detail-item small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .failed-chapters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .failed-label { color: #ff7777; font-size: 12px; }
@@ -565,5 +725,6 @@ onMounted(() => {
   .checkpoint-row { grid-template-columns: 1fr; }
   .task-center-header { align-items: flex-start; }
   .task-actions { justify-content: flex-start; }
+  .detail-item { grid-template-columns: 1fr; }
 }
 </style>

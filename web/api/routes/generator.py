@@ -284,6 +284,31 @@ async def list_task_snapshots(novel_id: Optional[str] = None, limit: int = 100):
         raise HTTPException(status_code=500, detail="获取统一任务快照失败")
 
 
+@router.get("/task-snapshots/{task_type}/{task_id}")
+async def get_task_snapshot_detail(task_type: str, task_id: str, event_limit: int = 20):
+    """Return metadata-only detail for one unified task snapshot."""
+    try:
+        from web.api.services.task_snapshot import get_task_snapshot_detail as build_task_snapshot_detail
+
+        data = await build_task_snapshot_detail(
+            task_manager,
+            task_type,
+            task_id,
+            event_limit=event_limit,
+        )
+        return {
+            "success": True,
+            "data": data,
+        }
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="任务快照不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as e:
+        logger.error(f"获取统一任务快照详情失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="获取统一任务快照详情失败")
+
+
 @router.get("/tasks/{task_id}/events")
 async def get_task_events(task_id: str, limit: int = 50):
     """获取单个生成任务的诊断事件流。"""
