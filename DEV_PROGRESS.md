@@ -7,6 +7,38 @@
 
 ## 里程碑
 
+### M120: Phase 14 全流程回归与阶段验收 ✅
+- **Date**: 2026-05-13
+- **Summary**: Phase 14 (M117-M119) 全面回归验收。86项后端测试全部通过，前端 build 成功，密钥扫描零泄露，新增 `status` 列迁移 (v15)。Mock 全流程覆盖：创建小说→4角色（含死亡角色）→章节写入→自检队列→人物动态状态→写入状态→一致性扫描（检出死角色/性格突变/能力连跳/关系反转/称呼混淆 5类问题）→修订闭环安全护栏验证。
+- **Bug fix**: 发现并修复 `characters` 表缺少 `status` 列的问题。新增数据库迁移 v15 + `CharacterCreate`/`CharacterUpdate` 模型 + INSERT 语句同步更新。
+- **Changed files**: `web/database.py` (v15 migration), `web/api/routes/characters.py` (status field), `tests/m120_full_regression.py` (new), `tests/_add_status_column.py` (migration helper), `DEV_PROGRESS.md`
+- **Verification**: `pytest tests/test_character_dynamic_state.py tests/test_character_consistency_audit.py tests/test_character_issues_closed_loop.py tests/test_rule_audit.py tests/test_chapter_self_check_plan.py tests/test_ai_self_check_persistence.py tests/test_api_smoke.py tests/test_chapter_quality_metrics.py -v` = 86 passed, 0 failed. `npm run build` passed. Secret scan: zero hardcoded keys, `.env` in `.gitignore`.
+- **Self-review**: No real MiniMax call was made. No API key, provider secret, manuscript text, prompt payload, `.env.local`, SQLite database, log, screenshot, or build artifact is intended for commit.
+- **Commit**: Included in this round.
+
+### M119: 人物问题修订闭环 ✅
+- **Date**: 2026-05-13
+- **Summary**: 人物一致性问题（M118）从"提示"升级为"可处理闭环"。新增3个API端点：`GET /chapters/character-issues/{novel_id}` 全章节扫描、`POST /character-issues/{novel_id}/revision-draft` AI生成修订草稿（不覆盖正文）、`POST /character-issues/{novel_id}/revision-apply` 人工确认后应用并保留快照。前端新增 `CharacterIssuesPanel.vue` 面板：一键扫描→显示问题列表→生成修订草稿→GothicModal预览→确认应用→可回滚。
+- **Closed-loop safeguards**: `confirm_llm`/`confirm_apply`/`confirm_rollback` 三重护栏拒绝未经确认的操作。复用 M108 的 `_save_revision_snapshot_and_apply` 快照基础设施。
+- **Changed files**: `web/api/routes/chapters.py` (+305行，3个端点)，`web/frontend/src/components/CharacterIssuesPanel.vue` (new), `web/frontend/src/views/Characters.vue`, `tests/test_character_issues_closed_loop.py` (new, 11 tests)
+- **Verification**: `pytest tests/test_character_issues_closed_loop.py -v` = 11 passed. `npm run build` passed.
+- **Commit**: `ed4ca02`
+
+### M118: 人物一致性审计 ✅
+- **Date**: 2026-05-13
+- **Summary**: 生成后自动发现5类人物跑偏。新建 `chapter_character_audit.py` 专用模块，实现6项审计维度。接入双通道：`rule_based_audit()` 的 critical 触发 retry，`_check_quality()` 的 warning 记录到 issues 列表。支持 8种性格类型分组匹配、关系反转关键词检测、能力跳级阈值判断、称呼混淆检测。
+- **Audit dimensions**: ① 死亡/失踪人物行动 (critical)、② 称呼/同姓混淆 (warning)、③ 关系反转无铺垫 (warning)、④ 能力连跳 (critical) / 单次突破 (warning)、⑤ 性格突变 (critical ≥2处violation)、⑥ 动态状态冲突 M117衔接 (warning)。
+- **Changed files**: `web/api/services/chapter_character_audit.py` (new, ~300行), `web/api/services/chapter_rule_audit.py`, `web/api/services/chapter_engine.py`, `tests/test_character_consistency_audit.py` (new, 22 tests)
+- **Verification**: `pytest tests/test_character_consistency_audit.py -v` = 22 passed. Existing M117 tests (10) unaffected.
+- **Commit**: `ff35465`
+
+### M117: 人物动态状态中心 ✅
+- **Date**: 2026-05-13
+- **Summary**: 人物从静态设定升级为可追踪动态状态。新增 `character_dynamic_state` 表存储6个状态维度。章节保存后自动通过 `extract_dynamic_character_states()` 提取：目标、地点、情绪(8类)、能力(4类)、关系变化、来源标记。API提供状态摘要 (`GET /characters/status/{novel_id}`) 和手动更新 (`POST /characters/status`)。前端 `CharacterStatusCards.vue` 展示状态卡片网格。
+- **Changed files**: `web/database.py`, `web/api/services/chapter_memory_extractors.py`, `web/api/services/chapter_engine.py`, `web/api/routes/characters.py`, `web/frontend/src/components/CharacterStatusCards.vue` (new), `web/frontend/src/views/Characters.vue`, `tests/test_character_dynamic_state.py` (new, 10 tests)
+- **Verification**: `pytest tests/test_character_dynamic_state.py -v` = 10 passed. `npm run build` passed.
+- **Commit**: `5eab36d`
+
 ### M116: Web 生成流程面板 ✅
 - **Date**: 2026-05-13
 - **Summary**: Added `GenerationTimeline.vue` — a 6-phase vertical timeline component showing: 准备上下文 → AI 生成 → 规则审查 → 质量检查 → 后处理 → 保存完成. Each phase shows status (completed/active/failed/pending) with icons, quality scores for the quality_check phase, sanitized failure reasons, and retry count. Backend: new `GET /generator/tasks/{task_id}/phase-overview` endpoint that combines lifecycle tracker data with task registry state. Integrated into `FullNovelGenerator.vue` alongside GeneratorProgress. Zero content/prompt/API payload/key leakage verified.

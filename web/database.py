@@ -162,6 +162,7 @@ def init_db():
             power_level TEXT DEFAULT '',
             power_ceiling TEXT DEFAULT '',
             power_cost TEXT DEFAULT '',
+            status TEXT DEFAULT '存活',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
         )
@@ -702,6 +703,9 @@ def _migrate_db():
                     FOREIGN KEY (batch_id) REFERENCES chapter_revision_batches(id) ON DELETE CASCADE,
                     FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
                 )""",
+            ]),
+            (15, "characters_status", [
+                "ALTER TABLE characters ADD COLUMN status TEXT DEFAULT '存活'",
             ]),
         ]
 

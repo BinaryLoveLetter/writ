@@ -32,6 +32,7 @@ class CharacterCreate(BaseModel):
     power_level: str = ""
     power_ceiling: str = ""
     power_cost: str = ""
+    status: str = "存活"
 
 
 class CharacterUpdate(BaseModel):
@@ -146,14 +147,15 @@ async def create_character(character: CharacterCreate):
             """INSERT INTO characters
                (id, novel_id, name, role, gender, age, personality, appearance, background, relationships,
                 surface_goal, stage_goal, deep_obsession, arc_type, speech_habits, speech_examples,
-                power_level, power_ceiling, power_cost)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                power_level, power_ceiling, power_cost, status)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (char_id, character.novel_id, character.name, character.role,
              character.gender, character.age, character.personality,
              character.appearance, character.background, character.relationships,
              character.surface_goal, character.stage_goal, character.deep_obsession,
              character.arc_type, character.speech_habits, character.speech_examples,
-             character.power_level, character.power_ceiling, character.power_cost)
+             character.power_level, character.power_ceiling, character.power_cost,
+             character.status)
         )
         return {"success": True, "data": {"character_id": char_id, "message": "角色创建成功"}}
     except Exception as e:
