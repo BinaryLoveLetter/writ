@@ -1,4 +1,5 @@
 from web.api.services.chapter_task_registry import ChapterTaskRegistry
+from web.api.services.novel_generator import ChapterQuality, GenerationConfig, QualityIssue
 
 
 def test_chapter_task_registry_lifecycle():
@@ -47,3 +48,117 @@ def test_chapter_engine_task_methods_delegate_to_registry():
     engine._cleanup_task(task_id)
 
     assert engine.get_active_tasks() == {}
+
+
+def _make_engine_for_phase_tests():
+    from web.api.services import chapter_engine
+
+    engine = chapter_engine.ChapterGenerationEngine.__new__(chapter_engine.ChapterGenerationEngine)
+    engine.config = GenerationConfig(
+        novel_id="novel-1",
+        total_chapters=3,
+        enable_quality_check=True,
+        max_retries=1,
+    )
+    engine.quality_results = {}
+    engine._quality_threshold = 60
+    engine._quality_self_check_threshold = 80
+    engine._task_registry = ChapterTaskRegistry()
+    return engine
+
+
+async def test_phase_quality_check_returns_agent_revised_chapter_data():
+    engine = _make_engine_for_phase_tests()
+    critical_issue = QualityIssue(
+        category="plot",
+        subcategory="continuity",
+        severity="critical",
+        description="critical continuity issue",
+        evidence="old content",
+        suggestion="revised content",
+    )
+    revised = {"title": "Chapter", "content": "revised content", "word_count": 15}
+    calls = {"quality": 0}
+
+    async def fake_check_quality(chapter_data, context, chapter_number):
+        calls["quality"] += 1
+        if calls["quality"] == 1:
+            return ChapterQuality(
+                ai_score=80,
+                coherence_score=80,
+                consistency_score=80,
+                overall_score=85,
+                detailed_issues=[critical_issue],
+            )
+        return ChapterQuality(
+            ai_score=90,
+            coherence_score=90,
+            consistency_score=90,
+            overall_score=92,
+            detailed_issues=[],
+        )
+
+    async def fake_revise(chapter_data, context, issues):
+        return revised
+
+    engine._check_quality = fake_check_quality
+    engine._agent_collaborative_revise = fake_revise
+    engine._update_task_phase = lambda task_id, phase: None
+
+    chapter_data, quality, self_check, should_retry, feedback = await engine._phase_quality_check(
+        {"title": "Chapter", "content": "old content", "word_count": 11},
+        {"novel": {"id": "novel-1"}},
+        1,
+        "task-1",
+        retry=0,
+    )
+
+    assert chapter_data is revised
+    assert quality.overall_score == 92
+    assert self_check is None
+    assert should_retry is False
+    assert feedback == ""
+
+
+async def test_generate_single_chapter_preserves_initial_retry_feedback(monkeypatch):
+    engine = _make_engine_for_phase_tests()
+    seen = {}
+
+    engine._make_task_id = lambda novel_id, chapter_number: "task-1"
+    engine._register_task = lambda task_id, chapter_number, novel_id: None
+    engine._cleanup_task = lambda task_id: None
+
+    async def fake_prepare(novel_id, chapter_number, task_id):
+        return {"novel": {"id": novel_id}}, "normal"
+
+    async def fake_generate(context, chapter_number, novel_id, task_id, feedback):
+        seen["feedback"] = feedback
+        return {"title": "Chapter", "content": "content", "word_count": 7}
+
+    engine._phase_prepare_context = fake_prepare
+    engine._phase_generate = fake_generate
+    engine._phase_rule_audit = lambda chapter_data, context, task_id, retry: None
+
+    async def fake_quality(chapter_data, context, chapter_number, task_id, retry):
+        seen["retry"] = retry
+        return chapter_data, None, None, False, ""
+
+    async def fake_postprocess(chapter_data, context, task_id, rhythm_type, quality):
+        return chapter_data
+
+    async def fake_save(chapter_data, novel_id, chapter_number, task_id, self_check_result, quality):
+        return {"chapter_number": chapter_number, "word_count": chapter_data["word_count"]}
+
+    engine._phase_quality_check = fake_quality
+    engine._phase_postprocess = fake_postprocess
+    engine._phase_save_and_finalize = fake_save
+
+    result = await engine.generate_single_chapter(
+        1,
+        "novel-1",
+        retry_count=1,
+        quality_feedback="carry this feedback",
+    )
+
+    assert result == {"chapter_number": 1, "word_count": 7}
+    assert seen == {"feedback": "carry this feedback", "retry": 1}

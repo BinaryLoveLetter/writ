@@ -3,9 +3,19 @@
 ## 项目信息
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
-- **最后更新**: 2026-05-12
+- **最后更新**: 2026-05-13
 
 ## 里程碑
+
+### M114: Chapter generation phase pipeline refactor
+- **Date**: 2026-05-13
+- **Summary**: Refactored `ChapterGenerationEngine.generate_single_chapter()` from a large monolithic lifecycle method into a phase pipeline while preserving the existing generation contract. Retry control now uses a loop instead of recursive self-calls, and task cleanup is centralized in a single `finally` block.
+- **Changes**: Split the chapter lifecycle into `_phase_prepare_context`, `_phase_generate`, `_phase_rule_audit`, `_phase_quality_check`, `_phase_postprocess`, and `_phase_save_and_finalize`. Self-review fixed two behavior-equivalence risks: incoming `retry_count`/`quality_feedback` are preserved when entering the loop, and Agent collaborative revision output from `_phase_quality_check()` is returned to the main flow before postprocess/save.
+- **Changed files**: `web/api/services/chapter_engine.py`, `tests/test_chapter_task_registry.py`, `DEV_PROGRESS.md`
+- **Verification**: `python -m py_compile web/api/services/chapter_engine.py tests/test_chapter_task_registry.py tests/test_generation_resume.py tests/test_api_smoke.py` passed; `pytest -q tests/test_chapter_task_registry.py tests/test_chapter_quality_thresholds.py tests/test_chapter_plot_repetition.py tests/test_chapter_text_tools.py --basetemp=.tmp\pytest_chapter_engine_refactor_unit2 -p no:cacheprovider` = 21 passed; `pytest -q tests/test_generation_resume.py tests/test_api_smoke.py --basetemp=.tmp\pytest_chapter_engine_refactor_relevant -p no:cacheprovider` = 20 passed; `pytest -q tests/test_chapter_task_registry.py tests/test_generation_resume.py tests/test_api_smoke.py tests/test_chapter_quality_thresholds.py tests/test_chapter_plot_repetition.py tests/test_chapter_text_tools.py tests/test_ai_self_check_persistence.py --basetemp=.tmp\pytest_chapter_engine_refactor_full_relevant -p no:cacheprovider` = 43 passed; `git diff --check -- web/api/services/chapter_engine.py tests/test_chapter_task_registry.py` passed; worktree diff secret scan found no API key or provider URL patterns.
+- **Self-review**: No real MiniMax call was made in this round. No API key, provider secret, manuscript text, prompt payload, provider payload, `.env.local`, `.tmp` report, SQLite database, log, screenshot, or build artifact is intended for commit.
+- **Current position / next step**: M114 is a backend maintainability milestone after Phase 13. The Web-first product loop remains complete through M113; the next recommended slice is a focused chapter-generation regression harness or a Web-facing generation observability panel, depending on whether the next priority is engine safety or operator visibility.
+- **Commit**: Included in this round git commit after security scan.
 
 ### M113: 语义检索诊断面板
 - **Date**: 2026-05-12

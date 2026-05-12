@@ -115,297 +115,342 @@ class ChapterGenerationEngine:
         quality_feedback: str = ""
     ) -> Optional[Dict]:
         """
-        生成单个章节 - 完整生命周期管理
-        
+        生成单个章节 - Phase Pipeline 架构
+
         生命周期阶段：
-        1. created: 任务创建，分配稳定ID
-        2. context_fork: 上下文分叉，获取并清洁上下文
-        3. generating: AI生成中
-        4. quality_check: 质量检查中
-        5. saving: 保存结果中
-        6. completed/failed: 终态
-        
-        Args:
-            chapter_number: 章节号
-            novel_id: 小说ID
-            retry_count: 当前重试次数
-        
-        Returns:
-            章节数据字典，失败返回None
+        1. prepare_context: 限流 + 上下文获取 + 清洁 + Planner + 复读检测
+        2. generate: AI生成 + 字数自适应补全
+        3. rule_audit: 规则审查（可触发rule-feedback重试）
+        4. quality_check: 质量评分 + Agent修订 + 自检（可触发quality-feedback重试）
+        5. postprocess: NormalizerAgent + 风格润色
+        6. save: 持久化 + 记忆更新 + 统计
         """
         task_id = self._make_task_id(novel_id, chapter_number)
         self._register_task(task_id, chapter_number, novel_id)
-        
+        retry = retry_count
+        feedback = quality_feedback or ""
+
         try:
-            logger.info(f"[Lifecycle:{task_id}] 开始生成第{chapter_number}章...")
-            
-            # Phase 1: API限流控制
-            await self.rate_limiter.acquire()
-            self._update_task_phase(task_id, "rate_limited")
-            
-            # Phase 2: 上下文分叉 - 获取并清洁上下文
-            self._update_task_phase(task_id, "context_fork")
-            context = await self._get_generation_context(novel_id, chapter_number)
-            
-            if not context:
-                logger.error(f"[Lifecycle:{task_id}] 无法获取第{chapter_number}章的上下文")
-                return None
+            while retry <= self.config.max_retries:
+                logger.info(f"[Lifecycle:{task_id}] 开始生成第{chapter_number}章 (retry={retry})...")
 
-            novel = context.get('novel', {})
-            genre = novel.get('genre', '')
-            if genre:
-                from web.api.services.genre_profiles import get_genre_profile
-                genre_profile = get_genre_profile(genre)
-                context['genre_profile'] = genre_profile
-            
-            total_chapters = novel.get('target_chapters', 50) if novel else 50
-            is_volume_end = False
-            if context.get('current_volume'):
-                vol = context['current_volume']
-                if vol.get('end_chapter') and chapter_number >= vol.get('end_chapter', 0):
-                    is_volume_end = True
-            rhythm_type = detect_chapter_rhythm(chapter_number, total_chapters, is_volume_end)
-            context['rhythm_type'] = rhythm_type
-            
-            llm_client_for_hygiene = self.llm_router.get_client("context_hygiene")
-            context = await ContextHygienePipeline.apply_pipeline(
-                context=context,
-                chapter_number=chapter_number,
-                novel_id=novel_id,
-                llm_client=llm_client_for_hygiene
-            )
-            logger.info(f"[Lifecycle:{task_id}] 上下文卫生管道执行完成")
-
-            # Phase 2.5: PlannerAgent — 生成章节意图
-            try:
-                from web.api.services.agents import PlannerAgent
-                planner = PlannerAgent(llm_client=self.llm_router.get_client("monitoring"))
-                chapter_plan = await planner.plan_chapter(chapter_number, context)
-                context['chapter_plan'] = chapter_plan
-                logger.info(f"[Lifecycle:{task_id}] PlannerAgent: {chapter_plan.get('chapter_intent', '无意图')}")
-
-                plan_injection = ""
-                if chapter_plan.get('reader_experience'):
-                    plan_injection += f"**读者预期感受**：{chapter_plan['reader_experience']}\n"
-                key_scenes = chapter_plan.get('key_scenes', [])
-                if key_scenes:
-                    plan_injection += "**段落创作意图**：\n"
-                    for ks in key_scenes[:5]:
-                        scene_desc = ks.get('scene', '')
-                        reaction = ks.get('reader_reaction', '')
-                        technique = ks.get('technique', '')
-                        if scene_desc:
-                            line = f"- {scene_desc}"
-                            if reaction:
-                                line += f" → 让读者{reaction}"
-                            if technique:
-                                line += f"（{technique}）"
-                            plan_injection += line + "\n"
-                if plan_injection:
-                    context['author_intent_injection'] = plan_injection
-            except Exception as e:
-                logger.debug(f"PlannerAgent跳过: {e}")
-
-            outline_text = context.get('outline', {}).get('outline', '') if context.get('outline') else ''
-            if outline_text and chapter_number > 5:
                 try:
-                    repetitions = await self._check_plot_repetition(outline_text, chapter_number, context)
-                    if repetitions:
-                        context['plot_repetition_warning'] = (
-                            "⚠️ 以下桥段与已有章节相似，请避免复读：\n"
-                            + "\n".join(f"- {r}" for r in repetitions)
+                    context, rhythm_type = await self._phase_prepare_context(
+                        novel_id, chapter_number, task_id
+                    )
+                    if not context:
+                        return None
+
+                    chapter_data = await self._phase_generate(
+                        context, chapter_number, novel_id, task_id, feedback
+                    )
+
+                    retry_feedback = self._phase_rule_audit(chapter_data, context, task_id, retry)
+                    if retry_feedback:
+                        feedback = retry_feedback
+                        retry += 1
+                        continue
+
+                    chapter_data, quality, self_check_result, should_retry, retry_feedback = (
+                        await self._phase_quality_check(
+                            chapter_data, context, chapter_number, task_id, retry
                         )
-                        logger.info(f"[Lifecycle:{task_id}] 桥段复读检测发现{len(repetitions)}个相似桥段")
-                except Exception as e:
-                    logger.warning(f"桥段复读检测异常: {e}")
-
-            # Phase 3: AI生成
-            self._update_task_phase(task_id, "generating")
-            if quality_feedback:
-                context['quality_feedback'] = quality_feedback
-            chapter_data = await self._call_ai_api(
-                novel_id=novel_id,
-                chapter_number=chapter_number,
-                context=context
-            )
-            
-            if not chapter_data:
-                raise Exception("AI生成失败")
-            
-            # Phase 3.1: 字数自适应补全
-            content = chapter_data.get('content', '')
-            min_word_count = int(self.config.chapter_length * 0.8)
-            if content and len(content) < min_word_count:
-                logger.info(f"[Lifecycle:{task_id}] 字数不足（{len(content)}/{min_word_count}），启动自适应续写")
-                try:
-                    continuation = await self._auto_continue_chapter(
-                        content, context, chapter_number, task_id
                     )
-                    if continuation:
-                        chapter_data['content'] = content + '\n\n' + continuation
-                        chapter_data['word_count'] = len(chapter_data['content'])
-                        logger.info(f"[Lifecycle:{task_id}] 续写完成，总字数: {chapter_data['word_count']}")
-                except Exception as e:
-                    logger.warning(f"自适应续写失败: {e}")
-            
-            # Phase 3.5: 章末规则审查（正则快速检查，<0.1秒）
-            content = chapter_data.get('content', '')
-            if content:
-                rule_issues = self._rule_based_audit(content, context)
-                critical_rule_issues = [i for i in rule_issues if i.get('severity') == 'critical']
-                if critical_rule_issues and retry_count < 1:
-                    feedback = "【章末规则审查发现严重问题】\n"
-                    for i in critical_rule_issues:
-                        feedback += f"- {i['description']}\n"
-                    feedback += "\n请修正以上问题后重新生成。禁止出现上述错误。"
-                    logger.warning(f"[Lifecycle:{task_id}] 规则审查发现{len(critical_rule_issues)}个严重问题，触发retry")
-                    self._cleanup_task(task_id)
-                    return await self.generate_single_chapter(
-                        chapter_number, novel_id,
-                        retry_count=retry_count + 1,
-                        quality_feedback=feedback
-                    )
-                elif rule_issues:
-                    logger.info(f"[Lifecycle:{task_id}] 规则审查发现{len(rule_issues)}个问题（无critical），继续流程")
+                    if should_retry:
+                        feedback = retry_feedback
+                        retry += 1
+                        continue
 
-            # Phase 4: 质量检查
-            self._update_task_phase(task_id, "quality_check")
-            self_check_result = None
-            if self.config.enable_quality_check:
+                    chapter_data = await self._phase_postprocess(
+                        chapter_data, context, task_id, rhythm_type, quality
+                    )
+
+                    return await self._phase_save_and_finalize(
+                        chapter_data, novel_id, chapter_number, task_id, self_check_result, quality
+                    )
+
+                except Exception as inner_e:
+                    logger.error(f"[Lifecycle:{task_id}] ❌ 第{chapter_number}章生成失败: {inner_e}")
+                    if not (self.config.auto_retry and retry < self.config.max_retries):
+                        return None
+                    logger.info(f"[Lifecycle:{task_id}] 准备重试 ({retry + 1}/{self.config.max_retries})")
+                    await asyncio.sleep(2)
+                    retry += 1
+                    feedback = ""
+
+            return None
+
+        finally:
+            self._cleanup_task(task_id)
+
+    async def _phase_prepare_context(
+        self, novel_id: str, chapter_number: int, task_id: str
+    ) -> tuple:
+        await self.rate_limiter.acquire()
+        self._update_task_phase(task_id, "rate_limited")
+
+        self._update_task_phase(task_id, "context_fork")
+        context = await self._get_generation_context(novel_id, chapter_number)
+
+        if not context:
+            logger.error(f"[Lifecycle:{task_id}] 无法获取第{chapter_number}章的上下文")
+            return None, None
+
+        novel = context.get('novel', {})
+        genre = novel.get('genre', '')
+        if genre:
+            from web.api.services.genre_profiles import get_genre_profile
+            genre_profile = get_genre_profile(genre)
+            context['genre_profile'] = genre_profile
+
+        total_chapters = novel.get('target_chapters', 50) if novel else 50
+        is_volume_end = False
+        if context.get('current_volume'):
+            vol = context['current_volume']
+            if vol.get('end_chapter') and chapter_number >= vol.get('end_chapter', 0):
+                is_volume_end = True
+        rhythm_type = detect_chapter_rhythm(chapter_number, total_chapters, is_volume_end)
+        context['rhythm_type'] = rhythm_type
+
+        llm_client_for_hygiene = self.llm_router.get_client("context_hygiene")
+        context = await ContextHygienePipeline.apply_pipeline(
+            context=context,
+            chapter_number=chapter_number,
+            novel_id=novel_id,
+            llm_client=llm_client_for_hygiene
+        )
+        logger.info(f"[Lifecycle:{task_id}] 上下文卫生管道执行完成")
+
+        try:
+            from web.api.services.agents import PlannerAgent
+            planner = PlannerAgent(llm_client=self.llm_router.get_client("monitoring"))
+            chapter_plan = await planner.plan_chapter(chapter_number, context)
+            context['chapter_plan'] = chapter_plan
+            logger.info(f"[Lifecycle:{task_id}] PlannerAgent: {chapter_plan.get('chapter_intent', '无意图')}")
+
+            plan_injection = ""
+            if chapter_plan.get('reader_experience'):
+                plan_injection += f"**读者预期感受**：{chapter_plan['reader_experience']}\n"
+            key_scenes = chapter_plan.get('key_scenes', [])
+            if key_scenes:
+                plan_injection += "**段落创作意图**：\n"
+                for ks in key_scenes[:5]:
+                    scene_desc = ks.get('scene', '')
+                    reaction = ks.get('reader_reaction', '')
+                    technique = ks.get('technique', '')
+                    if scene_desc:
+                        line = f"- {scene_desc}"
+                        if reaction:
+                            line += f" → 让读者{reaction}"
+                        if technique:
+                            line += f"（{technique}）"
+                        plan_injection += line + "\n"
+            if plan_injection:
+                context['author_intent_injection'] = plan_injection
+        except Exception as e:
+            logger.debug(f"PlannerAgent跳过: {e}")
+
+        outline_text = context.get('outline', {}).get('outline', '') if context.get('outline') else ''
+        if outline_text and chapter_number > 5:
+            try:
+                repetitions = await self._check_plot_repetition(outline_text, chapter_number, context)
+                if repetitions:
+                    context['plot_repetition_warning'] = (
+                        "⚠️ 以下桥段与已有章节相似，请避免复读：\n"
+                        + "\n".join(f"- {r}" for r in repetitions)
+                    )
+                    logger.info(f"[Lifecycle:{task_id}] 桥段复读检测发现{len(repetitions)}个相似桥段")
+            except Exception as e:
+                logger.warning(f"桥段复读检测异常: {e}")
+
+        return context, rhythm_type
+
+    async def _phase_generate(
+        self, context: Dict, chapter_number: int, novel_id: str,
+        task_id: str, feedback: str
+    ) -> Dict:
+        self._update_task_phase(task_id, "generating")
+        if feedback:
+            context['quality_feedback'] = feedback
+        chapter_data = await self._call_ai_api(
+            novel_id=novel_id,
+            chapter_number=chapter_number,
+            context=context
+        )
+
+        if not chapter_data:
+            raise Exception("AI生成失败")
+
+        content = chapter_data.get('content', '')
+        min_word_count = int(self.config.chapter_length * 0.8)
+        if content and len(content) < min_word_count:
+            logger.info(f"[Lifecycle:{task_id}] 字数不足（{len(content)}/{min_word_count}），启动自适应续写")
+            try:
+                continuation = await self._auto_continue_chapter(
+                    content, context, chapter_number, task_id
+                )
+                if continuation:
+                    chapter_data['content'] = content + '\n\n' + continuation
+                    chapter_data['word_count'] = len(chapter_data['content'])
+                    logger.info(f"[Lifecycle:{task_id}] 续写完成，总字数: {chapter_data['word_count']}")
+            except Exception as e:
+                logger.warning(f"自适应续写失败: {e}")
+
+        return chapter_data
+
+    def _phase_rule_audit(
+        self, chapter_data: Dict, context: Dict, task_id: str, retry: int
+    ) -> Optional[str]:
+        content = chapter_data.get('content', '')
+        if not content:
+            return None
+
+        rule_issues = self._rule_based_audit(content, context)
+        critical_rule_issues = [i for i in rule_issues if i.get('severity') == 'critical']
+        if critical_rule_issues and retry < 1:
+            feedback = "【章末规则审查发现严重问题】\n"
+            for i in critical_rule_issues:
+                feedback += f"- {i['description']}\n"
+            feedback += "\n请修正以上问题后重新生成。禁止出现上述错误。"
+            logger.warning(f"[Lifecycle:{task_id}] 规则审查发现{len(critical_rule_issues)}个严重问题，触发retry")
+            return feedback
+        elif rule_issues:
+            logger.info(f"[Lifecycle:{task_id}] 规则审查发现{len(rule_issues)}个问题（无critical），继续流程")
+
+        return None
+
+    async def _phase_quality_check(
+        self, chapter_data: Dict, context: Dict, chapter_number: int,
+        task_id: str, retry: int
+    ) -> tuple:
+        self._update_task_phase(task_id, "quality_check")
+        quality = None
+        self_check_result = None
+
+        if self.config.enable_quality_check:
+            quality = await self._check_quality(chapter_data, context, chapter_number)
+            self.quality_results[chapter_number] = quality
+
+            critical_issues = [i for i in quality.detailed_issues if getattr(i, 'severity', '') == 'critical']
+            if critical_issues and retry < self.config.max_retries:
+                logger.info(f"[Lifecycle:{task_id}] 发现{len(critical_issues)}个严重问题，启动Agent协作修订")
+                chapter_data = await self._agent_collaborative_revise(
+                    chapter_data, context, quality.detailed_issues
+                )
                 quality = await self._check_quality(chapter_data, context, chapter_number)
                 self.quality_results[chapter_number] = quality
 
-                critical_issues = [i for i in quality.detailed_issues if getattr(i, 'severity', '') == 'critical']
-                if critical_issues and retry_count < self.config.max_retries:
-                    logger.info(f"[Lifecycle:{task_id}] 发现{len(critical_issues)}个严重问题，启动Agent协作修订")
-                    chapter_data = await self._agent_collaborative_revise(
-                        chapter_data, context, quality.detailed_issues
-                    )
-                    quality = await self._check_quality(chapter_data, context, chapter_number)
-                    self.quality_results[chapter_number] = quality
-                
-                if quality.overall_score < self._quality_threshold and retry_count < self.config.max_retries:
-                    logger.warning(
-                        f"[Lifecycle:{task_id}] 质量较低({quality.overall_score:.1f})，"
-                        f"准备重试 ({retry_count + 1}/{self.config.max_retries})"
-                    )
-                    feedback = (
-                        f"【质量反馈】上次生成评分仅{quality.overall_score:.1f}分，需改进：\n"
-                        f"- AI感评分: {quality.ai_score:.1f}/10\n"
-                        f"- 连贯性: {quality.coherence_score:.1f}/10\n"
-                        f"- 一致性: {quality.consistency_score:.1f}/10\n"
-                        f"请特别注意降低AI痕迹、增强情节连贯性、保持角色一致性。"
-                    )
-                    self._cleanup_task(task_id)
-                    return await self.generate_single_chapter(
-                        chapter_number, novel_id, retry_count + 1, quality_feedback=feedback
-                    )
-                
-                if quality.overall_score < self._quality_self_check_threshold:
-                    self_check_result = await self._ai_self_check(
-                        chapter_data, chapter_number, context
-                    )
-            
-            # Phase 5: 保存结果
-            self._update_task_phase(task_id, "saving")
-
-            # Phase 4.5: NormalizerAgent — 调整字数/节奏/段落
-            try:
-                from web.api.services.agents import NormalizerAgent
-                normalizer = NormalizerAgent()
-                norm_result = await normalizer.normalize(
-                    chapter_data.get('content', ''),
-                    target_length=self.config.chapter_length,
-                    rhythm_type=rhythm_type
+            if quality.overall_score < self._quality_threshold and retry < self.config.max_retries:
+                logger.warning(
+                    f"[Lifecycle:{task_id}] 质量较低({quality.overall_score:.1f})，"
+                    f"准备重试 ({retry + 1}/{self.config.max_retries})"
                 )
-                if norm_result.get('was_fixed') and norm_result.get('fixed_content'):
-                    chapter_data['content'] = norm_result['fixed_content']
-                    chapter_data['word_count'] = len(norm_result['fixed_content'])
-                    logger.info(f"[Lifecycle:{task_id}] NormalizerAgent: 修复{len(norm_result.get('issues', []))}个问题")
-                elif norm_result.get('issues'):
-                    logger.debug(f"[Lifecycle:{task_id}] NormalizerAgent: 发现{len(norm_result['issues'])}个问题但无需修复")
-            except Exception as e:
-                logger.debug(f"NormalizerAgent跳过: {e}")
+                feedback = (
+                    f"【质量反馈】上次生成评分仅{quality.overall_score:.1f}分，需改进：\n"
+                    f"- AI感评分: {quality.ai_score:.1f}/10\n"
+                    f"- 连贯性: {quality.coherence_score:.1f}/10\n"
+                    f"- 一致性: {quality.consistency_score:.1f}/10\n"
+                    f"请特别注意降低AI痕迹、增强情节连贯性、保持角色一致性。"
+                )
+                return (chapter_data, quality, self_check_result, True, feedback)
 
-            # Phase 4.6: 风格内化润色（仅AI感超标时触发）
-            try:
-                if quality and quality.ai_score > 6.0:
-                    from web.api.services.quality_prompts import HUMANIZE_PROMPT
-                    ref_style = context.get('reference_styles', '')
-                    if not ref_style:
-                        ref_style = context.get('reference_style', '')
-                    if ref_style.startswith('##'):
-                        ref_style = ref_style[len('## 参考风格（请模仿以下风格特征创作）\n'):]
-                    humanize_prompt = HUMANIZE_PROMPT.format(
-                        text=chapter_data.get('content', ''),
-                        reference_style=ref_style[:800] if ref_style else "自然流畅的网文风格"
-                    )
-                    polished = await self.llm_router.async_generate_text(
-                        "generation",
-                        prompt=humanize_prompt,
-                        system_prompt="你是一位经验丰富的网文编辑，擅长让AI生成的文字更像真人写的。",
-                        max_tokens=int(self.config.chapter_length * 1.2),
-                        temperature=0.3,
-                        affinity_key=f"novel_{self.config.novel_id}"
-                    )
-                    if polished and len(polished) > len(chapter_data.get('content', '')) * 0.7:
-                        chapter_data['content'] = polished
-                        chapter_data['word_count'] = len(polished)
-                        logger.info(f"[Lifecycle:{task_id}] 风格内化润色完成（AI感{quality.ai_score:.1f}>6.0）")
-            except Exception as e:
-                logger.debug(f"风格内化润色跳过: {e}")
-
-            await self._save_chapter(novel_id, chapter_number, chapter_data)
-            
-            if self_check_result:
-                await self._save_self_check_result(
-                    novel_id, chapter_number, self_check_result
+            if quality.overall_score < self._quality_self_check_threshold:
+                self_check_result = await self._ai_self_check(
+                    chapter_data, chapter_number, context
                 )
 
-            try:
-                from web.api.services.memory_system import NovelMemorySystem
-                memory = NovelMemorySystem(novel_id)
-                content = chapter_data.get('content', '')
-                if content:
-                    await memory.update_speech_samples(chapter_number, content)
-            except Exception as e:
-                logger.warning(f"对白样本更新失败: {e}")
+        return (chapter_data, quality, self_check_result, False, "")
 
-            # Phase 6: 更新统计
-            tokens_used = chapter_data.get('tokens_used', 0)
-            self.total_tokens_used += tokens_used
-            
-            self._update_task_phase(task_id, "completed")
-            logger.info(f"[Lifecycle:{task_id}] ✅ 第{chapter_number}章生成成功")
-            
-            result = {
-                "chapter_number": chapter_number,
-                "title": chapter_data.get('title', ''),
-                "word_count": chapter_data.get('word_count', 0),
-                "quality_score": self.quality_results.get(chapter_number),
-                "tokens_used": tokens_used
-            }
-            
-            if self_check_result:
-                result["self_check"] = self_check_result
-            
-            return result
-        
+    async def _phase_postprocess(
+        self, chapter_data: Dict, context: Dict, task_id: str,
+        rhythm_type: str, quality
+    ) -> Dict:
+        try:
+            from web.api.services.agents import NormalizerAgent
+            normalizer = NormalizerAgent()
+            norm_result = await normalizer.normalize(
+                chapter_data.get('content', ''),
+                target_length=self.config.chapter_length,
+                rhythm_type=rhythm_type
+            )
+            if norm_result.get('was_fixed') and norm_result.get('fixed_content'):
+                chapter_data['content'] = norm_result['fixed_content']
+                chapter_data['word_count'] = len(norm_result['fixed_content'])
+                logger.info(f"[Lifecycle:{task_id}] NormalizerAgent: 修复{len(norm_result.get('issues', []))}个问题")
+            elif norm_result.get('issues'):
+                logger.debug(f"[Lifecycle:{task_id}] NormalizerAgent: 发现{len(norm_result['issues'])}个问题但无需修复")
         except Exception as e:
-            logger.error(f"[Lifecycle:{task_id}] ❌ 第{chapter_number}章生成失败: {e}")
-            
-            if self.config.auto_retry and retry_count < self.config.max_retries:
-                logger.info(f"[Lifecycle:{task_id}] 准备重试 ({retry_count + 1}/{self.config.max_retries})")
-                await asyncio.sleep(2)
-                self._cleanup_task(task_id)
-                return await self.generate_single_chapter(
-                    chapter_number, novel_id, retry_count + 1
+            logger.debug(f"NormalizerAgent跳过: {e}")
+
+        try:
+            if quality and quality.ai_score > 6.0:
+                from web.api.services.quality_prompts import HUMANIZE_PROMPT
+                ref_style = context.get('reference_styles', '')
+                if not ref_style:
+                    ref_style = context.get('reference_style', '')
+                if ref_style.startswith('##'):
+                    ref_style = ref_style[len('## 参考风格（请模仿以下风格特征创作）\n'):]
+                humanize_prompt = HUMANIZE_PROMPT.format(
+                    text=chapter_data.get('content', ''),
+                    reference_style=ref_style[:800] if ref_style else "自然流畅的网文风格"
                 )
-            
-            return None
-        
-        finally:
-            self._cleanup_task(task_id)
+                polished = await self.llm_router.async_generate_text(
+                    "generation",
+                    prompt=humanize_prompt,
+                    system_prompt="你是一位经验丰富的网文编辑，擅长让AI生成的文字更像真人写的。",
+                    max_tokens=int(self.config.chapter_length * 1.2),
+                    temperature=0.3,
+                    affinity_key=f"novel_{self.config.novel_id}"
+                )
+                if polished and len(polished) > len(chapter_data.get('content', '')) * 0.7:
+                    chapter_data['content'] = polished
+                    chapter_data['word_count'] = len(polished)
+                    logger.info(f"[Lifecycle:{task_id}] 风格内化润色完成（AI感{quality.ai_score:.1f}>6.0）")
+        except Exception as e:
+            logger.debug(f"风格内化润色跳过: {e}")
+
+        return chapter_data
+
+    async def _phase_save_and_finalize(
+        self, chapter_data: Dict, novel_id: str, chapter_number: int,
+        task_id: str, self_check_result, quality
+    ) -> Dict:
+        self._update_task_phase(task_id, "saving")
+
+        await self._save_chapter(novel_id, chapter_number, chapter_data)
+
+        if self_check_result:
+            await self._save_self_check_result(
+                novel_id, chapter_number, self_check_result
+            )
+
+        try:
+            from web.api.services.memory_system import NovelMemorySystem
+            memory = NovelMemorySystem(novel_id)
+            content = chapter_data.get('content', '')
+            if content:
+                await memory.update_speech_samples(chapter_number, content)
+        except Exception as e:
+            logger.warning(f"对白样本更新失败: {e}")
+
+        tokens_used = chapter_data.get('tokens_used', 0)
+        self.total_tokens_used += tokens_used
+
+        self._update_task_phase(task_id, "completed")
+        logger.info(f"[Lifecycle:{task_id}] ✅ 第{chapter_number}章生成成功")
+
+        result = {
+            "chapter_number": chapter_number,
+            "title": chapter_data.get('title', ''),
+            "word_count": chapter_data.get('word_count', 0),
+            "quality_score": self.quality_results.get(chapter_number),
+            "tokens_used": tokens_used
+        }
+
+        if self_check_result:
+            result["self_check"] = self_check_result
+
+        return result
     
     async def _get_generation_context(
         self,
