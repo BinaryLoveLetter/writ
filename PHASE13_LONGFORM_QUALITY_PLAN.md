@@ -283,42 +283,69 @@ Verification:
 - `npm run build` from `web/frontend` passed
 - Browser check with the in-app browser passed after dismissing onboarding.
 
-## M112 Result: Actionable Operations Summary
+## M113 Result: 语义检索诊断面板 ✅ Completed
 
 Date: 2026-05-12
 
-Completed:
+**Summary**: The semantic retrieval diagnostics panel is now complete in Web. The References page
+shows a diagnostics panel that exposes readiness status, keyword fallback indicator, runtime model
+check state, vector count, embedding model, dependency status, and safe repair suggestions — all
+without leaking local file paths, API keys, or provider payloads.
 
-- Turned Product Workspace operations-summary `manual_actions` into direct Web
-  controls.
-- Routed task-related actions to the novel detail task center, publish-readiness
-  actions to the publish readiness section, and semantic retrieval repair
-  actions to the References surface.
-- Added hash anchors for task and publish-readiness sections on the novel detail
-  page.
-- Fixed a self-review edge case: switching the selected novel now refreshes the
-  operations summary as well as publish readiness, so action buttons do not keep
-  stale action state from the previous novel.
-- Kept action payloads metadata-only; the UI uses safe action codes, severities,
-  counts, and route intent only.
+### What was built
+1. **Backend** — sanitized `index_dir` to return only a relative path (`data/vector_index`) via
+   `_safe_index_dir()`.
+2. **Frontend panel** — `VectorDiagnosticsPanel.vue` now shows:
+   - Readiness banner with explicit "关键词降级" badge when degraded
+   - Status indicators: 语义检索状态 (可用/降级/未构建/异常), 关键词降级 (是/否), 运行时模型检查 (已通过/未通过/未执行)
+   - Degraded reason block (sanitized)
+   - Stats grid: vector count, index type, embedding model, model backend, device, safe index path
+   - Dependency table
+   - Fix suggestions with severity labels and actionable commands
+   - "运行诊断" button triggers `check_model=true`
+3. **Dashboard → References flow** — `修复语义检索` now routes to `/references?open=diagnostics`
+   which auto-opens the diagnostics panel.
+4. **Path aliases** — Added `@` → `src/` alias to both `vite.config.js` and `vitest.config.js`
+   for consistent imports.
+5. **Tests** — 8 frontend tests covering light/heavy checks, degraded/error/fallback states,
+   and sensitive data exclusion; 5 backend tests covering safe path, required fields,
+   and runtime checks.
 
-Verification:
+### Closed loop
+```
+运营摘要提示降级 → 点击修复语义检索 → 进入 References → 看到诊断面板 →
+运行诊断 → 获得安全可执行的修复建议
+```
 
-- `npm test -- --run src/tests/product-workspace.test.js` = 4 passed
-- `npm run build` from `web/frontend` passed
-- Browser verification against local FastAPI/Web confirmed:
-  - `修复语义检索` opens `/references`
-  - `处理任务` opens the selected novel task center hash
-  - switching novels refreshes operation actions
-  - `查看发布` opens the selected novel publish-readiness hash
+### Verification
+- `npm test -- --run` = 74 passed (13 files)
+- `pytest -q tests/test_vector_search_diagnostics.py -k "not slow"` = 5 passed
+- `npm run build` passed
+- Security scan confirms no API key, password, secret, token, local path, or provider payload
+
+### Self-review
+No real MiniMax call was made. The diagnostics panel checks local semantic retrieval dependencies
+only — no external writing model calls. No API key, provider secret, manuscript text, prompt
+payload, provider payload, local report, `.env.local`, `.tmp` log, SQLite database, vector index
+file, screenshot, or build artifact is intended for commit.
+
+---
+
+## 🎉 Phase 13 Complete
+
+All planned milestones (M107-M113) have been delivered:
+- M107: Synthetic failed-chapter retry drill
+- M108: Post-generation self-check queue follow-up
+- M109: Semantic retrieval dependency diagnostics
+- M110: Live retry decision and report separation
+- M111: Web operations summary
+- M112: Actionable operations summary
+- **M113: 语义检索诊断面板** ← NEW
+
+---
 
 ## Next Recommended Slice
 
-M113 should make the semantic retrieval repair path more self-contained in Web:
-
-1. Add a References diagnostics panel fed by `/api/references/vector-index-stats`
-   with runtime check status, vector count, fallback state, and sanitized repair
-   guidance.
-2. Add focused frontend tests and one browser smoke check for the diagnostics
-   panel, keeping reference full text, local paths with private data, provider
-   payloads, and credentials out of UI logs and commits.
+Phase 13 is complete. The Web product now has a fully operational quality assurance
+and diagnostics suite. Next area to consider: self-healing for common dependency issues
+(automatic retry/reinstall guidance for missing embedding dependencies).

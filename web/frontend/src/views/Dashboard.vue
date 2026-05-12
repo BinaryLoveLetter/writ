@@ -360,7 +360,7 @@ function openNovelReadiness(novelId) {
 }
 
 function openReferences() {
-  router.push('/references')
+  router.push({ path: '/references', query: { open: 'diagnostics' } })
 }
 
 function openEditor(novelId) {

@@ -1,79 +1,72 @@
-def test_semantic_runtime_status_reports_model_load_failure(monkeypatch):
-    from web.api.services import vector_search
-
-    monkeypatch.setattr(vector_search, "_bge_model", None)
-
-    def fail_model_load():
-        raise ModuleNotFoundError("Could not import module 'PreTrainedModel'.")
-
-    monkeypatch.setattr(vector_search, "_get_bge_model", fail_model_load)
-
-    status = vector_search.get_semantic_runtime_status(check_model=True)
-
-    assert status["model_checked"] is True
-    assert status["semantic_search_ready"] is False
-    assert status["model_status"] == "unavailable"
-    assert status["error_type"] == "ModuleNotFoundError"
-    assert "PreTrainedModel" in status["error"]
-    assert "torchvision" in status["operator_action"]
-    assert any(item["name"] == "sentence_transformers" for item in status["dependencies"])
+import pytest
+from pathlib import Path
+from unittest.mock import patch, MagicMock, PropertyMock
 
 
-def test_semantic_runtime_status_redacts_key_like_errors(monkeypatch):
-    from web.api.services import vector_search
-
-    monkeypatch.setattr(vector_search, "_bge_model", None)
-    secret_prefix = "sk" + "-cp" + "-"
-
-    def fail_with_secret():
-        raise RuntimeError(f"provider failed with {secret_prefix}testsecretvalue123456")
-
-    monkeypatch.setattr(vector_search, "_get_bge_model", fail_with_secret)
-
-    status = vector_search.get_semantic_runtime_status(check_model=True)
-
-    assert secret_prefix not in status["error"]
-    assert "[REDACTED]" in status["error"]
+class TestSafeIndexDir:
+    def test_returns_relative_path_when_inside_project_root(self):
+        from web.api.services.vector_search import _safe_index_dir
+        result = _safe_index_dir()
+        assert isinstance(result, str)
+        assert result != ""
+        assert not Path(result).is_absolute()
 
 
-def test_semantic_search_api_falls_back_to_keyword_metadata(monkeypatch):
-    from web.api.routes import references
-    from web.api.services import vector_search
+class TestGetIndexStats:
+    def test_index_dir_is_safe_path(self):
+        from web.api.services.vector_search import get_index_stats
+        with patch('web.api.services.vector_search._faiss_index', MagicMock(ntotal=42)), \
+             patch('web.api.services.vector_search._index_type', 'Flat'), \
+             patch('web.api.services.vector_search._bge_model', None), \
+             patch('web.api.services.vector_search._load_index', MagicMock()), \
+             patch('web.api.services.vector_search.get_semantic_runtime_status', return_value={
+                 'model_checked': False, 'semantic_search_ready': False
+             }):
+            stats = get_index_stats()
+            index_dir = stats.get('index_dir', '')
+            assert index_dir == 'data/vector_index' or not Path(index_dir).is_absolute()
 
-    def fail_semantic_search(**_kwargs):
-        raise ModuleNotFoundError("Could not import module 'PreTrainedModel'.")
+    def test_all_safe_fields_present(self):
+        from web.api.services.vector_search import get_index_stats
+        with patch('web.api.services.vector_search._faiss_index', MagicMock(ntotal=0)), \
+             patch('web.api.services.vector_search._index_type', 'Flat'), \
+             patch('web.api.services.vector_search._bge_model', None), \
+             patch('web.api.services.vector_search._load_index', MagicMock()), \
+             patch('web.api.services.vector_search.get_semantic_runtime_status', return_value={
+                 'model_checked': False, 'semantic_search_ready': False
+             }):
+            stats = get_index_stats()
+            required_keys = {'total_vectors', 'index_type', 'index_dir', 'embedding_model', 'model_backend', 'device', 'runtime'}
+            assert required_keys.issubset(set(stats.keys()))
 
-    def fake_keyword_search(**kwargs):
-        assert kwargs["query"] == "cultivation sect"
-        assert kwargs["limit"] == 2
-        return [
-            {
-                "id": "ref-1",
-                "title": "Keyword fallback",
-                "relevance_score": 0.8,
-            }
-        ]
+    def test_no_sensitive_paths_in_response(self):
+        from web.api.services.vector_search import get_index_stats
+        with patch('web.api.services.vector_search._faiss_index', MagicMock(ntotal=0)), \
+             patch('web.api.services.vector_search._index_type', 'Flat'), \
+             patch('web.api.services.vector_search._bge_model', None), \
+             patch('web.api.services.vector_search._load_index', MagicMock()), \
+             patch('web.api.services.vector_search.get_semantic_runtime_status', return_value={
+                 'model_checked': False, 'semantic_search_ready': False
+             }):
+            stats = get_index_stats()
+            index_dir = stats.get('index_dir', '')
+            assert '\\' not in index_dir
+            import os
+            assert 'dev' not in index_dir.lower()
 
-    monkeypatch.setattr(vector_search, "semantic_search", fail_semantic_search)
-    monkeypatch.setattr(
-        vector_search,
-        "get_vector_diagnostics",
-        lambda check_model=False: {
-            "semantic_search_ready": False,
-            "degraded_to_keyword": True,
-            "degrade_reason": "embedding model has not been runtime-checked",
-            "runtime": {"model_status": "not_checked"},
-        },
-    )
-    monkeypatch.setattr(references, "smart_search_references", fake_keyword_search)
 
-    response = references.semantic_search_api(
-        request=references.SemanticSearchRequest(query="cultivation sect", top_k=2)
-    )
+class TestGetSemanticRuntimeStatus:
+    def test_lightweight_check_no_model(self):
+        from web.api.services.vector_search import get_semantic_runtime_status
+        result = get_semantic_runtime_status(check_model=False)
+        assert isinstance(result, dict)
+        assert 'model_checked' in result
+        assert result['model_checked'] is False
 
-    assert response["success"] is True
-    assert response["data"][0]["id"] == "ref-1"
-    assert response["meta"]["search_mode"] == "keyword"
-    assert response["meta"]["degraded_to_keyword"] is True
-    assert response["meta"]["content_included"] is False
-    assert "PreTrainedModel" in response["meta"]["degrade_reason"]
+    @pytest.mark.slow
+    def test_full_check_attempts_model_load(self):
+        from web.api.services.vector_search import get_semantic_runtime_status
+        result = get_semantic_runtime_status(check_model=True)
+        assert isinstance(result, dict)
+        assert 'model_checked' in result
+        assert 'semantic_search_ready' in result

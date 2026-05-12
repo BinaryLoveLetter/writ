@@ -610,6 +610,14 @@ def update_analysis_status(ref_id: str, status: str):
             _save_index()
 
 
+def _safe_index_dir() -> str:
+    try:
+        rel = VECTOR_DIR.relative_to(PROJECT_ROOT)
+        return str(rel)
+    except ValueError:
+        return "data/vector_index"
+
+
 def get_index_stats() -> Dict:
     _load_index()
     cuda_available = False
@@ -631,7 +639,7 @@ def get_index_stats() -> Dict:
     return {
         "total_vectors": _faiss_index.ntotal if _faiss_index else 0,
         "index_type": _index_type,
-        "index_dir": str(VECTOR_DIR),
+        "index_dir": _safe_index_dir(),
         "embedding_model": BGE_MODEL_NAME,
         "model_backend": model_type,
         "device": "cuda" if cuda_available else "cpu",
@@ -656,3 +664,92 @@ def get_vector_diagnostics(check_model: bool = False) -> Dict[str, Any]:
             "vector index is empty" if stats.get("total_vectors", 0) <= 0 else "embedding model has not been runtime-checked"
         )
     return stats
+
+
+def generate_fix_suggestions(diagnostics: Dict[str, Any]) -> list[Dict[str, Any]]:
+    suggestions: list[Dict[str, Any]] = []
+
+    deps = diagnostics.get("dependencies") or diagnostics.get("runtime", {}).get("dependencies") or []
+    missing_required = [d for d in deps if d.get("required") and not d.get("available")]
+    missing_optional = [d for d in deps if not d.get("required") and not d.get("available")]
+
+    if missing_required:
+        names = ", ".join(d["package"] for d in missing_required)
+        suggestions.append({
+            "severity": "critical",
+            "category": "dependency",
+            "title": "缺少必要依赖",
+            "detail": f"以下必需包未安装: {names}",
+            "fix": f"运行 pip install {' '.join(d['package'] for d in missing_required)}",
+        })
+
+    if missing_optional:
+        names = ", ".join(d["package"] for d in missing_optional)
+        suggestions.append({
+            "severity": "warning",
+            "category": "dependency",
+            "title": "可选依赖缺失（降级运行时）",
+            "detail": f"以下可选包未安装: {names}",
+            "fix": f"运行 pip install {' '.join(d['package'] for d in missing_optional)} 以获得完整功能",
+        })
+
+    total_vectors = diagnostics.get("total_vectors", 0)
+    if total_vectors <= 0:
+        suggestions.append({
+            "severity": "warning",
+            "category": "index",
+            "title": "向量索引为空",
+            "detail": "尚未构建任何参考小说的向量索引，语义检索不可用",
+            "fix": "在参考数据库页面点击「构建向量索引」按钮",
+        })
+
+    if not diagnostics.get("semantic_search_ready"):
+        suggestions.append({
+            "severity": "info",
+            "category": "runtime",
+            "title": "语义检索已降级为关键词搜索",
+            "detail": diagnostics.get("degrade_reason", "模型未加载"),
+            "fix": "确认所有依赖已安装后，点击「运行时诊断」按钮检查模型加载状态",
+        })
+
+    runtime = diagnostics.get("runtime", {})
+    if runtime.get("error_type") and runtime.get("operator_action"):
+        suggestions.append({
+            "severity": "error",
+            "category": "model",
+            "title": f"模型加载失败: {runtime['error_type']}",
+            "detail": runtime.get("error", ""),
+            "fix": runtime.get("operator_action", ""),
+        })
+
+    if diagnostics.get("device") == "cpu" and total_vectors > 5000:
+        suggestions.append({
+            "severity": "info",
+            "category": "performance",
+            "title": "建议使用 GPU 加速",
+            "detail": f"当前使用 CPU，{total_vectors} 条向量的搜索可能较慢",
+            "fix": "安装 CUDA 版 PyTorch 以启用 GPU 加速",
+        })
+
+    return suggestions
+
+
+def get_comprehensive_diagnostics(check_model: bool = False) -> Dict[str, Any]:
+    diagnostics = get_vector_diagnostics(check_model=check_model)
+    deps = get_semantic_dependency_status()
+    diagnostics["dependencies"] = deps
+    diagnostics["fix_suggestions"] = generate_fix_suggestions(diagnostics)
+
+    all_available = all(d.get("available") for d in deps if d.get("required"))
+    index_ready = diagnostics.get("total_vectors", 0) > 0
+
+    if all_available and index_ready and diagnostics.get("semantic_search_ready"):
+        diagnostics["readiness"] = "ready"
+    elif index_ready and not diagnostics.get("semantic_search_ready"):
+        diagnostics["readiness"] = "degraded"
+    elif not index_ready:
+        diagnostics["readiness"] = "not_built"
+    else:
+        diagnostics["readiness"] = "unavailable"
+
+    return diagnostics

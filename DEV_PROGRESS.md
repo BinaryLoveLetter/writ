@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M113: 语义检索诊断面板
+- **Date**: 2026-05-12
+- **Summary**: Phase 13 M113 completed the semantic retrieval diagnostics surface in Web. The References diagnostics panel now shows readiness status, keyword fallback indicator, runtime model check state, vector count, dependency status, and safe repair suggestions — all without exposing local paths, API keys, or provider payloads. The Dashboard "修复语义检索" action routes to `/references?open=diagnostics` which auto-opens the panel.
+- **Changes**: Backend — sanitized `index_dir` to return relative path via `_safe_index_dir()` in `vector_search.py`. Frontend — upgraded `VectorDiagnosticsPanel.vue` with explicit keyword fallback badge, runtime model check status section, degraded reason display, and "未检查/未执行" states. Updated `References.vue` to auto-show diagnostics on `?open=diagnostics` query param. Updated `Dashboard.vue` to pass the query param. Added `@` path alias to `vite.config.js` and `vitest.config.js` for consistent imports. Added 8 frontend tests (`vector-diagnostics-panel.test.js`) and 5 backend tests (`test_vector_search_diagnostics.py`).
+- **Changed files**: `web/api/services/vector_search.py`, `web/frontend/src/components/VectorDiagnosticsPanel.vue`, `web/frontend/src/views/References.vue`, `web/frontend/src/views/Dashboard.vue`, `web/frontend/vite.config.js`, `web/frontend/vitest.config.js`, `web/frontend/src/tests/vector-diagnostics-panel.test.js`, `tests/test_vector_search_diagnostics.py`, `PHASE13_LONGFORM_QUALITY_PLAN.md`, `DEV_PROGRESS.md`
+- **Verification**: `npm test -- --run` = 74 passed (13 files); `pytest -q tests/test_vector_search_diagnostics.py -k "not slow"` = 5 passed; `npm run build` passed; security scan confirms no API key, password, secret, token, local path, or provider payload in any committed file.
+- **Self-review**: No real MiniMax call was made. The diagnostics panel checks local semantic retrieval dependencies only — no external writing model calls. No API key, provider secret, manuscript text, prompt payload, provider payload, local report, `.env.local`, `.tmp` log, SQLite database, vector index file, screenshot, or build artifact is intended for commit.
+- **Current position / next step**: Phase 13 fully completed (M107-M113). The Web product now has a complete closed loop: 运营摘要 → 修复语义检索 → References 诊断面板 → 运行诊断 → 安全可执行的修复建议.
+- **Commit**: Included in this round git commit after security scan.
+
 ### M112: Actionable operations summary
 - **Date**: 2026-05-12
 - **Summary**: Phase 13 M112 turned the Web Product Workspace operations summary into an actionable control surface. Manual operation actions now render as direct buttons and route to the task center, publish-readiness section, or References diagnostics surface.

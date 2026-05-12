@@ -10,6 +10,8 @@
       <span v-if="watchFolderPath" style="color: var(--ink-light);">📁 监听: {{ watchFolderPath }}</span>
     </div>
 
+    <VectorDiagnosticsPanel v-if="showDiagnostics" @build-index="buildVectorIndex" />
+
     <div class="search-bar gothic-card" style="margin: 20px 0;">
       <input 
         v-model="searchQuery"
@@ -33,6 +35,9 @@
         <span v-if="vectorIndexStats" style="font-size: 11px; color: var(--ink-light);">
           📋 {{ vectorIndexStats.total_vectors || 0 }} 条向量 | 模型: {{ vectorIndexStats.model || 'BGE-M3' }}
         </span>
+        <button class="btn-gothic btn-small" @click="showDiagnostics = !showDiagnostics" style="border-color: #00bcd4; font-size: 11px;">
+          {{ showDiagnostics ? '🔼 收起诊断' : '🔬 检索诊断' }}
+        </button>
       </div>
     </div>
 
@@ -583,13 +588,16 @@
 
 <script setup>
 import { ref, onMounted, onUnmounted, computed } from 'vue'
+import { useRoute } from 'vue-router'
 import axios from '../utils/axios'
 import { useReferenceStore } from '../stores/reference'
 import EmptyState from '../components/EmptyState.vue'
+import VectorDiagnosticsPanel from '../components/VectorDiagnosticsPanel.vue'
 
 import { showToast } from '../utils/toast'
 import { useConfirm } from '../composables/useConfirm'
 const referenceStore = useReferenceStore()
+const route = useRoute()
 const { confirm } = useConfirm()
 
 const references = computed(() => referenceStore.references)
@@ -661,6 +669,7 @@ const policyResult = ref(null)
 
 const buildingIndex = ref(false)
 const vectorIndexStats = ref(null)
+const showDiagnostics = ref(false)
 
 const newRef = ref({
   title: '',
@@ -678,7 +687,12 @@ onMounted(() => {
   loadStorageStats()
   loadWatchFolderPath()
   loadGenreTaxonomy()
+
   loadVectorIndexStats()
+
+  if (route.query.open === 'diagnostics') {
+    showDiagnostics.value = true
+  }
 })
 
 onUnmounted(() => {
