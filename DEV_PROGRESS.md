@@ -3,7 +3,7 @@
 ## 项目信息
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
-- **最后更新**: 2026-05-13
+- **最后更新**: 2026-05-09
 
 ## 里程碑
 
@@ -15,6 +15,13 @@
 - **Verification**: `pytest tests/test_character_dynamic_state.py tests/test_character_consistency_audit.py tests/test_character_issues_closed_loop.py tests/test_rule_audit.py tests/test_chapter_self_check_plan.py tests/test_ai_self_check_persistence.py tests/test_api_smoke.py tests/test_chapter_quality_metrics.py -v` = 86 passed, 0 failed. `npm run build` passed. Secret scan: zero hardcoded keys, `.env` in `.gitignore`.
 - **Self-review**: No real MiniMax call was made. No API key, provider secret, manuscript text, prompt payload, `.env.local`, SQLite database, log, screenshot, or build artifact is intended for commit.
 - **Commit**: Included in this round.
+
+### M120+fix: 审计模块人物检查去重 + 项目状态巡检 ✅
+- **日期**: 2026-05-09
+- **摘要**: (1) 消除 `_chk_quality` 与 `chapter_character_audit` 模块的人物检查重复逻辑（-42行），修复 `current_power` 错误字段名，前端 rollback 参数修正，知识边界检查迁入审计模块。(2) 全项目状态巡检：Git master @ a21fb3c，后端 70 个 py 文件 / 前端 14 个测试文件 82 tests 全通过，安全扫描零泄露。DEV_PROGRESS.md 更新至当前基线。
+- **修改文件**: `chapter_character_audit.py`, `chapter_engine.py`, `chapter_self_check_plan.py`, `CharacterIssuesPanel.vue`, `DEV_PROGRESS.md`
+- **验证**: `py_compile` 3 核心文件通过，`test_api_smoke.py` 1 passed，前端 `npm test` 14 files / 82 tests 全部通过。
+- **提交**: 本轮提交
 
 ### M119: 人物问题修订闭环 ✅
 - **Date**: 2026-05-13

@@ -155,7 +155,6 @@ const TYPE_LABELS = {
   ability_sudden_loss: '能力突然跌落',
   personality_mutation: '性格突变',
   dynamic_state_conflict: '动态状态冲突',
-  knowledge_boundary_violation: '知识边界违规',
 }
 
 function typeLabel(type) {

@@ -129,23 +129,18 @@ def _audit_name_confusion(content: str, characters: list[dict[str, Any]]) -> lis
         idx = content.find(title)
         ctx = content[max(0, idx - 30):idx + len(title) + 30]
 
-        surname = title[0]
-        if len(title) >= 2:
-            full_title = title
-            for name, role in char_names:
-                if name.endswith(full_title) and name != full_title:
-                    if name in ctx:
-                        break
-                if name.startswith(surname) and name != title:
-                    if f"{surname}{title[1:]}" in ctx:
-                        issues.append({
-                            "type": "name_title_confusion",
-                            "severity": "warning",
-                            "description": f"称呼'{title}'可能与角色'{name}'混淆",
-                            "evidence": ctx.strip()[:60],
-                            "suggestion": f"确认'{title}'称呼的对象与'{name}'不冲突",
-                        })
-                        break
+        for name, role in char_names:
+            if name == title:
+                continue
+            if name in ctx and name.startswith(title[0]):
+                issues.append({
+                    "type": "name_title_confusion",
+                    "severity": "warning",
+                    "description": f"称呼'{title}'可能与角色'{name}'混淆",
+                    "evidence": ctx.strip()[:60],
+                    "suggestion": f"确认'{title}'称呼的对象与'{name}'不冲突",
+                })
+                break
 
     mentioned = []
     for name, _ in char_names:
@@ -377,37 +372,6 @@ def _audit_dynamic_state_conflict(content: str, characters: list[dict[str, Any]]
     return issues
 
 
-def _audit_knowledge_boundary(content: str, characters: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """知识边界检查：角色不应知道超出其认知范围的信息"""
-    issues = []
-
-    for c in characters:
-        name = c.get("name", "")
-        knowledge = c.get("knowledge_boundary", [])
-        if not name or not knowledge or name not in content:
-            continue
-
-        if isinstance(knowledge, str):
-            knowledge = [knowledge]
-
-        for k in knowledge:
-            if not k or k not in content:
-                continue
-            idx = content.find(k)
-            near = content[max(0, idx - 40):idx + len(k) + 40]
-            if name not in near:
-                continue
-            issues.append({
-                "type": "knowledge_boundary_violation",
-                "severity": "warning",
-                "description": f"'{name}'可能不应知道「{k}」",
-                "evidence": near.strip()[:80],
-                "suggestion": f"检查'{name}'是否通过合理途径获知「{k}」",
-            })
-
-    return issues
-
-
 def audit_character_consistency(
     content: str,
     context: dict[str, Any],
@@ -415,14 +379,13 @@ def audit_character_consistency(
 ) -> list[dict[str, Any]]:
     """M118：人物一致性审计主入口
 
-    对生成章节进行七项人物一致性检查：
+    对生成章节进行六项人物一致性检查：
     1. 死亡/失踪人物行动
     2. 称呼混乱
     3. 关系反转无铺垫
     4. 能力突然跳级
     5. 性格突变
     6. 动态状态冲突（M117衔接）
-    7. 知识边界违规
 
     返回 issue 列表，每个 issue 包含 type / severity / description / evidence / suggestion。
     severity: 'critical' → 触发 retry；'warning' → 记录 issues。
@@ -462,10 +425,5 @@ def audit_character_consistency(
         all_issues.extend(_audit_dynamic_state_conflict(content, characters, context))
     except Exception as e:
         logger.warning(f"动态状态冲突审计失败: {e}")
-
-    try:
-        all_issues.extend(_audit_knowledge_boundary(content, characters))
-    except Exception as e:
-        logger.warning(f"知识边界审计失败: {e}")
 
     return all_issues

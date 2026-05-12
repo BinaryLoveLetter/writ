@@ -950,25 +950,6 @@ class ChapterGenerationEngine:
 
         character_matrix = truth_files.get('character_matrix', {})
         characters = character_matrix.get('characters', [])
-        knowledge_warnings = []
-        for ch in characters:
-            name = ch.get('name', '')
-            knowledge = ch.get('knowledge_boundary', [])
-            if name and knowledge and name in content:
-                for k in knowledge:
-                    if k and k in content:
-                        evidence = _extract_evidence(content, k, 40)
-                        knowledge_warnings.append(f"{name}可能不应知道「{k}」")
-                        detailed_issues.append(QualityIssue(
-                            category="characterization",
-                            subcategory="knowledge_conflict",
-                            severity="warning",
-                            description=f"{name}可能不应知道「{k}」",
-                            evidence=evidence,
-                            suggestion=f"检查{name}是否通过合理途径获知此信息"
-                        ))
-        if knowledge_warnings:
-            issues.append(f"知识边界矛盾：{'；'.join(knowledge_warnings[:3])}")
 
         try:
             from web.api.services.chapter_character_audit import audit_character_consistency

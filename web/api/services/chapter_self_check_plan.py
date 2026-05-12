@@ -1430,6 +1430,7 @@ def _save_revision_snapshot_and_apply(
     applied_at: str,
 ) -> None:
     conn = get_connection()
+    source = before_summary.get("source", "low_score_revision_draft")
     try:
         conn.execute("BEGIN")
         conn.execute(
@@ -1444,7 +1445,7 @@ def _save_revision_snapshot_and_apply(
                 chapter.get("id") or "",
                 int(chapter.get("chapter_number") or 0),
                 chapter.get("title") or "",
-                "low_score_revision_draft",
+                source,
                 before_content,
                 after_content,
                 before_word_count,
