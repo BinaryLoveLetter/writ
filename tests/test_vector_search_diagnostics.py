@@ -70,3 +70,63 @@ class TestGetSemanticRuntimeStatus:
         assert isinstance(result, dict)
         assert 'model_checked' in result
         assert 'semantic_search_ready' in result
+
+
+class TestVectorDiagnosticsRoute:
+    def test_vector_diagnostics_route_returns_metadata_only(self, monkeypatch):
+        from fastapi.testclient import TestClient
+        from web.main import app
+
+        def fake_diagnostics(check_model=False):
+            assert check_model is True
+            return {
+                "readiness": "degraded",
+                "total_vectors": 12,
+                "index_dir": "data/vector_index",
+                "degraded_to_keyword": True,
+                "degrade_reason": "embedding model has not been runtime-checked",
+                "runtime": {"model_checked": True, "semantic_search_ready": False},
+                "dependencies": [],
+                "fix_suggestions": [],
+            }
+
+        monkeypatch.setattr(
+            "web.api.services.vector_search.get_comprehensive_diagnostics",
+            fake_diagnostics,
+        )
+
+        with TestClient(app) as client:
+            response = client.get("/api/references/vector-diagnostics?check_model=true")
+
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["success"] is True
+        assert payload["content_included"] is False
+        assert payload["data"]["readiness"] == "degraded"
+        assert payload["data"]["index_dir"] == "data/vector_index"
+        rendered = str(payload)
+        assert "C:\\" not in rendered
+        assert "/home/" not in rendered
+        assert "PRIVATE_TOKEN" not in rendered
+        assert "Authorization" not in rendered
+
+    def test_vector_diagnostics_route_error_is_sanitized(self, monkeypatch):
+        from fastapi.testclient import TestClient
+        from web.main import app
+
+        def fail_diagnostics(check_model=False):
+            raise RuntimeError("C:\\Users\\private\\secret PRIVATE_TOKEN_SHOULD_NEVER_APPEAR")
+
+        monkeypatch.setattr(
+            "web.api.services.vector_search.get_comprehensive_diagnostics",
+            fail_diagnostics,
+        )
+
+        with TestClient(app) as client:
+            response = client.get("/api/references/vector-diagnostics")
+
+        assert response.status_code == 500
+        detail = response.json()["detail"]
+        assert detail == "获取诊断信息失败"
+        assert "C:\\" not in detail
+        assert "PRIVATE_TOKEN" not in detail

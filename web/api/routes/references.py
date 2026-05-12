@@ -1066,6 +1066,21 @@ def vector_index_stats(check_model: bool = Query(False, description="是否实�
         raise HTTPException(status_code=500, detail="获取索引统计失败")
 
 
+@router.get("/vector-diagnostics")
+def vector_diagnostics_api(check_model: bool = Query(False, description="是否实际加载 embedding 模型做运行时诊断")):
+    try:
+        from web.api.services.vector_search import get_comprehensive_diagnostics
+        diagnostics = get_comprehensive_diagnostics(check_model=check_model)
+        return {
+            "success": True,
+            "data": diagnostics,
+            "content_included": False,
+        }
+    except Exception:
+        logger.exception("Failed to load vector diagnostics")
+        raise HTTPException(status_code=500, detail="获取诊断信息失败")
+
+
 @router.post("/semantic-search")
 def semantic_search_api(request: Optional[SemanticSearchRequest] = None,
                                query: str = Query("", description="搜索查询"),

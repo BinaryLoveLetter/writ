@@ -323,6 +323,16 @@ without leaking local file paths, API keys, or provider payloads.
 - `npm run build` passed
 - Security scan confirms no API key, password, secret, token, local path, or provider payload
 
+### Follow-up Review Supplement
+- Added the missing `GET /api/references/vector-diagnostics` backend route used by
+  the Web diagnostics panel.
+- The route returns `content_included=false` and sanitizes internal failures to a
+  generic 500 detail instead of exposing exception text, local paths, or secret-like
+  values.
+- Added backend route regression tests for metadata-only success payloads and
+  sanitized failure payloads.
+- Supplement verification: `python -m py_compile web/api/routes/references.py web/api/services/vector_search.py tests/test_vector_search_diagnostics.py` passed; `pytest -q tests/test_vector_search_diagnostics.py -k "not slow" --basetemp=.tmp\pytest_m113_supplement -p no:cacheprovider` = 7 passed, 1 deselected; `npm test -- --run src/tests/vector-diagnostics-panel.test.js src/tests/product-workspace.test.js` = 12 passed; `npm run build` passed.
+
 ### Self-review
 No real MiniMax call was made. The diagnostics panel checks local semantic retrieval dependencies
 only — no external writing model calls. No API key, provider secret, manuscript text, prompt
