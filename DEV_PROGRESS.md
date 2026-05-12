@@ -7,6 +7,14 @@
 
 ## 里程碑
 
+### M115: 章节生成生命周期追踪 ✅
+- **Date**: 2026-05-13
+- **Summary**: Added `ChapterLifecycleTracker` — a metadata-only event recorder that tracks all 6 phases of chapter generation (prepare_context → generate → rule_audit → quality_check → postprocess → save). Each event records phase, status (started/completed/failed), timestamp, duration, quality scores, retry count, retry reason, and sanitized error summaries. Zero content/prompt/API payload/key leakage. Integrated into `ChapterGenerationEngine._lifecycles`, exposed via `GET /api/generator/lifecycle/{novel_id}/{chapter_number}` endpoint, persisted through `task_manager._completed_lifecycles` for post-completion retrieval. Error sanitization strips API keys (`sk-` prefix), local paths (`C:\...`), and OS paths.
+- **Changed files**: `web/api/services/chapter_lifecycle_tracker.py` (new), `web/api/services/chapter_engine.py`, `web/api/services/task_manager.py`, `web/api/routes/generator.py`, `tests/test_chapter_lifecycle_tracker.py` (new), `tests/test_chapter_task_registry.py`, `DEV_PROGRESS.md`
+- **Verification**: 15 new lifecycle tests (success/retry/failure/agent_revision/sanitization/ordering/no-content-leaks) + 5 existing registry tests = 20 all passed. `py_compile` all 4 source files passed.
+- **Self-review**: No real MiniMax call was made. No API key, provider secret, manuscript text, prompt payload, provider payload, `.env.local`, `.tmp` log, SQLite database, screenshot, or build artifact is intended for commit.
+- **Commit**: Included in this round git commit after diff-check and secret scan.
+
 ### M114: Chapter generation phase pipeline refactor
 - **Date**: 2026-05-13
 - **Summary**: Refactored `ChapterGenerationEngine.generate_single_chapter()` from a large monolithic lifecycle method into a phase pipeline while preserving the existing generation contract. Retry control now uses a loop instead of recursive self-calls, and task cleanup is centralized in a single `finally` block.

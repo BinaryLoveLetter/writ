@@ -1747,3 +1747,19 @@ async def check_outline_adaptation(request: OutlineAdaptationRequest):
     except Exception as e:
         logger.error(f"检查大纲适配失败: {e}")
         raise HTTPException(status_code=500, detail="检查大纲适配失败")
+
+
+@router.get("/lifecycle/{novel_id}/{chapter_number}")
+async def get_chapter_lifecycle(novel_id: str, chapter_number: int):
+    from web.api.services.chapter_task_registry import ChapterTaskRegistry
+    task_id = ChapterTaskRegistry.make_task_id(novel_id, chapter_number)
+    engine = task_manager.get_engine(task_id)
+    if engine is None:
+        lifecycle = task_manager.get_latest_lifecycle(novel_id, chapter_number)
+        if lifecycle:
+            return {"success": True, "data": lifecycle}
+        raise HTTPException(status_code=404, detail="未找到该章节的生命周期记录")
+    lifecycle = engine.get_lifecycle(task_id)
+    if lifecycle:
+        return {"success": True, "data": lifecycle}
+    raise HTTPException(status_code=404, detail="该章节尚未生成生命周期记录")

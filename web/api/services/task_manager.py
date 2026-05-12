@@ -55,6 +55,19 @@ class BackgroundTaskManager:
         self._task_store = GenerationTaskStore()
         self._task_lease_owners: Dict[str, str] = {}
         self._task_lease_heartbeats: Dict[str, asyncio.Task] = {}
+        self._completed_lifecycles: Dict[str, dict] = {}
+
+    def get_engine(self, task_id: str):
+        return self._task_engines.get(task_id)
+
+    def get_latest_lifecycle(self, novel_id: str, chapter_number: int) -> dict | None:
+        from web.api.services.chapter_task_registry import ChapterTaskRegistry
+        key = ChapterTaskRegistry.make_task_id(novel_id, chapter_number)
+        return self._completed_lifecycles.get(key)
+
+    def _stash_lifecycle(self, task_id: str, lifecycle: dict | None):
+        if lifecycle:
+            self._completed_lifecycles[task_id] = lifecycle
 
     @staticmethod
     def _chapter_timeout_seconds(config: GenerationConfig) -> float:
@@ -306,6 +319,10 @@ class BackgroundTaskManager:
                 
                 if result:
                     completed_chapters.add(chapter_num)
+                    self._stash_lifecycle(
+                        f"{config.novel_id}_ch{chapter_num}",
+                        result.get("lifecycle")
+                    )
                     total_successful += 1
                     await progress_tracker.update_progress(
                         task_id,
@@ -404,6 +421,10 @@ class BackgroundTaskManager:
             
             if result:
                 completed_chapters.add(chapter_num)
+                self._stash_lifecycle(
+                    f"{config.novel_id}_ch{chapter_num}",
+                    result.get("lifecycle")
+                )
                 total_successful += 1
                 await progress_tracker.update_progress(
                     task_id,
@@ -495,6 +516,10 @@ class BackgroundTaskManager:
                 
                 if result:
                     completed_chapters.add(chapter_num)
+                    self._stash_lifecycle(
+                        f"{config.novel_id}_ch{chapter_num}",
+                        result.get("lifecycle")
+                    )
                     await progress_tracker.update_progress(
                         task_id,
                         current_chapter=chapter_num,

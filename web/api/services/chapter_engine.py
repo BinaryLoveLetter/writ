@@ -42,6 +42,8 @@ from web.api.services.chapter_text_tools import (
     generate_search_replace_patches,
 )
 
+from web.api.services.chapter_lifecycle_tracker import ChapterLifecycleTracker
+
 logger = logging.getLogger(__name__)
 
 
@@ -63,6 +65,7 @@ class ChapterGenerationEngine:
         self.total_tokens_used = 0
         self.quality_results: Dict[int, ChapterQuality] = {}
         self._task_registry = ChapterTaskRegistry()
+        self._lifecycles: Dict[str, ChapterLifecycleTracker] = {}
         self._quality_threshold = 60
         self._quality_self_check_threshold = 80
         self._load_quality_threshold()
@@ -107,6 +110,10 @@ class ChapterGenerationEngine:
     def get_active_tasks(self) -> Dict:
         return self._task_registry.snapshot()
 
+    def get_lifecycle(self, task_id: str) -> Optional[Dict]:
+        tracker = self._lifecycles.get(task_id)
+        return tracker.snapshot() if tracker else None
+
     async def generate_single_chapter(
         self,
         chapter_number: int,
@@ -127,6 +134,8 @@ class ChapterGenerationEngine:
         """
         task_id = self._make_task_id(novel_id, chapter_number)
         self._register_task(task_id, chapter_number, novel_id)
+        tracker = ChapterLifecycleTracker(novel_id, chapter_number)
+        self._lifecycles[task_id] = tracker
         retry = retry_count
         feedback = quality_feedback or ""
 
@@ -134,50 +143,87 @@ class ChapterGenerationEngine:
             while retry <= self.config.max_retries:
                 logger.info(f"[Lifecycle:{task_id}] 开始生成第{chapter_number}章 (retry={retry})...")
 
+                if retry > 0:
+                    tracker.set_retry(retry, feedback)
+
                 try:
+                    tracker.phase_start("prepare_context")
                     context, rhythm_type = await self._phase_prepare_context(
                         novel_id, chapter_number, task_id
                     )
                     if not context:
+                        tracker.phase_fail("prepare_context", "无法获取生成上下文")
+                        tracker.finalize(False, "上下文获取失败")
                         return None
+                    tracker.phase_complete("prepare_context")
 
+                    tracker.phase_start("generate")
                     chapter_data = await self._phase_generate(
                         context, chapter_number, novel_id, task_id, feedback
                     )
+                    tracker.phase_complete("generate")
 
+                    tracker.phase_start("rule_audit")
                     retry_feedback = self._phase_rule_audit(chapter_data, context, task_id, retry)
                     if retry_feedback:
+                        tracker.phase_complete("rule_audit")
+                        tracker.set_retry(retry + 1, "规则审查发现严重问题")
                         feedback = retry_feedback
                         retry += 1
                         continue
+                    tracker.phase_complete("rule_audit")
 
+                    tracker.phase_start("quality_check")
                     chapter_data, quality, self_check_result, should_retry, retry_feedback = (
                         await self._phase_quality_check(
                             chapter_data, context, chapter_number, task_id, retry
                         )
                     )
+                    if quality:
+                        tracker.phase_complete("quality_check",
+                            overall_score=quality.overall_score,
+                            ai_score=quality.ai_score,
+                            coherence_score=quality.coherence_score,
+                            consistency_score=quality.consistency_score)
+                    else:
+                        tracker.phase_complete("quality_check")
+
                     if should_retry:
+                        tracker.set_retry(retry + 1, f"质量不达标(评分{quality.overall_score:.1f if quality else 'N/A'})")
                         feedback = retry_feedback
                         retry += 1
                         continue
 
+                    tracker.phase_start("postprocess")
                     chapter_data = await self._phase_postprocess(
                         chapter_data, context, task_id, rhythm_type, quality
                     )
+                    tracker.phase_complete("postprocess")
 
-                    return await self._phase_save_and_finalize(
+                    tracker.phase_start("save")
+                    result = await self._phase_save_and_finalize(
                         chapter_data, novel_id, chapter_number, task_id, self_check_result, quality
                     )
+                    tracker.phase_complete("save")
+                    tracker.finalize(True)
+
+                    if result:
+                        result["lifecycle"] = tracker.snapshot()
+
+                    return result
 
                 except Exception as inner_e:
                     logger.error(f"[Lifecycle:{task_id}] ❌ 第{chapter_number}章生成失败: {inner_e}")
+                    tracker.set_retry(retry, str(inner_e))
                     if not (self.config.auto_retry and retry < self.config.max_retries):
+                        tracker.finalize(False, str(inner_e))
                         return None
                     logger.info(f"[Lifecycle:{task_id}] 准备重试 ({retry + 1}/{self.config.max_retries})")
                     await asyncio.sleep(2)
                     retry += 1
                     feedback = ""
 
+            tracker.finalize(False, f"超过最大重试次数({self.config.max_retries})")
             return None
 
         finally:

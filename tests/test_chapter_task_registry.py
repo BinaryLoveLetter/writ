@@ -64,6 +64,7 @@ def _make_engine_for_phase_tests():
     engine._quality_threshold = 60
     engine._quality_self_check_threshold = 80
     engine._task_registry = ChapterTaskRegistry()
+    engine._lifecycles = {}
     return engine
 
 
@@ -160,5 +161,8 @@ async def test_generate_single_chapter_preserves_initial_retry_feedback(monkeypa
         quality_feedback="carry this feedback",
     )
 
-    assert result == {"chapter_number": 1, "word_count": 7}
+    assert result["chapter_number"] == 1
+    assert result["word_count"] == 7
+    assert "lifecycle" in result
+    assert result["lifecycle"]["success"] is True
     assert seen == {"feedback": "carry this feedback", "retry": 1}
