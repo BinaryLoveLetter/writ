@@ -970,6 +970,32 @@ class ChapterGenerationEngine:
         if knowledge_warnings:
             issues.append(f"知识边界矛盾：{'；'.join(knowledge_warnings[:3])}")
 
+        try:
+            from web.api.services.chapter_character_audit import audit_character_consistency
+            novel_id_ctx = context.get('novel', {}).get('id', '')
+            char_audit_issues = audit_character_consistency(content, context, novel_id_ctx)
+            for cai in char_audit_issues:
+                cat = "characterization"
+                subcat = cai.get("type", "character_inconsistency")
+                sev = cai.get("severity", "warning")
+                desc = cai.get("description", "")
+                ev = cai.get("evidence", "")
+                sug = cai.get("suggestion", "")
+                detailed_issues.append(QualityIssue(
+                    category=cat,
+                    subcategory=subcat,
+                    severity=sev,
+                    description=desc,
+                    evidence=ev,
+                    suggestion=sug,
+                ))
+                if sev == "critical":
+                    issues.append(desc)
+                elif sev == "warning":
+                    issues.append(f"[人物审计] {desc}")
+        except Exception as e:
+            logger.warning(f"人物一致性审计跳过: {e}")
+
         for ch in characters:
             name = ch.get('name', '')
             personality = ch.get('personality', '')

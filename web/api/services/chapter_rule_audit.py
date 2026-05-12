@@ -9,38 +9,23 @@ from typing import Any
 def rule_based_audit(content: str, context: dict[str, Any]) -> list[dict[str, Any]]:
     issues = []
 
+    try:
+        from web.api.services.chapter_character_audit import audit_character_consistency
+        char_audit_issues = audit_character_consistency(content, context)
+        for cai in char_audit_issues:
+            if cai.get("severity") == "critical":
+                issues.append(cai)
+            else:
+                issues.append(cai)
+    except Exception as e:
+        logger = __import__("logging").getLogger(__name__)
+        logger.warning(f"人物一致性审计跳过: {e}")
+
     truth_files = context.get("truth_files", {})
     character_matrix = truth_files.get("character_matrix", {})
     characters = character_matrix.get("characters", [])
-
-    dead_chars = []
-    for c in characters:
-        status = c.get("status", "")
-        if status in ("死亡", "dead", "已死亡", "阵亡", "陨落"):
-            name = c.get("name", "")
-            if name and len(name) >= 2:
-                dead_chars.append(name)
-
-    for name in dead_chars:
-        active_patterns = [
-            f"{name}说",
-            f"{name}道",
-            f"{name}笑",
-            f"{name}点头",
-            f"{name}站起",
-            f"{name}走",
-            f"{name}挥",
-            f"{name}握",
-        ]
-        for p in active_patterns:
-            if p in content:
-                issues.append({
-                    "type": "dead_character_active",
-                    "severity": "critical",
-                    "description": f"已死亡角色'{name}'出现主动行为：{p}",
-                    "evidence": p,
-                })
-                break
+    if not characters:
+        characters = context.get("characters", [])
 
     genre_profile = context.get("genre_profile", {})
     taboo_words = genre_profile.get("taboo", [])
