@@ -822,6 +822,112 @@ class BackgroundTaskManager:
             tasks.append(persisted)
         return tasks
 
+    async def get_phase_overview(self, task_id: str) -> Optional[Dict]:
+        """获取生成任务的阶段概览 — 基于 lifecycle tracker 和 task registry"""
+        progress = await progress_tracker.get_progress(task_id)
+        if not progress:
+            return None
+        config = self._task_configs.get(task_id)
+        novel_id = config.novel_id if config else None
+
+        current_chapter = progress.current_chapter or 0
+        total_chapters = progress.total_chapters or 0
+        status = progress.status.value if hasattr(progress.status, 'value') else str(progress.status)
+
+        phase_label_map = {
+            "prepare_context": "准备上下文",
+            "generate": "AI 生成",
+            "rule_audit": "规则审查",
+            "quality_check": "质量检查",
+            "postprocess": "后处理",
+            "save": "保存完成",
+        }
+
+        phases = []
+        error_summary = None
+        retry_count = 0
+        quality_score = None
+
+        if novel_id:
+            from web.api.services.chapter_task_registry import ChapterTaskRegistry
+            key = ChapterTaskRegistry.make_task_id(novel_id, current_chapter)
+
+            engine = self.get_engine(task_id)
+            active_lifecycle = engine.get_lifecycle(key) if engine else None
+            completed_lifecycle = self._completed_lifecycles.get(key)
+            lifecycle = active_lifecycle or completed_lifecycle
+
+            lifecycle_phase_states = {}
+            active_phase = None
+
+            if lifecycle and lifecycle.get("timeline"):
+                retry_count = lifecycle.get("retry_count", 0)
+                for evt in lifecycle["timeline"]:
+                    ph = evt.get("phase", "")
+                    st = evt.get("status", "")
+                    if ph in phase_label_map:
+                        if st == "completed" or st == "failed":
+                            lifecycle_phase_states[ph] = st
+                        if st == "failed":
+                            err = evt.get("error_summary", "")
+                            if err and not error_summary:
+                                error_summary = err
+                        score = evt.get("overall_score")
+                        if score is not None:
+                            quality_score = score
+
+            if engine:
+                active_tasks = engine.get_active_tasks()
+                for task_data in active_tasks.values():
+                    if task_data.get("chapter_number") == current_chapter:
+                        active_phase = task_data.get("phase")
+                        if active_phase and active_phase not in lifecycle_phase_states:
+                            lifecycle_phase_states[active_phase] = "active"
+                        break
+
+            phase_order = list(phase_label_map.keys())
+            past_completed = True
+            for ph in phase_order:
+                state = lifecycle_phase_states.get(ph, "pending")
+                if state == "completed":
+                    phases.append({
+                        "phase": ph, "label": phase_label_map[ph],
+                        "status": "completed",
+                    })
+                elif state == "failed":
+                    phases.append({
+                        "phase": ph, "label": phase_label_map[ph],
+                        "status": "failed",
+                    })
+                    past_completed = False
+                elif state == "active":
+                    phases.append({
+                        "phase": ph, "label": phase_label_map[ph],
+                        "status": "active",
+                    })
+                    past_completed = False
+                else:
+                    phases.append({
+                        "phase": ph, "label": phase_label_map[ph],
+                        "status": "pending",
+                    })
+
+            if not lifecycle:
+                phases = [{"phase": ph, "label": phase_label_map[ph], "status": "pending"} for ph in phase_order]
+
+        return {
+            "task_id": task_id,
+            "status": status,
+            "current_chapter": current_chapter,
+            "total_chapters": total_chapters,
+            "completed_chapters": len(progress.completed_chapters),
+            "failed_chapters": len(progress.failed_chapters),
+            "retry_count": retry_count,
+            "quality_score": quality_score,
+            "error_summary": error_summary,
+            "phases": phases,
+        }
+
     def _task_reliability_fields(self, task_id: str, progress: Optional[TaskProgress], status: str) -> Dict:
         now = datetime.now()
         last_update = progress.last_update_at if progress and progress.last_update_at else None

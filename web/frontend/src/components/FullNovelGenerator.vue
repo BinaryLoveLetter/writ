@@ -43,6 +43,11 @@
         </div>
       </div>
 
+      <GenerationTimeline
+        v-if="showProgressPanel"
+        :task-id="taskId"
+      />
+
       <GeneratorProgress
         v-if="showProgressPanel"
         :current-scale-label="currentScaleLabel"
@@ -87,6 +92,7 @@ import { computed, watch, onUnmounted } from 'vue'
 import { useGenerator } from '../composables/useGenerator'
 import GeneratorConfig from './GeneratorConfig.vue'
 import GeneratorProgress from './GeneratorProgress.vue'
+import GenerationTimeline from './GenerationTimeline.vue'
 
 const props = defineProps({
   novelId: { type: String, required: true },
@@ -100,6 +106,7 @@ const {
   selectedScale,
   volumeList,
   config,
+  taskId,
   isGenerating,
   cancelling,
   isPaused,

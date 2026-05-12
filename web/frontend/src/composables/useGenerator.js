@@ -742,6 +742,7 @@ export function useGenerator(novelId) {
     volumeList,
     config,
     isGenerating,
+    taskId,
     cancelling,
     isPaused,
     progressPercent,

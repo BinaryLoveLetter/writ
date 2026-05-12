@@ -1763,3 +1763,12 @@ async def get_chapter_lifecycle(novel_id: str, chapter_number: int):
     if lifecycle:
         return {"success": True, "data": lifecycle}
     raise HTTPException(status_code=404, detail="该章节尚未生成生命周期记录")
+
+
+@router.get("/tasks/{task_id}/phase-overview")
+async def get_task_phase_overview(task_id: str):
+    """获取生成任务的阶段概览 — 六阶段时间线 + 失败原因"""
+    overview = await task_manager.get_phase_overview(task_id)
+    if overview is None:
+        raise HTTPException(status_code=404, detail="任务不存在或进度不可用")
+    return {"success": True, "data": overview}

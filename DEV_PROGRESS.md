@@ -7,6 +7,13 @@
 
 ## 里程碑
 
+### M116: Web 生成流程面板 ✅
+- **Date**: 2026-05-13
+- **Summary**: Added `GenerationTimeline.vue` — a 6-phase vertical timeline component showing: 准备上下文 → AI 生成 → 规则审查 → 质量检查 → 后处理 → 保存完成. Each phase shows status (completed/active/failed/pending) with icons, quality scores for the quality_check phase, sanitized failure reasons, and retry count. Backend: new `GET /generator/tasks/{task_id}/phase-overview` endpoint that combines lifecycle tracker data with task registry state. Integrated into `FullNovelGenerator.vue` alongside GeneratorProgress. Zero content/prompt/API payload/key leakage verified.
+- **Changed files**: `web/api/services/task_manager.py` (new `get_phase_overview`), `web/api/routes/generator.py` (new route), `web/frontend/src/components/GenerationTimeline.vue` (new), `web/frontend/src/components/FullNovelGenerator.vue`, `web/frontend/src/composables/useGenerator.js` (export taskId), `web/frontend/src/tests/generation-timeline.test.js` (new), `DEV_PROGRESS.md`
+- **Verification**: 8 new frontend tests; 82 total passing (14 files); `npm run build` passed; `py_compile` backend OK.
+- **Commit**: Included in this round.
+
 ### M115: 章节生成生命周期追踪 ✅
 - **Date**: 2026-05-13
 - **Summary**: Added `ChapterLifecycleTracker` — a metadata-only event recorder that tracks all 6 phases of chapter generation (prepare_context → generate → rule_audit → quality_check → postprocess → save). Each event records phase, status (started/completed/failed), timestamp, duration, quality scores, retry count, retry reason, and sanitized error summaries. Zero content/prompt/API payload/key leakage. Integrated into `ChapterGenerationEngine._lifecycles`, exposed via `GET /api/generator/lifecycle/{novel_id}/{chapter_number}` endpoint, persisted through `task_manager._completed_lifecycles` for post-completion retrieval. Error sanitization strips API keys (`sk-` prefix), local paths (`C:\...`), and OS paths.
