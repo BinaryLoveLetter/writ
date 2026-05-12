@@ -69,6 +69,7 @@
     </div>
 
     <CharacterStatusCards :novel-id="novelId" />
+    <CharacterIssuesPanel :novel-id="novelId" />
 
     <GothicModal v-model="showDialog" :title="isEditing ? '编辑角色' : '创建新角色'">
       <div class="form-group">
@@ -206,6 +207,7 @@ import { usePresetStore } from '../stores/preset'
 import { useNovelStore } from '../stores/novel'
 import EmptyState from '../components/EmptyState.vue'
 import CharacterStatusCards from '../components/CharacterStatusCards.vue'
+import CharacterIssuesPanel from '../components/CharacterIssuesPanel.vue'
 import GothicModal from '../components/GothicModal.vue'
 
 const route = useRoute()

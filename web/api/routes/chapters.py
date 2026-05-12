@@ -1034,3 +1034,308 @@ def delete_chapter(chapter_id: str):
         raise HTTPException(status_code=404, detail="章节不存在")
     execute_query("DELETE FROM chapters WHERE id = ?", (chapter_id,))
     return {"success": True, "data": {"message": "章节已删除"}}
+
+
+class CharacterIssueRevisionRequest(BaseModel):
+    chapter_number: int = Field(..., ge=1)
+    issue_type: str = ""
+    issue_description: str = ""
+    confirm_llm: bool = False
+
+
+class CharacterIssueApplyRequest(BaseModel):
+    chapter_number: int = Field(..., ge=1)
+    draft_content: str
+    confirm_apply: bool = False
+
+
+@router.get("/character-issues/{novel_id}")
+def get_character_consistency_issues(novel_id: str):
+    """M119：扫描全部章节的人物一致性问题"""
+    from web.api.services.chapter_character_audit import audit_character_consistency
+
+    try:
+        novel = fetch_one("SELECT id, title FROM novels WHERE id = ?", (novel_id,))
+        if not novel:
+            raise HTTPException(status_code=404, detail="小说不存在")
+
+        chapters = fetch_all(
+            """SELECT c.id, c.chapter_number, c.title, c.content, c.word_count
+               FROM chapters c
+               WHERE c.novel_id = ?
+               ORDER BY c.chapter_number""",
+            (novel_id,),
+        )
+        if not chapters:
+            return {"success": True, "data": {"total_chapters": 0, "issues_count": 0, "chapters": []}}
+
+        characters = fetch_all(
+            "SELECT * FROM characters WHERE novel_id = ?",
+            (novel_id,),
+        )
+
+        dynamic_states = {}
+        state_rows = fetch_all(
+            """SELECT cds.character_name, cds.ability_status, cds.emotional_state
+               FROM character_dynamic_state cds
+               WHERE cds.novel_id = ?
+               ORDER BY cds.id DESC""",
+            (novel_id,),
+        )
+        seen = set()
+        for row in state_rows:
+            name = row.get("character_name", "")
+            if name and name not in seen:
+                seen.add(name)
+                dynamic_states[name] = {
+                    "ability_status": row.get("ability_status", ""),
+                    "emotional_state": row.get("emotional_state", ""),
+                }
+
+        context = {
+            "truth_files": {"character_matrix": {"characters": [
+                {k: v for k, v in c.items() if k != "content"} for c in characters
+            ]}},
+            "character_dynamic_states": dynamic_states,
+            "novel": {"id": novel_id},
+        }
+
+        chapter_issues: list[dict[str, Any]] = []
+        total_issues = 0
+
+        for ch in chapters:
+            content = ch.get("content") or ""
+            if not content.strip():
+                chapter_issues.append({
+                    "chapter_id": ch.get("id"),
+                    "chapter_number": ch.get("chapter_number"),
+                    "title": ch.get("title"),
+                    "word_count": ch.get("word_count"),
+                    "issues": [],
+                    "has_issues": False,
+                    "has_critical": False,
+                    "issues_count": 0,
+                })
+                continue
+
+            issues = audit_character_consistency(content, context, novel_id)
+            has_critical = any(i["severity"] == "critical" for i in issues)
+            chapter_issues.append({
+                "chapter_id": ch.get("id"),
+                "chapter_number": ch.get("chapter_number"),
+                "title": ch.get("title"),
+                "word_count": ch.get("word_count"),
+                "issues": issues,
+                "has_issues": len(issues) > 0,
+                "has_critical": has_critical,
+                "issues_count": len(issues),
+            })
+            total_issues += len(issues)
+
+        return {
+            "success": True,
+            "data": {
+                "novel_id": novel_id,
+                "novel_title": novel.get("title"),
+                "total_chapters": len(chapters),
+                "chapters_with_issues": sum(1 for c in chapter_issues if c["has_issues"]),
+                "chapters_with_critical": sum(1 for c in chapter_issues if c["has_critical"]),
+                "total_issues": total_issues,
+                "chapters": chapter_issues,
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取人物一致性问题失败: {e}")
+        raise HTTPException(status_code=500, detail="获取人物一致性问题失败")
+
+
+@router.post("/character-issues/{novel_id}/revision-draft")
+async def generate_character_issue_revision_draft(novel_id: str, req: CharacterIssueRevisionRequest):
+    """M119：生成人物一致性问题的修订草稿（不自动覆盖正文）"""
+    if not req.confirm_llm:
+        raise HTTPException(status_code=400, detail="修订草稿生成需要 confirm_llm=true")
+
+    try:
+        novel = fetch_one("SELECT id, title, genre FROM novels WHERE id = ?", (novel_id,))
+        if not novel:
+            raise HTTPException(status_code=404, detail="小说不存在")
+
+        chapter = await async_fetch_one(
+            """SELECT id, chapter_number, title, content, word_count
+               FROM chapters
+               WHERE novel_id = ? AND chapter_number = ?""",
+            (novel_id, req.chapter_number),
+        )
+        if not chapter:
+            raise HTTPException(status_code=404, detail="章节不存在")
+
+        content = chapter.get("content") or ""
+        if not content.strip():
+            raise HTTPException(status_code=400, detail="章节内容为空")
+
+        character_context_parts = []
+        characters = await async_fetch_all(
+            "SELECT name, personality, power_level, relationships, status FROM characters WHERE novel_id = ?",
+            (novel_id,),
+        )
+        for c in characters:
+            parts = [f"角色：{c.get('name', '')}"]
+            if c.get("personality"):
+                parts.append(f"性格：{c.get('personality')}")
+            if c.get("power_level"):
+                parts.append(f"实力：{c.get('power_level')}")
+            if c.get("relationships"):
+                parts.append(f"关系：{c.get('relationships')}")
+            if c.get("status") and c.get("status") != "存活":
+                parts.append(f"状态：{c.get('status')}")
+            character_context_parts.append("；".join(parts))
+
+        character_context = "\n".join(character_context_parts)
+
+        issue_context = f"问题类型：{req.issue_type}\n问题描述：{req.issue_description}"
+
+        prompt = f"""修正以下网文章节中的人物一致性问题。
+
+人物设定：
+{character_context}
+
+需要修正的问题：
+{issue_context}
+
+规则：
+- 保持章节事件、连续性、角色意图和结尾不变
+- 仅修正与人物设定不符的部分
+- 不要添加分析、标题、markdown标记或解释
+- 只返回修正后的完整章节正文
+
+小说：{novel.get('title') or ''}
+类型：{novel.get('genre') or ''}
+第{chapter.get('chapter_number')}章：{chapter.get('title') or ''}
+
+当前章节：
+{content}
+"""
+
+        import asyncio
+        loop = asyncio.get_running_loop()
+        llm = LLMClient()
+
+        draft_content = await loop.run_in_executor(
+            None,
+            lambda: llm.generate_text(
+                prompt=prompt,
+                system_prompt=(
+                    "你是一位专业的网文编辑，擅长修正人物一致性错误。"
+                    "只返回修正后的完整章节正文，不要添加任何分析或标记。"
+                ),
+                max_tokens=8000,
+                temperature=0.55,
+            ),
+        )
+        draft_content = (draft_content or "").strip()
+        if not draft_content:
+            raise HTTPException(status_code=500, detail="修订草稿生成为空")
+
+        return {
+            "success": True,
+            "data": {
+                "novel_id": novel_id,
+                "chapter_id": chapter.get("id") or "",
+                "chapter_number": int(chapter.get("chapter_number") or req.chapter_number),
+                "title": chapter.get("title") or "",
+                "issue_type": req.issue_type,
+                "issue_description": req.issue_description,
+                "draft_only": True,
+                "saved": False,
+                "original_word_count": int(chapter.get("word_count") or len(content)),
+                "draft_word_count": len(draft_content),
+                "draft_content": draft_content,
+                "safeguards": {
+                    "does_not_overwrite_chapter": True,
+                    "requires_manual_apply": True,
+                },
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"生成人物一致性修订草稿失败: {e}")
+        raise HTTPException(status_code=500, detail=f"生成修订草稿失败: {str(e)}")
+
+
+@router.post("/character-issues/{novel_id}/revision-apply")
+async def apply_character_issue_revision(novel_id: str, req: CharacterIssueApplyRequest):
+    """M119：人工确认后应用人物一致性修订，保留回滚快照"""
+    if not req.confirm_apply:
+        raise HTTPException(status_code=400, detail="应用修订需要 confirm_apply=true")
+
+    draft_content = (req.draft_content or "").strip()
+    if not draft_content:
+        raise HTTPException(status_code=400, detail="draft_content 为空")
+
+    try:
+        novel = fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,))
+        if not novel:
+            raise HTTPException(status_code=404, detail="小说不存在")
+
+        chapter = await async_fetch_one(
+            """SELECT id, chapter_number, title, content, word_count
+               FROM chapters
+               WHERE novel_id = ? AND chapter_number = ?""",
+            (novel_id, req.chapter_number),
+        )
+        if not chapter:
+            raise HTTPException(status_code=404, detail="章节不存在")
+
+        before_content = chapter.get("content") or ""
+        if not before_content.strip():
+            raise HTTPException(status_code=400, detail="章节内容为空")
+
+        from web.api.services.chapter_self_check_plan import _save_revision_snapshot_and_apply, _utc_now
+        from datetime import datetime, timezone
+
+        revision_id = f"rev_char_{uuid4().hex}"
+        applied_at = _utc_now()
+        word_count_before = int(chapter.get("word_count") or len(before_content))
+        word_count_after = len(draft_content)
+
+        _save_revision_snapshot_and_apply(
+            revision_id=revision_id,
+            novel_id=novel_id,
+            chapter=chapter,
+            before_content=before_content,
+            after_content=draft_content,
+            before_word_count=word_count_before,
+            after_word_count=word_count_after,
+            before_summary={"source": "character_consistency_revision"},
+            applied_at=applied_at,
+        )
+
+        return {
+            "success": True,
+            "data": {
+                "revision_id": revision_id,
+                "novel_id": novel_id,
+                "chapter_id": chapter.get("id") or "",
+                "chapter_number": int(chapter.get("chapter_number") or req.chapter_number),
+                "title": chapter.get("title") or "",
+                "saved": True,
+                "draft_applied": True,
+                "snapshot_created": True,
+                "rollback_available": True,
+                "word_count_before": word_count_before,
+                "word_count_after": word_count_after,
+                "applied_at": applied_at,
+                "safeguards": {
+                    "before_content_snapshot_saved": True,
+                    "rollback_requires_confirmation": True,
+                },
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"应用人物一致性修订失败: {e}")
+        raise HTTPException(status_code=500, detail=f"应用修订失败: {str(e)}")
