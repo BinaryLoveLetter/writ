@@ -166,3 +166,53 @@ async def test_generate_single_chapter_preserves_initial_retry_feedback(monkeypa
     assert "lifecycle" in result
     assert result["lifecycle"]["success"] is True
     assert seen == {"feedback": "carry this feedback", "retry": 1}
+
+
+async def test_generate_single_chapter_quality_retry_does_not_break_lifecycle():
+    engine = _make_engine_for_phase_tests()
+    seen_feedback = []
+
+    engine._make_task_id = lambda novel_id, chapter_number: "task-1"
+    engine._register_task = lambda task_id, chapter_number, novel_id: None
+    engine._cleanup_task = lambda task_id: None
+
+    async def fake_prepare(novel_id, chapter_number, task_id):
+        return {"novel": {"id": novel_id}}, "normal"
+
+    async def fake_generate(context, chapter_number, novel_id, task_id, feedback):
+        seen_feedback.append(feedback)
+        return {"title": "Chapter", "content": "content", "word_count": 7}
+
+    engine._phase_prepare_context = fake_prepare
+    engine._phase_generate = fake_generate
+    engine._phase_rule_audit = lambda chapter_data, context, task_id, retry: None
+
+    low_quality = ChapterQuality(
+        ai_score=70,
+        coherence_score=45,
+        consistency_score=40,
+        overall_score=42,
+        detailed_issues=[],
+    )
+
+    async def fake_quality(chapter_data, context, chapter_number, task_id, retry):
+        if retry == 0:
+            return chapter_data, low_quality, None, True, "quality feedback"
+        return chapter_data, None, None, False, ""
+
+    async def fake_postprocess(chapter_data, context, task_id, rhythm_type, quality):
+        return chapter_data
+
+    async def fake_save(chapter_data, novel_id, chapter_number, task_id, self_check_result, quality):
+        return {"chapter_number": chapter_number, "word_count": chapter_data["word_count"]}
+
+    engine._phase_quality_check = fake_quality
+    engine._phase_postprocess = fake_postprocess
+    engine._phase_save_and_finalize = fake_save
+
+    result = await engine.generate_single_chapter(1, "novel-1")
+
+    assert result["chapter_number"] == 1
+    assert seen_feedback == ["", "quality feedback"]
+    assert result["lifecycle"]["retry_count"] == 1
+    assert result["lifecycle"]["retry_reason"] == "quality feedback"

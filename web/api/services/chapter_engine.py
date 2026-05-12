@@ -189,7 +189,8 @@ class ChapterGenerationEngine:
                         tracker.phase_complete("quality_check")
 
                     if should_retry:
-                        tracker.set_retry(retry + 1, f"质量不达标(评分{quality.overall_score:.1f if quality else 'N/A'})")
+                        score_label = f"{quality.overall_score:.1f}" if quality else "N/A"
+                        tracker.set_retry(retry + 1, f"质量不达标(评分{score_label})")
                         feedback = retry_feedback
                         retry += 1
                         continue

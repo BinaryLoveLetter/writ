@@ -858,6 +858,7 @@ class BackgroundTaskManager:
             lifecycle = active_lifecycle or completed_lifecycle
 
             lifecycle_phase_states = {}
+            lifecycle_phase_details = {}
             active_phase = None
 
             if lifecycle and lifecycle.get("timeline"):
@@ -866,8 +867,10 @@ class BackgroundTaskManager:
                     ph = evt.get("phase", "")
                     st = evt.get("status", "")
                     if ph in phase_label_map:
-                        if st == "completed" or st == "failed":
+                        if st in {"completed", "failed"}:
                             lifecycle_phase_states[ph] = st
+                        elif st == "started":
+                            lifecycle_phase_states[ph] = "active"
                         if st == "failed":
                             err = evt.get("error_summary", "")
                             if err and not error_summary:
@@ -875,12 +878,34 @@ class BackgroundTaskManager:
                         score = evt.get("overall_score")
                         if score is not None:
                             quality_score = score
+                        if st in {"completed", "failed", "started"}:
+                            detail = lifecycle_phase_details.setdefault(ph, {})
+                            duration_ms = evt.get("duration_ms")
+                            if duration_ms is not None:
+                                detail["duration_ms"] = duration_ms
+                            for score_field in (
+                                "overall_score",
+                                "ai_score",
+                                "coherence_score",
+                                "consistency_score",
+                            ):
+                                score_value = evt.get(score_field)
+                                if score_value is not None:
+                                    detail[score_field] = score_value
 
             if engine:
+                phase_aliases = {
+                    "rate_limited": "prepare_context",
+                    "context_fork": "prepare_context",
+                    "generating": "generate",
+                    "quality_check": "quality_check",
+                    "saving": "save",
+                    "completed": "save",
+                }
                 active_tasks = engine.get_active_tasks()
                 for task_data in active_tasks.values():
                     if task_data.get("chapter_number") == current_chapter:
-                        active_phase = task_data.get("phase")
+                        active_phase = phase_aliases.get(task_data.get("phase"), task_data.get("phase"))
                         if active_phase and active_phase not in lifecycle_phase_states:
                             lifecycle_phase_states[active_phase] = "active"
                         break
@@ -889,28 +914,22 @@ class BackgroundTaskManager:
             past_completed = True
             for ph in phase_order:
                 state = lifecycle_phase_states.get(ph, "pending")
+                phase_item = {
+                    "phase": ph,
+                    "label": phase_label_map[ph],
+                    "status": state if state in {"completed", "failed", "active"} else "pending",
+                }
+                phase_item.update(lifecycle_phase_details.get(ph, {}))
                 if state == "completed":
-                    phases.append({
-                        "phase": ph, "label": phase_label_map[ph],
-                        "status": "completed",
-                    })
+                    phases.append(phase_item)
                 elif state == "failed":
-                    phases.append({
-                        "phase": ph, "label": phase_label_map[ph],
-                        "status": "failed",
-                    })
+                    phases.append(phase_item)
                     past_completed = False
                 elif state == "active":
-                    phases.append({
-                        "phase": ph, "label": phase_label_map[ph],
-                        "status": "active",
-                    })
+                    phases.append(phase_item)
                     past_completed = False
                 else:
-                    phases.append({
-                        "phase": ph, "label": phase_label_map[ph],
-                        "status": "pending",
-                    })
+                    phases.append(phase_item)
 
             if not lifecycle:
                 phases = [{"phase": ph, "label": phase_label_map[ph], "status": "pending"} for ph in phase_order]

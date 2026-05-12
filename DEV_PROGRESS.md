@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M120+review-fix: Phase 14 implementation review and observability hardening ✅
+- **Date**: 2026-05-13
+- **Summary**: Reviewed the completed Phase 14 implementation against the planned M115-M120 workflow. The planned scope is present: chapter lifecycle tracking, Web generation timeline, dynamic character status center, character consistency audit, character issue revision loop, and regression validation. Self-review found and fixed two backend observability/stability gaps.
+- **Fixes**: Fixed the quality-retry lifecycle reason formatting path in `ChapterGenerationEngine.generate_single_chapter()` so low-score retry handling cannot fail while recording the retry reason. Hardened `BackgroundTaskManager.get_phase_overview()` so Web generation timeline receives lifecycle `started` events as `active`, includes phase `duration_ms`, and carries quality metrics (`overall_score`, `ai_score`, `coherence_score`, `consistency_score`) from lifecycle events.
+- **Changed files**: `web/api/services/chapter_engine.py`, `web/api/services/task_manager.py`, `tests/test_chapter_task_registry.py`, `tests/test_task_phase_overview.py`, `DEV_PROGRESS.md`
+- **Verification**: `python -m py_compile web/api/services/chapter_engine.py web/api/services/task_manager.py tests/test_chapter_task_registry.py tests/test_task_phase_overview.py` passed; `pytest -q tests/test_chapter_task_registry.py tests/test_task_phase_overview.py tests/test_chapter_lifecycle_tracker.py --basetemp=.tmp\pytest_phase14_review_core2 -p no:cacheprovider` = 23 passed; `pytest -q tests/test_character_dynamic_state.py tests/test_character_consistency_audit.py tests/test_character_issues_closed_loop.py tests/test_rule_audit.py tests/test_chapter_self_check_plan.py tests/test_ai_self_check_persistence.py tests/test_api_smoke.py tests/test_chapter_quality_metrics.py tests/test_chapter_task_registry.py tests/test_chapter_lifecycle_tracker.py tests/test_task_phase_overview.py --basetemp=.tmp\pytest_phase14_review_full -p no:cacheprovider` = 109 passed; `npm test -- --run src/tests/generation-timeline.test.js` = 8 passed; `npm test -- --run` = 82 passed; `npm run build` passed.
+- **Self-review**: No real MiniMax call was made in this round. No API key, provider secret, manuscript text, prompt payload, provider payload, `.env.local`, `.tmp` report, SQLite database, log, screenshot, or build artifact is intended for commit. Character issue revision still intentionally requires `confirm_llm=true` before sending chapter text to the configured LLM provider.
+- **Current position / next step**: Phase 14 meets the planned M115-M120 requirements after this hardening patch. Next recommended slice: a browser-level visual smoke check for the Characters page and Full Novel Generator timeline using mock API data, then a small real-key MiniMax sample only if model behavior needs validation.
+- **Commit**: Included in this round git commit after security scan.
+
 ### M120: Phase 14 全流程回归与阶段验收 ✅
 - **Date**: 2026-05-13
 - **Summary**: Phase 14 (M117-M119) 全面回归验收。86项后端测试全部通过，前端 build 成功，密钥扫描零泄露，新增 `status` 列迁移 (v15)。Mock 全流程覆盖：创建小说→4角色（含死亡角色）→章节写入→自检队列→人物动态状态→写入状态→一致性扫描（检出死角色/性格突变/能力连跳/关系反转/称呼混淆 5类问题）→修订闭环安全护栏验证。
