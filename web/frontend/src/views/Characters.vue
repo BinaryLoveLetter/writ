@@ -68,6 +68,8 @@
       </div>
     </div>
 
+    <CharacterStatusCards :novel-id="novelId" />
+
     <GothicModal v-model="showDialog" :title="isEditing ? '编辑角色' : '创建新角色'">
       <div class="form-group">
         <label>姓名 *</label>
@@ -203,6 +205,7 @@ import { useConfirm } from '../composables/useConfirm'
 import { usePresetStore } from '../stores/preset'
 import { useNovelStore } from '../stores/novel'
 import EmptyState from '../components/EmptyState.vue'
+import CharacterStatusCards from '../components/CharacterStatusCards.vue'
 import GothicModal from '../components/GothicModal.vue'
 
 const route = useRoute()

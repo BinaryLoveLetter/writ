@@ -29,7 +29,7 @@ from web.api.services.quality_prompts import (
 )
 from web.api.services.chapter_character_format import format_character_info
 from web.api.services.chapter_context_hygiene import ContextHygienePipeline
-from web.api.services.chapter_memory_extractors import extract_character_states, extract_foreshadowing
+from web.api.services.chapter_memory_extractors import extract_character_states, extract_foreshadowing, extract_dynamic_character_states
 from web.api.services.chapter_plot_repetition import check_plot_repetition
 from web.api.services.chapter_quality_thresholds import resolve_quality_thresholds
 from web.api.services.chapter_quality_metrics import calc_coherence, calc_consistency
@@ -1317,6 +1317,7 @@ class ChapterGenerationEngine:
                 logger.warning(f"记忆系统更新失败，回退到旧逻辑: {me}")
                 self._extract_character_states(novel_id, chapter_number, chapter_data['content'])
                 self._extract_foreshadowing(novel_id, chapter_number, chapter_data['content'])
+                self._extract_dynamic_states(novel_id, chapter_number, chapter_data['content'])
         except Exception as e:
             logger.error(f"保存章节失败: {e}")
 
@@ -1327,6 +1328,10 @@ class ChapterGenerationEngine:
     @staticmethod
     def _extract_foreshadowing(novel_id: str, chapter_number: int, content: str):
         extract_foreshadowing(novel_id, chapter_number, content)
+
+    @staticmethod
+    def _extract_dynamic_states(novel_id: str, chapter_number: int, content: str):
+        extract_dynamic_character_states(novel_id, chapter_number, content)
     
     async def _agent_collaborative_revise(self, chapter_data: Dict, context: Dict, issues: list) -> Dict:
         from web.api.services.agents import CriticAgent, EditorAgent, VerifierAgent

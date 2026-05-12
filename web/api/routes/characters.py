@@ -313,3 +313,125 @@ async def delete_character(character_id: str):
     except Exception as e:
         logger.error(f"删除角色失败: {e}")
         raise HTTPException(status_code=500, detail="删除角色失败")
+
+
+# ── M117：人物动态状态 API ──
+
+class CharacterStatusUpdate(BaseModel):
+    character_id: str
+    current_goal: str = ""
+    location: str = ""
+    emotional_state: str = ""
+    ability_status: str = ""
+    relationship_changes: str = ""
+    chapter_number: int = 0
+    source: str = "manual"
+
+
+@router.get("/status/{novel_id}")
+async def get_character_status_summary(novel_id: str):
+    """获取小说所有人物的最新动态状态摘要"""
+    try:
+        characters = await async_fetch_all(
+            "SELECT id, name, role FROM characters WHERE novel_id = ? ORDER BY name",
+            (novel_id,)
+        )
+        result = []
+        for ch in characters:
+            latest = await async_fetch_one(
+                """SELECT current_goal, location, emotional_state, ability_status,
+                   relationship_changes, chapter_number, source, created_at
+                   FROM character_dynamic_state
+                   WHERE character_id = ?
+                   ORDER BY id DESC LIMIT 1""",
+                (ch["id"],)
+            )
+            status_data = {}
+            if latest:
+                status_data = {
+                    "current_goal": latest.get("current_goal", ""),
+                    "location": latest.get("location", ""),
+                    "emotional_state": latest.get("emotional_state", ""),
+                    "ability_status": latest.get("ability_status", ""),
+                    "relationship_changes": latest.get("relationship_changes", ""),
+                    "chapter_number": latest.get("chapter_number", 0),
+                    "source": latest.get("source", "manual"),
+                    "updated_at": latest.get("created_at", ""),
+                }
+            result.append({
+                "id": ch["id"],
+                "name": ch["name"],
+                "role": ch["role"],
+                "has_dynamic_status": bool(latest),
+                "status": status_data,
+            })
+        return {"success": True, "data": result}
+    except Exception as e:
+        logger.error(f"获取人物状态失败: {e}")
+        raise HTTPException(status_code=500, detail="获取人物状态失败")
+
+
+@router.post("/status")
+async def update_character_status(status: CharacterStatusUpdate):
+    """手动更新人物动态状态"""
+    try:
+        existing = await async_fetch_one(
+            "SELECT id FROM characters WHERE id = ?", (status.character_id,)
+        )
+        if not existing:
+            raise HTTPException(status_code=404, detail="角色不存在")
+
+        ch = await async_fetch_one(
+            "SELECT name, novel_id FROM characters WHERE id = ?",
+            (status.character_id,)
+        )
+        await async_execute_query(
+            """INSERT INTO character_dynamic_state
+               (novel_id, character_id, character_name, chapter_number,
+                current_goal, location, emotional_state, ability_status,
+                relationship_changes, source)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (ch["novel_id"], status.character_id, ch["name"],
+             status.chapter_number, status.current_goal, status.location,
+             status.emotional_state, status.ability_status,
+             status.relationship_changes, status.source or "manual")
+        )
+        return {"success": True, "data": {"message": "状态更新成功"}}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"更新角色状态失败: {e}")
+        raise HTTPException(status_code=500, detail="更新角色状态失败")
+
+
+@router.post("/status/manual/{character_id}")
+async def set_manual_character_status(character_id: str, payload: dict):
+    """M117：手动设置/更新人物动态状态"""
+    try:
+        existing = await async_fetch_one(
+            "SELECT id, name, novel_id FROM characters WHERE id = ?", (character_id,)
+        )
+        if not existing:
+            raise HTTPException(status_code=404, detail="角色不存在")
+
+        await async_execute_query(
+            """INSERT INTO character_dynamic_state
+               (novel_id, character_id, character_name, chapter_number,
+                current_goal, location, emotional_state, ability_status,
+                relationship_changes, source)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (existing["novel_id"], character_id, existing["name"],
+             payload.get("chapter_number", 0),
+             payload.get("current_goal", ""),
+             payload.get("location", ""),
+             payload.get("emotional_state", ""),
+             payload.get("ability_status", ""),
+             payload.get("relationship_changes", ""),
+             "manual")
+        )
+        return {"success": True, "data": {"message": "手动状态保存成功"}}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"手动设置角色状态失败: {e}")
+        raise HTTPException(status_code=500, detail="手动设置角色状态失败")

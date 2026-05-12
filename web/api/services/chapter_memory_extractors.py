@@ -114,3 +114,123 @@ def extract_foreshadowing(novel_id: str, chapter_number: int, content: str) -> N
             )
     except Exception as e:
         logger.warning(f"伏笔自动提取失败: {e}")
+
+
+def extract_dynamic_character_states(novel_id: str, chapter_number: int, content: str) -> None:
+    """M117：从章节内容中提取人物动态状态（目标/位置/情绪/能力/关系变化）"""
+    try:
+        characters = fetch_all(
+            "SELECT id, name FROM characters WHERE novel_id = ?", (novel_id,)
+        )
+        if not characters:
+            return
+
+        location_markers = {
+            "到达", "来到", "进入", "返回", "抵达", "离开", "前往",
+            "在...", "来到...", "走进...",
+        }
+        emotion_map = {
+            "愤怒": ["愤怒", "怒火", "暴怒", "怒气"],
+            "悲伤": ["悲伤", "悲痛", "哭泣", "流泪", "伤心"],
+            "恐惧": ["恐惧", "害怕", "惊恐", "畏惧"],
+            "平静": ["平静", "冷静", "淡定", "从容"],
+            "激动": ["激动", "兴奋", "狂喜", "欣喜"],
+            "紧张": ["紧张", "焦虑", "不安", "忐忑"],
+            "坚定": ["坚定", "决然", "毅然", "果断"],
+            "消沉": ["消沉", "失落", "沮丧", "颓废"],
+        }
+        ability_keywords = {
+            "受伤": ["受伤", "重伤", "负伤", "流血"],
+            "突破": ["突破", "进阶", "觉醒", "领悟"],
+            "虚弱": ["虚弱", "力竭", "透支", "耗尽"],
+            "增强": ["增强", "提升", "进化", "强化"],
+        }
+        goal_patterns = ["目标是", "想要", "决心", "决定", "计划", "打算"]
+        relationship_changes = ["结盟", "背叛", "和解", "反目", "结识", "决裂", "联手", "敌对"]
+
+        for ch in characters:
+            name = ch["name"]
+            if not name or name not in content:
+                continue
+
+            ctx_start = content.find(name)
+            ctx_before = content[max(0, ctx_start - 200):ctx_start]
+            ctx_after = content[ctx_start:min(len(content), ctx_start + 500)]
+            near_context = ctx_before + ctx_after
+
+            location = ""
+            for marker in location_markers:
+                idx = near_context.find(marker)
+                if idx >= 0:
+                    end = min(len(near_context), idx + 40)
+                    location = near_context[idx:end].replace("\n", " ").strip()[:40]
+                    if location:
+                        break
+
+            emotional_state = ""
+            for emotion, keywords in emotion_map.items():
+                for kw in keywords:
+                    if kw in near_context:
+                        emotional_state = emotion
+                        break
+                if emotional_state:
+                    break
+
+            ability_status = ""
+            for status_type, keywords in ability_keywords.items():
+                for kw in keywords:
+                    if kw in near_context:
+                        ability_status = status_type
+                        break
+                if ability_status:
+                    break
+
+            goal = ""
+            for pattern in goal_patterns:
+                idx = near_context.find(pattern)
+                if idx >= 0:
+                    end = min(len(near_context), idx + 50)
+                    goal = near_context[idx:end].replace("\n", " ").strip()[:50]
+                    if goal:
+                        break
+
+            rel_changes = ""
+            for rel in relationship_changes:
+                if rel in near_context:
+                    idx = near_context.find(rel)
+                    end = min(len(near_context), idx + 30)
+                    rel_changes = near_context[idx:end].replace("\n", " ").strip()[:30]
+                    break
+
+            if any([location, emotional_state, ability_status, goal, rel_changes]):
+                changed = False
+                if location:
+                    old = fetch_one(
+                        'SELECT location FROM character_dynamic_state WHERE character_id = ? ORDER BY id DESC LIMIT 1',
+                        (ch["id"],)
+                    )
+                    if not old or old.get("location") != location:
+                        changed = True
+                if emotional_state and not changed:
+                    old = fetch_one(
+                        'SELECT emotional_state FROM character_dynamic_state WHERE character_id = ? ORDER BY id DESC LIMIT 1',
+                        (ch["id"],)
+                    )
+                    if not old or old.get("emotional_state") != emotional_state:
+                        changed = True
+
+                if changed or (not fetch_one(
+                    'SELECT id FROM character_dynamic_state WHERE character_id = ?',
+                    (ch["id"],)
+                )):
+                    execute_query(
+                        """INSERT INTO character_dynamic_state
+                           (novel_id, character_id, character_name, chapter_number,
+                            current_goal, location, emotional_state, ability_status,
+                            relationship_changes, source)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto_extracted')""",
+                        (novel_id, ch["id"], name, chapter_number,
+                         goal, location, emotional_state, ability_status, rel_changes)
+                    )
+    except Exception as e:
+        logger.warning(f"人物动态状态提取失败: {e}")

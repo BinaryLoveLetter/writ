@@ -166,7 +166,27 @@ def init_db():
             FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
         )
     """)
-    
+
+    # 人物动态状态表（M117：人物状态中心）
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS character_dynamic_state (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            novel_id TEXT NOT NULL,
+            character_id TEXT NOT NULL,
+            character_name TEXT NOT NULL,
+            chapter_number INTEGER NOT NULL DEFAULT 0,
+            current_goal TEXT DEFAULT '',
+            location TEXT DEFAULT '',
+            emotional_state TEXT DEFAULT '',
+            ability_status TEXT DEFAULT '',
+            relationship_changes TEXT DEFAULT '',
+            source TEXT DEFAULT 'manual',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
+        )
+    """)
+
     # 小说记忆表（用于长篇连贯性）
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS novel_memory (
