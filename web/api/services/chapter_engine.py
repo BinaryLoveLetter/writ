@@ -996,28 +996,6 @@ class ChapterGenerationEngine:
         except Exception as e:
             logger.warning(f"人物一致性审计跳过: {e}")
 
-        for ch in characters:
-            name = ch.get('name', '')
-            personality = ch.get('personality', '')
-            if name and personality and name in content:
-                char_lines = [l for l in content.split('\n') if name in l]
-                if char_lines:
-                    quiet_traits = ['冷酷', '沉默', '寡言', '冷漠', '沉稳']
-                    loud_traits = ['热情', '开朗', '活泼', '乐观', '豪爽']
-                    has_quiet = any(t in personality for t in quiet_traits)
-                    has_loud = any(t in personality for t in loud_traits)
-                    exclamations = sum(1 for l in char_lines if '！' in l or '!' in l)
-                    if has_quiet and exclamations > len(char_lines) * 0.6:
-                        evidence = _extract_evidence(content, name, 60)
-                        detailed_issues.append(QualityIssue(
-                            category="characterization",
-                            subcategory="personality_drift",
-                            severity="warning",
-                            description=f"{name}性格偏移：设定为{personality[:10]}，但对话过于激动",
-                            evidence=evidence,
-                            suggestion=f"调整{name}的对话语气，使其符合{personality[:10]}的性格"
-                        ))
-
         resource_ledger = truth_files.get('resource_ledger', {})
         consumed = [it for it in resource_ledger.get('items', []) if it.get('status') == '已消耗']
         resource_warnings = []
@@ -1088,28 +1066,6 @@ class ChapterGenerationEngine:
                         ))
             if rule_violations:
                 issues.append(f"世界规则可能被违反：{'、'.join(rule_violations)}")
-
-        power_system = world_state.get('power_system', '')
-        if power_system and len(power_system) > 10:
-            for ch in characters:
-                name = ch.get('name', '')
-                power = ch.get('current_power', '')
-                if name and power and name in content:
-                    downgrade_words = ['跌落', '倒退', '退化', '失去修为', '修为尽废']
-                    for dw in downgrade_words:
-                        if dw in content:
-                            idx = content.find(dw)
-                            context_fragment = content[max(0, idx - 30):idx + 40]
-                            if name in context_fragment:
-                                detailed_issues.append(QualityIssue(
-                                    category="characterization",
-                                    subcategory="power_fluctuation",
-                                    severity="warning",
-                                    description=f"{name}实力可能无解释地变化",
-                                    evidence=context_fragment,
-                                    suggestion=f"确保{name}的实力变化有合理的剧情解释"
-                                ))
-                                break
 
         trajectory = truth_files.get('emotional_trajectory', {})
         tone_history = trajectory.get('tone_history', [])
