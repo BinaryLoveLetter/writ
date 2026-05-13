@@ -15,6 +15,14 @@
 - **自审**: 未提交真实 Key、`.env.local`、数据库或日志。
 - **提交**: 本轮提交
 
+### M131: Agent 单元测试补全 ✅
+- **日期**: 2026-05-09
+- **摘要**: 为 8 个 Agent（Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar）编写了 38 个单元测试，覆盖 fallback 路径、规则引擎、LLM mock 成功/失败、数据归一化等核心逻辑。所有测试使用 `AsyncMock` 模拟 LLM，无真实 API 调用。
+- **修改文件**: `tests/test_agents.py`（新增 342 行）
+- **测试分布**: PlannerAgent 6, ObserverAgent 3, ReaderAgent 8, VerifierAgent 4, CriticAgent 4, EditorAgent 3, NormalizerAgent 5, RadarAgent 5
+- **验证**: `pytest tests/test_agents.py` 38 passed, 0 failed (0.16s)
+- **提交**: 本轮提交
+
 ### M128: 语义检索修复 — FlagEmbedding 安装 + BGE-M3 GPU 加载恢复 ✅
 - **日期**: 2026-05-09
 - **摘要**: 修复了语义检索运行时降级为关键词回退的问题。根因是 `FlagEmbedding`（BGE-M3 首选后端）未安装，fallback 到 `sentence-transformers` 时又因缺 `torchvision` 导致 `PreTrainedModel` 加载失败。安装 `FlagEmbedding 1.4.0` 后，BGE-M3 模型成功通过 FlagEmbedding 后端加载到 CUDA（RTX 3060），38120 条向量索引可用。`semantic_search_ready: True`，`degraded_to_keyword: False`。
