@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M122: Phase 15 Characters visual smoke check ✅
+- **Date**: 2026-05-13
+- **Summary**: Added the Characters page to the repeatable browser E2E smoke path with mock API data. The browser check now covers character cards, dynamic status cards, character consistency issue scanning, revision-draft preview, manual apply, rollback, screenshot creation, and key-shaped text leak assertions.
+- **Changed files**: `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **Screenshots**: Generated for manual review at `.tmp\browser-e2e-characters.png` and `.tmp\browser-e2e-character-issue-draft.png`; these are verification artifacts only and are not intended for commit.
+- **Verification**: `node --check web/frontend/scripts/browser-e2e-check.mjs` passed; `npm test -- --run` = 14 files / 82 tests passed; `npm run build` passed; `npm run e2e:browser` passed and generated non-empty screenshots.
+- **Self-review / secrets**: No real MiniMax call was made. Only mock API data was used. No real API key, provider secret, `.env.local`, database, log, `.tmp` screenshot/report, build artifact, manuscript payload, prompt payload, or raw provider payload is intended for commit. Key-shaped scan patterns in edited code are assembled at runtime instead of storing full key-looking examples.
+- **Current position / next step**: Phase 15 has started; M122 is complete. Remaining Phase 15 items: M123 Full Novel Generator timeline visual smoke, M124 browser E2E hardening/selector cleanup if needed, M125 optional real MiniMax sample only when a live provider check is useful, and M126 Phase 15 closeout report.
+- **Commit**: Included in this round git commit after staged diff and secret scan.
+
 ### M121: Pre-Phase 15 readiness and placeholder secret cleanup ✅
 - **Date**: 2026-05-13
 - **Summary**: Completed a readiness check before starting Phase 15. The codebase is ready to continue: no tracked code diff was present, Phase 14 remains the latest completed product milestone, and key backend/frontend checks passed. While scanning, removed historical key-shaped placeholder examples from docs/tests so future secret scans are quieter and better aligned with the repository rule that API key characters must not be committed.

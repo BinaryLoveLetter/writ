@@ -19,6 +19,8 @@ const REVISION_CONTENT = `${GENERATED_CONTENT}\n\nManual revision saved by brows
 const ACTION_PANEL_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-next-actions.png')
 const SELF_CHECK_PLAN_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-self-check-plan.png')
 const TASK_CENTER_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-task-center.png')
+const CHARACTERS_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-characters.png')
+const CHARACTER_DRAFT_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-character-issue-draft.png')
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -146,6 +148,9 @@ async function setupApiMocks(page) {
     revisionBatchRetryRequests: [],
     revisionBatchResumeRequests: [],
     revisionBatchRollbackRequests: [],
+    characterIssueDraftRequests: [],
+    characterIssueApplyRequests: [],
+    characterIssueRollbackRequests: [],
     exposeRecoverableRevisionBatch: false,
     requests: [],
   }
@@ -606,7 +611,174 @@ async function setupApiMocks(page) {
     }
 
     if (method === 'GET' && endpoint === `/characters/`) {
-      return reply(success([]))
+      if (url.searchParams.get('novel_id') !== TEST_NOVEL_ID) {
+        return reply(success([]))
+      }
+      return reply(success([
+        {
+          id: 'browser-e2e-character-lin-jin',
+          novel_id: TEST_NOVEL_ID,
+          name: '林烬',
+          role: 'protagonist',
+          gender: '男',
+          age: '19',
+          personality: '冷静、克制，但在禁术线索前会冒险。',
+          appearance: '黑衣、左眼有旧伤。',
+          background: '失落宗门幸存者。',
+          relationships: '沈璃:盟友;莫长老:师承',
+        },
+        {
+          id: 'browser-e2e-character-shen-li',
+          novel_id: TEST_NOVEL_ID,
+          name: '沈璃',
+          role: 'supporting',
+          gender: '女',
+          age: '18',
+          personality: '谨慎、敏锐，负责校验林烬的判断。',
+          appearance: '银簪青衣。',
+          background: '边城医馆学徒。',
+          relationships: '林烬:盟友',
+        },
+        {
+          id: 'browser-e2e-character-mo',
+          novel_id: TEST_NOVEL_ID,
+          name: '莫长老',
+          role: 'supporting',
+          gender: '男',
+          age: '72',
+          personality: '严苛、守旧，已在第二章确认死亡。',
+          appearance: '灰袍白须。',
+          background: '前任藏书阁长老。',
+          relationships: '林烬:师承',
+        },
+      ]))
+    }
+
+    if (method === 'GET' && endpoint === `/characters/status/${TEST_NOVEL_ID}`) {
+      return reply(success([
+        {
+          id: 'browser-e2e-status-lin-jin',
+          name: '林烬',
+          role: '主角',
+          has_dynamic_status: true,
+          status: {
+            current_goal: '找回赤纹封印',
+            location: '黑水镇藏书楼',
+            emotional_state: '坚定',
+            ability_status: '受伤',
+            relationship_changes: '与沈璃建立临时同盟',
+            chapter_number: 2,
+            source: 'auto_extracted',
+          },
+        },
+        {
+          id: 'browser-e2e-status-shen-li',
+          name: '沈璃',
+          role: '配角',
+          has_dynamic_status: true,
+          status: {
+            current_goal: '核对禁术残页',
+            location: '黑水镇医馆',
+            emotional_state: '紧张',
+            ability_status: '增强',
+            relationship_changes: '开始信任林烬',
+            chapter_number: 2,
+            source: 'manual',
+          },
+        },
+        {
+          id: 'browser-e2e-status-mo',
+          name: '莫长老',
+          role: '配角',
+          has_dynamic_status: false,
+          status: {},
+        },
+      ]))
+    }
+
+    if (method === 'GET' && endpoint === `/chapters/character-issues/${TEST_NOVEL_ID}`) {
+      return reply(success({
+        total_chapters: 2,
+        chapters_with_issues: 2,
+        chapters_with_critical: 1,
+        total_issues: 3,
+        chapters: [
+          {
+            chapter_number: 1,
+            title: '黑水镇初遇',
+            has_issues: true,
+            has_critical: false,
+            issues_count: 1,
+            issues: [
+              {
+                type: 'personality_mutation',
+                severity: 'warning',
+                description: '林烬在没有铺垫的情况下突然从克制转为莽撞。',
+                suggestion: '补一段他看到赤纹线索后的内心判断。',
+              },
+            ],
+          },
+          {
+            chapter_number: 2,
+            title: '藏书楼余火',
+            has_issues: true,
+            has_critical: true,
+            issues_count: 2,
+            issues: [
+              {
+                type: 'dead_character_active',
+                severity: 'critical',
+                description: '莫长老已确认死亡，但后文仍主动交代线索。',
+                suggestion: '改为林烬通过遗留手札获得线索。',
+              },
+              {
+                type: 'dynamic_state_conflict',
+                severity: 'warning',
+                description: '沈璃上一章位于医馆，本章未转场就出现在藏书楼。',
+                suggestion: '增加一处赶往藏书楼的过渡。',
+              },
+            ],
+          },
+        ],
+      }))
+    }
+
+    if (method === 'POST' && endpoint === `/chapters/character-issues/${TEST_NOVEL_ID}/revision-draft`) {
+      const body = await postJson(request)
+      state.characterIssueDraftRequests.push(body)
+      return reply(success({
+        novel_id: TEST_NOVEL_ID,
+        chapter_number: body.chapter_number || 2,
+        issue_type: body.issue_type,
+        issue_description: body.issue_description,
+        draft_only: true,
+        saved: false,
+        original_word_count: 1280,
+        draft_word_count: 1312,
+        draft_content: '林烬没有再听见莫长老的声音。他只在焦黑书案下找到半页手札，墨迹断续，却正好指向赤纹封印的下一处线索。',
+        safeguards: {
+          requires_manual_apply: true,
+          original_content_included: false,
+          raw_provider_payload_included: false,
+        },
+      }))
+    }
+
+    if (method === 'POST' && endpoint === `/chapters/character-issues/${TEST_NOVEL_ID}/revision-apply`) {
+      const body = await postJson(request)
+      state.characterIssueApplyRequests.push(body)
+      return reply(success({
+        revision_id: 'browser-e2e-character-revision-1',
+        novel_id: TEST_NOVEL_ID,
+        chapter_number: body.chapter_number || 2,
+        saved: true,
+        draft_applied: true,
+        snapshot_created: true,
+        rollback_available: true,
+        content_included: false,
+        raw_provider_payload_included: false,
+        applied_at: '2026-05-10T00:25:00Z',
+      }))
     }
 
     if (method === 'GET' && endpoint === `/chapters/foreshadows/${TEST_NOVEL_ID}`) {
@@ -1434,6 +1606,23 @@ async function setupApiMocks(page) {
       }))
     }
 
+    if (method === 'POST' && endpoint === '/chapters/revisions/browser-e2e-character-revision-1/rollback') {
+      const body = await postJson(request)
+      state.characterIssueRollbackRequests.push(body)
+      return reply(success({
+        revision_id: 'browser-e2e-character-revision-1',
+        novel_id: TEST_NOVEL_ID,
+        chapter_number: 2,
+        rolled_back: true,
+        status: 'rolled_back',
+        llm_calls: false,
+        content_included: false,
+        draft_content_included: false,
+        raw_provider_payload_included: false,
+        rolled_back_at: '2026-05-10T00:30:00Z',
+      }))
+    }
+
     if (method === 'POST' && endpoint === '/chapters/revisions/browser-e2e-batch-revision-1/rollback') {
       const body = await postJson(request)
       state.revisionBatchRollbackRequests.push(body)
@@ -1685,6 +1874,53 @@ async function runBrowserFlow(baseUrl) {
     assert(state.revisionBatchResumeRequests[0]?.confirm_resume === true, 'revision batch resume did not include confirmation')
     await delay(1500)
     assert(state.revisionBatchStatusRequests.length > statusRequestsBeforeResume, 'resumed revision batch status was not polled through the UI')
+
+    await page.goto(`${baseUrl}/characters?novel_id=${TEST_NOVEL_ID}`, { waitUntil: 'domcontentloaded', timeout: 10000 })
+    await page.locator('.characters-page').waitFor({ state: 'visible', timeout: 10000 })
+    await page.locator('.character-card').first().waitFor({ state: 'visible', timeout: 10000 })
+    await page.locator('.character-status-cards .status-card').first().waitFor({ state: 'visible', timeout: 10000 })
+    assert(await page.locator('.character-card').count() === 3, 'characters page did not render mocked character cards')
+    assert(await page.locator('.character-status-cards .status-card').count() === 3, 'characters page did not render dynamic status cards')
+
+    const issuePanel = page.locator('.character-issues-panel')
+    await issuePanel.waitFor({ state: 'visible', timeout: 10000 })
+    await issuePanel.locator('.issues-actions button').click()
+    await issuePanel.locator('.issue-chapter.has-critical').waitFor({ state: 'visible', timeout: 10000 })
+    assert(await issuePanel.locator('.issue-chapter').count() === 2, 'character issue scan did not render issue chapters')
+
+    const criticalIssueChapter = issuePanel.locator('.issue-chapter.has-critical')
+    await criticalIssueChapter.locator('.chapter-header').click()
+    await criticalIssueChapter.locator('.issue-item.severity-critical').waitFor({ state: 'visible', timeout: 10000 })
+    await page.screenshot({ path: CHARACTERS_SCREENSHOT, fullPage: true })
+    const charactersText = await page.locator('.characters-page').innerText()
+    const keyPrefixes = ['cp', 'ant', 'proj'].map(kind => `sk-${kind}-`).join('|')
+    const sensitivePattern = new RegExp(`${keyPrefixes}|Bearer\\s+[A-Za-z0-9._~+/=-]{8,}`, 'i')
+    assert(!sensitivePattern.test(charactersText), 'characters page exposed key-shaped sensitive text')
+
+    await criticalIssueChapter.locator('.issue-item.severity-critical .issue-actions button').click()
+    const draftModal = page.locator('.modal-content[role="dialog"]')
+    await draftModal.waitFor({ state: 'visible', timeout: 10000 })
+    await draftModal.locator('.draft-content').waitFor({ state: 'visible', timeout: 10000 })
+    await draftModal.screenshot({ path: CHARACTER_DRAFT_SCREENSHOT })
+    const draftText = await draftModal.innerText()
+    assert(!sensitivePattern.test(draftText), 'character issue draft modal exposed key-shaped sensitive text')
+    assert(state.characterIssueDraftRequests.length === 1, 'character issue draft was not requested through the UI')
+    assert(state.characterIssueDraftRequests[0]?.confirm_llm === true, 'character issue draft did not include LLM confirmation')
+
+    await draftModal.locator('.draft-actions .btn-confirm').click()
+    await draftModal.locator('.apply-result.success').waitFor({ state: 'visible', timeout: 10000 })
+    assert(state.characterIssueApplyRequests.length === 1, 'character issue draft apply was not requested through the UI')
+    assert(state.characterIssueApplyRequests[0]?.confirm_apply === true, 'character issue draft apply did not include confirmation')
+    await draftModal.locator('.apply-result .btn-link').click()
+    await draftModal.locator('.apply-result .btn-link').waitFor({ state: 'detached', timeout: 10000 })
+    assert(state.characterIssueRollbackRequests.length === 1, 'character issue revision rollback was not requested through the UI')
+    assert(state.characterIssueRollbackRequests[0]?.confirm_rollback === true, 'character issue rollback did not include confirmation')
+    for (const screenshotPath of [CHARACTERS_SCREENSHOT, CHARACTER_DRAFT_SCREENSHOT]) {
+      assert(fs.existsSync(screenshotPath) && fs.statSync(screenshotPath).size > 0, `missing browser screenshot: ${screenshotPath}`)
+    }
+
+    await page.goto(`${baseUrl}/novels/${TEST_NOVEL_ID}`, { waitUntil: 'domcontentloaded', timeout: 10000 })
+    await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.locator('[data-testid="readiness-calibration-toggle"]').click()
     await page.locator('[data-testid="calibration-tags"]').fill('browser-e2e')
     await page.locator('[data-testid="calibration-notes"]').fill('metadata-only calibration')
@@ -1744,10 +1980,14 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Displayed the unified task event timeline in the task center')
     console.log('- Expanded metadata-only task-center detail for a failed revision batch item')
     console.log('- Previewed and opened an actionable low-score self-check queue target')
+    console.log('- Displayed mocked character cards, dynamic status cards, and issue remediation draft')
+    console.log('- Applied and rolled back a mocked character consistency revision')
     console.log('- Displayed and exercised generation follow-up actions')
     console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)
     console.log(`- Screenshot: ${SELF_CHECK_PLAN_SCREENSHOT}`)
     console.log(`- Screenshot: ${TASK_CENTER_SCREENSHOT}`)
+    console.log(`- Screenshot: ${CHARACTERS_SCREENSHOT}`)
+    console.log(`- Screenshot: ${CHARACTER_DRAFT_SCREENSHOT}`)
   } finally {
     await context.close()
     await browser.close()
