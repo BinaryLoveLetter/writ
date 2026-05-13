@@ -3,9 +3,25 @@
 ## 项目信息
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
-- **最后更新**: 2026-05-09
+- **最后更新**: 2026-05-14
 
 ## 里程碑
+
+### M138: 异步事件循环阻塞彻底消除 + 静默异常修复 ✅
+- **日期**: 2026-05-14
+- **摘要**: (1) 消除 `web/api/` 目录下所有 `run_in_executor` LLM 调用（4处），统一替换为原生 `async_generate_text`/`async_generate_json`。涉及文件：`chapters.py`、`chapter_self_check_plan.py`、`ai_generation.py`、`reference_search.py`。(2) 修复 6 处 `except Exception:` 无 `as e` 的静默异常，添加 `logger.error/warning` 记录。涉及文件：`chapter_self_check_plan.py`(2处)、`references.py`、`generation_task_store.py`、`revision_batch_worker.py`(2处)。新增 `logging` 导入和 `logger` 实例到 2 个缺少日志的文件。(3) 修复测试文件 `test_chapter_text_tools.py` 适配 async 签名。
+- **修改文件**: chapters.py, chapter_self_check_plan.py, ai_generation.py, reference_search.py, generation_task_store.py, revision_batch_worker.py, references.py, test_chapter_text_tools.py
+- **验证**: 279 tests passed
+- **提交**: 0568384
+
+### M139: P1 巨石文件拆分 + 前端lint配置 ✅
+- **日期**: 2026-05-14
+- **摘要**: (P1-1) `chapter_self_check_plan.py`(83KB/68函数) 拆分为 `check/` 子包（8个模块：_constants/_utils/_db_ops/_planner/_executor/_reporter/_rollback/_lease），原文件改为 re-export 门面，74处外部引用无需修改。提取 `_db_ops.py` 解决循环依赖。(P1-3) `quality_prompts.py`(73KB) 拆分为 `prompts/` 子包（8个模块：_system/_genres/_rules/_rhythms/_chapter/_revision/_assembler/_presets），原文件改为 re-export 门面。(P1-4) 前端 ESLint v9 Flat Config 迁移，添加 `npm run lint`/`lint:fix` 脚本，修复 CRLF 换行符问题，0 errors/145 warnings。(P1-2) `generator.py` 拆分回滚——耦合度过高（38端点+14辅助函数+共享_pipeline_store状态），monkeypatch目标分散导致16个测试失败，保留原始单文件结构。
+- **新增文件**: check/_constants.py, check/_utils.py, check/_db_ops.py, check/_planner.py, check/_executor.py, check/_reporter.py, check/_rollback.py, check/_lease.py, check/__init__.py, prompts/_system.py, prompts/_genres.py, prompts/_rules.py, prompts/_rhythms.py, prompts/_chapter.py, prompts/_revision.py, prompts/_assembler.py, prompts/_presets.py, prompts/__init__.py, frontend/eslint.config.mjs
+- **修改文件**: chapter_self_check_plan.py(→门面), quality_prompts.py(→门面), test_chapter_self_check_plan.py(monkeypatch目标更新), frontend/package.json, 前端全部.vue/.js文件(CRLF→LF)
+- **删除文件**: frontend/.eslintrc.json
+- **验证**: 279 tests passed, 前端 0 lint errors
+- **提交**: f3206b3
 
 ### M127: API Key 连通性修复 ✅
 - **日期**: 2026-05-09
