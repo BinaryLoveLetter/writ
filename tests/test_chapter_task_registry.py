@@ -68,6 +68,30 @@ def _make_engine_for_phase_tests():
     return engine
 
 
+def test_phase_rule_audit_respects_retry_configuration():
+    engine = _make_engine_for_phase_tests()
+    chapter_data = {"content": "raw chapter"}
+    context = {"novel": {"id": "novel-1"}}
+    engine._rule_based_audit = lambda content, context: [
+        {
+            "type": "meta_info_leak",
+            "severity": "critical",
+            "description": "critical rule issue",
+        }
+    ]
+
+    engine.config.auto_retry = False
+    assert engine._phase_rule_audit(chapter_data, context, "task-1", retry=0) is None
+
+    engine.config.auto_retry = True
+    engine.config.max_retries = 0
+    assert engine._phase_rule_audit(chapter_data, context, "task-1", retry=0) is None
+
+    engine.config.max_retries = 1
+    feedback = engine._phase_rule_audit(chapter_data, context, "task-1", retry=0)
+    assert "critical rule issue" in feedback
+
+
 async def test_phase_quality_check_returns_agent_revised_chapter_data():
     engine = _make_engine_for_phase_tests()
     critical_issue = QualityIssue(

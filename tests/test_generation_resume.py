@@ -237,6 +237,7 @@ async def test_configured_chapter_timeout_marks_failed_chapter(monkeypatch):
 
     manager = BackgroundTaskManager()
     task_id = "configured-timeout-test"
+    saved_checkpoints = []
     db.execute_query(
         "INSERT INTO novels (id, title, target_chapters, chapter_length) VALUES (?, ?, ?, ?)",
         ("novel-timeout", "Timeout Test Novel", 1, 1000),
@@ -261,8 +262,21 @@ async def test_configured_chapter_timeout_marks_failed_chapter(monkeypatch):
         def get_statistics(self):
             return {"fake": True}
 
+    def fake_save_checkpoint(saved_task_id, progress, context):
+        saved_checkpoints.append({
+            "task_id": saved_task_id,
+            "saved_at": datetime.now().isoformat(),
+            "progress": progress.model_dump(mode="json"),
+            "context": context,
+        })
+
     monkeypatch.setattr("web.api.services.task_manager.ChapterGenerationEngine", SlowEngine)
-    monkeypatch.setattr(manager._checkpoint_manager, "save_checkpoint", lambda *args, **kwargs: None)
+    monkeypatch.setattr(manager._checkpoint_manager, "save_checkpoint", fake_save_checkpoint)
+    monkeypatch.setattr(
+        manager._checkpoint_manager,
+        "load_checkpoint",
+        lambda _task_id: saved_checkpoints[-1] if saved_checkpoints else None,
+    )
     monkeypatch.setattr(
         BackgroundTaskManager,
         "_chapter_timeout_seconds",
@@ -273,14 +287,108 @@ async def test_configured_chapter_timeout_marks_failed_chapter(monkeypatch):
     await manager._tasks[task_id]
 
     status = await manager.get_task_status(task_id)
-    assert status["status"] == "completed"
+    assert status["status"] == "completed_with_issues"
     assert status["failed_chapter_numbers"] == [1]
+    assert status["is_done"] is True
+    assert status["is_resumable"] is True
 
     events = await manager.get_task_events(task_id, limit=10)
     failed_events = [event for event in events["events"] if event["event_type"] == "chapter_failed"]
+    completed_with_issues_events = [
+        event for event in events["events"]
+        if event["event_type"] == "task_completed_with_issues"
+    ]
     assert failed_events
     assert failed_events[0]["payload"]["error_category"] == "timeout_or_empty_result"
     assert failed_events[0]["payload"]["chapter_timeout_seconds"] == 0.01
+    assert completed_with_issues_events
+    assert completed_with_issues_events[0]["severity"] == "warning"
+
+    async with progress_tracker._lock:
+        progress_tracker._progresses.pop(task_id, None)
+        progress_tracker._callbacks.pop(task_id, None)
+
+
+@pytest.mark.asyncio
+async def test_generation_with_failed_middle_chapter_keeps_checkpoint_and_retry_status(monkeypatch):
+    import web.database as db
+    from web.api.services.novel_generator import GenerationConfig, progress_tracker
+    from web.api.services.task_manager import BackgroundTaskManager
+
+    manager = BackgroundTaskManager()
+    task_id = "failed-middle-chapter-test"
+    saved_checkpoints = []
+    saved_reports = []
+    db.execute_query(
+        "INSERT INTO novels (id, title, target_chapters, chapter_length) VALUES (?, ?, ?, ?)",
+        ("novel-middle-failure", "Middle Failure Test Novel", 5, 1000),
+    )
+    config = GenerationConfig(
+        novel_id="novel-middle-failure",
+        total_chapters=5,
+        chapter_length=1000,
+        sequential_generation=True,
+        checkpoint_interval=1,
+    )
+
+    class MostlySuccessfulEngine:
+        def __init__(self, config):
+            self.config = config
+            self.quality_results = {}
+
+        async def generate_single_chapter(self, chapter_number, novel_id):
+            if chapter_number == 3:
+                return None
+            return {"chapter_number": chapter_number, "metadata_only": True}
+
+        def get_statistics(self):
+            return {"fake": True}
+
+    def fake_save_checkpoint(saved_task_id, progress, context):
+        saved_checkpoints.append({
+            "task_id": saved_task_id,
+            "saved_at": datetime.now().isoformat(),
+            "status": progress.status.value,
+            "completed": list(progress.completed_chapters),
+            "failed": list(progress.failed_chapters),
+            "progress": progress.model_dump(mode="json"),
+            "context": context,
+        })
+
+    async def fake_save_generation_report(saved_task_id, report):
+        saved_reports.append({"task_id": saved_task_id, **report})
+
+    monkeypatch.setattr("web.api.services.task_manager.ChapterGenerationEngine", MostlySuccessfulEngine)
+    monkeypatch.setattr(manager._checkpoint_manager, "save_checkpoint", fake_save_checkpoint)
+    monkeypatch.setattr(
+        manager._checkpoint_manager,
+        "load_checkpoint",
+        lambda _task_id: saved_checkpoints[-1] if saved_checkpoints else None,
+    )
+    monkeypatch.setattr(manager._checkpoint_manager, "delete_checkpoint", lambda _task_id: pytest.fail("checkpoint should be retained"))
+    manager._save_generation_report = fake_save_generation_report
+
+    await manager.start_full_novel_generation(config, task_id=task_id)
+    await manager._tasks[task_id]
+
+    status = await manager.get_task_status(task_id)
+    assert status["status"] == "completed_with_issues"
+    assert status["completed_chapter_numbers"] == [1, 2, 4, 5]
+    assert status["failed_chapter_numbers"] == [3]
+    assert status["is_done"] is True
+    assert status["is_resumable"] is True
+    assert saved_checkpoints[-1]["status"] == "completed_with_issues"
+    assert saved_checkpoints[-1]["completed"] == [1, 2, 4, 5]
+    assert saved_checkpoints[-1]["failed"] == [3]
+    assert saved_reports[-1]["success"] is False
+    assert saved_reports[-1]["status"] == "completed_with_issues"
+    assert saved_reports[-1]["chapters_generated"] == 4
+    assert saved_reports[-1]["chapters_failed"] == 1
+
+    events = await manager.get_task_events(task_id, limit=20)
+    issue_events = [event for event in events["events"] if event["event_type"] == "task_completed_with_issues"]
+    assert issue_events
+    assert issue_events[0]["payload"]["failed_chapter_numbers"] == [3]
 
     async with progress_tracker._lock:
         progress_tracker._progresses.pop(task_id, None)

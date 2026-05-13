@@ -113,6 +113,7 @@ class BackgroundTaskManager:
             existing_snapshot
             and existing_snapshot.get("status") not in {
                 TaskStatus.COMPLETED.value,
+                TaskStatus.COMPLETED_WITH_ISSUES.value,
                 TaskStatus.FAILED.value,
                 TaskStatus.CANCELLED.value,
             }
@@ -355,7 +356,7 @@ class BackgroundTaskManager:
                     )
                 
                 if self._should_save_checkpoint(chapter_num, config):
-                    self._save_checkpoint_sync(task_id, engine)
+                    await self._async_save_checkpoint(task_id, engine)
             
             if config.enable_volume_summary:
                 logger.info(f"📝 生成第{volume.volume_number}卷摘要...")
@@ -364,25 +365,17 @@ class BackgroundTaskManager:
                 )
         
         stats = engine.get_statistics()
-        await progress_tracker.complete_task(task_id)
-        await self._persist_task_progress(task_id)
-        await self._record_task_event(
+        await self._finish_generation_task(
             task_id,
-            "task_completed",
-            message="分卷生成任务已完成。",
-            payload={"chapters_generated": total_successful, "chapters_failed": total_failed},
+            engine,
+            chapters_generated=total_successful,
+            chapters_failed=total_failed,
+            statistics=stats,
+            completion_message="分卷生成任务已完成。",
         )
-        self._checkpoint_manager.delete_checkpoint(task_id)
         
         logger.info(f"✅ 分卷生成完成: {total_successful}章成功, {total_failed}章失败")
         
-        await self._save_generation_report(task_id, {
-            "success": True,
-            "chapters_generated": total_successful,
-            "chapters_failed": total_failed,
-            "statistics": stats
-        })
-    
     async def _execute_sequential_generation(
         self,
         task_id: str,
@@ -457,28 +450,20 @@ class BackgroundTaskManager:
                 )
             
             if self._should_save_checkpoint(chapter_num, config):
-                self._save_checkpoint_sync(task_id, engine)
+                await self._async_save_checkpoint(task_id, engine)
         
         stats = engine.get_statistics()
-        await progress_tracker.complete_task(task_id)
-        await self._persist_task_progress(task_id)
-        await self._record_task_event(
+        await self._finish_generation_task(
             task_id,
-            "task_completed",
-            message="顺序生成任务已完成。",
-            payload={"chapters_generated": total_successful, "chapters_failed": total_failed},
+            engine,
+            chapters_generated=total_successful,
+            chapters_failed=total_failed,
+            statistics=stats,
+            completion_message="顺序生成任务已完成。",
         )
-        self._checkpoint_manager.delete_checkpoint(task_id)
         
         logger.info(f"✅ 顺序生成完成: {total_successful}章成功, {total_failed}章失败")
         
-        await self._save_generation_report(task_id, {
-            "success": True,
-            "chapters_generated": total_successful,
-            "chapters_failed": total_failed,
-            "statistics": stats
-        })
-    
     async def _execute_concurrent_generation(
         self,
         task_id: str,
@@ -550,7 +535,7 @@ class BackgroundTaskManager:
                     )
                 
                 if self._should_save_checkpoint(chapter_num, config):
-                    self._save_checkpoint_sync(task_id, engine)
+                    await self._async_save_checkpoint(task_id, engine)
                 
                 return result
         
@@ -567,30 +552,78 @@ class BackgroundTaskManager:
         failed = sum(1 for r in results if not r or isinstance(r, Exception))
         
         stats = engine.get_statistics()
-        await progress_tracker.complete_task(task_id)
-        await self._persist_task_progress(task_id)
-        await self._record_task_event(
+        await self._finish_generation_task(
             task_id,
-            "task_completed",
-            message="并发生成任务已完成。",
-            payload={"chapters_generated": successful, "chapters_failed": failed},
+            engine,
+            chapters_generated=successful,
+            chapters_failed=failed,
+            statistics=stats,
+            completion_message="并发生成任务已完成。",
         )
-        self._checkpoint_manager.delete_checkpoint(task_id)
         
         logger.info(f"✅ 并发生成完成: {successful}章成功, {failed}章失败")
         
-        await self._save_generation_report(task_id, {
-            "success": True,
-            "chapters_generated": successful,
-            "chapters_failed": failed,
-            "statistics": stats
-        })
-
     async def _get_completed_chapters(self, task_id: str) -> set[int]:
         progress = await progress_tracker.get_progress(task_id)
         if not progress:
             return set()
         return set(progress.completed_chapters)
+
+    async def _finish_generation_task(
+        self,
+        task_id: str,
+        engine: ChapterGenerationEngine,
+        *,
+        chapters_generated: int,
+        chapters_failed: int,
+        statistics: Dict,
+        completion_message: str,
+    ):
+        progress = await progress_tracker.get_progress(task_id)
+        failed_numbers = sorted(set(progress.failed_chapters if progress else []))
+        completed_numbers = sorted(set(progress.completed_chapters if progress else []))
+        has_failed_chapters = bool(failed_numbers)
+        final_status = (
+            TaskStatus.COMPLETED_WITH_ISSUES
+            if has_failed_chapters
+            else TaskStatus.COMPLETED
+        )
+
+        await progress_tracker.complete_task(task_id, status=final_status)
+        await self._persist_task_progress(task_id)
+
+        payload = {
+            "chapters_generated": chapters_generated,
+            "chapters_failed": chapters_failed,
+            "completed_chapter_numbers": completed_numbers,
+            "failed_chapter_numbers": failed_numbers,
+        }
+        await self._record_task_event(
+            task_id,
+            "task_completed_with_issues" if has_failed_chapters else "task_completed",
+            severity="warning" if has_failed_chapters else "info",
+            message=(
+                f"{completion_message} 仍有失败章节，可从断点恢复后重试。"
+                if has_failed_chapters
+                else completion_message
+            ),
+            payload=payload,
+        )
+
+        if has_failed_chapters:
+            await self._async_save_checkpoint(task_id, engine)
+        else:
+            self._checkpoint_manager.delete_checkpoint(task_id)
+
+        await self._save_generation_report(task_id, {
+            "success": not has_failed_chapters,
+            "status": final_status.value,
+            "chapters_generated": chapters_generated,
+            "chapters_failed": chapters_failed,
+            "completed_chapter_numbers": completed_numbers,
+            "failed_chapter_numbers": failed_numbers,
+            "statistics": statistics,
+        })
 
     @staticmethod
     def _should_save_checkpoint(chapter_num: int, config: GenerationConfig) -> bool:
@@ -762,7 +795,12 @@ class BackgroundTaskManager:
             "task_id": task_id,
             "novel_id": self._task_configs.get(task_id).novel_id if task_id in self._task_configs else None,
             "status": status,
-            "is_done": status in {TaskStatus.COMPLETED.value, TaskStatus.FAILED.value, TaskStatus.CANCELLED.value},
+            "is_done": status in {
+                TaskStatus.COMPLETED.value,
+                TaskStatus.COMPLETED_WITH_ISSUES.value,
+                TaskStatus.FAILED.value,
+                TaskStatus.CANCELLED.value,
+            },
             "can_control": bool(task and not task.done()),
             "persisted": bool(self._task_store.get_task(task_id)),
             "recovered_from_db": False,
@@ -1034,6 +1072,7 @@ class BackgroundTaskManager:
                 TaskStatus.PENDING.value,
                 TaskStatus.RUNNING.value,
                 TaskStatus.PAUSED.value,
+                TaskStatus.COMPLETED_WITH_ISSUES.value,
                 TaskStatus.FAILED.value,
                 TaskStatus.CANCELLED.value,
             }
@@ -1071,6 +1110,8 @@ class BackgroundTaskManager:
             return "任务心跳超时，建议检查服务日志后决定是否重新生成。"
         if status == TaskStatus.PAUSED.value and has_checkpoint:
             return "任务已暂停，可继续任务或从断点恢复。"
+        if status == TaskStatus.COMPLETED_WITH_ISSUES.value and has_checkpoint:
+            return "任务已完成但存在失败章节，可从断点恢复后重试失败章节。"
         if status in {TaskStatus.FAILED.value, TaskStatus.CANCELLED.value} and has_checkpoint:
             return "任务未完成但存在断点，可恢复后继续生成。"
         if has_checkpoint:

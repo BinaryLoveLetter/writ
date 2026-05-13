@@ -125,6 +125,39 @@ def test_publish_readiness_blocks_incomplete_and_leaky_novel(tmp_path, monkeypat
     _reset_db_connection(db)
 
 
+def test_publish_readiness_treats_single_power_surge_as_warning(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services.publish_readiness import ReadinessOptions, evaluate_novel_publish_readiness
+
+    novel_id = _insert_novel(db, target_chapters=1, chapter_length=100)
+    db.execute_query(
+        """INSERT INTO characters
+           (id, novel_id, name, role, personality, speech_habits, power_level)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (str(uuid.uuid4()), novel_id, "林枫", "protagonist", "沉稳坚韧", "我会去", "筑基期"),
+    )
+    content = (
+        "林枫握紧剑柄，旧碑灵光涌入经脉，他的气息暴涨，却仍被阵法压回原地。\n"
+        "顾青禾提醒他别急，赵砚在远处封住退路。林枫没有追求连续突破，只把灵光压入剑锋，"
+        "用一次代价交换撕开阵眼，让众人看见试炼被篡改的证据。"
+    )
+    _insert_chapter(db, novel_id, 1, content)
+
+    result = evaluate_novel_publish_readiness(
+        novel_id,
+        ReadinessOptions(require_self_checks=True),
+    )
+    issue_by_code = {issue["code"]: issue for issue in result["issues"]}
+
+    assert "chapter.audit.ability_multi_jump" not in issue_by_code
+    assert issue_by_code["chapter.audit.ability_sudden_jump"]["severity"] == "warning"
+    assert "chapter.audit.ability_sudden_jump" not in {
+        issue["code"] for issue in result["issues"] if issue["severity"] == "blocker"
+    }
+
+    _reset_db_connection(db)
+
+
 def test_publish_readiness_threshold_description_reflects_options():
     from web.api.services.publish_readiness import ReadinessOptions, describe_readiness_thresholds
 

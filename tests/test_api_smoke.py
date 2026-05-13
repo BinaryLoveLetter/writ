@@ -500,4 +500,31 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         missing_resp = client.get(f"/api/novels/{novel_id}")
         assert missing_resp.status_code == 404
 
+        db.execute_query(
+            "INSERT INTO novels (id, title, genre) VALUES (?, ?, ?)",
+            ("delete-no-optional-table", "Delete Missing Optional Table", "玄幻"),
+        )
+        db.execute_query(
+            """CREATE TABLE IF NOT EXISTS temporal_kg (
+                id TEXT PRIMARY KEY,
+                novel_id TEXT NOT NULL,
+                from_node TEXT NOT NULL,
+                to_node TEXT NOT NULL,
+                edge_type TEXT NOT NULL,
+                chapter_number INTEGER DEFAULT 0,
+                metadata TEXT DEFAULT '{}',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (novel_id) REFERENCES novels(id)
+            )"""
+        )
+        db.execute_query(
+            """INSERT INTO temporal_kg
+               (id, novel_id, from_node, to_node, edge_type)
+               VALUES (?, ?, ?, ?, ?)""",
+            ("tkg-delete-no-optional", "delete-no-optional-table", "旧碑", "林澈", "FORESHADOWS"),
+        )
+        db.execute_query("DROP TABLE IF EXISTS foreshadows")
+        delete_no_optional_resp = client.delete("/api/novels/delete-no-optional-table")
+        assert delete_no_optional_resp.status_code == 200
+
     _reset_db_connection(db)

@@ -151,7 +151,7 @@ async def test_pipeline_completed_next_actions_skip_self_check_queue_when_ready(
         ),
         (
             {
-                "status": "completed",
+                "status": "completed_with_issues",
                 "completed_chapters": 2,
                 "failed_chapters": 1,
                 "progress_percent": 66.7,

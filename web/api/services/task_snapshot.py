@@ -17,7 +17,7 @@ from web.api.services.generation_task_store import GenerationTaskStore, redact_s
 from web.database import fetch_all, fetch_one
 
 
-GENERATION_TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
+GENERATION_TERMINAL_STATUSES = {"completed", "completed_with_issues", "failed", "cancelled"}
 
 
 async def build_task_snapshot_index(

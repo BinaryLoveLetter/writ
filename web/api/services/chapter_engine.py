@@ -354,13 +354,21 @@ class ChapterGenerationEngine:
 
         rule_issues = self._rule_based_audit(content, context)
         critical_rule_issues = [i for i in rule_issues if i.get('severity') == 'critical']
-        if critical_rule_issues and retry < 1:
+        if critical_rule_issues and self.config.auto_retry and retry < self.config.max_retries:
             feedback = "【章末规则审查发现严重问题】\n"
             for i in critical_rule_issues:
                 feedback += f"- {i['description']}\n"
             feedback += "\n请修正以上问题后重新生成。禁止出现上述错误。"
-            logger.warning(f"[Lifecycle:{task_id}] 规则审查发现{len(critical_rule_issues)}个严重问题，触发retry")
+            issue_types = ", ".join(str(i.get("type", "")) for i in critical_rule_issues if i.get("type"))
+            logger.warning(
+                f"[Lifecycle:{task_id}] 规则审查发现{len(critical_rule_issues)}个严重问题，触发retry: {issue_types}"
+            )
             return feedback
+        elif critical_rule_issues:
+            issue_types = ", ".join(str(i.get("type", "")) for i in critical_rule_issues if i.get("type"))
+            logger.warning(
+                f"[Lifecycle:{task_id}] 规则审查发现{len(critical_rule_issues)}个严重问题，但当前配置不自动重试: {issue_types}"
+            )
         elif rule_issues:
             logger.info(f"[Lifecycle:{task_id}] 规则审查发现{len(rule_issues)}个问题（无critical），继续流程")
 

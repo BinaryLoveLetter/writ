@@ -147,6 +147,21 @@ class TestAbilityJumpAudit:
         assert len(critical) >= 1
         assert "林枫" in critical[0]["description"]
 
+    def test_single_power_surge_is_warning_not_critical(self):
+        from web.api.services.chapter_character_audit import audit_character_consistency
+
+        ctx = _make_context([
+            {"name": "林枫", "power_level": "筑基期"},
+        ])
+        content = "林枫握紧剑柄，旧碑灵光涌入经脉，他的气息暴涨，却仍被阵法压回原地。"
+
+        result = audit_character_consistency(content, ctx)
+        surge = [r for r in result if r["type"] == "ability_sudden_jump"]
+        multi = [r for r in result if r["type"] == "ability_multi_jump"]
+        assert surge
+        assert surge[0]["severity"] == "warning"
+        assert multi == []
+
     def test_no_power_level_no_issue(self):
         from web.api.services.chapter_character_audit import audit_character_consistency
 

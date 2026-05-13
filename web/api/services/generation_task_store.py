@@ -27,7 +27,7 @@ SECRET_PATTERNS = [
 ]
 
 
-TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
+TERMINAL_STATUSES = {"completed", "completed_with_issues", "failed", "cancelled"}
 GENERATION_TASK_LEASE_SECONDS = 120
 
 
@@ -312,7 +312,7 @@ class GenerationTaskStore:
             """UPDATE generation_tasks
                SET lease_owner = ?, lease_expires_at = ?
                WHERE id = ?
-                 AND status NOT IN ('completed', 'failed', 'cancelled')
+                 AND status NOT IN ('completed', 'completed_with_issues', 'failed', 'cancelled')
                  AND (
                    lease_owner = ''
                    OR lease_owner = ?

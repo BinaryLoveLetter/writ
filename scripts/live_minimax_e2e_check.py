@@ -208,6 +208,7 @@ class LiveE2E:
                 self._cancel_after_chapter(chapter_number)
                 self._resume_generation()
             self._wait_for_status({"completed"})
+            self._require_clean_completion_checkpoint_removed()
             exports = self._export_formats()
             readiness = self._run_publish_readiness()
             semantic_health = self._semantic_dependency_health()
@@ -344,10 +345,10 @@ class LiveE2E:
             if status["completed_chapters"] >= chapter_number and status["status"] == "running":
                 self.call("POST", f"/generator/cancel/{self.task_id}")
                 print(f"Task cancelled after chapter {chapter_number}")
-                self._wait_for_status({"cancelled", "completed", "failed"})
+                self._wait_for_status({"cancelled", "completed", "completed_with_issues", "failed"})
                 self._require_checkpoint()
                 return
-            if status["status"] in {"completed", "failed", "cancelled"}:
+            if status["status"] in {"completed", "completed_with_issues", "failed", "cancelled"}:
                 raise RuntimeError(f"Task finished before cancellation target: {status}")
             if chapter_number in set(status.get("failed_chapter_numbers") or []):
                 raise RuntimeError(f"Cancellation target chapter {chapter_number} failed before checkpoint target: {status}")
@@ -367,6 +368,7 @@ class LiveE2E:
         wait_seconds = self._wait_budget_seconds(remaining_chapters)
         deadline = time.monotonic() + wait_seconds
         last_status = {}
+        known_terminal_statuses = {"completed", "completed_with_issues", "failed", "cancelled"}
         while time.monotonic() < deadline:
             status = self.call("GET", f"/generator/status/{self.task_id}")["data"]
             self.last_status = status
@@ -381,6 +383,8 @@ class LiveE2E:
                 if status["status"] != "completed" and terminal_statuses == {"completed"}:
                     raise RuntimeError(f"Task did not complete successfully: {status}")
                 return status
+            if status["status"] in known_terminal_statuses:
+                raise RuntimeError(f"Task reached unexpected terminal status: {status}")
             self._enforce_failure_guard(status)
             time.sleep(5)
         raise TimeoutError(f"Timed out after {wait_seconds}s waiting for {terminal_statuses}; last={last_status}")
@@ -868,6 +872,14 @@ class LiveE2E:
                 print(f"Checkpoint found: {checkpoint}")
                 return
         raise RuntimeError(f"Checkpoint not found for {self.task_id}")
+
+    def _require_clean_completion_checkpoint_removed(self) -> None:
+        status = self.call("GET", f"/generator/status/{self.task_id}")["data"]
+        self.last_status = status
+        if int(status.get("failed_chapters") or 0):
+            raise RuntimeError(f"Clean completion expected zero failed chapters: {status}")
+        if status.get("has_checkpoint"):
+            raise RuntimeError(f"Clean completion should remove checkpoint: {status}")
 
     def _export_formats(self) -> dict[str, dict[str, Any]]:
         exports: dict[str, dict[str, Any]] = {}

@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M142: 真实 MiniMax 5 章断点恢复稳定性修复 ✅
+- **日期**: 2026-05-14
+- **摘要**: 针对真实 MiniMax 小批量生成做稳定性复验和修复。初始 5 章演练暴露“存在失败章节但任务仍被标记为 `completed`”的问题，导致导出阶段只拿到 4/5 章。已新增 `completed_with_issues` 终态，带失败章节的生成会保留 checkpoint、保持可恢复，并在报告中标记 `success=false`；干净完成才清理 checkpoint 并标记 `success=true`。同时修复规则审计在 `auto_retry=false`/`max_retries=0` 时仍触发重试、checkpoint 异步保存竞争、能力连跳误报，以及删除小说时遗漏 `temporal_kg` 等关联表清理的问题。
+- **修改文件**: `web/api/services/task_manager.py`, `web/api/services/novel_generator.py`, `web/api/services/generation_task_store.py`, `web/api/services/task_snapshot.py`, `web/api/services/chapter_engine.py`, `web/api/services/chapter_character_audit.py`, `web/api/routes/generator.py`, `web/api/routes/novels.py`, `scripts/live_minimax_e2e_check.py`, `tests/test_generation_resume.py`, `tests/test_api_smoke.py`, `tests/test_chapter_task_registry.py`, `tests/test_character_consistency_audit.py`, `tests/test_pipeline_persistence.py`, `tests/test_publish_readiness.py`, `DEV_PROGRESS.md`
+- **验证**: 真实 MiniMax 5 章 live drill 最终通过：任务 `task_f6c1b39054c3`，小说 `69f9ed2d-dbc6-406f-8c6e-6df66bed6f12`，5/5 章完成，2 次断点取消/恢复，JSON/TXT/Markdown 导出通过，JSON 导出 `total_chapters=5`、`total_words=11949`，发布就绪 `passed=true`、score `96`，失败章节 0，干净完成后 checkpoint 已清理，语义依赖状态 ready。回归验证：后端 `pytest -q --basetemp=.tmp\pytest_m142_final2 -p no:cacheprovider` = 287 passed；前端 `npm test -- --run` = 14 files / 82 tests passed；`npm run build` passed；本轮补充 `python scripts/llm_connection_check.py --live --timeout 60 --max-tokens 8` passed。
+- **运行结论**: 项目当前可以用于本地 Web/API 小批量真实生成验证；真实 5 章、双断点恢复、导出和发布门槛已经跑通。距离“无人值守批量跑多本/长篇生产队列”还差产品化批量队列、并发/限流/失败重试策略、批次级进度面板和 10+ 章压力复验。
+- **自审 / 密钥**: 真实 Key 只通过本地忽略的 `.env.local` 或临时进程环境使用；未写入或提交 API Key、`.env.local`、`.tmp` live 报告/日志、数据库、截图、构建产物、章节正文、prompt payload 或 provider payload。进度记录只保留安全元数据。
+- **当前位置 / 下一步**: 最新完成里程碑 M142。下一阶段建议进入“批量跑书产品化”：先做 Web 批量队列与批次级状态/取消/恢复，再做 10+ 章真实 MiniMax 压力复验和成本/失败报告收口。
+- **提交**: 本轮提交
+
 ### M141: 后端语义召回稳定性优化 ✅
 - **日期**: 2026-05-14
 - **摘要**: 在不改变用户界面和操作流程的前提下优化生成上下文稳定性。修复 FlagEmbedding 单条向量返回一维数组时被包装成 3D 查询向量的问题，避免 FAISS 搜索报 `too many values to unpack` 并降级为关键词检索；同时修复 `NovelMemorySystem.build_context()` 导入不存在的 `search_references`，改为复用现有 `semantic_search()`，使章节上下文可正常注入参考库向量召回片段。
@@ -1114,10 +1124,15 @@
 | 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 已开始处理（M21-M29 拆出文本工具、上下文卫生管道、规则审计、质量指标、记忆抽取、任务 registry、角色格式化、桥段复读检测和质量阈值加载，后续可继续小步拆分） |
 | 5 | 浏览器级创建、章节、生成、修订、导出流程缺少 E2E | 🟢 | 已处理（M19 覆盖） |
 | 6 | 旧 CLI `python main.py revise title` 仍提示“标题修订功能待实现” | 🟡 | 已收敛为 legacy 维护项；如继续维护 CLI，需要接入 `business._generate_title` 并补 CLI 回归测试 |
+| 7 | 尚未具备生产级“多本小说批量无人值守队列” | 🟡 | M142 已跑通真实 5 章双断点小批量；下一阶段需要 Web 批量队列、批次级限流/取消/恢复、失败重试和 10+ 章压力复验 |
 
 ---
 
 ## 变更日志
+
+### 2026-05-14
+- M142 修复真实 MiniMax 5 章演练暴露的部分失败误标 `completed`、规则审计重试配置、checkpoint 保存竞争、能力连跳误报和删除小说关联表清理问题；最终真实 5/5 章、2 次断点恢复、三格式导出、发布就绪 score 96 通过。
+- 当前定位：Web/API 小批量真实生成可用；下一阶段进入批量跑书产品化和 10+ 章压力复验。真实 Key 仍只在本地忽略配置或临时进程环境使用，不进入仓库。
 
 ### 2026-05-11
 - M106 completed Phase 13 MiniMax timeout calibration: real 6-chapter medium run passed with `chapter_timeout_seconds=1200`, 0 failed chapters, 2 breakpoint resumes, export metadata, backend publish-readiness score 92, and live drill reports now use adaptive wait budgets plus backend API readiness.

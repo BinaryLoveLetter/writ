@@ -7,6 +7,7 @@ from typing import Optional, Dict, Any
 from uuid import uuid4
 import json
 import logging
+import sqlite3
 
 from web.database import execute_query, fetch_one, fetch_all, transaction, async_execute_query, async_fetch_one, async_fetch_all
 
@@ -708,21 +709,45 @@ async def delete_novel(novel_id: str):
         if not existing:
             raise HTTPException(status_code=404, detail="小说不存在")
 
-        ALLOWED_TABLES = [
-            "chapter_self_checks", "chapter_outlines", "foreshadows",
-            "chapters", "characters", "volumes", "novel_memory",
-            "story_arcs", "compact_memory", "truth_files",
-            "generation_tasks"
+        requested_tables = [
+            "chapter_revision_batch_events",
+            "chapter_revision_batch_items",
+            "chapter_revision_batches",
+            "chapter_revision_snapshots",
+            "chapter_self_checks",
+            "chapter_outlines",
+            "chapters",
+            "character_dynamic_state",
+            "characters",
+            "volumes",
+            "novel_memory",
+            "story_arcs",
+            "compact_memory",
+            "truth_files",
+            "temporal_kg",
+            "publish_calibrations",
+            "foreshadows",
+            "generation_task_events",
+            "generation_tasks",
+            "generation_pipelines",
         ]
-        ALLOWED_TABLE_SET = frozenset(ALLOWED_TABLES)
+        allowed_tables = [
+            table for table in requested_tables
+            if await async_fetch_one(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+                (table,),
+            )
+        ]
+        allowed_table_set = frozenset(allowed_tables)
         with transaction() as conn:
             cursor = conn.cursor()
-            for table in ALLOWED_TABLES:
-                if table not in ALLOWED_TABLE_SET:
+            cursor.execute("PRAGMA foreign_keys = ON")
+            for table in allowed_tables:
+                if table not in allowed_table_set:
                     continue
                 try:
                     cursor.execute(f"DELETE FROM {table} WHERE novel_id = ?", (novel_id,))
-                except Exception as e:
+                except sqlite3.OperationalError as e:
                     logger.warning(f"删除关联表 {table} 失败: {e}")
             cursor.execute("DELETE FROM novels WHERE id = ?", (novel_id,))
         return {"success": True, "data": {"message": "小说已删除"}}

@@ -38,6 +38,7 @@ class TaskStatus(str, Enum):
     RUNNING = "running"           # 运行中
     PAUSED = "paused"             # 已暂停
     COMPLETED = "completed"       # 已完成
+    COMPLETED_WITH_ISSUES = "completed_with_issues"
     FAILED = "failed"             # 失败
     CANCELLED = "cancelled"       # 已取消
 
@@ -267,12 +268,12 @@ class ProgressTracker:
         async with self._lock:
             return self._progresses.get(task_id)
     
-    async def complete_task(self, task_id: str):
+    async def complete_task(self, task_id: str, status: TaskStatus = TaskStatus.COMPLETED):
         """完成任务"""
         await self.update_progress(
             task_id,
             current_chapter=None,
-            status=TaskStatus.COMPLETED
+            status=status
         )
         async with self._lock:
             self._progresses[task_id].completed_at = datetime.now()

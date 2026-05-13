@@ -974,9 +974,9 @@ async def _sync_pipeline_with_generation_task(pipeline_id: str, info: dict, task
         return None
 
     task_state = task_status.get("status")
-    if task_state == "completed":
+    if task_state in {"completed", "completed_with_issues"}:
         failed_count = int(task_status.get("failed_chapters") or 0)
-        status = "completed_with_issues" if failed_count else "completed"
+        status = "completed_with_issues" if task_state == "completed_with_issues" or failed_count else "completed"
         step_status = "warning" if failed_count else "done"
         if info.get("status") != status:
             if not _pipeline_has_step(info, "generation_complete"):

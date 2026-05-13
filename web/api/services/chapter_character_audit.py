@@ -246,6 +246,7 @@ def _audit_ability_jump(content: str, characters: list[dict[str, Any]]) -> list[
                 if name not in near:
                     continue
 
+                stacked_jump = _has_stacked_jump_marker(near)
                 if jump_type == "大突破":
                     if power_level and power_ceiling:
                         issues.append({
@@ -257,6 +258,15 @@ def _audit_ability_jump(content: str, characters: list[dict[str, Any]]) -> list[
                         })
 
                 if jump_type == "连跳":
+                    if kw in {"暴涨", "飙升", "突飞猛进"} and not stacked_jump:
+                        issues.append({
+                            "type": "ability_sudden_jump",
+                            "severity": "warning",
+                            "description": f"'{name}'出现实力快速提升'{kw}'，需确认铺垫是否充分",
+                            "evidence": near.strip()[:80],
+                            "suggestion": f"为'{name}'的实力提升补足代价、过程或限制，避免读者感到膨胀",
+                        })
+                        continue
                     issues.append({
                         "type": "ability_multi_jump",
                         "severity": "critical",
@@ -275,6 +285,19 @@ def _audit_ability_jump(content: str, characters: list[dict[str, Any]]) -> list[
                     })
 
     return issues
+
+
+def _has_stacked_jump_marker(text: str) -> bool:
+    markers = ("连续", "连破", "连升", "三层", "数层", "多重")
+    negations = ("没有", "并未", "不是", "不曾", "未曾", "拒绝", "避免", "不再")
+    for marker in markers:
+        start = text.find(marker)
+        while start != -1:
+            window = text[max(0, start - 8):start + len(marker) + 8]
+            if not any(negation in window for negation in negations):
+                return True
+            start = text.find(marker, start + len(marker))
+    return False
 
 
 def _audit_personality_mutation(content: str, characters: list[dict[str, Any]]) -> list[dict[str, Any]]:
