@@ -46,7 +46,11 @@
         <span class="action-label">机关术</span>
         <span class="action-desc">巧夺天工</span>
       </button>
-      <button class="action-card" @click="previewExampleData" aria-label="导入示例">
+      <button
+        class="action-card"
+        aria-label="导入示例"
+        @click="previewExampleData"
+      >
         <div class="action-icon-wrap">
           <span class="action-icon">📦</span>
         </div>
@@ -67,32 +71,39 @@
     />
 
     <div class="stats-row">
-      <div 
-        class="stat-card gothic-card clickable" 
+      <div
+        class="stat-card gothic-card clickable"
         :class="{ expanded: showWordsDetail }"
         @click="showWordsDetail = !showWordsDetail"
       >
         <div class="stat-ornament">◈</div>
         <div class="stat-icon">✍️</div>
         <div class="stat-value gold-text">{{ stats.totalWords }}</div>
-        <div class="stat-label">总字数 <span class="expand-hint">{{ showWordsDetail ? '▲' : '▼' }}</span></div>
-        
+        <div class="stat-label">
+          总字数
+          <span class="expand-hint">{{ showWordsDetail ? "▲" : "▼" }}</span>
+        </div>
+
         <transition name="slide">
           <div v-if="showWordsDetail" class="words-detail" @click.stop>
-            <div v-if="novelWordDetails.length === 0" class="words-empty">暂无作品</div>
-            <div 
-              v-for="nw in novelWordDetails" 
-              :key="nw.id" 
+            <div v-if="novelWordDetails.length === 0" class="words-empty">
+              暂无作品
+            </div>
+            <div
+              v-for="nw in novelWordDetails"
+              :key="nw.id"
               class="novel-word-card"
               @click="openNovel(nw.id)"
             >
               <div class="nwc-header">
                 <span class="nwc-title">{{ nw.title }}</span>
-                <span class="nwc-genre">{{ nw.genre || '未分类' }}</span>
+                <span class="nwc-genre">{{ nw.genre || "未分类" }}</span>
               </div>
               <div class="nwc-total">
                 <span>{{ nw.chapter_count }} 章</span>
-                <span class="nwc-total-words">{{ nw.total_words.toLocaleString() }} 字</span>
+                <span class="nwc-total-words"
+                  >{{ nw.total_words.toLocaleString() }} 字</span
+                >
               </div>
             </div>
           </div>
@@ -106,7 +117,10 @@
           <h3 class="cinnabar-text">📝 最近创作</h3>
           <router-link to="/novels" class="link-more">查看全部 →</router-link>
         </div>
-        <div v-if="recentNovels.length === 0 && !novelStore.loading" class="empty-hint">
+        <div
+          v-if="recentNovels.length === 0 && !novelStore.loading"
+          class="empty-hint"
+        >
           还没有小说，<router-link to="/novels">点击创建</router-link>
         </div>
         <div v-else-if="novelStore.loading" class="skeleton-list">
@@ -116,22 +130,32 @@
           </div>
         </div>
         <div v-else class="novel-list">
-          <div 
-            v-for="novel in recentNovels" 
-            :key="novel.id" 
-            class="novel-item"
-          >
+          <div v-for="novel in recentNovels" :key="novel.id" class="novel-item">
             <div class="novel-item-info" @click="openNovel(novel.id)">
               <h4>{{ novel.title }}</h4>
               <div class="novel-item-meta">
-                <span class="imperial-badge">{{ novel.genre || '未分类' }}</span>
-                <span v-if="novel.chapter_count" class="gold-badge">📜 {{ novel.chapter_count }}章</span>
-                <span v-if="novel.total_words" class="gold-badge">✍️ {{ novel.total_words }}字</span>
+                <span class="imperial-badge">{{
+                  novel.genre || "未分类"
+                }}</span>
+                <span v-if="novel.chapter_count" class="gold-badge"
+                  >📜 {{ novel.chapter_count }}章</span
+                >
+                <span v-if="novel.total_words" class="gold-badge"
+                  >✍️ {{ novel.total_words }}字</span
+                >
               </div>
             </div>
             <div class="novel-item-actions">
-              <button class="quick-edit-btn" @click.stop="openEditor(novel.id)" title="继续编辑">✍️</button>
-              <span class="novel-item-arrow" @click="openNovel(novel.id)">→</span>
+              <button
+                class="quick-edit-btn"
+                title="继续编辑"
+                @click.stop="openEditor(novel.id)"
+              >
+                ✍️
+              </button>
+              <span class="novel-item-arrow" @click="openNovel(novel.id)"
+                >→</span
+              >
             </div>
           </div>
         </div>
@@ -140,21 +164,30 @@
       <div class="section gothic-card">
         <div class="section-header">
           <h3 class="cinnabar-text">📖 参考作品</h3>
-          <router-link to="/references" class="link-more">查看全部 →</router-link>
+          <router-link to="/references" class="link-more"
+            >查看全部 →</router-link
+          >
         </div>
         <div v-if="recentRefs.length === 0" class="empty-hint">
           还没有参考，<router-link to="/references">点击上传</router-link>
         </div>
         <div v-else class="ref-list">
-          <div 
-            v-for="ref in recentRefs" 
-            :key="ref.id" 
+          <div
+            v-for="ref in recentRefs"
+            :key="ref.id"
             class="ref-item"
             @click="$router.push('/references')"
           >
             <div class="ref-item-info">
               <h4>{{ ref.title }}</h4>
-              <span class="ref-meta">{{ ref.author || '匿名' }} · {{ ref.word_count ? (ref.word_count/10000).toFixed(1) + '万字' : '' }}</span>
+              <span class="ref-meta"
+                >{{ ref.author || "匿名" }} ·
+                {{
+                  ref.word_count
+                    ? (ref.word_count / 10000).toFixed(1) + "万字"
+                    : ""
+                }}</span
+              >
             </div>
             <span class="ref-item-arrow">→</span>
           </div>
@@ -162,9 +195,21 @@
       </div>
     </div>
 
-    <div v-if="showQuickGenerate" class="modal-overlay" @click.self="showQuickGenerate = false" @keydown.escape="showQuickGenerate = false">
-      <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="一键生成全书">
-        <h3 class="cinnabar-text" style="margin-bottom: 16px;">🚀 一键生成全书</h3>
+    <div
+      v-if="showQuickGenerate"
+      class="modal-overlay"
+      @click.self="showQuickGenerate = false"
+      @keydown.escape="showQuickGenerate = false"
+    >
+      <div
+        class="modal-content gothic-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="一键生成全书"
+      >
+        <h3 class="cinnabar-text" style="margin-bottom: 16px">
+          🚀 一键生成全书
+        </h3>
 
         <div v-if="quickGenStep === 'select'" class="step-select">
           <div class="create-new-btn" @click="quickGenStep = 'create'">
@@ -180,14 +225,16 @@
           </div>
 
           <div v-if="recentNovels.length > 0" class="novel-select-list">
-            <div 
-              v-for="novel in recentNovels" 
-              :key="novel.id" 
+            <div
+              v-for="novel in recentNovels"
+              :key="novel.id"
               class="novel-select-item"
               @click="startGenerate(novel.id)"
             >
               <span>📚 {{ novel.title }}</span>
-              <span style="color: var(--ink-light); font-size: 12px;">{{ novel.genre || '未分类' }}</span>
+              <span style="color: var(--ink-light); font-size: 12px">{{
+                novel.genre || "未分类"
+              }}</span>
             </div>
           </div>
         </div>
@@ -195,56 +242,120 @@
         <div v-if="quickGenStep === 'create'" class="step-create">
           <div class="form-group">
             <label>书卷标题</label>
-            <input v-model="quickNovel.title" class="input-gothic" placeholder="输入小说标题" />
+            <input
+              v-model="quickNovel.title"
+              class="input-gothic"
+              placeholder="输入小说标题"
+            />
           </div>
           <div class="form-group">
             <label>作者</label>
-            <input v-model="quickNovel.author" class="input-gothic" placeholder="输入作者名（可选）" />
+            <input
+              v-model="quickNovel.author"
+              class="input-gothic"
+              placeholder="输入作者名（可选）"
+            />
           </div>
           <div class="form-group">
             <label>类型</label>
             <div class="quick-genres">
-              <span 
-                v-for="genre in presetGenres" 
-                :key="genre" 
-                :class="['quick-genre-tag', { selected: quickNovel.genres.includes(genre) }]"
+              <span
+                v-for="genre in presetGenres"
+                :key="genre"
+                :class="[
+                  'quick-genre-tag',
+                  { selected: quickNovel.genres.includes(genre) },
+                ]"
                 @click="toggleQuickGenre(genre)"
-              >{{ genre }}</span>
+                >{{ genre }}</span
+              >
             </div>
           </div>
           <div class="modal-actions">
-            <button class="btn-gothic" @click="quickGenStep = 'select'">返回</button>
-            <button class="btn-gothic btn-primary" @click="createAndGenerate" :disabled="!quickNovel.title.trim()">🚀 创建并生成</button>
+            <button class="btn-gothic" @click="quickGenStep = 'select'">
+              返回
+            </button>
+            <button
+              class="btn-gothic btn-primary"
+              :disabled="!quickNovel.title.trim()"
+              @click="createAndGenerate"
+            >
+              🚀 创建并生成
+            </button>
           </div>
         </div>
 
         <div v-if="quickGenStep === 'select'" class="modal-actions">
-          <button class="btn-gothic" @click="showQuickGenerate = false">关闭</button>
+          <button class="btn-gothic" @click="showQuickGenerate = false">
+            关闭
+          </button>
         </div>
       </div>
     </div>
 
-    <FullNovelGenerator 
+    <FullNovelGenerator
       v-if="generateNovelId"
-      :novel-id="generateNovelId" 
+      :novel-id="generateNovelId"
       :visible="!!generateNovelId"
       @close="generateNovelId = null"
       @success="onGenerateSuccess"
     />
 
-    <div v-if="showExamplePreview" class="modal-overlay" @click.self="showExamplePreview = false">
-      <div class="modal-content gothic-card" role="dialog" style="max-width: 600px;">
-        <h3 class="cinnabar-text" style="margin-bottom: 16px;">📦 示例数据预览</h3>
-        <div v-if="examplePreview?.novels" style="max-height: 400px; overflow-y: auto;">
-          <div v-for="n in examplePreview.novels" :key="n.title" class="gothic-card" style="padding: 12px; margin-bottom: 8px;">
-            <div style="font-weight: bold; color: var(--gold-accent);">{{ n.title }}</div>
-            <div style="font-size: 12px; color: var(--ink-light); margin-top: 4px;">题材: {{ n.genre }} | 目标: {{ n.target_chapters }}章</div>
-            <div style="font-size: 12px; color: var(--ink-light); margin-top: 2px;">{{ n.description }}</div>
+    <div
+      v-if="showExamplePreview"
+      class="modal-overlay"
+      @click.self="showExamplePreview = false"
+    >
+      <div
+        class="modal-content gothic-card"
+        role="dialog"
+        style="max-width: 600px"
+      >
+        <h3 class="cinnabar-text" style="margin-bottom: 16px">
+          📦 示例数据预览
+        </h3>
+        <div
+          v-if="examplePreview?.novels"
+          style="max-height: 400px; overflow-y: auto"
+        >
+          <div
+            v-for="n in examplePreview.novels"
+            :key="n.title"
+            class="gothic-card"
+            style="padding: 12px; margin-bottom: 8px"
+          >
+            <div style="font-weight: bold; color: var(--gold-accent)">
+              {{ n.title }}
+            </div>
+            <div
+              style="font-size: 12px; color: var(--ink-light); margin-top: 4px"
+            >
+              题材: {{ n.genre }} | 目标: {{ n.target_chapters }}章
+            </div>
+            <div
+              style="font-size: 12px; color: var(--ink-light); margin-top: 2px"
+            >
+              {{ n.description }}
+            </div>
           </div>
         </div>
-        <div class="modal-actions" style="margin-top: 16px;">
-          <button class="btn-gothic" @click="importExampleData(); showExamplePreview = false">确认导入</button>
-          <button class="btn-gothic" @click="showExamplePreview = false" style="border-color: var(--ink-medium);">取消</button>
+        <div class="modal-actions" style="margin-top: 16px">
+          <button
+            class="btn-gothic"
+            @click="
+              importExampleData();
+              showExamplePreview = false;
+            "
+          >
+            确认导入
+          </button>
+          <button
+            class="btn-gothic"
+            style="border-color: var(--ink-medium)"
+            @click="showExamplePreview = false"
+          >
+            取消
+          </button>
         </div>
       </div>
     </div>
@@ -252,200 +363,215 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
-import { useNovelStore } from '../stores/novel'
-import { useReferenceStore } from '../stores/reference'
-import { usePresetStore } from '../stores/preset'
-import FullNovelGenerator from '../components/FullNovelGenerator.vue'
-import ProductWorkspace from '../components/ProductWorkspace.vue'
-import { GENRE_LIST } from '../utils/constants'
-import axios from '../utils/axios'
+import { ref, onMounted, computed } from "vue";
+import { useRouter } from "vue-router";
+import { useNovelStore } from "../stores/novel";
+import { useReferenceStore } from "../stores/reference";
+import { usePresetStore } from "../stores/preset";
+import FullNovelGenerator from "../components/FullNovelGenerator.vue";
+import ProductWorkspace from "../components/ProductWorkspace.vue";
+import { GENRE_LIST } from "../utils/constants";
+import axios from "../utils/axios";
 
-import { showToast } from '../utils/toast'
-import { useConfirm } from '../composables/useConfirm'
-const router = useRouter()
-const novelStore = useNovelStore()
-const referenceStore = useReferenceStore()
-const presetStore = usePresetStore()
-const { confirm } = useConfirm()
+import { showToast } from "../utils/toast";
+import { useConfirm } from "../composables/useConfirm";
+const router = useRouter();
+const novelStore = useNovelStore();
+const referenceStore = useReferenceStore();
+const presetStore = usePresetStore();
+const { confirm } = useConfirm();
 
-const stats = ref({ totalWords: 0 })
-const recentNovels = ref([])
-const recentRefs = ref([])
-const showQuickGenerate = ref(false)
-const generateNovelId = ref(null)
-const quickGenStep = ref('select')
-const quickNovel = ref({ title: '', author: '', genres: [] })
-const showWordsDetail = ref(false)
-const novelWordDetails = ref([])
+const stats = ref({ totalWords: 0 });
+const recentNovels = ref([]);
+const recentRefs = ref([]);
+const showQuickGenerate = ref(false);
+const generateNovelId = ref(null);
+const quickGenStep = ref("select");
+const quickNovel = ref({ title: "", author: "", genres: [] });
+const showWordsDetail = ref(false);
+const novelWordDetails = ref([]);
 
 const presetGenres = computed(() => {
-  const genres = presetStore.genres
+  const genres = presetStore.genres;
   if (genres && Object.keys(genres).length > 0) {
-    return Object.keys(genres)
+    return Object.keys(genres);
   }
-  return GENRE_LIST.map(g => g.label)
-})
+  return GENRE_LIST.map((g) => g.label);
+});
 
 const workspaceNovels = computed(() =>
-  recentNovels.value.map(novel => {
-    const stats = novelWordDetails.value.find(item => item.id === novel.id)
+  recentNovels.value.map((novel) => {
+    const stats = novelWordDetails.value.find((item) => item.id === novel.id);
     return {
       ...novel,
       chapter_count: stats?.chapter_count ?? novel.chapter_count ?? 0,
       total_words: stats?.total_words ?? novel.total_words ?? 0,
-    }
-  })
-)
+    };
+  }),
+);
 
 onMounted(() => {
-  loadDashboard()
-})
+  loadDashboard();
+});
 
 async function loadDashboard() {
   try {
     const [, , statsRes] = await Promise.all([
       novelStore.fetchNovels(),
       referenceStore.fetchReferences(),
-      axios.get('/novels/stats/summary')
-    ])
+      axios.get("/novels/stats/summary"),
+    ]);
 
-    const refs = referenceStore.references
-    const novelStats = (statsRes && statsRes.data && (statsRes.data.data || statsRes.data)) || []
+    const refs = referenceStore.references;
+    const novelStats =
+      (statsRes && statsRes.data && (statsRes.data.data || statsRes.data)) ||
+      [];
 
-    recentNovels.value = novelStore.novels.slice(0, 5)
-    recentRefs.value = refs.slice(0, 5)
+    recentNovels.value = novelStore.novels.slice(0, 5);
+    recentRefs.value = refs.slice(0, 5);
 
-    let totalWords = 0
-    const details = []
+    let totalWords = 0;
+    const details = [];
 
     for (const ns of novelStats) {
-      totalWords += ns.total_words || 0
+      totalWords += ns.total_words || 0;
       details.push({
         id: ns.id,
         title: ns.title,
         genre: ns.genre,
         chapter_count: ns.chapter_count || 0,
-        total_words: ns.total_words || 0
-      })
+        total_words: ns.total_words || 0,
+      });
 
-      const novel = novelStore.novels.find(n => n.id === ns.id)
+      const novel = novelStore.novels.find((n) => n.id === ns.id);
       if (novel) {
-        novel.chapter_count = ns.chapter_count || 0
-        novel.total_words = ns.total_words || 0
+        novel.chapter_count = ns.chapter_count || 0;
+        novel.total_words = ns.total_words || 0;
       }
     }
 
-    novelWordDetails.value = details
+    novelWordDetails.value = details;
     stats.value = {
-      totalWords: totalWords > 10000 ? (totalWords / 10000).toFixed(1) + '万' : totalWords.toLocaleString()
-    }
+      totalWords:
+        totalWords > 10000
+          ? (totalWords / 10000).toFixed(1) + "万"
+          : totalWords.toLocaleString(),
+    };
   } catch (error) {
-    console.error('加载仪表盘失败:', error)
-    showToast('加载仪表盘失败，请刷新重试', 'error')
+    console.error("加载仪表盘失败:", error);
+    showToast("加载仪表盘失败，请刷新重试", "error");
   }
 }
 
 function openNovel(novelId) {
-  router.push(`/novels/${novelId}`)
+  router.push(`/novels/${novelId}`);
 }
 
 function openNovelTasks(novelId) {
-  router.push({ path: `/novels/${novelId}`, hash: '#section-tasks' })
+  router.push({ path: `/novels/${novelId}`, hash: "#section-tasks" });
 }
 
 function openNovelReadiness(novelId) {
-  router.push({ path: `/novels/${novelId}`, hash: '#section-readiness' })
+  router.push({ path: `/novels/${novelId}`, hash: "#section-readiness" });
 }
 
 function openReferences() {
-  router.push({ path: '/references', query: { open: 'diagnostics' } })
+  router.push({ path: "/references", query: { open: "diagnostics" } });
 }
 
 function openEditor(novelId) {
-  router.push({ path: '/editor', query: { novel_id: novelId } })
+  router.push({ path: "/editor", query: { novel_id: novelId } });
 }
 
 function startGenerate(novelId) {
-  showQuickGenerate.value = false
-  generateNovelId.value = novelId
+  showQuickGenerate.value = false;
+  generateNovelId.value = novelId;
 }
 
 function toggleQuickGenre(genre) {
-  const idx = quickNovel.value.genres.indexOf(genre)
+  const idx = quickNovel.value.genres.indexOf(genre);
   if (idx >= 0) {
-    quickNovel.value.genres.splice(idx, 1)
+    quickNovel.value.genres.splice(idx, 1);
   } else {
-    quickNovel.value.genres.push(genre)
+    quickNovel.value.genres.push(genre);
   }
 }
 
-const examplePreview = ref(null)
-const showExamplePreview = ref(false)
+const examplePreview = ref(null);
+const showExamplePreview = ref(false);
 
 async function previewExampleData() {
   try {
-    const res = await axios.get('/examples/preview')
+    const res = await axios.get("/examples/preview");
     if (res.data.success) {
-      examplePreview.value = res.data.data
-      showExamplePreview.value = true
+      examplePreview.value = res.data.data;
+      showExamplePreview.value = true;
     }
   } catch (error) {
-    showToast('预览失败', 'error')
+    showToast("预览失败", "error");
   }
 }
 
 async function importExampleData() {
-  const ok = await confirm('确定要导入示例小说数据吗？这将创建一部示例小说用于体验功能。', { title: '导入示例数据' })
-  if (!ok) return
+  const ok = await confirm(
+    "确定要导入示例小说数据吗？这将创建一部示例小说用于体验功能。",
+    { title: "导入示例数据" },
+  );
+  if (!ok) return;
   try {
-    const res = await axios.post('/examples/import')
-    const data = res.data.data || res.data
+    const res = await axios.post("/examples/import");
+    const data = res.data.data || res.data;
     if (res.data.success) {
-      showToast(`示例数据导入成功！创建了 ${data.count || 1} 部小说`, 'success')
-      await loadDashboard()
+      showToast(
+        `示例数据导入成功！创建了 ${data.count || 1} 部小说`,
+        "success",
+      );
+      await loadDashboard();
     }
   } catch (error) {
-    showToast('导入失败: ' + (error.response?.data?.detail || '未知错误'), 'error')
+    showToast(
+      "导入失败: " + (error.response?.data?.detail || "未知错误"),
+      "error",
+    );
   }
 }
 
 async function createAndGenerate() {
-  if (!quickNovel.value.title.trim()) return
+  if (!quickNovel.value.title.trim()) return;
 
   try {
     const res = await novelStore.createNovel({
       title: quickNovel.value.title.trim(),
-      author: quickNovel.value.author.trim() || '匿名',
-      genre: quickNovel.value.genres.join(','),
-      description: ''
-    })
+      author: quickNovel.value.author.trim() || "匿名",
+      genre: quickNovel.value.genres.join(","),
+      description: "",
+    });
 
-    const novelId = res?.data?.novel_id || res?.data?.id || res?.novel_id || res?.id
+    const novelId =
+      res?.data?.novel_id || res?.data?.id || res?.novel_id || res?.id;
     if (!novelId) {
-      showToast('小说创建成功但未获取到ID，请手动选择', 'warning')
-      showQuickGenerate.value = false
-      quickGenStep.value = 'select'
-      loadDashboard()
-      return
+      showToast("小说创建成功但未获取到ID，请手动选择", "warning");
+      showQuickGenerate.value = false;
+      quickGenStep.value = "select";
+      loadDashboard();
+      return;
     }
 
-    showQuickGenerate.value = false
-    quickNovel.value = { title: '', author: '', genres: [] }
-    quickGenStep.value = 'select'
-    generateNovelId.value = novelId
-    loadDashboard()
+    showQuickGenerate.value = false;
+    quickNovel.value = { title: "", author: "", genres: [] };
+    quickGenStep.value = "select";
+    generateNovelId.value = novelId;
+    loadDashboard();
   } catch (error) {
-    console.error('创建小说失败:', error)
-    const msg = error.response?.data?.detail || error.message || '未知错误'
-    showToast('创建失败: ' + msg, 'error')
+    console.error("创建小说失败:", error);
+    const msg = error.response?.data?.detail || error.message || "未知错误";
+    showToast("创建失败: " + msg, "error");
   }
 }
 
 function onGenerateSuccess() {
-  generateNovelId.value = null
-  loadDashboard()
+  generateNovelId.value = null;
+  loadDashboard();
 }
 </script>
 
@@ -467,28 +593,63 @@ function onGenerateSuccess() {
 
 .hero-bg {
   position: absolute;
-  top: 0; left: 0; right: 0; bottom: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   background:
-    radial-gradient(ellipse at 20% 50%, rgba(212, 168, 67, 0.08) 0%, transparent 50%),
-    radial-gradient(ellipse at 80% 50%, rgba(194, 58, 43, 0.06) 0%, transparent 50%),
-    radial-gradient(ellipse at 50% 0%, rgba(212, 168, 67, 0.05) 0%, transparent 60%);
+    radial-gradient(
+      ellipse at 20% 50%,
+      rgba(212, 168, 67, 0.08) 0%,
+      transparent 50%
+    ),
+    radial-gradient(
+      ellipse at 80% 50%,
+      rgba(194, 58, 43, 0.06) 0%,
+      transparent 50%
+    ),
+    radial-gradient(
+      ellipse at 50% 0%,
+      rgba(212, 168, 67, 0.05) 0%,
+      transparent 60%
+    );
   pointer-events: none;
 }
 
 .dash-hero::before {
-  content: '';
+  content: "";
   position: absolute;
-  top: 0; left: 0; right: 0;
+  top: 0;
+  left: 0;
+  right: 0;
   height: 3px;
-  background: linear-gradient(90deg, transparent, var(--gold-dark), var(--gold-accent), var(--gold-shimmer), var(--gold-accent), var(--gold-dark), transparent);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--gold-dark),
+    var(--gold-accent),
+    var(--gold-shimmer),
+    var(--gold-accent),
+    var(--gold-dark),
+    transparent
+  );
 }
 
 .dash-hero::after {
-  content: '';
+  content: "";
   position: absolute;
-  bottom: 0; left: 0; right: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
   height: 2px;
-  background: linear-gradient(90deg, transparent, var(--cinnabar-dark), var(--cinnabar), var(--cinnabar-dark), transparent);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--cinnabar-dark),
+    var(--cinnabar),
+    var(--cinnabar-dark),
+    transparent
+  );
   opacity: 0.5;
 }
 
@@ -581,20 +742,35 @@ function onGenerateSuccess() {
 }
 
 .action-card::before {
-  content: '';
+  content: "";
   position: absolute;
-  top: 0; left: 0; right: 0;
+  top: 0;
+  left: 0;
+  right: 0;
   height: 2px;
-  background: linear-gradient(90deg, transparent, var(--gold-dark), var(--gold-accent), var(--gold-dark), transparent);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--gold-dark),
+    var(--gold-accent),
+    var(--gold-dark),
+    transparent
+  );
   opacity: 0.4;
 }
 
 .action-card::after {
-  content: '';
+  content: "";
   position: absolute;
-  top: -50%; left: -50%;
-  width: 200%; height: 200%;
-  background: radial-gradient(circle, rgba(212, 168, 67, 0.06) 0%, transparent 60%);
+  top: -50%;
+  left: -50%;
+  width: 200%;
+  height: 200%;
+  background: radial-gradient(
+    circle,
+    rgba(212, 168, 67, 0.06) 0%,
+    transparent 60%
+  );
   opacity: 0;
   transition: opacity 0.4s;
 }
@@ -602,7 +778,10 @@ function onGenerateSuccess() {
 .action-card:hover {
   border-color: var(--gold-accent);
   transform: translateY(-4px);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), 0 0 2px var(--gold-accent), 0 0 20px rgba(212, 168, 67, 0.1);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.4),
+    0 0 2px var(--gold-accent),
+    0 0 20px rgba(212, 168, 67, 0.1);
 }
 
 .action-card:hover::after {
@@ -611,17 +790,31 @@ function onGenerateSuccess() {
 
 .action-card.accent {
   border-color: var(--cinnabar-dark);
-  background: linear-gradient(160deg, rgba(194, 58, 43, 0.08), var(--bg-tertiary));
+  background: linear-gradient(
+    160deg,
+    rgba(194, 58, 43, 0.08),
+    var(--bg-tertiary)
+  );
 }
 
 .action-card.accent::before {
-  background: linear-gradient(90deg, transparent, var(--cinnabar-dark), var(--cinnabar), var(--cinnabar-dark), transparent);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--cinnabar-dark),
+    var(--cinnabar),
+    var(--cinnabar-dark),
+    transparent
+  );
   opacity: 0.6;
 }
 
 .action-card.accent:hover {
   border-color: var(--cinnabar);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), 0 0 2px var(--cinnabar), 0 0 20px rgba(194, 58, 43, 0.15);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.4),
+    0 0 2px var(--cinnabar),
+    0 0 20px rgba(194, 58, 43, 0.15);
 }
 
 .action-icon-wrap {
@@ -871,7 +1064,12 @@ function onGenerateSuccess() {
 }
 
 .skeleton-line {
-  background: linear-gradient(90deg, var(--border-subtle) 25%, var(--bg-secondary) 50%, var(--border-subtle) 75%);
+  background: linear-gradient(
+    90deg,
+    var(--border-subtle) 25%,
+    var(--bg-secondary) 50%,
+    var(--border-subtle) 75%
+  );
   background-size: 200% 100%;
   animation: skeleton-shimmer 1.5s infinite;
   border-radius: 4px;
@@ -890,17 +1088,23 @@ function onGenerateSuccess() {
 }
 
 @keyframes skeleton-shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
 }
 
-.novel-list, .ref-list {
+.novel-list,
+.ref-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.novel-item, .ref-item {
+.novel-item,
+.ref-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -912,20 +1116,23 @@ function onGenerateSuccess() {
   transition: all 0.3s;
 }
 
-.novel-item:hover, .ref-item:hover {
+.novel-item:hover,
+.ref-item:hover {
   border-color: var(--border-gold);
   background: rgba(212, 168, 67, 0.04);
   box-shadow: inset 0 0 12px rgba(212, 168, 67, 0.03);
 }
 
-.novel-item h4, .ref-item h4 {
+.novel-item h4,
+.ref-item h4 {
   margin: 0 0 6px;
   color: var(--paper-white);
   font-size: 14px;
   letter-spacing: 1px;
 }
 
-.novel-item-meta, .ref-meta {
+.novel-item-meta,
+.ref-meta {
   display: flex;
   gap: 6px;
   font-size: 12px;
@@ -966,7 +1173,8 @@ function onGenerateSuccess() {
   box-shadow: 0 2px 8px rgba(212, 168, 67, 0.15);
 }
 
-.novel-item-arrow, .ref-item-arrow {
+.novel-item-arrow,
+.ref-item-arrow {
   color: var(--ink-medium);
   font-size: 16px;
   transition: all 0.3s;
@@ -980,7 +1188,10 @@ function onGenerateSuccess() {
 
 .modal-overlay {
   position: fixed;
-  top: 0; left: 0; right: 0; bottom: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   background: rgba(0, 0, 0, 0.88);
   backdrop-filter: blur(8px);
   display: flex;
@@ -1033,7 +1244,11 @@ function onGenerateSuccess() {
   align-items: center;
   gap: 12px;
   padding: 16px 20px;
-  background: linear-gradient(135deg, rgba(194, 58, 43, 0.12), rgba(194, 58, 43, 0.04));
+  background: linear-gradient(
+    135deg,
+    rgba(194, 58, 43, 0.12),
+    rgba(194, 58, 43, 0.04)
+  );
   border: 1px solid var(--cinnabar-dark);
   border-radius: 8px;
   cursor: pointer;
@@ -1043,7 +1258,11 @@ function onGenerateSuccess() {
 
 .create-new-btn:hover {
   border-color: var(--cinnabar);
-  background: linear-gradient(135deg, rgba(194, 58, 43, 0.2), rgba(194, 58, 43, 0.08));
+  background: linear-gradient(
+    135deg,
+    rgba(194, 58, 43, 0.2),
+    rgba(194, 58, 43, 0.08)
+  );
   box-shadow: 0 4px 16px rgba(194, 58, 43, 0.15);
   transform: translateY(-2px);
 }
@@ -1142,7 +1361,8 @@ function onGenerateSuccess() {
 }
 
 @media (max-width: 768px) {
-  .quick-actions, .stats-row {
+  .quick-actions,
+  .stats-row {
     grid-template-columns: repeat(2, 1fr);
   }
   .two-col {
@@ -1152,7 +1372,8 @@ function onGenerateSuccess() {
     font-size: 32px;
     letter-spacing: 8px;
   }
-  .hero-ornament-left, .hero-ornament-right {
+  .hero-ornament-left,
+  .hero-ornament-right {
     display: none;
   }
 }

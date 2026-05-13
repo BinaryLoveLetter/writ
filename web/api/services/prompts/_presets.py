@@ -1,0 +1,382 @@
+# ========================================================================
+# 第七部分：多样化预设/模板系统
+# 支持每个阶段的自定义和自动化
+# ========================================================================
+
+from ._genres import GENRE_RULES, GENRE_KEYWORDS
+
+WORLD_SETTING_TEMPLATES = {
+    "玄幻": {
+        "label": "玄幻修真世界",
+        "template": "天地间灵气充盈，修士以灵气淬体炼魂，境界分：炼气→筑基→金丹→元婴→化神→合体→大乘→渡劫→真仙。各大宗门林立，家族势力盘根错节，秘境遗迹遍布天下，天材地宝引得无数修士争抢。",
+        "power_system": "炼气/筑基/金丹/元婴/化神/合体/大乘/渡劫/真仙",
+        "key_elements": ["宗门", "家族", "秘境", "丹药", "功法", "灵兽", "法宝", "天劫"]
+    },
+    "仙侠": {
+        "label": "仙侠问道世界",
+        "template": "天地分三界：凡界、修真界、仙界。修士求道问长生，渡天劫飞升成仙。剑修、丹修、符修、阵修各有大道。天道无情亦有情，因果轮回不可违。",
+        "power_system": "练气/筑基/结丹/元婴/化神/炼虚/合体/大乘/渡劫/真仙",
+        "key_elements": ["天道", "因果", "渡劫", "飞升", "剑修", "丹修", "仙缘", "道心"]
+    },
+    "都市": {
+        "label": "现代都市世界",
+        "template": "现代都市，表面平静实则暗流涌动。商界巨头、地下势力、隐世家族各怀心思。主角或拥有异能、或重生归来、或获得系统，在都市丛林中崛起。",
+        "power_system": "无/异能等级/系统等级/商业帝国规模",
+        "key_elements": ["商战", "异能", "系统", "重生", "豪门", "地下势力", "隐世家族", "医术"]
+    },
+    "悬疑": {
+        "label": "悬疑推理世界",
+        "template": "看似平静的城市暗藏无数秘密。每个案件背后都有人性的幽暗面。真相往往比表面更复杂，而知道真相的人未必能安全离开。",
+        "power_system": "推理能力/观察力/专业知识",
+        "key_elements": ["案件", "线索", "嫌疑人", "反转", "真相", "动机", "不在场证明", "密室"]
+    },
+    "言情": {
+        "label": "言情情感世界",
+        "template": "都市精英圈层，豪门世家与普通人交织。身份差异、家族阻挠、过往伤痛构成重重阻碍。爱情在冲突中生长，在理解中深化。",
+        "power_system": "无/社交影响力/家族势力",
+        "key_elements": ["身份差异", "家族阻挠", "误会", "成长", "守护", "偏爱", "破镜重圆", "先婚后爱"]
+    },
+    "末世": {
+        "label": "末世求生世界",
+        "template": "文明崩塌，丧尸/变异兽横行。幸存者聚集成据点，资源匮乏，人性经受考验。异能者出现，但异能不是万能的，团结与信任才是生存关键。",
+        "power_system": "异能等级(一阶→九阶)/装备等级/据点等级",
+        "key_elements": ["丧尸", "变异", "据点", "资源", "异能", "人性", "团队", "幸存者"]
+    },
+    "科幻": {
+        "label": "科幻未来世界",
+        "template": "人类文明已扩展至星际/赛博化/AI共存。技术进步带来便利也带来危机：阶级分化、意识上传、基因改造、AI觉醒。规则之下，暗流涌动。",
+        "power_system": "科技等级/改造程度/AI权限/星际舰队规模",
+        "key_elements": ["星际", "赛博", "AI", "基因改造", "意识上传", "克隆", "虚拟现实", "太空战"]
+    },
+    "无限流": {
+        "label": "无限副本世界",
+        "template": "被选中者进入无限副本世界，每个副本都有独特规则。通关获得奖励，失败意味着死亡。副本之间有隐藏的主线，而主神的真正目的无人知晓。",
+        "power_system": "副本积分/技能等级/道具等级/通关评价",
+        "key_elements": ["副本", "规则", "积分", "技能", "道具", "队友", "主神", "隐藏主线"]
+    }
+}
+
+WRITING_STYLE_PRESETS = {
+    "热血爽文": {
+        "label": "热血爽文风格",
+        "description": "节奏快、冲突密、打脸多，读者肾上腺素飙升",
+        "features": ["短句为主", "冲突密集", "打脸频繁", "升级快速", "反派送人头"],
+        "prompt_modifiers": "节奏极快，每500字必须有一个小转折或信息差。打脸场景要写得痛快淋漓，不要拖泥带水。升级要快但要有代价。"
+    },
+    "沉稳厚黑": {
+        "label": "沉稳厚黑风格",
+        "description": "主角隐忍谋算，步步为营，爽感来自智谋碾压",
+        "features": ["心理描写多", "布局深远", "反转精妙", "人设复杂", "伏笔密集"],
+        "prompt_modifiers": "主角善于隐忍和谋算，爽感来自智谋碾压而非武力。每章至少一个布局或算计的细节。角色心理要细腻，反转要有铺垫。"
+    },
+    "轻松搞笑": {
+        "label": "轻松搞笑风格",
+        "description": "幽默诙谐，反套路，读者笑着看爽",
+        "features": ["对话幽默", "反套路", "自嘲多", "配角出彩", "轻松氛围"],
+        "prompt_modifiers": "整体氛围轻松幽默，对话要有梗。主角可以自嘲，配角要有趣。严肃场景中也要有幽默元素。反套路优先，读者猜不到下一步。"
+    },
+    "暗黑压抑": {
+        "label": "暗黑压抑风格",
+        "description": "世界观残酷，主角在绝望中求生，爽感来自绝境翻盘",
+        "features": ["氛围压抑", "代价惨重", "人性黑暗", "绝境求生", "翻盘震撼"],
+        "prompt_modifiers": "世界观残酷，每次收获都伴随惨重代价。人性黑暗面要充分展现。爽感来自绝境中的翻盘，而非轻松取胜。氛围要压抑但不要绝望。"
+    },
+    "唯美文艺": {
+        "label": "唯美文艺风格",
+        "description": "文笔优美，意境深远，适合仙侠/言情",
+        "features": ["文笔华丽", "意境深远", "情感细腻", "环境描写多", "节奏舒缓"],
+        "prompt_modifiers": "文笔要优美，善用比喻和意象。环境描写要营造氛围，情感表达要含蓄而深沉。节奏可以舒缓，但每章必须有推进。适合仙侠或言情题材。"
+    },
+    "硬核写实": {
+        "label": "硬核写实风格",
+        "description": "逻辑严密，细节真实，适合都市/科幻/悬疑",
+        "features": ["逻辑严密", "细节真实", "专业性强", "人物立体", "因果清晰"],
+        "prompt_modifiers": "逻辑必须严密，细节要真实可信。专业领域要有干货，不能外行。人物行为要有充分动机，因果关系要清晰。不要为了爽而牺牲逻辑。"
+    }
+}
+
+CHARACTER_TEMPLATES = {
+    "废柴逆袭": {
+        "label": "废柴逆袭型主角",
+        "role": "protagonist",
+        "template": {
+            "personality": "隐忍坚韧，外柔内刚",
+            "background": "曾经天才/少爷，被人陷害沦为废人",
+            "surface_goal": "夺回失去的一切",
+            "stage_goal": "恢复实力，证明自己",
+            "deep_obsession": "守护身边最重要的人",
+            "arc_type": "废柴→觉醒→崛起→碾压→王者",
+            "speech_habits": "沉默寡言，偶尔冷笑",
+            "speech_examples": "记住今天。/ 你会后悔的。"
+        }
+    },
+    "天才崛起": {
+        "label": "天才崛起型主角",
+        "role": "protagonist",
+        "template": {
+            "personality": "自信张扬，实力说话",
+            "background": "天赋异禀但出身低微，被世家子弟看不起",
+            "surface_goal": "站到最高处，让所有人仰望",
+            "stage_goal": "进入顶级势力，获得更大舞台",
+            "deep_obsession": "证明出身不能决定命运",
+            "arc_type": "天才→受挫→突破→碾压→传奇",
+            "speech_habits": "霸气外露，喜欢放狠话",
+            "speech_examples": "我说的就是规矩。/ 还有谁？"
+        }
+    },
+    "重生复仇": {
+        "label": "重生复仇型主角",
+        "role": "protagonist",
+        "template": {
+            "personality": "城府极深，心狠手辣但对亲人温柔",
+            "background": "前世被害惨死，重生回到过去",
+            "surface_goal": "复仇，让前世仇人付出代价",
+            "stage_goal": "改变命运，保护前世失去的人",
+            "deep_obsession": "绝不再让悲剧重演",
+            "arc_type": "重生→布局→复仇→守护→超脱",
+            "speech_habits": "语气平淡但暗藏杀意",
+            "speech_examples": "上辈子欠的，这辈子还。/ 你以为我不知道？"
+        }
+    },
+    "腹黑反派": {
+        "label": "腹黑型反派",
+        "role": "antagonist",
+        "template": {
+            "personality": "表面温文尔雅，实则心狠手辣",
+            "background": "出身显赫，靠阴谋诡计上位",
+            "surface_goal": "巩固地位，消灭威胁",
+            "stage_goal": "除掉主角，永绝后患",
+            "deep_obsession": "恐惧失去一切，极度缺乏安全感",
+            "arc_type": "威胁→布局→失败→疯狂→覆灭",
+            "speech_habits": "语气温和但暗藏杀机，喜欢用反问句",
+            "speech_examples": "你何必执迷不悟呢？/ 难道你还不明白吗？"
+        }
+    },
+    "忠诚伙伴": {
+        "label": "忠诚伙伴型配角",
+        "role": "supporting",
+        "template": {
+            "personality": "义气深重，大大咧咧但关键时刻靠谱",
+            "background": "与主角同甘共苦的兄弟/朋友",
+            "surface_goal": "跟着主角混",
+            "stage_goal": "变强，不让主角操心",
+            "deep_obsession": "绝不做拖后腿的人",
+            "arc_type": "弱小→成长→独当一面→生死兄弟",
+            "speech_habits": "大大咧咧，口头禅多",
+            "speech_examples": "兄弟，我挺你！/ 放心，交给我！"
+        }
+    },
+    "神秘导师": {
+        "label": "神秘导师型配角",
+        "role": "supporting",
+        "template": {
+            "personality": "深不可测，偶尔指点，从不全力出手",
+            "background": "来历成谜，似乎与某个大秘密有关",
+            "surface_goal": "观察主角成长",
+            "stage_goal": "在关键时刻推主角一把",
+            "deep_obsession": "有一个未了的心愿，与主角命运相连",
+            "arc_type": "神秘→指点→揭示身份→传承→离去",
+            "speech_habits": "说话留半句，喜欢用隐喻",
+            "speech_examples": "你还不明白吗？/ 时候到了，你自然会知道。"
+        }
+    },
+    "红颜知己": {
+        "label": "红颜知己型配角",
+        "role": "supporting",
+        "template": {
+            "personality": "聪慧独立，有自己的追求",
+            "background": "与主角因利益/误会结识，后成为重要伙伴",
+            "surface_goal": "完成自己的使命",
+            "stage_goal": "在主角身边找到自己的位置",
+            "deep_obsession": "不想成为任何人的附属品",
+            "arc_type": "对立→了解→并肩→信任→知己",
+            "speech_habits": "言辞犀利但关心时很温柔",
+            "speech_examples": "别自作多情。/ 你...小心点。"
+        }
+    }
+}
+
+PLOT_STRUCTURE_TEMPLATES = {
+    "三幕式": {
+        "label": "经典三幕式",
+        "description": "开端(20%)→发展(60%)→结局(20%)",
+        "structure": [
+            {"phase": "开端", "range": "1-20%", "description": "建立世界观、主角困境、核心冲突"},
+            {"phase": "发展", "range": "20-80%", "description": "冲突升级、盟友敌人出现、多次转折"},
+            {"phase": "结局", "range": "80-100%", "description": "最终决战、真相揭露、新平衡建立"}
+        ]
+    },
+    "起承转合": {
+        "label": "起承转合式",
+        "description": "起(15%)→承(35%)→转(35%)→合(15%)",
+        "structure": [
+            {"phase": "起", "range": "1-15%", "description": "引子+主角出场+核心矛盾浮现"},
+            {"phase": "承", "range": "15-50%", "description": "矛盾发展+势力扩张+伏笔埋设"},
+            {"phase": "转", "range": "50-85%", "description": "重大转折+认知颠覆+高潮迭起"},
+            {"phase": "合", "range": "85-100%", "description": "终极对决+伏笔回收+新世界开启"}
+        ]
+    },
+    "多线交织": {
+        "label": "多线交织式",
+        "description": "多条故事线并行推进，在关键节点交汇",
+        "structure": [
+            {"phase": "铺线", "range": "1-25%", "description": "多条故事线分别展开，建立各自节奏"},
+            {"phase": "交织", "range": "25-60%", "description": "故事线开始交叉，角色跨线互动"},
+            {"phase": "汇聚", "range": "60-85%", "description": "所有线索汇聚，真相逐渐浮出"},
+            {"phase": "爆发", "range": "85-100%", "description": "多线同时爆发，终极对决+终极真相"}
+        ]
+    },
+    "螺旋上升": {
+        "label": "螺旋上升式",
+        "description": "重复'困境→突破→更大困境'的循环，每次循环规模升级",
+        "structure": [
+            {"phase": "第一圈", "range": "1-25%", "description": "个人级困境→突破→发现更大世界"},
+            {"phase": "第二圈", "range": "25-50%", "description": "组织级困境→突破→发现更大阴谋"},
+            {"phase": "第三圈", "range": "50-75%", "description": "区域级困境→突破→发现终极真相"},
+            {"phase": "终极圈", "range": "75-100%", "description": "世界级困境→终极突破→新秩序建立"}
+        ]
+    }
+}
+
+VOLUME_STRUCTURE_PRESETS = {
+    "短篇(20章)": [
+        {"volume_number": 1, "title": "崛起篇", "start_chapter": 1, "end_chapter": 10, "outline": "主角觉醒+初步崛起"},
+        {"volume_number": 2, "title": "风云篇", "start_chapter": 11, "end_chapter": 20, "outline": "冲突升级+终极对决"}
+    ],
+    "中篇(50章)": [
+        {"volume_number": 1, "title": "觉醒篇", "start_chapter": 1, "end_chapter": 15, "outline": "主角从低谷到觉醒"},
+        {"volume_number": 2, "title": "崛起篇", "start_chapter": 16, "end_chapter": 30, "outline": "实力提升+势力扩张"},
+        {"volume_number": 3, "title": "风云篇", "start_chapter": 31, "end_chapter": 40, "outline": "大冲突+重大转折"},
+        {"volume_number": 4, "title": "巅峰篇", "start_chapter": 41, "end_chapter": 50, "outline": "终极对决+新世界"}
+    ],
+    "长篇(100章)": [
+        {"volume_number": 1, "title": "初入江湖", "start_chapter": 1, "end_chapter": 20, "outline": "主角觉醒+初步崛起"},
+        {"volume_number": 2, "title": "崭露头角", "start_chapter": 21, "end_chapter": 40, "outline": "实力提升+势力扩张"},
+        {"volume_number": 3, "title": "风云际会", "start_chapter": 41, "end_chapter": 60, "outline": "大冲突+重大转折"},
+        {"volume_number": 4, "title": "逆天改命", "start_chapter": 61, "end_chapter": 80, "outline": "终极挑战+真相揭露"},
+        {"volume_number": 5, "title": "王者归来", "start_chapter": 81, "end_chapter": 100, "outline": "终极对决+新秩序"}
+    ],
+    "超长篇(200章)": [
+        {"volume_number": 1, "title": "废柴崛起", "start_chapter": 1, "end_chapter": 30, "outline": "主角觉醒+逆袭"},
+        {"volume_number": 2, "title": "宗门风云", "start_chapter": 31, "end_chapter": 60, "outline": "宗门争斗+实力飞升"},
+        {"volume_number": 3, "title": "大陆争霸", "start_chapter": 61, "end_chapter": 90, "outline": "跨势力冲突+秘境探索"},
+        {"volume_number": 4, "title": "域外天魔", "start_chapter": 91, "end_chapter": 120, "outline": "外敌入侵+联合抗敌"},
+        {"volume_number": 5, "title": "天道之争", "start_chapter": 121, "end_chapter": 150, "outline": "天道法则+逆天改命"},
+        {"volume_number": 6, "title": "诸天万界", "start_chapter": 151, "end_chapter": 180, "outline": "跨界征战+终极真相"},
+        {"volume_number": 7, "title": "万古神帝", "start_chapter": 181, "end_chapter": 200, "outline": "终极对决+永恒传说"}
+    ]
+}
+
+THRILL_DENSITY_PRESETS = {
+    "密集爽文": {
+        "label": "密集爽文节奏",
+        "description": "每2-3章一个爽点，节奏极快",
+        "thrill_interval": 2,
+        "conflict_density": "high",
+        "upgrade_speed": "fast",
+        "prompt_modifiers": "节奏极快，每2章必须有一个爽点场景。冲突密集，不给读者喘息时间。升级速度要快，但每次升级必须有代价。"
+    },
+    "标准节奏": {
+        "label": "标准网文节奏",
+        "description": "每4-5章一个爽点，张弛有度",
+        "thrill_interval": 4,
+        "conflict_density": "medium",
+        "upgrade_speed": "normal",
+        "prompt_modifiers": "标准网文节奏，每4-5章一个爽点。张弛有度，紧张和舒缓交替。升级速度适中，每次突破要有充分的铺垫和代价。"
+    },
+    "慢热精品": {
+        "label": "慢热精品节奏",
+        "description": "每6-8章一个爽点，但每个爽点更震撼",
+        "thrill_interval": 7,
+        "conflict_density": "building",
+        "upgrade_speed": "slow",
+        "prompt_modifiers": "慢热型节奏，每7-8章一个大爽点，但铺垫充分，爆发更震撼。前期注重世界观和角色塑造，后期爽感集中爆发。升级要慢但每次都是质的飞跃。"
+    }
+}
+
+QUALITY_THRESHOLD_PRESETS = {
+    "宽松模式": {
+        "label": "宽松模式",
+        "description": "只拦截严重问题，生成速度快",
+        "min_overall_score": 50,
+        "min_coherence": 40,
+        "min_consistency": 40,
+        "auto_retry_threshold": 40,
+        "enable_self_check": False
+    },
+    "标准模式": {
+        "label": "标准模式",
+        "description": "平衡质量和速度",
+        "min_overall_score": 60,
+        "min_coherence": 50,
+        "min_consistency": 50,
+        "auto_retry_threshold": 60,
+        "enable_self_check": True
+    },
+    "严格模式": {
+        "label": "严格模式",
+        "description": "高质量优先，可能需要多次重试",
+        "min_overall_score": 75,
+        "min_coherence": 65,
+        "min_consistency": 65,
+        "auto_retry_threshold": 75,
+        "enable_self_check": True
+    }
+}
+
+EXPORT_FORMATS = {
+    "txt": {"label": "纯文本TXT", "description": "每章一个文件或合并为单文件"},
+    "markdown": {"label": "Markdown", "description": "带格式的Markdown文件，适合阅读和二次编辑"},
+    "epub": {"label": "EPUB电子书", "description": "标准电子书格式，可在阅读器中打开"},
+    "json": {"label": "JSON数据", "description": "结构化数据，包含所有元信息"}
+}
+
+
+def get_all_presets():
+    """获取所有预设配置"""
+    return {
+        "genres": {k: {"label": k, "keywords": GENRE_KEYWORDS.get(k, []),
+                        "thrills": v.get("爽点轮换", []),
+                        "traps_count": len(v.get("常见毒点", []))}
+                   for k, v in GENRE_RULES.items()},
+        "world_settings": {k: {"label": v["label"], "template": v["template"],
+                               "power_system": v["power_system"],
+                               "key_elements": v["key_elements"]}
+                          for k, v in WORLD_SETTING_TEMPLATES.items()},
+        "writing_styles": {k: {"label": v["label"], "description": v["description"],
+                               "features": v["features"]}
+                          for k, v in WRITING_STYLE_PRESETS.items()},
+        "character_templates": {k: {"label": v["label"], "role": v["role"],
+                                    "template": v["template"]}
+                                for k, v in CHARACTER_TEMPLATES.items()},
+        "plot_structures": {k: {"label": v["label"], "description": v["description"],
+                                "structure": v["structure"]}
+                           for k, v in PLOT_STRUCTURE_TEMPLATES.items()},
+        "volume_presets": {k: [{"volume_number": v["volume_number"], "title": v["title"],
+                                "start_chapter": v["start_chapter"], "end_chapter": v["end_chapter"],
+                                "outline": v["outline"]}
+                               for v in vals]
+                          for k, vals in VOLUME_STRUCTURE_PRESETS.items()},
+        "thrill_density": {k: {"label": v["label"], "description": v["description"],
+                               "thrill_interval": v["thrill_interval"],
+                               "conflict_density": v["conflict_density"],
+                               "upgrade_speed": v["upgrade_speed"]}
+                          for k, v in THRILL_DENSITY_PRESETS.items()},
+        "quality_thresholds": {k: {"label": v["label"], "description": v["description"],
+                                   "min_overall_score": v["min_overall_score"],
+                                   "min_coherence": v["min_coherence"],
+                                   "min_consistency": v["min_consistency"]}
+                              for k, v in QUALITY_THRESHOLD_PRESETS.items()},
+        "export_formats": {k: {"label": v["label"], "description": v["description"]}
+                          for k, v in EXPORT_FORMATS.items()},
+        "scale_presets": _get_scale_presets()
+    }
+
+
+def _get_scale_presets():
+    try:
+        from web.api.services.novel_generator import SCALE_PRESETS
+        return {k.value: v for k, v in SCALE_PRESETS.items()}
+    except Exception as e:
+        logger.warning(f"操作失败: {e}")
+        return {}

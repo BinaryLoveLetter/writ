@@ -5,9 +5,15 @@
     max-width="420px"
     :closable="false"
   >
-    <p class="confirm-message" :class="`confirm-${state.type}`">{{ state.message }}</p>
+    <p class="confirm-message" :class="`confirm-${state.type}`">
+      {{ state.message }}
+    </p>
     <template #footer>
-      <button class="btn-gothic" @click="handleCancel" style="border-color: var(--ink-medium);">
+      <button
+        class="btn-gothic"
+        style="border-color: var(--ink-medium)"
+        @click="handleCancel"
+      >
         {{ state.cancelText }}
       </button>
       <button
@@ -22,10 +28,10 @@
 </template>
 
 <script setup>
-import GothicModal from './GothicModal.vue'
-import { useConfirm } from '../composables/useConfirm'
+import GothicModal from "./GothicModal.vue";
+import { useConfirm } from "../composables/useConfirm";
 
-const { confirmState: state, handleConfirm, handleCancel } = useConfirm()
+const { confirmState: state, handleConfirm, handleCancel } = useConfirm();
 </script>
 
 <style scoped>

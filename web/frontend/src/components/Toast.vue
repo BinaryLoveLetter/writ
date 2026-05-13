@@ -1,8 +1,8 @@
 <template>
   <div class="toast-container">
     <transition-group name="toast">
-      <div 
-        v-for="toast in toastStore.toasts" 
+      <div
+        v-for="toast in toastStore.toasts"
         :key="toast.id"
         class="toast gothic-card"
         :class="toast.type"
@@ -11,25 +11,31 @@
         <div class="toast-content">
           <p class="toast-message">{{ toast.message }}</p>
         </div>
-        <button class="toast-close" @click="toastStore.remove(toast.id)" aria-label="关闭通知">×</button>
+        <button
+          class="toast-close"
+          aria-label="关闭通知"
+          @click="toastStore.remove(toast.id)"
+        >
+          ×
+        </button>
       </div>
     </transition-group>
   </div>
 </template>
 
 <script setup>
-import { useToastStore } from '../stores/toast'
+import { useToastStore } from "../stores/toast";
 
-const toastStore = useToastStore()
+const toastStore = useToastStore();
 
 function getIcon(type) {
   const icons = {
-    success: '✅',
-    error: '❌',
-    warning: '⚠️',
-    info: 'ℹ️'
-  }
-  return icons[type] || '💀'
+    success: "✅",
+    error: "❌",
+    warning: "⚠️",
+    info: "ℹ️",
+  };
+  return icons[type] || "💀";
 }
 </script>
 
@@ -56,17 +62,29 @@ function getIcon(type) {
 
 .toast.success {
   border-color: var(--jade-green);
-  background: linear-gradient(135deg, rgba(42, 104, 66, 0.2), var(--bg-secondary));
+  background: linear-gradient(
+    135deg,
+    rgba(42, 104, 66, 0.2),
+    var(--bg-secondary)
+  );
 }
 
 .toast.error {
   border-color: var(--cinnabar);
-  background: linear-gradient(135deg, rgba(184, 50, 40, 0.2), var(--bg-secondary));
+  background: linear-gradient(
+    135deg,
+    rgba(184, 50, 40, 0.2),
+    var(--bg-secondary)
+  );
 }
 
 .toast.warning {
   border-color: var(--gold-accent);
-  background: linear-gradient(135deg, rgba(160, 120, 40, 0.2), var(--bg-secondary));
+  background: linear-gradient(
+    135deg,
+    rgba(160, 120, 40, 0.2),
+    var(--bg-secondary)
+  );
 }
 
 .toast-icon {

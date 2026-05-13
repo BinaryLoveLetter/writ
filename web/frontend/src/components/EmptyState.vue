@@ -3,7 +3,12 @@
     <div class="empty-icon">{{ icon }}</div>
     <h3>{{ title }}</h3>
     <p>{{ description }}</p>
-    <button v-if="actionText" class="btn-gothic btn-action" @click="$emit('action')" :aria-label="actionText">
+    <button
+      v-if="actionText"
+      class="btn-gothic btn-action"
+      :aria-label="actionText"
+      @click="$emit('action')"
+    >
       {{ actionText }}
     </button>
   </div>
@@ -13,23 +18,23 @@
 defineProps({
   icon: {
     type: String,
-    default: '📜'
+    default: "📜",
   },
   title: {
     type: String,
-    required: true
+    required: true,
   },
   description: {
     type: String,
-    required: true
+    required: true,
   },
   actionText: {
     type: String,
-    default: ''
-  }
-})
+    default: "",
+  },
+});
 
-defineEmits(['action'])
+defineEmits(["action"]);
 </script>
 
 <style scoped>
@@ -46,8 +51,13 @@ defineEmits(['action'])
 }
 
 @keyframes float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-10px); }
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
 }
 
 .empty-state-gothic h3 {
@@ -70,8 +80,13 @@ defineEmits(['action'])
 }
 
 @keyframes pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(212, 168, 67, 0.3); }
-  50% { box-shadow: 0 0 0 10px rgba(212, 168, 67, 0); }
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(212, 168, 67, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(212, 168, 67, 0);
+  }
 }
 
 @media (max-width: 768px) {

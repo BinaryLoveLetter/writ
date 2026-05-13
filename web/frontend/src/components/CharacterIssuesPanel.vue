@@ -1,13 +1,23 @@
 <template>
-  <section class="character-issues-panel" data-testid="character-issues-panel" aria-label="人物一致性问题">
+  <section
+    class="character-issues-panel"
+    data-testid="character-issues-panel"
+    aria-label="人物一致性问题"
+  >
     <div class="issues-header">
       <h3 class="issues-title">⚠️ 人物一致性待处理</h3>
       <div class="issues-actions">
-        <button class="btn-gothic btn-sm" data-testid="character-issues-scan" @click="fetchIssues" :disabled="loading">
-          {{ loading ? '扫描中...' : '🔍 扫描问题' }}
+        <button
+          class="btn-gothic btn-sm"
+          data-testid="character-issues-scan"
+          :disabled="loading"
+          @click="fetchIssues"
+        >
+          {{ loading ? "扫描中..." : "🔍 扫描问题" }}
         </button>
         <span v-if="summary" class="issues-summary">
-          {{ summary.chapters_with_issues }}章有问题 / {{ summary.total_issues }}项
+          {{ summary.chapters_with_issues }}章有问题 /
+          {{ summary.total_issues }}项
           <span v-if="summary.chapters_with_critical" class="critical-badge">
             {{ summary.chapters_with_critical }}项严重
           </span>
@@ -32,15 +42,23 @@
         data-testid="character-issue-chapter"
         :class="{ 'has-critical': ch.has_critical }"
       >
-        <div class="chapter-header" data-testid="character-issue-chapter-toggle" @click="ch._expanded = !ch._expanded">
+        <div
+          class="chapter-header"
+          data-testid="character-issue-chapter-toggle"
+          @click="ch._expanded = !ch._expanded"
+        >
           <span class="chapter-label">
             第{{ ch.chapter_number }}章 {{ ch.title }}
           </span>
           <span class="chapter-badges">
-            <span v-if="ch.has_critical" class="badge badge-critical">严重</span>
-            <span v-else class="badge badge-warning">{{ ch.issues_count }}项</span>
+            <span v-if="ch.has_critical" class="badge badge-critical"
+              >严重</span
+            >
+            <span v-else class="badge badge-warning"
+              >{{ ch.issues_count }}项</span
+            >
           </span>
-          <span class="expand-icon">{{ ch._expanded ? '▼' : '▶' }}</span>
+          <span class="expand-icon">{{ ch._expanded ? "▼" : "▶" }}</span>
         </div>
 
         <div v-if="ch._expanded" class="chapter-issues">
@@ -54,7 +72,7 @@
             <div class="issue-meta">
               <span class="issue-type">{{ typeLabel(issue.type) }}</span>
               <span class="issue-severity" :class="issue.severity">
-                {{ issue.severity === 'critical' ? '🔴 严重' : '🟡 提醒' }}
+                {{ issue.severity === "critical" ? "🔴 严重" : "🟡 提醒" }}
               </span>
             </div>
             <p class="issue-desc">{{ issue.description }}</p>
@@ -66,10 +84,14 @@
               <button
                 class="btn-gothic btn-xs"
                 data-testid="character-issue-draft"
-                @click="generateDraft(ch, issue)"
                 :disabled="generatingDraft"
+                @click="generateDraft(ch, issue)"
               >
-                {{ generatingDraft === (ch.chapter_number + '-' + idx) ? '生成中...' : '📝 生成修订草稿' }}
+                {{
+                  generatingDraft === ch.chapter_number + "-" + idx
+                    ? "生成中..."
+                    : "📝 生成修订草稿"
+                }}
               </button>
             </div>
           </div>
@@ -78,9 +100,17 @@
     </div>
 
     <GothicModal v-model="showDraftModal" title="修订草稿预览" size="large">
-      <div v-if="draftPreview.loading" class="draft-loading">正在生成修订草稿...</div>
-      <div v-else-if="draftPreview.error" class="draft-error">{{ draftPreview.error }}</div>
-      <div v-else class="draft-preview" data-testid="character-issue-draft-preview">
+      <div v-if="draftPreview.loading" class="draft-loading">
+        正在生成修订草稿...
+      </div>
+      <div v-else-if="draftPreview.error" class="draft-error">
+        {{ draftPreview.error }}
+      </div>
+      <div
+        v-else
+        class="draft-preview"
+        data-testid="character-issue-draft-preview"
+      >
         <div class="draft-info">
           <span>原文字数：{{ draftPreview.original_word_count }}</span>
           <span>草稿字数：{{ draftPreview.draft_word_count }}</span>
@@ -88,26 +118,38 @@
         </div>
         <div class="draft-diff">
           <div class="diff-header">修订草稿内容（仅修正人物一致性问题）</div>
-          <pre class="draft-content" data-testid="character-issue-draft-content">{{ draftPreview.draft_content }}</pre>
+          <pre
+            class="draft-content"
+            data-testid="character-issue-draft-content"
+            >{{ draftPreview.draft_content }}</pre
+          >
         </div>
         <div class="draft-actions">
           <button
             class="btn-gothic btn-confirm"
             data-testid="character-issue-apply"
-            @click="applyDraft"
             :disabled="applying"
+            @click="applyDraft"
           >
-            {{ applying ? '应用修订中...' : '✅ 确认应用修订' }}
+            {{ applying ? "应用修订中..." : "✅ 确认应用修订" }}
           </button>
           <button class="btn-gothic btn-cancel" @click="showDraftModal = false">
             取消
           </button>
         </div>
-        <div v-if="applyResult" class="apply-result" :class="applyResult.success ? 'success' : 'error'">
+        <div
+          v-if="applyResult"
+          class="apply-result"
+          :class="applyResult.success ? 'success' : 'error'"
+        >
           <p v-if="applyResult.success">
             ✅ 修订已应用！
             <span v-if="applyResult.revision_id">
-              <button class="btn-link" data-testid="character-issue-rollback" @click="rollbackRevision(applyResult.revision_id)">
+              <button
+                class="btn-link"
+                data-testid="character-issue-rollback"
+                @click="rollbackRevision(applyResult.revision_id)"
+              >
                 回滚
               </button>
             </span>
@@ -120,83 +162,85 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
-import axios from '../utils/axios'
-import GothicModal from './GothicModal.vue'
+import { ref, computed } from "vue";
+import axios from "../utils/axios";
+import GothicModal from "./GothicModal.vue";
 
 const props = defineProps({
-  novelId: { type: String, default: '' }
-})
+  novelId: { type: String, default: "" },
+});
 
-const loading = ref(false)
-const error = ref('')
-const scanned = ref(false)
-const summary = ref(null)
-const chapterList = ref([])
-const generatingDraft = ref(null)
-const applying = ref(false)
-const showDraftModal = ref(false)
+const loading = ref(false);
+const error = ref("");
+const scanned = ref(false);
+const summary = ref(null);
+const chapterList = ref([]);
+const generatingDraft = ref(null);
+const applying = ref(false);
+const showDraftModal = ref(false);
 const draftPreview = ref({
-  draft_content: '',
+  draft_content: "",
   original_word_count: 0,
   draft_word_count: 0,
   chapter_number: 0,
-  issue_type: '',
-  issue_description: '',
+  issue_type: "",
+  issue_description: "",
   loading: false,
-  error: '',
-})
-const pendingApply = ref(null)
-const applyResult = ref(null)
+  error: "",
+});
+const pendingApply = ref(null);
+const applyResult = ref(null);
 
 const TYPE_LABELS = {
-  dead_character_active: '死亡角色行动',
-  name_title_confusion: '称呼混乱',
-  similar_name_proximity: '同姓角色混淆',
-  relationship_reversal_no_foreshadowing: '关系反转无铺垫',
-  ability_sudden_jump: '能力突然跳级',
-  ability_multi_jump: '能力连跳',
-  ability_sudden_loss: '能力突然跌落',
-  personality_mutation: '性格突变',
-  dynamic_state_conflict: '动态状态冲突',
-}
+  dead_character_active: "死亡角色行动",
+  name_title_confusion: "称呼混乱",
+  similar_name_proximity: "同姓角色混淆",
+  relationship_reversal_no_foreshadowing: "关系反转无铺垫",
+  ability_sudden_jump: "能力突然跳级",
+  ability_multi_jump: "能力连跳",
+  ability_sudden_loss: "能力突然跌落",
+  personality_mutation: "性格突变",
+  dynamic_state_conflict: "动态状态冲突",
+};
 
 function typeLabel(type) {
-  return TYPE_LABELS[type] || type
+  return TYPE_LABELS[type] || type;
 }
 
 async function fetchIssues() {
-  if (!props.novelId) return
-  loading.value = true
-  error.value = ''
-  scanned.value = false
+  if (!props.novelId) return;
+  loading.value = true;
+  error.value = "";
+  scanned.value = false;
   try {
-    const { data } = await axios.get(`/chapters/character-issues/${props.novelId}`)
+    const { data } = await axios.get(
+      `/chapters/character-issues/${props.novelId}`,
+    );
     if (data.success) {
-      const d = data.data
+      const d = data.data;
       summary.value = {
         total_chapters: d.total_chapters,
         chapters_with_issues: d.chapters_with_issues,
         chapters_with_critical: d.chapters_with_critical,
         total_issues: d.total_issues,
-      }
+      };
       chapterList.value = (d.chapters || [])
-        .filter(ch => ch.has_issues)
-        .map(ch => ({ ...ch, _expanded: false }))
-      scanned.value = true
+        .filter((ch) => ch.has_issues)
+        .map((ch) => ({ ...ch, _expanded: false }));
+      scanned.value = true;
     }
   } catch (err) {
-    error.value = '扫描失败: ' + (err.response?.data?.detail || err.message)
+    error.value = "扫描失败: " + (err.response?.data?.detail || err.message);
   } finally {
-    loading.value = false
+    loading.value = false;
   }
 }
 
 async function generateDraft(chapter, issue) {
-  const key = chapter.chapter_number + '-' + chapter.issues.indexOf(issue)
-  generatingDraft.value = key
-  draftPreview.value = { ...draftPreview.value, loading: true, error: '' }
-  showDraftModal.value = true
+  const key = chapter.chapter_number + "-" + chapter.issues.indexOf(issue);
+  generatingDraft.value = key;
+  draftPreview.value = { ...draftPreview.value, loading: true, error: "" };
+  showDraftModal.value = true;
 
   try {
     const { data } = await axios.post(
@@ -206,10 +250,10 @@ async function generateDraft(chapter, issue) {
         issue_type: issue.type,
         issue_description: issue.description,
         confirm_llm: true,
-      }
-    )
+      },
+    );
     if (data.success) {
-      const d = data.data
+      const d = data.data;
       draftPreview.value = {
         draft_content: d.draft_content,
         original_word_count: d.original_word_count,
@@ -218,22 +262,23 @@ async function generateDraft(chapter, issue) {
         issue_type: d.issue_type,
         issue_description: d.issue_description,
         loading: false,
-        error: '',
-      }
-      pendingApply.value = d
+        error: "",
+      };
+      pendingApply.value = d;
     }
   } catch (err) {
-    draftPreview.value.loading = false
-    draftPreview.value.error = '生成失败: ' + (err.response?.data?.detail || err.message)
+    draftPreview.value.loading = false;
+    draftPreview.value.error =
+      "生成失败: " + (err.response?.data?.detail || err.message);
   } finally {
-    generatingDraft.value = null
+    generatingDraft.value = null;
   }
 }
 
 async function applyDraft() {
-  if (!pendingApply.value) return
-  applying.value = true
-  applyResult.value = null
+  if (!pendingApply.value) return;
+  applying.value = true;
+  applyResult.value = null;
 
   try {
     const { data } = await axios.post(
@@ -242,22 +287,22 @@ async function applyDraft() {
         chapter_number: pendingApply.value.chapter_number,
         draft_content: pendingApply.value.draft_content,
         confirm_apply: true,
-      }
-    )
+      },
+    );
     if (data.success) {
       applyResult.value = {
         success: true,
         revision_id: data.data.revision_id,
-      }
-      pendingApply.value = null
+      };
+      pendingApply.value = null;
     }
   } catch (err) {
     applyResult.value = {
       success: false,
       error: err.response?.data?.detail || err.message,
-    }
+    };
   } finally {
-    applying.value = false
+    applying.value = false;
   }
 }
 
@@ -265,17 +310,17 @@ async function rollbackRevision(revisionId) {
   try {
     await axios.post(`/chapters/revisions/${revisionId}/rollback`, {
       confirm_rollback: true,
-    })
+    });
     applyResult.value = {
       success: true,
       revision_id: null,
-      message: '已回滚',
-    }
+      message: "已回滚",
+    };
   } catch (err) {
     applyResult.value = {
       success: false,
-      error: '回滚失败: ' + (err.response?.data?.detail || err.message),
-    }
+      error: "回滚失败: " + (err.response?.data?.detail || err.message),
+    };
   }
 }
 </script>
@@ -320,14 +365,18 @@ async function rollbackRevision(revisionId) {
   font-weight: 600;
 }
 
-.issues-loading, .issues-error, .issues-empty {
+.issues-loading,
+.issues-error,
+.issues-empty {
   color: #999;
   padding: 1rem;
   text-align: center;
   font-size: 0.9rem;
 }
 
-.issues-error { color: #ff6b6b; }
+.issues-error {
+  color: #ff6b6b;
+}
 
 .issues-list {
   display: flex;
@@ -464,13 +513,16 @@ async function rollbackRevision(revisionId) {
   color: #888;
 }
 
-.draft-loading, .draft-error {
+.draft-loading,
+.draft-error {
   padding: 2rem;
   text-align: center;
   color: #999;
 }
 
-.draft-error { color: #ff6b6b; }
+.draft-error {
+  color: #ff6b6b;
+}
 
 .draft-info {
   display: flex;

@@ -4,6 +4,9 @@ import uuid
 
 import pytest
 
+from web.api.services.check import _executor as check_executor
+from web.api.services.check import _lease as check_lease
+
 
 def _reset_db_connection(db_module):
     conn = getattr(db_module._local, "db_connection", None)
@@ -191,8 +194,8 @@ async def test_prepared_revision_batch_records_append_only_events(tmp_path, monk
             },
         }
 
-    monkeypatch.setattr(chapter_self_check_plan, "create_low_score_revision_draft", fake_create_revision_draft)
-    monkeypatch.setattr(chapter_self_check_plan, "apply_low_score_revision_draft", fake_apply_revision_draft)
+    monkeypatch.setattr(check_executor, "create_low_score_revision_draft", fake_create_revision_draft)
+    monkeypatch.setattr(check_executor, "apply_low_score_revision_draft", fake_apply_revision_draft)
 
     started = chapter_self_check_plan.prepare_low_score_revision_batch(
         novel_id,
@@ -377,8 +380,8 @@ async def test_low_score_revision_draft_is_draft_only_and_requires_confirmation(
     class FakeLLMClient:
         pass
 
-    monkeypatch.setattr(chapter_self_check_plan, "LLMClient", FakeLLMClient)
-    monkeypatch.setattr(chapter_self_check_plan, "_llm_generate", fake_llm_generate)
+    monkeypatch.setattr(check_executor, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(check_executor, "_llm_generate", fake_llm_generate)
 
     with pytest.raises(ValueError) as exc_info:
         await chapter_self_check_plan.create_low_score_revision_draft(
@@ -617,8 +620,8 @@ async def test_low_score_revision_batch_applies_multiple_chapters_with_metadata_
     class FakeLLMClient:
         pass
 
-    monkeypatch.setattr(chapter_self_check_plan, "LLMClient", FakeLLMClient)
-    monkeypatch.setattr(chapter_self_check_plan, "_llm_generate", fake_revision_llm)
+    monkeypatch.setattr(check_executor, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(check_executor, "_llm_generate", fake_revision_llm)
     monkeypatch.setattr(ai_generation, "LLMClient", FakeLLMClient)
     monkeypatch.setattr(ai_generation, "_llm_generate", fake_revision_llm)
 
@@ -729,8 +732,8 @@ async def test_revision_batch_isolates_failed_chapter(tmp_path, monkeypatch):
     class FakeLLMClient:
         pass
 
-    monkeypatch.setattr(chapter_self_check_plan, "LLMClient", FakeLLMClient)
-    monkeypatch.setattr(chapter_self_check_plan, "_llm_generate", fake_revision_llm)
+    monkeypatch.setattr(check_executor, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(check_executor, "_llm_generate", fake_revision_llm)
     monkeypatch.setattr(ai_generation, "LLMClient", FakeLLMClient)
     monkeypatch.setattr(ai_generation, "_llm_generate", fake_revision_llm)
 
@@ -779,8 +782,8 @@ async def test_prepared_revision_batch_runs_as_background_status_flow(tmp_path, 
     class FakeLLMClient:
         pass
 
-    monkeypatch.setattr(chapter_self_check_plan, "LLMClient", FakeLLMClient)
-    monkeypatch.setattr(chapter_self_check_plan, "_llm_generate", fake_revision_llm)
+    monkeypatch.setattr(check_executor, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(check_executor, "_llm_generate", fake_revision_llm)
     monkeypatch.setattr(ai_generation, "LLMClient", FakeLLMClient)
     monkeypatch.setattr(ai_generation, "_llm_generate", fake_revision_llm)
 
@@ -1200,8 +1203,8 @@ async def test_cancel_running_revision_batch_stops_before_next_item(tmp_path, mo
             },
         }
 
-    monkeypatch.setattr(chapter_self_check_plan, "create_low_score_revision_draft", fake_create_revision_draft)
-    monkeypatch.setattr(chapter_self_check_plan, "apply_low_score_revision_draft", fake_apply_revision_draft)
+    monkeypatch.setattr(check_executor, "create_low_score_revision_draft", fake_create_revision_draft)
+    monkeypatch.setattr(check_executor, "apply_low_score_revision_draft", fake_apply_revision_draft)
 
     started = chapter_self_check_plan.prepare_low_score_revision_batch(
         novel_id,
@@ -1255,7 +1258,7 @@ async def test_run_prepared_revision_batch_honors_persisted_cancel_request(tmp_p
             "draft_content": f"should not be generated {chapter_number}",
         }
 
-    monkeypatch.setattr(chapter_self_check_plan, "create_low_score_revision_draft", fake_create_revision_draft)
+    monkeypatch.setattr(check_executor, "create_low_score_revision_draft", fake_create_revision_draft)
 
     started = chapter_self_check_plan.prepare_low_score_revision_batch(
         novel_id,
@@ -1321,8 +1324,8 @@ async def test_retry_failed_revision_batch_items(tmp_path, monkeypatch):
     class FakeLLMClient:
         pass
 
-    monkeypatch.setattr(chapter_self_check_plan, "LLMClient", FakeLLMClient)
-    monkeypatch.setattr(chapter_self_check_plan, "_llm_generate", fake_revision_llm)
+    monkeypatch.setattr(check_executor, "LLMClient", FakeLLMClient)
+    monkeypatch.setattr(check_executor, "_llm_generate", fake_revision_llm)
     monkeypatch.setattr(ai_generation, "LLMClient", FakeLLMClient)
     monkeypatch.setattr(ai_generation, "_llm_generate", fake_revision_llm)
 
@@ -1474,8 +1477,8 @@ async def test_resume_interrupted_revision_batch_continues_pending_items_only(tm
             },
         }
 
-    monkeypatch.setattr(chapter_self_check_plan, "create_low_score_revision_draft", fake_create_revision_draft)
-    monkeypatch.setattr(chapter_self_check_plan, "apply_low_score_revision_draft", fake_apply_revision_draft)
+    monkeypatch.setattr(check_executor, "create_low_score_revision_draft", fake_create_revision_draft)
+    monkeypatch.setattr(check_executor, "apply_low_score_revision_draft", fake_apply_revision_draft)
 
     completed = await chapter_self_check_plan.run_prepared_low_score_revision_batch(started["batch_id"])
     payload = json.dumps(completed, ensure_ascii=False)

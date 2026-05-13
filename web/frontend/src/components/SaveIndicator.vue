@@ -8,56 +8,60 @@
 </template>
 
 <script setup>
-import { ref, watch, computed } from 'vue'
+import { ref, watch, computed } from "vue";
 
 const props = defineProps({
   status: {
     type: String,
-    default: 'saved', // saved/saving/error
-    validator: (value) => ['saved', 'saving', 'error'].includes(value)
-  }
-})
+    default: "saved", // saved/saving/error
+    validator: (value) => ["saved", "saving", "error"].includes(value),
+  },
+});
 
-const visible = ref(false)
-const autoHideTimer = ref(null)
+const visible = ref(false);
+const autoHideTimer = ref(null);
 
 const iconMap = {
-  saved: '✅',
-  saving: '⏳',
-  error: '❌'
-}
+  saved: "✅",
+  saving: "⏳",
+  error: "❌",
+};
 
 const textMap = {
-  saved: '已自动保存',
-  saving: '保存中...',
-  error: '保存失败'
-}
+  saved: "已自动保存",
+  saving: "保存中...",
+  error: "保存失败",
+};
 
-const icon = computed(() => iconMap[props.status] || '✅')
-const text = computed(() => textMap[props.status] || '')
+const icon = computed(() => iconMap[props.status] || "✅");
+const text = computed(() => textMap[props.status] || "");
 
-watch(() => props.status, (newStatus) => {
-  visible.value = true
-  
-  // 清除之前的定时器
-  if (autoHideTimer.value) {
-    clearTimeout(autoHideTimer.value)
-  }
-  
-  // 成功状态3秒后隐藏
-  if (newStatus === 'saved') {
-    autoHideTimer.value = setTimeout(() => {
-      visible.value = false
-    }, 3000)
-  }
-  
-  // 错误状态5秒后隐藏
-  if (newStatus === 'error') {
-    autoHideTimer.value = setTimeout(() => {
-      visible.value = false
-    }, 5000)
-  }
-}, { immediate: true })
+watch(
+  () => props.status,
+  (newStatus) => {
+    visible.value = true;
+
+    // 清除之前的定时器
+    if (autoHideTimer.value) {
+      clearTimeout(autoHideTimer.value);
+    }
+
+    // 成功状态3秒后隐藏
+    if (newStatus === "saved") {
+      autoHideTimer.value = setTimeout(() => {
+        visible.value = false;
+      }, 3000);
+    }
+
+    // 错误状态5秒后隐藏
+    if (newStatus === "error") {
+      autoHideTimer.value = setTimeout(() => {
+        visible.value = false;
+      }, 5000);
+    }
+  },
+  { immediate: true },
+);
 </script>
 
 <style scoped>
@@ -69,7 +73,7 @@ watch(() => props.status, (newStatus) => {
   border-radius: 8px;
   background: linear-gradient(135deg, var(--bg-secondary), var(--bg-tertiary));
   border: 2px solid var(--border-cinnabar);
-  box-shadow: 
+  box-shadow:
     0 4px 12px rgba(0, 0, 0, 0.4),
     var(--shadow-cinnabar);
   display: flex;
@@ -115,9 +119,16 @@ watch(() => props.status, (newStatus) => {
 }
 
 @keyframes shake {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-5px); }
-  75% { transform: translateX(5px); }
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-5px);
+  }
+  75% {
+    transform: translateX(5px);
+  }
 }
 
 .fade-enter-active,

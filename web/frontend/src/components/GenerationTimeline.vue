@@ -1,5 +1,9 @@
 <template>
-  <section class="generation-timeline" data-testid="generation-timeline" aria-label="生成流程时间线">
+  <section
+    class="generation-timeline"
+    data-testid="generation-timeline"
+    aria-label="生成流程时间线"
+  >
     <div class="timeline-header">
       <h4>📋 生成流程</h4>
       <span v-if="taskId" class="timeline-task-id">任务: {{ taskId }}</span>
@@ -18,14 +22,20 @@
       >
         <div class="node-indicator">
           <span class="node-icon">{{ phaseIcon(phase) }}</span>
-          <div v-if="idx < phases.length - 1" class="node-connector" :class="connectorClass(phase)"></div>
+          <div
+            v-if="idx < phases.length - 1"
+            class="node-connector"
+            :class="connectorClass(phase)"
+          ></div>
         </div>
 
         <div class="node-body">
           <div class="node-label">{{ phase.label }}</div>
           <div v-if="phase.status === 'completed'" class="node-meta">
             <span class="node-status status-done">已完成</span>
-            <span v-if="phase.duration_ms" class="node-duration">{{ formatDuration(phase.duration_ms) }}</span>
+            <span v-if="phase.duration_ms" class="node-duration">{{
+              formatDuration(phase.duration_ms)
+            }}</span>
           </div>
           <div v-else-if="phase.status === 'failed'" class="node-meta">
             <span class="node-status status-failed">失败</span>
@@ -37,8 +47,16 @@
             <span class="node-status status-pending">等待中</span>
           </div>
 
-          <div v-if="phase.phase === 'quality_check' && phase.overall_score != null" class="node-extra">
-            <span class="quality-badge" :class="scoreClass(phase.overall_score)">
+          <div
+            v-if="
+              phase.phase === 'quality_check' && phase.overall_score != null
+            "
+            class="node-extra"
+          >
+            <span
+              class="quality-badge"
+              :class="scoreClass(phase.overall_score)"
+            >
               评分 {{ phase.overall_score.toFixed(0) }}
             </span>
           </div>
@@ -58,89 +76,96 @@
 </template>
 
 <script setup>
-import { ref, watch, onUnmounted } from 'vue'
-import axios from '../utils/axios'
+import { ref, watch, onUnmounted } from "vue";
+import axios from "../utils/axios";
 
 const props = defineProps({
-  taskId: { type: String, default: '' },
+  taskId: { type: String, default: "" },
   autoPoll: { type: Boolean, default: true },
-})
+});
 
-const loading = ref(false)
-const phases = ref([])
-const errorSummary = ref('')
-const retryCount = ref(0)
-let _pollTimer = null
+const loading = ref(false);
+const phases = ref([]);
+const errorSummary = ref("");
+const retryCount = ref(0);
+let _pollTimer = null;
 
 function phaseClass(phase) {
-  return 'phase-' + phase.status
+  return "phase-" + phase.status;
 }
 
 function phaseIcon(phase) {
-  if (phase.status === 'completed') return '✅'
-  if (phase.status === 'failed') return '❌'
-  if (phase.status === 'active') return '🔄'
-  return '⏸️'
+  if (phase.status === "completed") return "✅";
+  if (phase.status === "failed") return "❌";
+  if (phase.status === "active") return "🔄";
+  return "⏸️";
 }
 
 function connectorClass(phase) {
-  if (phase.status === 'completed') return 'connector-done'
-  if (phase.status === 'active' || phase.status === 'failed') return 'connector-active'
-  return 'connector-pending'
+  if (phase.status === "completed") return "connector-done";
+  if (phase.status === "active" || phase.status === "failed")
+    return "connector-active";
+  return "connector-pending";
 }
 
 function scoreClass(score) {
-  if (score >= 80) return 'score-good'
-  if (score >= 60) return 'score-warn'
-  return 'score-bad'
+  if (score >= 80) return "score-good";
+  if (score >= 60) return "score-warn";
+  return "score-bad";
 }
 
 function formatDuration(ms) {
-  if (!ms) return ''
-  if (ms < 1000) return ms + 'ms'
-  return (ms / 1000).toFixed(1) + 's'
+  if (!ms) return "";
+  if (ms < 1000) return ms + "ms";
+  return (ms / 1000).toFixed(1) + "s";
 }
 
 async function fetchOverview() {
-  if (!props.taskId) return
-  loading.value = true
+  if (!props.taskId) return;
+  loading.value = true;
   try {
-    const { data } = await axios.get(`/generator/tasks/${props.taskId}/phase-overview`)
+    const { data } = await axios.get(
+      `/generator/tasks/${props.taskId}/phase-overview`,
+    );
     if (data.success && data.data) {
-      phases.value = data.data.phases || []
-      errorSummary.value = data.data.error_summary || ''
-      retryCount.value = data.data.retry_count || 0
+      phases.value = data.data.phases || [];
+      errorSummary.value = data.data.error_summary || "";
+      retryCount.value = data.data.retry_count || 0;
     }
   } catch {
     // 静默失败
   } finally {
-    loading.value = false
+    loading.value = false;
   }
 }
 
 function startPolling() {
-  stopPolling()
-  if (!props.autoPoll) return
-  fetchOverview()
-  _pollTimer = setInterval(fetchOverview, 3000)
+  stopPolling();
+  if (!props.autoPoll) return;
+  fetchOverview();
+  _pollTimer = setInterval(fetchOverview, 3000);
 }
 
 function stopPolling() {
   if (_pollTimer) {
-    clearInterval(_pollTimer)
-    _pollTimer = null
+    clearInterval(_pollTimer);
+    _pollTimer = null;
   }
 }
 
-watch(() => props.taskId, (newId) => {
-  if (newId) {
-    startPolling()
-  } else {
-    stopPolling()
-  }
-}, { immediate: true })
+watch(
+  () => props.taskId,
+  (newId) => {
+    if (newId) {
+      startPolling();
+    } else {
+      stopPolling();
+    }
+  },
+  { immediate: true },
+);
 
-onUnmounted(() => stopPolling())
+onUnmounted(() => stopPolling());
 </script>
 
 <style scoped>
@@ -214,9 +239,15 @@ onUnmounted(() => stopPolling())
   border-radius: 1px;
 }
 
-.connector-done { background: var(--jade-light); }
-.connector-active { background: var(--gold-accent); }
-.connector-pending { background: var(--border-ink); }
+.connector-done {
+  background: var(--jade-light);
+}
+.connector-active {
+  background: var(--gold-accent);
+}
+.connector-pending {
+  background: var(--border-ink);
+}
 
 .node-body {
   flex: 1;
@@ -229,8 +260,12 @@ onUnmounted(() => stopPolling())
   color: var(--paper-white);
 }
 
-.phase-pending .node-label { color: var(--ink-light); }
-.phase-pending .node-icon { opacity: 0.4; }
+.phase-pending .node-label {
+  color: var(--ink-light);
+}
+.phase-pending .node-icon {
+  opacity: 0.4;
+}
 
 .node-meta {
   display: flex;
@@ -243,10 +278,19 @@ onUnmounted(() => stopPolling())
   font-size: 11px;
 }
 
-.status-done { color: var(--jade-light); }
-.status-failed { color: var(--cinnabar-light); }
-.status-active { color: var(--gold-accent); font-weight: 600; }
-.status-pending { color: var(--ink-medium); }
+.status-done {
+  color: var(--jade-light);
+}
+.status-failed {
+  color: var(--cinnabar-light);
+}
+.status-active {
+  color: var(--gold-accent);
+  font-weight: 600;
+}
+.status-pending {
+  color: var(--ink-medium);
+}
 
 .node-duration {
   font-size: 11px;
@@ -265,9 +309,18 @@ onUnmounted(() => stopPolling())
   border-radius: 10px;
 }
 
-.score-good { background: rgba(71, 161, 111, 0.15); color: var(--jade-light); }
-.score-warn { background: rgba(212, 168, 67, 0.15); color: var(--gold-accent); }
-.score-bad { background: rgba(201, 64, 50, 0.15); color: var(--cinnabar-light); }
+.score-good {
+  background: rgba(71, 161, 111, 0.15);
+  color: var(--jade-light);
+}
+.score-warn {
+  background: rgba(212, 168, 67, 0.15);
+  color: var(--gold-accent);
+}
+.score-bad {
+  background: rgba(201, 64, 50, 0.15);
+  color: var(--cinnabar-light);
+}
 
 .timeline-error {
   margin-top: 10px;

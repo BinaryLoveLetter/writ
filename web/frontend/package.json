@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "e2e:browser": "node scripts/browser-e2e-check.mjs"
+    "e2e:browser": "node scripts/browser-e2e-check.mjs",
+    "lint": "eslint src",
+    "lint:fix": "eslint src --fix"
   },
   "dependencies": {
     "axios": "^1.6.0",

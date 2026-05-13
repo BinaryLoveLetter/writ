@@ -1,9 +1,19 @@
 <template>
-  <div v-if="visible" class="modal-overlay" @click.self="close" @keydown.escape="close">
-    <div class="modal-content gothic-card" role="dialog" aria-modal="true" aria-label="一键生成小说">
+  <div
+    v-if="visible"
+    class="modal-overlay"
+    @click.self="close"
+    @keydown.escape="close"
+  >
+    <div
+      class="modal-content gothic-card"
+      role="dialog"
+      aria-modal="true"
+      aria-label="一键生成小说"
+    >
       <div class="modal-header">
         <h2 class="cinnabar-text">🚀 一键生成小说</h2>
-        <button class="close-btn" @click="close" aria-label="关闭">×</button>
+        <button class="close-btn" aria-label="关闭" @click="close">×</button>
       </div>
 
       <GeneratorConfig
@@ -22,31 +32,48 @@
         @update-volume="updateVolumeTitle"
       />
 
-      <div v-if="!showProgressPanel && currentCheckpoints.length > 0" class="checkpoint-panel">
+      <div
+        v-if="!showProgressPanel && currentCheckpoints.length > 0"
+        class="checkpoint-panel"
+      >
         <div class="checkpoint-header">
           <h3 class="cinnabar-text">可恢复断点</h3>
-          <button class="btn-gothic btn-small" @click="fetchCheckpoints" aria-label="刷新断点">刷新</button>
+          <button
+            class="btn-gothic btn-small"
+            aria-label="刷新断点"
+            @click="fetchCheckpoints"
+          >
+            刷新
+          </button>
         </div>
         <div class="checkpoint-list">
-          <div v-for="checkpoint in currentCheckpoints" :key="checkpoint.task_id" class="checkpoint-item">
+          <div
+            v-for="checkpoint in currentCheckpoints"
+            :key="checkpoint.task_id"
+            class="checkpoint-item"
+          >
             <div>
               <p class="checkpoint-title">任务 {{ checkpoint.task_id }}</p>
               <p class="checkpoint-meta">
-                已完成 {{ checkpoint.completed_chapters }} / {{ checkpoint.total_chapters }} 章
-                <span v-if="checkpoint.saved_at"> · {{ formatCheckpointTime(checkpoint.saved_at) }}</span>
+                已完成 {{ checkpoint.completed_chapters }} /
+                {{ checkpoint.total_chapters }} 章
+                <span v-if="checkpoint.saved_at">
+                  · {{ formatCheckpointTime(checkpoint.saved_at) }}</span
+                >
               </p>
             </div>
-            <button class="btn-gothic btn-small btn-primary" @click="resumeCheckpoint(checkpoint.task_id)" aria-label="恢复断点">
+            <button
+              class="btn-gothic btn-small btn-primary"
+              aria-label="恢复断点"
+              @click="resumeCheckpoint(checkpoint.task_id)"
+            >
               恢复
             </button>
           </div>
         </div>
       </div>
 
-      <GenerationTimeline
-        v-if="showProgressPanel"
-        :task-id="taskId"
-      />
+      <GenerationTimeline v-if="showProgressPanel" :task-id="taskId" />
 
       <GeneratorProgress
         v-if="showProgressPanel"
@@ -70,36 +97,50 @@
       />
 
       <div class="modal-footer">
-        <button class="btn-gothic" @click="close" v-if="!showProgressPanel" aria-label="取消">取消</button>
         <button
+          v-if="!showProgressPanel"
+          class="btn-gothic"
+          aria-label="取消"
+          @click="close"
+        >
+          取消
+        </button>
+        <button
+          v-if="!showProgressPanel"
           class="btn-gothic btn-primary"
           data-testid="start-full-generation"
-          @click="startGeneration"
           :disabled="isGenerating || !isValid"
-          v-if="!showProgressPanel"
           aria-label="开始生成"
+          @click="startGeneration"
         >
           🚀 开始生成
         </button>
-        <button class="btn-gothic" @click="close" v-if="showProgressPanel && !isGenerating" aria-label="关闭生成结果">关闭</button>
+        <button
+          v-if="showProgressPanel && !isGenerating"
+          class="btn-gothic"
+          aria-label="关闭生成结果"
+          @click="close"
+        >
+          关闭
+        </button>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, watch, onUnmounted } from 'vue'
-import { useGenerator } from '../composables/useGenerator'
-import GeneratorConfig from './GeneratorConfig.vue'
-import GeneratorProgress from './GeneratorProgress.vue'
-import GenerationTimeline from './GenerationTimeline.vue'
+import { computed, watch, onUnmounted } from "vue";
+import { useGenerator } from "../composables/useGenerator";
+import GeneratorConfig from "./GeneratorConfig.vue";
+import GeneratorProgress from "./GeneratorProgress.vue";
+import GenerationTimeline from "./GenerationTimeline.vue";
 
 const props = defineProps({
   novelId: { type: String, required: true },
-  visible: { type: Boolean, default: false }
-})
+  visible: { type: Boolean, default: false },
+});
 
-const emit = defineEmits(['close', 'success'])
+const emit = defineEmits(["close", "success"]);
 
 const {
   scalePresets,
@@ -135,55 +176,59 @@ const {
   fetchCheckpoints,
   resumeFromCheckpoint,
   runPipelineAction,
-} = useGenerator(() => props.novelId)
+} = useGenerator(() => props.novelId);
 
 const currentCheckpoints = computed(() =>
-  checkpoints.value.filter(checkpoint =>
-    !checkpoint.novel_id || checkpoint.novel_id === props.novelId
-  )
-)
+  checkpoints.value.filter(
+    (checkpoint) =>
+      !checkpoint.novel_id || checkpoint.novel_id === props.novelId,
+  ),
+);
 
-const showProgressPanel = computed(() =>
-  isGenerating.value || pipelineNextActions.value.length > 0
-)
+const showProgressPanel = computed(
+  () => isGenerating.value || pipelineNextActions.value.length > 0,
+);
 
 function updateVolumeTitle({ index, title }) {
   if (volumeList.value[index]) {
-    volumeList.value[index].title = title
+    volumeList.value[index].title = title;
   }
 }
 
 function formatCheckpointTime(savedAt) {
-  const date = new Date(savedAt)
-  if (Number.isNaN(date.getTime())) return savedAt
-  return date.toLocaleString()
+  const date = new Date(savedAt);
+  if (Number.isNaN(date.getTime())) return savedAt;
+  return date.toLocaleString();
 }
 
 async function resumeCheckpoint(checkpointTaskId) {
-  const result = await resumeFromCheckpoint(checkpointTaskId)
+  const result = await resumeFromCheckpoint(checkpointTaskId);
   if (result) {
-    emit('success', result)
+    emit("success", result);
   }
 }
 
 function close() {
-  cleanup()
-  emit('close')
+  cleanup();
+  emit("close");
 }
 
-watch(() => props.visible, (newVal) => {
-  if (newVal) {
-    applyPreset('short_story')
-    fetchCheckpoints()
-  }
-  if (!newVal) {
-    reset()
-  }
-})
+watch(
+  () => props.visible,
+  (newVal) => {
+    if (newVal) {
+      applyPreset("short_story");
+      fetchCheckpoints();
+    }
+    if (!newVal) {
+      reset();
+    }
+  },
+);
 
 onUnmounted(() => {
-  cleanup()
-})
+  cleanup();
+});
 </script>
 
 <style scoped>
@@ -218,7 +263,11 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--border-gold);
 }
 
-.modal-header h2 { margin: 0; font-size: 20px; letter-spacing: 2px; }
+.modal-header h2 {
+  margin: 0;
+  font-size: 20px;
+  letter-spacing: 2px;
+}
 
 .close-btn {
   background: none;
@@ -229,7 +278,9 @@ onUnmounted(() => {
   line-height: 1;
   transition: color 0.2s;
 }
-.close-btn:hover { color: var(--cinnabar); }
+.close-btn:hover {
+  color: var(--cinnabar);
+}
 
 .modal-footer {
   display: flex;
@@ -255,9 +306,15 @@ onUnmounted(() => {
   gap: 12px;
   margin-bottom: 12px;
 }
-.checkpoint-header h3 { margin: 0; font-size: 16px; }
+.checkpoint-header h3 {
+  margin: 0;
+  font-size: 16px;
+}
 
-.checkpoint-list { display: grid; gap: 10px; }
+.checkpoint-list {
+  display: grid;
+  gap: 10px;
+}
 
 .checkpoint-item {
   display: flex;
@@ -296,7 +353,10 @@ onUnmounted(() => {
   letter-spacing: 1px;
 }
 
-.btn-small { padding: 7px 14px; font-size: 13px; }
+.btn-small {
+  padding: 7px 14px;
+  font-size: 13px;
+}
 
 .btn-gothic:hover:not(:disabled) {
   border-color: var(--gold-accent);
@@ -304,7 +364,10 @@ onUnmounted(() => {
   background: rgba(212, 168, 67, 0.08);
   box-shadow: 0 0 10px rgba(212, 168, 67, 0.15);
 }
-.btn-gothic:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-gothic:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 
 .btn-primary {
   background: linear-gradient(135deg, var(--cinnabar-dark), var(--cinnabar));
@@ -316,5 +379,8 @@ onUnmounted(() => {
   box-shadow: 0 4px 16px rgba(194, 58, 43, 0.3);
 }
 
-.cinnabar-text { color: var(--cinnabar); letter-spacing: 1px; }
+.cinnabar-text {
+  color: var(--cinnabar);
+  letter-spacing: 1px;
+}
 </style>

@@ -4,13 +4,18 @@
       <h1>404</h1>
       <h2>页面未找到</h2>
       <p>你踏入了一片虚无之地……此处无文可读，无路可走。</p>
-      <button class="btn-gothic" @click="$router.push('/')" aria-label="返回书阁">返回书阁</button>
+      <button
+        class="btn-gothic"
+        aria-label="返回书阁"
+        @click="$router.push('/')"
+      >
+        返回书阁
+      </button>
     </div>
   </div>
 </template>
 
-<script setup>
-</script>
+<script setup></script>
 
 <style scoped>
 .not-found {
