@@ -190,7 +190,7 @@ p {{ text-indent: 2em; margin: 0.3em 0; }}
 
 只输出JSON。"""
 
-        result = router.generate_json("monitoring", prompt, max_tokens=500, temperature=0.7)
+        result = await router.async_generate_json("monitoring", prompt, max_tokens=500, temperature=0.7)
         return result
 
     async def generate_audiobook_script(self, novel_id: str) -> str:

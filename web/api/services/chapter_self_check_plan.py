@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
+
+logger = logging.getLogger(__name__)
 
 from llm_client import LLMClient
 from web.api.services.quality_prompts import QUALITY_THRESHOLD_PRESETS
@@ -39,10 +42,7 @@ SECRET_PATTERNS = [
 
 
 async def _llm_generate(llm_client: Any, **kwargs: Any) -> str:
-    if hasattr(llm_client, "async_generate_text"):
-        return await llm_client.async_generate_text(**kwargs)
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, lambda: llm_client.generate_text(**kwargs))
+    return await llm_client.async_generate_text(**kwargs)
 
 
 def build_self_check_plan(novel_id: str) -> dict[str, Any]:
@@ -1463,7 +1463,8 @@ def _save_revision_snapshot_and_apply(
             (after_content, after_word_count, chapter.get("id")),
         )
         conn.commit()
-    except Exception:
+    except Exception as e:
+        logger.error("自检快照保存失败: %s", e)
         conn.rollback()
         raise
 
@@ -1547,7 +1548,8 @@ def _rollback_revision_snapshot(
         )
         conn.commit()
         return self_check_restored
-    except Exception:
+    except Exception as e:
+        logger.error("自检回滚失败: %s", e)
         conn.rollback()
         raise
 

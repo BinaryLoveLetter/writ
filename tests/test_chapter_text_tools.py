@@ -46,7 +46,7 @@ def test_legacy_chapter_engine_apply_patches_export_still_works():
     assert result.patched_content == "新句子需要修改。"
 
 
-def test_generate_search_replace_patches_without_llm_uses_issue_evidence():
+async def test_generate_search_replace_patches_without_llm_uses_issue_evidence():
     issue = QualityIssue(
         category="plot",
         subcategory="hook",
@@ -56,7 +56,7 @@ def test_generate_search_replace_patches_without_llm_uses_issue_evidence():
         suggestion="让旧信指向下一处线索",
     )
 
-    patches = generate_search_replace_patches("密室里的旧信没有后续。", [issue])
+    patches = await generate_search_replace_patches("密室里的旧信没有后续。", [issue])
 
     assert len(patches) == 1
     assert patches[0].search_text == "密室里的旧信没有后续"

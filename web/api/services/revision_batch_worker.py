@@ -122,8 +122,8 @@ class RevisionBatchWorker:
             )
         except asyncio.CancelledError:
             raise
-        except Exception:
-            logger.exception("Revision batch worker failed: %s", batch_id)
+        except Exception as e:
+            logger.exception("Revision batch worker failed: %s: %s", batch_id, e)
             return None
         finally:
             if heartbeat:
@@ -161,8 +161,8 @@ class RevisionBatchWorker:
                 batch_id,
                 lease_owner=lease_owner,
             )
-        except Exception:
-            logger.warning("Failed to release revision batch lease: %s", batch_id)
+        except Exception as e:
+            logger.warning("Failed to release revision batch lease: %s: %s", batch_id, e)
 
 
 revision_batch_worker = RevisionBatchWorker()

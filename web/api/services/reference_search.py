@@ -325,8 +325,7 @@ async def _ensure_analyzed(refs: List[Dict]) -> List[Dict]:
     async def _analyze_one(ref):
         try:
             from web.api.routes.references import _do_deep_analyze
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(None, lambda: _do_deep_analyze(ref['id']))
+            await _do_deep_analyze(ref['id'])
             ref_updated = await async_fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref['id'],))
             if ref_updated:
                 ref.update(dict(ref_updated))

@@ -233,7 +233,7 @@ def apply_patches(content: str, patches: list[TextPatch | dict[str, Any]]) -> Pa
     )
 
 
-def generate_search_replace_patches(content: str, issues: list, llm_client=None) -> list[TextPatch]:
+async def generate_search_replace_patches(content: str, issues: list, llm_client=None) -> list[TextPatch]:
     if not issues:
         return []
     critical_issues = [i for i in issues if getattr(i, "severity", "") == "critical"]
@@ -276,7 +276,7 @@ def generate_search_replace_patches(content: str, issues: list, llm_client=None)
 只输出JSON数组，不要其他内容。"""
 
     try:
-        result = llm_client.generate_json(prompt, max_tokens=800, temperature=0.3)
+        result = await llm_client.async_generate_json(prompt, max_tokens=800, temperature=0.3)
         if isinstance(result, dict):
             result = result.get("patches", result.get("edits", []))
         if not isinstance(result, list):

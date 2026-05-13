@@ -1076,8 +1076,8 @@ def vector_diagnostics_api(check_model: bool = Query(False, description="是否�
             "data": diagnostics,
             "content_included": False,
         }
-    except Exception:
-        logger.exception("Failed to load vector diagnostics")
+    except Exception as e:
+        logger.exception("Failed to load vector diagnostics: %s", e)
         raise HTTPException(status_code=500, detail="获取诊断信息失败")
 
 
@@ -1559,11 +1559,11 @@ def _auto_analyze(ref_id: str):
             logger.error(f"参考 {ref_id} 自动深度分析失败: {e}")
 
 
-def _do_deep_analyze(ref_id: str):
+async def _do_deep_analyze(ref_id: str):
     """执行深度分析（可被上传端点和手动端点共用）"""
     from llm_client import LLMClient
 
-    ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
+    ref = await async_fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
     if not ref:
         return None
 
@@ -1571,7 +1571,7 @@ def _do_deep_analyze(ref_id: str):
     if not samples:
         return None
 
-    execute_query(
+    await async_execute_query(
         'UPDATE "references" SET analysis_status = ? WHERE id = ?',
         ("analyzing", ref_id)
     )
@@ -1617,7 +1617,7 @@ def _do_deep_analyze(ref_id: str):
   "genre_confidence": 0.9
 }}"""
 
-        style_result = llm_client.generate_text(
+        style_result = await llm_client.async_generate_text(
             prompt=style_prompt,
             system_prompt="你是一位资深文学评论家和网文分析师，擅长从文本中提取写作规律和风格特征。",
             max_tokens=2000,
@@ -1645,7 +1645,7 @@ def _do_deep_analyze(ref_id: str):
                 genre_update = ", plot_types = ?"
                 genre_params.append(new_plot_types)
 
-        execute_query(
+        await async_execute_query(
             f'UPDATE "references" SET style_notes = ?, analysis_status = ?{genre_update} WHERE id = ?',
             (*genre_params, style_notes, "completed", ref_id)
         )
@@ -1670,7 +1670,7 @@ def _do_deep_analyze(ref_id: str):
 
     except Exception as e:
         logger.error(f"深度分析失败: {e}")
-        execute_query(
+        await async_execute_query(
             'UPDATE "references" SET analysis_status = ? WHERE id = ?',
             ("failed", ref_id)
         )
@@ -1678,9 +1678,9 @@ def _do_deep_analyze(ref_id: str):
 
 
 @router.post("/deep-analyze/{ref_id}")
-def deep_analyze_reference(ref_id: str):
+async def deep_analyze_reference(ref_id: str):
     """AI深度分析参考作品 - 提取写作风格、剧情模式、角色原型、节奏特征"""
-    ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
+    ref = await async_fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
     if not ref:
         raise HTTPException(status_code=404, detail="参考作品不存在")
 
@@ -1688,7 +1688,7 @@ def deep_analyze_reference(ref_id: str):
     if not samples:
         raise HTTPException(status_code=400, detail="该参考作品无全文内容，无法深度分析")
 
-    analysis_data = _do_deep_analyze(ref_id)
+    analysis_data = await _do_deep_analyze(ref_id)
     if analysis_data is None:
         raise HTTPException(status_code=500, detail="深度分析失败")
 

@@ -1218,21 +1218,16 @@ async def generate_character_issue_revision_draft(novel_id: str, req: CharacterI
 {content}
 """
 
-        import asyncio
-        loop = asyncio.get_running_loop()
         llm = LLMClient()
 
-        draft_content = await loop.run_in_executor(
-            None,
-            lambda: llm.generate_text(
-                prompt=prompt,
-                system_prompt=(
-                    "你是一位专业的网文编辑，擅长修正人物一致性错误。"
-                    "只返回修正后的完整章节正文，不要添加任何分析或标记。"
-                ),
-                max_tokens=8000,
-                temperature=0.55,
+        draft_content = await llm.async_generate_text(
+            prompt=prompt,
+            system_prompt=(
+                "你是一位专业的网文编辑，擅长修正人物一致性错误。"
+                "只返回修正后的完整章节正文，不要添加任何分析或标记。"
             ),
+            max_tokens=8000,
+            temperature=0.55,
         )
         draft_content = (draft_content or "").strip()
         if not draft_content:

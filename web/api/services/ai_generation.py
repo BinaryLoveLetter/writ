@@ -71,13 +71,7 @@ class SelfCheckRequest(BaseModel):
 
 
 async def _llm_generate(llm_client, **kwargs):
-    if hasattr(llm_client, 'async_generate_text'):
-        return await llm_client.async_generate_text(**kwargs)
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(
-        None,
-        lambda: llm_client.generate_text(**kwargs)
-    )
+    return await llm_client.async_generate_text(**kwargs)
 
 
 def _self_check_score(overall: str, fail_count: int, partial_count: int, pass_count: int) -> float:
