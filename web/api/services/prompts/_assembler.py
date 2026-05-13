@@ -8,6 +8,7 @@ from ._genres import get_genre_rules_block
 from ._rhythms import get_rhythm_template_block
 from ._chapter import CHAPTER_STATIC_PREFIX, CHAPTER_DYNAMIC_TEMPLATE, CHAPTER_SELF_CHECK_PROMPT
 from ._revision import CONSISTENCY_CHECK_PROMPT
+from ._presets import WRITING_STYLE_PRESETS, THRILL_DENSITY_PRESETS
 
 
 class PromptAssembler:

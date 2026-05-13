@@ -76,3 +76,27 @@ def test_prompt_engine_singleton_and_cache_reset():
     assert first is second
     first.clear_cache()
     assert first._template_cache == {}
+
+
+def test_prompt_assembler_injects_style_and_thrill_presets():
+    from web.api.services.prompts import PromptAssembler
+
+    result = PromptAssembler.assemble_chapter_prompt(
+        chapter_num=1,
+        chapter_title="旧碑裂响",
+        genre="玄幻",
+        world_setting="青岚山界",
+        outline="主角在旧碑前听见裂响。",
+        characters_info="林澈：主角。",
+        writing_style="热血爽文",
+        thrill_density="标准节奏",
+        word_count=1000,
+        total_chapters=2,
+    )
+
+    assert "写作风格指令" in result["dynamic_zone"]
+    assert "热血爽文风格" in result["dynamic_zone"]
+    assert "爽点节奏指令" in result["dynamic_zone"]
+    assert "标准网文节奏" in result["dynamic_zone"]
+    assert result["full_prompt"]
+    assert result["system_prompt"]

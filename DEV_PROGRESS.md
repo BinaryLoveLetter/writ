@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M140: 项目可运行性复核与真实 MiniMax 生成链路修复 ✅
+- **日期**: 2026-05-14
+- **摘要**: 按“现在项目能不能跑通”口径重新验证当前基线。后端、前端、构建、浏览器 E2E、本地后端 smoke 均通过；真实 MiniMax 极短连通请求通过。第一次真实 2 章断点演练暴露运行时错误：Prompt 子包拆分后 `PromptAssembler` 引用了未显式导入的 `WRITING_STYLE_PRESETS` / `THRILL_DENSITY_PRESETS`，导致章节生成阶段失败。已在 prompt 组装器补齐导入，并新增回归测试覆盖写作风格和爽点节奏预设注入。
+- **修改文件**: `web/api/services/prompts/_assembler.py`, `tests/test_prompt_engine.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\api\services\prompts\_assembler.py tests\test_prompt_engine.py` passed；`pytest -q tests/test_prompt_engine.py tests/test_chapter_task_registry.py tests/test_generation_resume.py tests/test_live_minimax_e2e_check.py --basetemp=.tmp\pytest_live_fix_focus -p no:cacheprovider` = 39 passed；真实 MiniMax 1 章 live E2E 通过，JSON 导出 1 章 / 1246 words，publish readiness passed，score 88，`content_included=false`；`pytest -q --basetemp=.tmp\pytest_m125_final -p no:cacheprovider` = 280 passed；`npm test -- --run` = 14 files / 82 tests passed；`npm run build` passed；`npm run e2e:browser` passed；`python scripts/smoke_check.py` passed。
+- **运行结论**: 当前项目可以在本地开发环境跑通，Web/API 主链路、mock 浏览器 E2E 和真实 MiniMax 单章生成链路均已验证。生产预检仍报告 1 blocker：`AUTH_TOKEN` 未配置；3 warnings：`ADMIN_TOKEN`、`ALLOWED_ORIGINS`、`DB_DIR` 未按生产环境设置。这些不阻断本地运行，但阻断安全上线。
+- **自审 / 密钥**: 真实 Key 只通过临时进程环境变量使用，命令结束后清理；未写入 `.env.local`、`DEV_PROGRESS.md` 或任何提交文件。`.tmp` live 报告、日志、截图、构建产物、数据库和 `.env.local` 均不提交。
+- **当前位置 / 下一步**: 最新完成里程碑 M140。剩余非代码手动项是生产部署前设置 `AUTH_TOKEN`、`ADMIN_TOKEN`、`ALLOWED_ORIGINS`、`DB_DIR`；工程侧下一步建议是做 2 章以上含断点恢复的真实 MiniMax 复验，确认修复后长一点的 live drill 也稳定。
+- **提交**: 本轮提交
+
 ### M138: 异步事件循环阻塞彻底消除 + 静默异常修复 ✅
 - **日期**: 2026-05-14
 - **摘要**: (1) 消除 `web/api/` 目录下所有 `run_in_executor` LLM 调用（4处），统一替换为原生 `async_generate_text`/`async_generate_json`。涉及文件：`chapters.py`、`chapter_self_check_plan.py`、`ai_generation.py`、`reference_search.py`。(2) 修复 6 处 `except Exception:` 无 `as e` 的静默异常，添加 `logger.error/warning` 记录。涉及文件：`chapter_self_check_plan.py`(2处)、`references.py`、`generation_task_store.py`、`revision_batch_worker.py`(2处)。新增 `logging` 导入和 `logger` 实例到 2 个缺少日志的文件。(3) 修复测试文件 `test_chapter_text_tools.py` 适配 async 签名。
