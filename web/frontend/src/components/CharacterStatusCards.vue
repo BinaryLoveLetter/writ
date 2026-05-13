@@ -1,5 +1,5 @@
 <template>
-  <section class="character-status-cards" aria-label="人物动态状态">
+  <section class="character-status-cards" data-testid="character-status-cards" aria-label="人物动态状态">
     <div class="status-header">
       <h3 class="status-title">📡 人物动态状态</h3>
       <span class="status-hint">章节生成后自动提取，也可手动编辑</span>
@@ -11,11 +11,12 @@
       暂无人物状态数据。生成章节后将自动提取。
     </div>
 
-    <div v-else class="status-grid">
+    <div v-else class="status-grid" data-testid="character-status-grid">
       <div
         v-for="item in statusList"
         :key="item.id"
         class="status-card"
+        data-testid="character-status-card"
         :class="{ 'no-data': !item.has_dynamic_status }"
       >
         <div class="status-card-header">

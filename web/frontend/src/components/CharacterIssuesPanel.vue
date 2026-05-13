@@ -1,9 +1,9 @@
 <template>
-  <section class="character-issues-panel" aria-label="人物一致性问题">
+  <section class="character-issues-panel" data-testid="character-issues-panel" aria-label="人物一致性问题">
     <div class="issues-header">
       <h3 class="issues-title">⚠️ 人物一致性待处理</h3>
       <div class="issues-actions">
-        <button class="btn-gothic btn-sm" @click="fetchIssues" :disabled="loading">
+        <button class="btn-gothic btn-sm" data-testid="character-issues-scan" @click="fetchIssues" :disabled="loading">
           {{ loading ? '扫描中...' : '🔍 扫描问题' }}
         </button>
         <span v-if="summary" class="issues-summary">
@@ -24,14 +24,15 @@
       ✅ 未发现人物一致性问题
     </div>
 
-    <div v-else class="issues-list">
+    <div v-else class="issues-list" data-testid="character-issues-list">
       <div
         v-for="ch in chapterList"
         :key="ch.chapter_number"
         class="issue-chapter"
+        data-testid="character-issue-chapter"
         :class="{ 'has-critical': ch.has_critical }"
       >
-        <div class="chapter-header" @click="ch._expanded = !ch._expanded">
+        <div class="chapter-header" data-testid="character-issue-chapter-toggle" @click="ch._expanded = !ch._expanded">
           <span class="chapter-label">
             第{{ ch.chapter_number }}章 {{ ch.title }}
           </span>
@@ -47,6 +48,7 @@
             v-for="(issue, idx) in ch.issues"
             :key="idx"
             class="issue-item"
+            data-testid="character-issue-item"
             :class="'severity-' + issue.severity"
           >
             <div class="issue-meta">
@@ -63,6 +65,7 @@
             <div class="issue-actions">
               <button
                 class="btn-gothic btn-xs"
+                data-testid="character-issue-draft"
                 @click="generateDraft(ch, issue)"
                 :disabled="generatingDraft"
               >
@@ -77,7 +80,7 @@
     <GothicModal v-model="showDraftModal" title="修订草稿预览" size="large">
       <div v-if="draftPreview.loading" class="draft-loading">正在生成修订草稿...</div>
       <div v-else-if="draftPreview.error" class="draft-error">{{ draftPreview.error }}</div>
-      <div v-else class="draft-preview">
+      <div v-else class="draft-preview" data-testid="character-issue-draft-preview">
         <div class="draft-info">
           <span>原文字数：{{ draftPreview.original_word_count }}</span>
           <span>草稿字数：{{ draftPreview.draft_word_count }}</span>
@@ -85,11 +88,12 @@
         </div>
         <div class="draft-diff">
           <div class="diff-header">修订草稿内容（仅修正人物一致性问题）</div>
-          <pre class="draft-content">{{ draftPreview.draft_content }}</pre>
+          <pre class="draft-content" data-testid="character-issue-draft-content">{{ draftPreview.draft_content }}</pre>
         </div>
         <div class="draft-actions">
           <button
             class="btn-gothic btn-confirm"
+            data-testid="character-issue-apply"
             @click="applyDraft"
             :disabled="applying"
           >
@@ -103,7 +107,7 @@
           <p v-if="applyResult.success">
             ✅ 修订已应用！
             <span v-if="applyResult.revision_id">
-              <button class="btn-link" @click="rollbackRevision(applyResult.revision_id)">
+              <button class="btn-link" data-testid="character-issue-rollback" @click="rollbackRevision(applyResult.revision_id)">
                 回滚
               </button>
             </span>

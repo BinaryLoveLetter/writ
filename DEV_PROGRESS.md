@@ -3,9 +3,18 @@
 ## 项目信息
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
-- **最后更新**: 2026-05-13
+- **最后更新**: 2026-05-14
 
 ## 里程碑
+
+### M124: Phase 15 browser E2E hardening and selector cleanup ✅
+- **Date**: 2026-05-14
+- **Summary**: Hardened the browser E2E smoke path after the Characters and Full Novel Generator visual checks. Character surfaces now expose stable `data-testid` hooks for the page, character cards, dynamic status cards, issue scan panel, draft preview, apply, and rollback controls. The browser script now centralizes SPA navigation, screenshot non-empty assertions, expected-count checks, and key-shaped text leak checks so future visual smoke additions have less duplicated and flakier logic.
+- **Changed files**: `web/frontend/src/views/Characters.vue`, `web/frontend/src/components/CharacterStatusCards.vue`, `web/frontend/src/components/CharacterIssuesPanel.vue`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **Verification**: `node --check web/frontend/scripts/browser-e2e-check.mjs` passed; `npm test -- --run` = 14 files / 82 tests passed; `npm run build` passed; `npm run e2e:browser` passed and regenerated non-empty browser screenshots under `.tmp`.
+- **Self-review / secrets**: No real MiniMax call was made. Only mock API data was used. No real API key, provider secret, `.env.local`, database, log, `.tmp` screenshot/report, build artifact, manuscript payload, prompt payload, or raw provider payload is intended for commit.
+- **Current position / next step**: Phase 15 progress: M122, M123, and M124 complete. Remaining Phase 15 items: M125 optional real MiniMax sample only when a live provider check is useful, and M126 Phase 15 closeout report.
+- **Commit**: Included in this round git commit after staged diff and secret scan.
 
 ### M123: Phase 15 Full Novel Generator timeline visual smoke ✅
 - **Date**: 2026-05-13

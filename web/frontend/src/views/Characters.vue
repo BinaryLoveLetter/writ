@@ -1,5 +1,5 @@
 <template>
-  <div class="characters-page">
+  <div class="characters-page" data-testid="characters-page">
     <div class="page-header">
       <button class="btn-back" @click="$router.back()" aria-label="返回">← 返回</button>
       <h2 class="title-gothic">👥 角色管理</h2>
@@ -43,11 +43,12 @@
       @action="openCreateDialog"
     />
     
-    <div v-else class="character-grid">
+    <div v-else class="character-grid" data-testid="character-grid">
       <div 
         v-for="char in characterStore.characters" 
         :key="char.id"
         class="character-card gothic-card"
+        data-testid="character-card"
       >
         <div class="card-actions">
           <button class="edit-btn" @click="openEditDialog(char)" aria-label="编辑角色">✎</button>

@@ -11,6 +11,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const FRONTEND_DIR = path.resolve(__dirname, '..')
 const ROOT_DIR = path.resolve(FRONTEND_DIR, '..', '..')
 const HOST = '127.0.0.1'
+const UI_TIMEOUT = 10000
+const NAVIGATION_TIMEOUT = 10000
 
 const TEST_NOVEL_ID = 'browser-e2e-novel'
 const TEST_CHAPTER_ID = 'browser-e2e-chapter-1'
@@ -25,6 +27,39 @@ const GENERATION_TIMELINE_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
+}
+
+function sensitiveTextPattern() {
+  const keyPrefixes = ['cp', 'ant', 'proj'].map(kind => `sk-${kind}-`).join('|')
+  return new RegExp(`${keyPrefixes}|Bearer\\s+[A-Za-z0-9._~+/=-]{8,}`, 'i')
+}
+
+const SENSITIVE_TEXT_PATTERN = sensitiveTextPattern()
+
+function assertNoSensitiveText(text, surface) {
+  assert(!SENSITIVE_TEXT_PATTERN.test(text), `${surface} exposed key-shaped sensitive text`)
+}
+
+function assertScreenshotFile(screenshotPath) {
+  assert(
+    fs.existsSync(screenshotPath) && fs.statSync(screenshotPath).size > 0,
+    `missing browser screenshot: ${screenshotPath}`
+  )
+}
+
+async function screenshotAndAssert(target, screenshotPath, options = {}) {
+  await target.screenshot({ path: screenshotPath, ...options })
+  assertScreenshotFile(screenshotPath)
+}
+
+async function gotoAppPage(page, baseUrl, appPath, readySelector) {
+  await page.goto(`${baseUrl}${appPath}`, { waitUntil: 'domcontentloaded', timeout: NAVIGATION_TIMEOUT })
+  await page.locator(readySelector).waitFor({ state: 'visible', timeout: UI_TIMEOUT })
+}
+
+async function expectCount(locator, expected, message) {
+  const count = await locator.count()
+  assert(count === expected, `${message}: expected ${expected}, got ${count}`)
 }
 
 function browserExecutablePath() {
@@ -1814,7 +1849,7 @@ async function runBrowserFlow(baseUrl) {
   const state = await setupApiMocks(page)
 
   try {
-    await page.goto(`${baseUrl}/novels`)
+    await gotoAppPage(page, baseUrl, '/novels', '[data-testid="create-novel-open"]')
     await page.locator('[data-testid="create-novel-open"]').click()
     await page.locator('[data-testid="create-novel-title"]').fill('Browser E2E Novel')
     await page.locator('[data-testid="create-novel-author"]').fill('Codex')
@@ -1864,8 +1899,7 @@ async function runBrowserFlow(baseUrl) {
     assert(state.selfCheckRequests[0]?.chapter_id === TEST_CHAPTER_ID, 'self-check request did not include chapter_id')
     assert(state.selfCheckRequests[0]?.auto_save === true, 'self-check request did not request auto_save')
 
-    await page.goto(`${baseUrl}/novels/${TEST_NOVEL_ID}`)
-    await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
+    await gotoAppPage(page, baseUrl, `/novels/${TEST_NOVEL_ID}`, '[data-testid="export-txt"]')
     await page.locator('[aria-label="生成任务中心"]').waitFor({ state: 'visible', timeout: 10000 })
     const taskCenterText = await page.locator('[aria-label="生成任务中心"]').innerText()
     assert(taskCenterText.includes('修订批次'), 'unified task center did not display revision batch snapshots')
@@ -1878,16 +1912,16 @@ async function runBrowserFlow(baseUrl) {
     await page.locator('[data-testid="task-detail-panel"]').waitFor({ state: 'visible', timeout: 10000 })
     const taskDetailText = await page.locator('[data-testid="task-detail-panel"]').innerText()
     assert(taskDetailText.includes('Browser E2E Chapter 2'), 'task detail did not display revision batch failed item')
-    await page.locator('[aria-label="生成任务中心"]').screenshot({ path: TASK_CENTER_SCREENSHOT })
+    await screenshotAndAssert(page.locator('[aria-label="生成任务中心"]'), TASK_CENTER_SCREENSHOT)
     await page.locator('[data-testid="self-check-plan"]').waitFor({ state: 'visible', timeout: 10000 })
-    await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
+    await screenshotAndAssert(page, SELF_CHECK_PLAN_SCREENSHOT, { fullPage: true })
     await page.locator('[data-testid="self-check-action-run_missing_self_checks"]').click()
     await page.locator('[data-testid="self-check-queue"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.locator('[data-testid="self-check-queue-execute"]').click()
     await page.locator('[data-testid="self-check-queue-result"]').waitFor({ state: 'visible', timeout: 10000 })
     assert(state.selfCheckBatchExecutions.length === 1, 'self-check batch execution was not requested through the UI')
     assert(state.selfCheckBatchExecutions[0]?.confirm_llm === true, 'self-check batch did not include confirmation')
-    await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
+    await screenshotAndAssert(page, SELF_CHECK_PLAN_SCREENSHOT, { fullPage: true })
     await page.locator('[data-testid="self-check-action-revise_low_score_chapters"]').click()
     await page.locator('[data-testid="self-check-queue"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.locator('[data-testid="self-check-revision-draft"]').click()
@@ -1924,11 +1958,10 @@ async function runBrowserFlow(baseUrl) {
     await page.locator('[data-testid="self-check-revision-batch-cancel"]').click()
     assert(state.revisionBatchCancelRequests.length === 1, 'revision batch cancel was not requested through the UI')
     assert(state.revisionBatchCancelRequests[0]?.confirm_cancel === true, 'revision batch cancel did not include confirmation')
-    await page.screenshot({ path: SELF_CHECK_PLAN_SCREENSHOT, fullPage: true })
+    await screenshotAndAssert(page, SELF_CHECK_PLAN_SCREENSHOT, { fullPage: true })
     await page.locator('[data-testid="self-check-queue-open-first"]').click()
     await page.waitForURL(`**/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`, { timeout: 10000 })
-    await page.goto(`${baseUrl}/novels/${TEST_NOVEL_ID}`)
-    await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
+    await gotoAppPage(page, baseUrl, `/novels/${TEST_NOVEL_ID}`, '[data-testid="export-txt"]')
     await page.locator('[data-testid="self-check-revision-batch-result"]').waitFor({ state: 'visible', timeout: 10000 })
     const statusRequestsBeforeResume = state.revisionBatchStatusRequests.length
     await page.locator('[data-testid="self-check-revision-batch-resume"]').click()
@@ -1937,52 +1970,45 @@ async function runBrowserFlow(baseUrl) {
     await delay(1500)
     assert(state.revisionBatchStatusRequests.length > statusRequestsBeforeResume, 'resumed revision batch status was not polled through the UI')
 
-    await page.goto(`${baseUrl}/characters?novel_id=${TEST_NOVEL_ID}`, { waitUntil: 'domcontentloaded', timeout: 10000 })
-    await page.locator('.characters-page').waitFor({ state: 'visible', timeout: 10000 })
-    await page.locator('.character-card').first().waitFor({ state: 'visible', timeout: 10000 })
-    await page.locator('.character-status-cards .status-card').first().waitFor({ state: 'visible', timeout: 10000 })
-    assert(await page.locator('.character-card').count() === 3, 'characters page did not render mocked character cards')
-    assert(await page.locator('.character-status-cards .status-card').count() === 3, 'characters page did not render dynamic status cards')
+    await gotoAppPage(page, baseUrl, `/characters?novel_id=${TEST_NOVEL_ID}`, '[data-testid="characters-page"]')
+    await page.locator('[data-testid="character-card"]').first().waitFor({ state: 'visible', timeout: UI_TIMEOUT })
+    await page.locator('[data-testid="character-status-card"]').first().waitFor({ state: 'visible', timeout: UI_TIMEOUT })
+    await expectCount(page.locator('[data-testid="character-card"]'), 3, 'characters page did not render mocked character cards')
+    await expectCount(page.locator('[data-testid="character-status-card"]'), 3, 'characters page did not render dynamic status cards')
 
-    const issuePanel = page.locator('.character-issues-panel')
-    await issuePanel.waitFor({ state: 'visible', timeout: 10000 })
-    await issuePanel.locator('.issues-actions button').click()
-    await issuePanel.locator('.issue-chapter.has-critical').waitFor({ state: 'visible', timeout: 10000 })
-    assert(await issuePanel.locator('.issue-chapter').count() === 2, 'character issue scan did not render issue chapters')
+    const issuePanel = page.locator('[data-testid="character-issues-panel"]')
+    await issuePanel.locator('[data-testid="character-issues-scan"]').click()
+    await issuePanel.locator('[data-testid="character-issue-chapter"].has-critical').waitFor({ state: 'visible', timeout: UI_TIMEOUT })
+    await expectCount(issuePanel.locator('[data-testid="character-issue-chapter"]'), 2, 'character issue scan did not render issue chapters')
 
-    const criticalIssueChapter = issuePanel.locator('.issue-chapter.has-critical')
-    await criticalIssueChapter.locator('.chapter-header').click()
-    await criticalIssueChapter.locator('.issue-item.severity-critical').waitFor({ state: 'visible', timeout: 10000 })
-    await page.screenshot({ path: CHARACTERS_SCREENSHOT, fullPage: true })
-    const charactersText = await page.locator('.characters-page').innerText()
-    const keyPrefixes = ['cp', 'ant', 'proj'].map(kind => `sk-${kind}-`).join('|')
-    const sensitivePattern = new RegExp(`${keyPrefixes}|Bearer\\s+[A-Za-z0-9._~+/=-]{8,}`, 'i')
-    assert(!sensitivePattern.test(charactersText), 'characters page exposed key-shaped sensitive text')
+    const criticalIssueChapter = issuePanel.locator('[data-testid="character-issue-chapter"].has-critical')
+    await criticalIssueChapter.locator('[data-testid="character-issue-chapter-toggle"]').click()
+    const criticalIssueItem = criticalIssueChapter.locator('[data-testid="character-issue-item"].severity-critical')
+    await criticalIssueItem.waitFor({ state: 'visible', timeout: UI_TIMEOUT })
+    await screenshotAndAssert(page, CHARACTERS_SCREENSHOT, { fullPage: true })
+    const charactersText = await page.locator('[data-testid="characters-page"]').innerText()
+    assertNoSensitiveText(charactersText, 'characters page')
 
-    await criticalIssueChapter.locator('.issue-item.severity-critical .issue-actions button').click()
+    await criticalIssueItem.locator('[data-testid="character-issue-draft"]').click()
     const draftModal = page.locator('.modal-content[role="dialog"]')
-    await draftModal.waitFor({ state: 'visible', timeout: 10000 })
-    await draftModal.locator('.draft-content').waitFor({ state: 'visible', timeout: 10000 })
-    await draftModal.screenshot({ path: CHARACTER_DRAFT_SCREENSHOT })
+    await draftModal.waitFor({ state: 'visible', timeout: UI_TIMEOUT })
+    await draftModal.locator('[data-testid="character-issue-draft-content"]').waitFor({ state: 'visible', timeout: UI_TIMEOUT })
+    await screenshotAndAssert(draftModal, CHARACTER_DRAFT_SCREENSHOT)
     const draftText = await draftModal.innerText()
-    assert(!sensitivePattern.test(draftText), 'character issue draft modal exposed key-shaped sensitive text')
+    assertNoSensitiveText(draftText, 'character issue draft modal')
     assert(state.characterIssueDraftRequests.length === 1, 'character issue draft was not requested through the UI')
     assert(state.characterIssueDraftRequests[0]?.confirm_llm === true, 'character issue draft did not include LLM confirmation')
 
-    await draftModal.locator('.draft-actions .btn-confirm').click()
-    await draftModal.locator('.apply-result.success').waitFor({ state: 'visible', timeout: 10000 })
+    await draftModal.locator('[data-testid="character-issue-apply"]').click()
+    await draftModal.locator('.apply-result.success').waitFor({ state: 'visible', timeout: UI_TIMEOUT })
     assert(state.characterIssueApplyRequests.length === 1, 'character issue draft apply was not requested through the UI')
     assert(state.characterIssueApplyRequests[0]?.confirm_apply === true, 'character issue draft apply did not include confirmation')
-    await draftModal.locator('.apply-result .btn-link').click()
-    await draftModal.locator('.apply-result .btn-link').waitFor({ state: 'detached', timeout: 10000 })
+    await draftModal.locator('[data-testid="character-issue-rollback"]').click()
+    await draftModal.locator('[data-testid="character-issue-rollback"]').waitFor({ state: 'detached', timeout: UI_TIMEOUT })
     assert(state.characterIssueRollbackRequests.length === 1, 'character issue revision rollback was not requested through the UI')
     assert(state.characterIssueRollbackRequests[0]?.confirm_rollback === true, 'character issue rollback did not include confirmation')
-    for (const screenshotPath of [CHARACTERS_SCREENSHOT, CHARACTER_DRAFT_SCREENSHOT]) {
-      assert(fs.existsSync(screenshotPath) && fs.statSync(screenshotPath).size > 0, `missing browser screenshot: ${screenshotPath}`)
-    }
 
-    await page.goto(`${baseUrl}/novels/${TEST_NOVEL_ID}`, { waitUntil: 'domcontentloaded', timeout: 10000 })
-    await page.locator('[data-testid="export-txt"]').waitFor({ state: 'visible', timeout: 10000 })
+    await gotoAppPage(page, baseUrl, `/novels/${TEST_NOVEL_ID}`, '[data-testid="export-txt"]')
     await page.locator('[data-testid="readiness-calibration-toggle"]').click()
     await page.locator('[data-testid="calibration-tags"]').fill('browser-e2e')
     await page.locator('[data-testid="calibration-notes"]').fill('metadata-only calibration')
@@ -1997,20 +2023,16 @@ async function runBrowserFlow(baseUrl) {
 
     await page.locator('[data-testid="open-full-generator"]').click()
     await page.locator('[data-testid="start-full-generation"]').click()
-    await page.locator('[data-testid="generation-timeline"]').waitFor({ state: 'visible', timeout: 10000 })
-    await page.locator('[data-testid="generation-timeline-phase-quality_check"] .quality-badge').waitFor({ state: 'visible', timeout: 10000 })
-    assert(await page.locator('[data-testid^="generation-timeline-phase-"]').count() === 6, 'generation timeline did not render all 6 phases')
+    await page.locator('[data-testid="generation-timeline"]').waitFor({ state: 'visible', timeout: UI_TIMEOUT })
+    await page.locator('[data-testid="generation-timeline-phase-quality_check"] .quality-badge').waitFor({ state: 'visible', timeout: UI_TIMEOUT })
+    await expectCount(page.locator('[data-testid^="generation-timeline-phase-"]'), 6, 'generation timeline did not render all 6 phases')
     assert(state.generationPhaseOverviewCalls >= 1, 'generation phase overview was not requested through the UI')
     const generationTimelineText = await page.locator('[data-testid="generation-timeline"]').innerText()
     assert(generationTimelineText.includes('88'), 'generation timeline did not render the quality score')
-    assert(!sensitivePattern.test(generationTimelineText), 'generation timeline exposed key-shaped sensitive text')
-    await page.locator('[data-testid="generation-timeline"]').screenshot({ path: GENERATION_TIMELINE_SCREENSHOT })
-    assert(
-      fs.existsSync(GENERATION_TIMELINE_SCREENSHOT) && fs.statSync(GENERATION_TIMELINE_SCREENSHOT).size > 0,
-      `missing browser screenshot: ${GENERATION_TIMELINE_SCREENSHOT}`
-    )
+    assertNoSensitiveText(generationTimelineText, 'generation timeline')
+    await screenshotAndAssert(page.locator('[data-testid="generation-timeline"]'), GENERATION_TIMELINE_SCREENSHOT)
     await page.locator('[data-testid="pipeline-next-actions"]').waitFor({ state: 'visible', timeout: 10000 })
-    await page.screenshot({ path: ACTION_PANEL_SCREENSHOT, fullPage: false })
+    await screenshotAndAssert(page, ACTION_PANEL_SCREENSHOT, { fullPage: false })
     const publishReadinessBefore = state.publishReadinessCalls
     const publishRequestPromise = page.waitForRequest(
       request => request.url().includes(`/api/novels/${TEST_NOVEL_ID}/publish-readiness`),
