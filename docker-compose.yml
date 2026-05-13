@@ -1,0 +1,27 @@
+version: "3.8"
+
+services:
+  writ:
+    build: .
+    container_name: writ
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - .env.production
+    environment:
+      - DB_DIR=/data
+      - LOG_DIR=/app/logs
+    volumes:
+      - writ-data:/data
+      - writ-logs:/app/logs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request; data=json.load(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)); raise SystemExit(0 if data.get('success') else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  writ-data:
+  writ-logs:

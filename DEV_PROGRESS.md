@@ -15,6 +15,15 @@
 - **自审**: 未提交真实 Key、`.env.local`、数据库或日志。
 - **提交**: 本轮提交
 
+### M133-M135: 生产部署硬化 ✅
+- **日期**: 2026-05-09
+- **摘要**: (M133) 创建 `.env.production.example` 模板，包含所有生产环境必需变量（AUTH_TOKEN/ADMIN_TOKEN/ALLOWED_ORIGINS/LLM配置/DB_DIR/LOG_LEVEL）及安全说明，`.gitignore` 新增 `.env.production`。(M134) DB_DIR 环境变量已在 `web/database.py` 支持，新增 `scripts/backup_db.py`（`--list` 列出备份，自动命名备份）和 `scripts/restore_db.py`（`--force` 跳过确认），实测列出 3 个已有备份正常。(M135) 新增 `docker-compose.yml`（单服务 + 数据卷 + 健康检查 + `.env.production` 注入），Dockerfile 已完善无需修改。
+- **新增文件**: `.env.production.example`, `scripts/backup_db.py`, `scripts/restore_db.py`, `docker-compose.yml`
+- **修改文件**: `.gitignore`
+- **验证**: `pytest` 39 passed，`docker-compose.yml` YAML 校验通过，`backup_db.py --list` 正常
+- **需手动操作**: 设置 `AUTH_TOKEN`/`ADMIN_TOKEN`/`ALLOWED_ORIGINS` 真实值后部署
+- **提交**: 本轮提交
+
 ### M136+M137: 代码结构优化 ✅
 - **日期**: 2026-05-09
 - **摘要**: (M136) 审计 `chapter_engine.py`（794行），确认 Phase 14 已完成充分拆分——`ContextHygienePipeline`、`rule_based_audit`、`check_plot_repetition`、`calc_coherence/consistency`、`ChapterTaskRegistry`、`ChapterLifecycleTracker` 等均已提取为独立模块，无需再拆。(M137) 实现 CLI `revise title` 功能：`business.py` 新增 `revise_title()` 方法（支持指令式/自由生成两种模式），`main.py` 消除唯一 TODO 标记。
