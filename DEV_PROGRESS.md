@@ -16,6 +16,20 @@
 - **Current position / next step**: Phase 15 progress: M122, M123, and M124 complete. Remaining Phase 15 items: M125 optional real MiniMax sample only when a live provider check is useful, and M126 Phase 15 closeout report.
 - **Commit**: Included in this round git commit after staged diff and secret scan.
 
+### M126: Phase 15 收官报告 ✅
+- **日期**: 2026-05-14
+- **摘要**: Phase 15「浏览器端 E2E 可视化验收」收官。M121-M124 全部完成，M125（MiniMax 真实采样）因 API Key 与端点不匹配跳过（`sk-cp-` MiniMax key 无法通过 `api.deepseek.com` 调通，需用户修正 `.env.local` 中 provider/endpoint 配置后再执行）。全量回归：后端 11 个测试文件 **109 passed, 0 failed**，前端 14 文件 **82 tests passed**，总计 **191 tests**。代码规模：后端 70 py 文件，前端组件/视图覆盖 Characters 页面、Full Novel Generator 时间线、人物问题修订闭环的面板截图验收。
+- **Phase 15 成果**:
+  - M121: 前置准备 — 密钥形占位符清理（docs/tests 中替换为 `<your-...-api-key>` 运行时构建）
+  - M122: Characters 页面浏览器烟雾测试 — mock API 数据验证角色卡片、动态状态、一致性扫描→草案预览→确认→回滚全链路
+  - M123: Full Novel Generator 时间线 — 6 阶段生成时间线可视化验收
+  - M124: 选择器加固 — `data-testid` 钩子 + SPA 导航 + 截图断言 + 密钥泄露检查集中化
+- **修改文件**: `DEV_PROGRESS.md`
+- **验证**: `pytest -q` 11 文件 = 109 passed；`npm test` 14 文件 = 82 passed；`npm run build` passed；浏览器 E2E 非空截图通过。
+- **自审**: 本轮无 MiniMax 调用。未提交真实 Key、正文、prompt payload、`.env.local`、数据库、日志、截图或构建产物。
+- **当前状态 / 下一步**: Phase 15 完成。下一阶段建议：解决 API Key 匹配问题后执行 M125 MiniMax 真实采样，或进入新 Phase 规划（如生产部署硬化和云部署自动化）。
+- **提交**: 本轮提交
+
 ### M123: Phase 15 Full Novel Generator timeline visual smoke ✅
 - **Date**: 2026-05-13
 - **Summary**: Extended the repeatable browser E2E smoke path to cover the Full Novel Generator phase timeline. The smoke now mocks `GET /generator/tasks/browser-e2e-generation/phase-overview`, verifies all 6 generation phases render, checks the quality score display, asserts the phase-overview endpoint was called, and captures a focused timeline screenshot.
