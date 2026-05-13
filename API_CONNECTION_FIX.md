@@ -88,7 +88,7 @@ Tokens: 121
 ```bash
 POST /api/custom-api/test-connection
 {
-  "api_key": "sk-cp-...",
+  "api_key": "<your-minimax-api-key>",
   "base_url": "https://api.minimaxi.com/v1",
   "model": "MiniMax-M2.7"
 }
@@ -113,7 +113,7 @@ Response:
 2. **填写配置信息**
    ```
    提供商: 选择"MiniMax"或输入自定义URL
-   API Key: sk-cp-...
+   API Key: <your-minimax-api-key>
    Base URL: https://api.minimaxi.com/v1
    模型名称: MiniMax-M2.7
    ```
@@ -191,7 +191,7 @@ def detect_provider(base_url: str) -> str:
    - ❌ `minimax-m2.7`
 
 3. **API密钥格式**
-   - MiniMax密钥以`sk-cp-`开头
+   - MiniMax密钥使用服务商提供的完整私密值，必须只保存到本地或部署密钥中
    - 确保完整复制，无空格
 
 ---

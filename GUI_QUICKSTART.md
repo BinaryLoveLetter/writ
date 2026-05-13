@@ -18,7 +18,7 @@ GUI版本已经集成了后端业务逻辑，可以像真正的桌面软件一�
 2. 编辑 `.env.local`，填入您的API密钥：
    ```ini
    LLM_PROVIDER=openai
-   LLM_API_KEY=sk-your-api-key-here
+   LLM_API_KEY=<your-provider-api-key>
    LLM_MODEL=gpt-4
    ```
 

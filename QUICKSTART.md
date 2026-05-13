@@ -35,21 +35,21 @@ cp .env.example .env.local
 **使用OpenAI：**
 ```ini
 LLM_PROVIDER=openai
-LLM_API_KEY=sk-your-openai-key
+LLM_API_KEY=<your-openai-api-key>
 LLM_MODEL=gpt-4
 ```
 
 **使用Claude：**
 ```ini
 LLM_PROVIDER=anthropic
-LLM_API_KEY=sk-ant-your-claude-key
+LLM_API_KEY=<your-claude-api-key>
 LLM_MODEL=claude-3-opus-20240229
 ```
 
 **使用DeepSeek：**
 ```ini
 LLM_PROVIDER=deepseek
-LLM_API_KEY=sk-your-deepseek-key
+LLM_API_KEY=<your-deepseek-api-key>
 LLM_MODEL=deepseek-chat
 ```
 

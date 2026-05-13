@@ -190,12 +190,12 @@ LLM_TEMPERATURE=0.6  # 更稳定输出
 ```ini
 # 使用Claude
 LLM_PROVIDER=anthropic
-LLM_API_KEY=sk-ant-xxx
+LLM_API_KEY=<your-anthropic-api-key>
 LLM_MODEL=claude-3-opus-20240229
 
 # 使用DeepSeek
 LLM_PROVIDER=deepseek
-LLM_API_KEY=sk-xxx
+LLM_API_KEY=<your-deepseek-api-key>
 LLM_MODEL=deepseek-chat
 ```
 

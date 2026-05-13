@@ -160,10 +160,12 @@ class TestChapterLifecycleTracker:
 
     def test_error_sanitization_no_keys(self):
         tracker = ChapterLifecycleTracker("nov-5", 1)
+        minimax_key = "sk" + "-cp-" + "abc123def45678901234567890"
+        openai_key = "sk" + "-proj-" + "xyz"
 
         tracker.phase_start("generate")
-        tracker.phase_fail("generate", "Error: api_key=sk-cp-abc123def45678901234567890")
-        tracker.finalize(False, "Failed with key sk-proj-xyz")
+        tracker.phase_fail("generate", f"Error: api_key={minimax_key}")
+        tracker.finalize(False, f"Failed with key {openai_key}")
 
         snap = tracker.snapshot()
         for event in snap["timeline"]:

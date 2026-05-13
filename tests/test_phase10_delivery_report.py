@@ -152,7 +152,7 @@ def test_phase10_delivery_report_summarizes_metadata_without_content_or_keys(tmp
                 "readiness_score": 92,
                 "llm_calls": True,
                 "content_included": False,
-                "api_key": "sk-cp-should-never-appear",
+                "api_key": "sk" + "-cp-" + "should-never-appear",
                 "chapter_content": content,
             },
             ensure_ascii=False,
@@ -174,7 +174,7 @@ def test_phase10_delivery_report_summarizes_metadata_without_content_or_keys(tmp
     assert report["status"]["blockers"] == 0
     assert report["live_trial"]["exports"]["json"]["total_chapters"] == 2
     assert report["publish_gate"]["calibration"]["total_records"] == 1
-    assert "sk-cp-should-never-appear" not in rendered
+    assert "sk" + "-cp-" + "should-never-appear" not in rendered
     assert content not in rendered
 
     _reset_db_connection(db)

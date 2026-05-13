@@ -153,7 +153,7 @@
 ```
 MONITORING_LLM_PROVIDER=qwen
 MONITORING_LLM_MODEL=qwen-turbo-latest
-MONITORING_LLM_API_KEY=sk-xxx
+MONITORING_LLM_API_KEY=<your-monitoring-api-key>
 MONITORING_LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 ```
 

@@ -166,7 +166,7 @@ moonshot.cn         → 月之暗面 🌙
 ### 1. MiniMax配置示例
 ```
 API URL: https://api.minimax.chat/v1
-API Key: sk-cp-xxxxxxxxxxxxx
+API Key: <your-minimax-api-key>
 识别结果: MiniMax 🟡
 可用模型: abab6.5s-chat, abab6-chat
 ```
@@ -174,7 +174,7 @@ API Key: sk-cp-xxxxxxxxxxxxx
 ### 2. DeepSeek配置示例
 ```
 API URL: https://api.deepseek.com/v1
-API Key: sk-xxxxxxxxxxxxx
+API Key: <your-provider-api-key>
 识别结果: DeepSeek 🔵
 可用模型: deepseek-chat, deepseek-coder
 ```
@@ -182,7 +182,7 @@ API Key: sk-xxxxxxxxxxxxx
 ### 3. 阿里云通义千问
 ```
 API URL: https://dashscope.aliyuncs.com/api/v1
-API Key: sk-xxxxxxxxxxxxx
+API Key: <your-provider-api-key>
 识别结果: 阿里云 🟠
 可用模型: qwen-max, qwen-plus
 ```

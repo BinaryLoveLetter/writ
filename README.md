@@ -81,7 +81,7 @@ cp .env.example .env.local
 LLM_PROVIDER=openai
 
 # API密钥
-LLM_API_KEY=sk-your-api-key-here
+LLM_API_KEY=<your-provider-api-key>
 
 # 模型名称
 LLM_MODEL=gpt-4
@@ -220,35 +220,35 @@ python main.py clear --confirm
 ### OpenAI
 ```ini
 LLM_PROVIDER=openai
-LLM_API_KEY=sk-xxx
+LLM_API_KEY=<your-openai-api-key>
 LLM_MODEL=gpt-4
 ```
 
 ### Anthropic (Claude)
 ```ini
 LLM_PROVIDER=anthropic
-LLM_API_KEY=sk-ant-xxx
+LLM_API_KEY=<your-anthropic-api-key>
 LLM_MODEL=claude-3-opus-20240229
 ```
 
 ### DeepSeek
 ```ini
 LLM_PROVIDER=deepseek
-LLM_API_KEY=sk-xxx
+LLM_API_KEY=<your-deepseek-api-key>
 LLM_MODEL=deepseek-chat
 ```
 
 ### 通义千问 (Qwen)
 ```ini
 LLM_PROVIDER=qwen
-LLM_API_KEY=sk-xxx
+LLM_API_KEY=<your-qwen-api-key>
 LLM_MODEL=qwen-max
 ```
 
 ### Google (Gemini)
 ```ini
 LLM_PROVIDER=google
-LLM_API_KEY=AIzaSy...
+LLM_API_KEY=<your-google-api-key>
 LLM_MODEL=gemini-pro
 ```
 

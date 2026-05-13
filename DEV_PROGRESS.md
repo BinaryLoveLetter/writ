@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M121: Pre-Phase 15 readiness and placeholder secret cleanup ✅
+- **Date**: 2026-05-13
+- **Summary**: Completed a readiness check before starting Phase 15. The codebase is ready to continue: no tracked code diff was present, Phase 14 remains the latest completed product milestone, and key backend/frontend checks passed. While scanning, removed historical key-shaped placeholder examples from docs/tests so future secret scans are quieter and better aligned with the repository rule that API key characters must not be committed.
+- **Changes**: Replaced key-shaped examples in user docs with `<your-...-api-key>` placeholders; updated sanitization tests to build fake key/token samples at runtime instead of storing key-shaped strings directly in tracked files. No runtime behavior changed.
+- **Changed files**: `API_CONNECTION_FIX.md`, `CUSTOM_API_GUIDE.md`, `EXAMPLES.md`, `GUI_QUICKSTART.md`, `PHASE5_PLAN.md`, `QUICKSTART.md`, `README.md`, `tests/test_chapter_lifecycle_tracker.py`, `tests/test_generation_resume.py`, `tests/test_phase10_delivery_report.py`, `DEV_PROGRESS.md`
+- **Verification**: `python -m py_compile web/api/services/chapter_engine.py web/api/services/task_manager.py web/api/routes/chapters.py web/api/routes/characters.py web/api/routes/generator.py` passed; `pytest -q tests/test_character_dynamic_state.py tests/test_character_consistency_audit.py tests/test_character_issues_closed_loop.py tests/test_chapter_task_registry.py tests/test_chapter_lifecycle_tracker.py tests/test_task_phase_overview.py tests/test_api_smoke.py --basetemp=.tmp\pytest_pre_phase15_check -p no:cacheprovider` = 67 passed; `python -m py_compile tests/test_chapter_lifecycle_tracker.py tests/test_generation_resume.py tests/test_phase10_delivery_report.py` passed; `pytest -q tests/test_chapter_lifecycle_tracker.py tests/test_generation_resume.py tests/test_phase10_delivery_report.py tests/test_task_phase_overview.py --basetemp=.tmp\pytest_key_placeholder_cleanup -p no:cacheprovider` = 38 passed; `npm test -- --run` = 82 passed.
+- **Secret scan**: Targeted scan for key-shaped placeholders in edited docs/tests is clean. No real MiniMax call was made. No real API key, provider secret, manuscript text, prompt payload, provider payload, `.env.local`, `.tmp` report, SQLite database, log, screenshot, or build artifact is intended for commit.
+- **Current position / next step**: Ready to start Phase 15. Recommended plan: Web visual smoke check with mock API data for Characters and Full Novel Generator timeline, then optional small real-key MiniMax sample only if visual and offline automation checks pass.
+- **Commit**: Included in this round git commit after staged diff and secret scan.
+
 ### M120+review-fix: Phase 14 implementation review and observability hardening ✅
 - **Date**: 2026-05-13
 - **Summary**: Reviewed the completed Phase 14 implementation against the planned M115-M120 workflow. The planned scope is present: chapter lifecycle tracking, Web generation timeline, dynamic character status center, character consistency audit, character issue revision loop, and regression validation. Self-review found and fixed two backend observability/stability gaps.

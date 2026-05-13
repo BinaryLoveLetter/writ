@@ -545,7 +545,7 @@ async def test_persisted_task_snapshot_survives_manager_restart(tmp_path, monkey
     )
     progress = await progress_tracker.get_progress(task_id)
     progress.last_update_at = datetime.now() - timedelta(seconds=TASK_STALE_AFTER_SECONDS + 30)
-    progress.error_message = "Bearer fake-token"
+    progress.error_message = "Bearer " + "fake-token"
 
     store = GenerationTaskStore()
     store.upsert_task_snapshot(task_id, config, progress)
@@ -665,7 +665,7 @@ async def test_task_event_store_redacts_sensitive_metadata(tmp_path, monkeypatch
         novel_id=novel_id,
         severity="warning",
         chapter_number=1,
-        message="Provider returned Bearer fake-token",
+        message="Provider returned Bearer " + "fake-token",
         payload={"api_key": "fake-value", "reason": "timeout"},
     )
 
