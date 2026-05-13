@@ -1,5 +1,6 @@
 import json
 import uuid
+import pytest
 
 from web.api.services.chapter_engine import ChapterGenerationEngine
 from web.api.services.chapter_memory_extractors import extract_character_states, extract_foreshadowing
@@ -116,4 +117,38 @@ def test_legacy_engine_memory_extractor_entrypoints_still_work(tmp_path, monkeyp
         {"memory_type": "character_states", "memory_key": "char_state_林轩"},
         {"memory_type": "foreshadowing", "memory_key": "fs_auto_4"},
     ]
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_memory_context_uses_semantic_search_for_vector_recall(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    db.execute_query(
+        """INSERT INTO chapter_outlines
+           (id, novel_id, chapter_number, title, outline)
+           VALUES (?, ?, ?, ?, ?)""",
+        (str(uuid.uuid4()), novel_id, 1, "旧碑裂响", "旧碑裂开，露出宗门秘辛。"),
+    )
+
+    from web.api.services import vector_search
+    from web.api.services.memory_system import NovelMemorySystem
+
+    captured = {}
+
+    def fake_semantic_search(query, n_results=50, filter_analyzed=False, genre=None, min_words=0):
+        captured["query"] = query
+        captured["n_results"] = n_results
+        return [
+            {"title": "参考一", "summary": "宗门秘辛需要逐步揭开。"},
+            {"title": "参考二", "preview": "旧碑之下藏着被抹去的试炼记录。"},
+        ]
+
+    monkeypatch.setattr(vector_search, "semantic_search", fake_semantic_search)
+
+    context = await NovelMemorySystem(novel_id).build_context(1)
+
+    assert captured == {"query": "旧碑裂开，露出宗门秘辛。", "n_results": 3}
+    assert "宗门秘辛需要逐步揭开" in context["vector_recall"]
+    assert "旧碑之下藏着被抹去的试炼记录" in context["vector_recall"]
     _reset_db_connection(db)

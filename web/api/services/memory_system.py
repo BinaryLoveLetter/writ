@@ -1186,7 +1186,7 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
 
         vector_recall = ""
         try:
-            from web.api.services.vector_search import search_references
+            from web.api.services.vector_search import semantic_search
             novel = await async_fetch_one("SELECT genre, reference_ids FROM novels WHERE id = ?", (self.novel_id,))
             if novel:
                 query_text = f"第{chapter_number}章"
@@ -1196,11 +1196,21 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
                 )
                 if outline and outline.get('outline'):
                     query_text = outline['outline'][:200]
-                results = search_references(query_text, limit=3)
+                results = semantic_search(query_text, n_results=3)
                 if results:
-                    vector_recall = "\n\n".join([r.get('content', r.get('preview', ''))[:300] for r in results[:3]])
+                    snippets = [
+                        (
+                            r.get('content')
+                            or r.get('preview')
+                            or r.get('summary')
+                            or r.get('title')
+                            or ''
+                        )[:300]
+                        for r in results[:3]
+                    ]
+                    vector_recall = "\n\n".join(snippet for snippet in snippets if snippet)
         except Exception as e:
-            logger.warning(f"操作失败: {e}")
+            logger.warning(f"向量召回失败，跳过参考记忆注入: {e}")
 
         return {
             "compact": compact,

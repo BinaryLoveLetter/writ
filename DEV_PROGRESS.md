@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M141: 后端语义召回稳定性优化 ✅
+- **日期**: 2026-05-14
+- **摘要**: 在不改变用户界面和操作流程的前提下优化生成上下文稳定性。修复 FlagEmbedding 单条向量返回一维数组时被包装成 3D 查询向量的问题，避免 FAISS 搜索报 `too many values to unpack` 并降级为关键词检索；同时修复 `NovelMemorySystem.build_context()` 导入不存在的 `search_references`，改为复用现有 `semantic_search()`，使章节上下文可正常注入参考库向量召回片段。
+- **修改文件**: `web/api/services/vector_search.py`, `web/api/services/memory_system.py`, `tests/test_vector_search_diagnostics.py`, `tests/test_chapter_memory_extractors.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\api\services\vector_search.py web\api\services\memory_system.py tests\test_vector_search_diagnostics.py tests\test_chapter_memory_extractors.py` passed；`pytest -q tests/test_vector_search_diagnostics.py tests/test_chapter_memory_extractors.py --basetemp=.tmp\pytest_m141_focus3 -p no:cacheprovider` = 14 passed；真实本地 `semantic_search('玄幻', n_results=3)` 返回 3 条结果且不再触发 FAISS 维度错误；`pytest -q --basetemp=.tmp\pytest_m141_final -p no:cacheprovider` = 283 passed；`npm test -- --run` = 14 files / 82 tests passed；`npm run build` passed。
+- **用户体验影响**: 无前端 UI 或交互改动；优化只影响后端参考召回和生成上下文质量，用户操作路径保持不变。
+- **自审 / 密钥**: 未调用真实 LLM，未写入或提交 API Key、`.env.local`、`.tmp`、数据库、日志、截图或构建产物。
+- **当前位置 / 下一步**: 最新完成里程碑 M141。下一项建议在保持 UI 不变的前提下继续清理后端真实运行日志中的低风险告警，优先处理语义检索排序/参考片段质量与生产预检 warning。
+- **提交**: 本轮提交
+
 ### M140: 项目可运行性复核与真实 MiniMax 生成链路修复 ✅
 - **日期**: 2026-05-14
 - **摘要**: 按“现在项目能不能跑通”口径重新验证当前基线。后端、前端、构建、浏览器 E2E、本地后端 smoke 均通过；真实 MiniMax 极短连通请求通过。第一次真实 2 章断点演练暴露运行时错误：Prompt 子包拆分后 `PromptAssembler` 引用了未显式导入的 `WRITING_STYLE_PRESETS` / `THRILL_DENSITY_PRESETS`，导致章节生成阶段失败。已在 prompt 组装器补齐导入，并新增回归测试覆盖写作风格和爽点节奏预设注入。

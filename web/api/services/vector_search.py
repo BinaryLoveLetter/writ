@@ -109,9 +109,12 @@ def get_embeddings(texts: List[str]) -> List[List[float]]:
     if model_info["type"] == "flag":
         model = model_info["model"]
         result = model.encode(texts, max_length=512)
-        if len(texts) == 1:
-            return [result["dense_vecs"].tolist()]
-        return [vec.tolist() for vec in result["dense_vecs"]]
+        dense_vecs = np.asarray(result["dense_vecs"], dtype=np.float32)
+        if dense_vecs.ndim == 1:
+            return [dense_vecs.tolist()]
+        if dense_vecs.ndim == 2:
+            return [vec.tolist() for vec in dense_vecs]
+        raise ValueError(f"Unexpected FlagEmbedding dense_vecs shape: {dense_vecs.shape}")
     else:
         model = model_info["model"]
         embeddings = model.encode(
@@ -120,9 +123,10 @@ def get_embeddings(texts: List[str]) -> List[List[float]]:
             batch_size=len(texts) if len(texts) <= 16 else 16,
             show_progress_bar=False,
         )
-        if len(texts) == 1:
-            return [embeddings[0].tolist()]
-        return [emb.tolist() for emb in embeddings]
+        dense_vecs = np.asarray(embeddings, dtype=np.float32)
+        if dense_vecs.ndim == 1:
+            return [dense_vecs.tolist()]
+        return [vec.tolist() for vec in dense_vecs]
 
 
 def get_embedding(text: str) -> List[float]:

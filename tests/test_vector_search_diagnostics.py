@@ -72,6 +72,49 @@ class TestGetSemanticRuntimeStatus:
         assert 'semantic_search_ready' in result
 
 
+class TestEmbeddingShapeNormalization:
+    def test_flagembedding_single_result_is_normalized_to_2d_rows(self, monkeypatch):
+        import numpy as np
+        from web.api.services import vector_search
+
+        class FakeFlagModel:
+            def encode(self, texts, max_length=512):
+                assert texts == ["玄幻"]
+                return {"dense_vecs": np.array([0.1, 0.2, 0.3], dtype=np.float32)}
+
+        monkeypatch.setattr(
+            vector_search,
+            "_get_bge_model",
+            lambda: {"type": "flag", "model": FakeFlagModel(), "device": "cpu"},
+        )
+
+        embeddings = vector_search.get_embeddings(["玄幻"])
+
+        assert len(embeddings) == 1
+        assert embeddings[0] == pytest.approx([0.1, 0.2, 0.3])
+
+    def test_flagembedding_batch_result_keeps_one_row_per_text(self, monkeypatch):
+        import numpy as np
+        from web.api.services import vector_search
+
+        class FakeFlagModel:
+            def encode(self, texts, max_length=512):
+                assert texts == ["玄幻", "修仙"]
+                return {"dense_vecs": np.array([[0.1, 0.2], [0.3, 0.4]], dtype=np.float32)}
+
+        monkeypatch.setattr(
+            vector_search,
+            "_get_bge_model",
+            lambda: {"type": "flag", "model": FakeFlagModel(), "device": "cpu"},
+        )
+
+        embeddings = vector_search.get_embeddings(["玄幻", "修仙"])
+
+        assert len(embeddings) == 2
+        assert embeddings[0] == pytest.approx([0.1, 0.2])
+        assert embeddings[1] == pytest.approx([0.3, 0.4])
+
+
 class TestVectorDiagnosticsRoute:
     def test_vector_diagnostics_route_returns_metadata_only(self, monkeypatch):
         from fastapi.testclient import TestClient
