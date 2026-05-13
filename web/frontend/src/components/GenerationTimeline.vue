@@ -1,5 +1,5 @@
 <template>
-  <section class="generation-timeline" aria-label="生成流程时间线">
+  <section class="generation-timeline" data-testid="generation-timeline" aria-label="生成流程时间线">
     <div class="timeline-header">
       <h4>📋 生成流程</h4>
       <span v-if="taskId" class="timeline-task-id">任务: {{ taskId }}</span>
@@ -8,11 +8,12 @@
     <div v-if="loading && !phases.length" class="timeline-empty">加载中...</div>
     <div v-else-if="!phases.length" class="timeline-empty">暂无生成数据</div>
 
-    <div v-else class="timeline-track">
+    <div v-else class="timeline-track" data-testid="generation-timeline-track">
       <div
         v-for="(phase, idx) in phases"
         :key="phase.phase"
         class="timeline-node"
+        :data-testid="`generation-timeline-phase-${phase.phase}`"
         :class="phaseClass(phase)"
       >
         <div class="node-indicator">

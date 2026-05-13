@@ -7,6 +7,16 @@
 
 ## 里程碑
 
+### M123: Phase 15 Full Novel Generator timeline visual smoke ✅
+- **Date**: 2026-05-13
+- **Summary**: Extended the repeatable browser E2E smoke path to cover the Full Novel Generator phase timeline. The smoke now mocks `GET /generator/tasks/browser-e2e-generation/phase-overview`, verifies all 6 generation phases render, checks the quality score display, asserts the phase-overview endpoint was called, and captures a focused timeline screenshot.
+- **Changed files**: `web/frontend/src/components/GenerationTimeline.vue`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
+- **Screenshots**: Generated for manual review at `.tmp\browser-e2e-generation-timeline.png`; this is a verification artifact only and is not intended for commit.
+- **Verification**: `node --check web/frontend/scripts/browser-e2e-check.mjs` passed; `npm test -- --run src/tests/generation-timeline.test.js` = 1 file / 8 tests passed; `npm test -- --run` = 14 files / 82 tests passed; `npm run build` passed; `npm run e2e:browser` passed and generated a non-empty timeline screenshot.
+- **Self-review / secrets**: No real MiniMax call was made. Only mock API data was used. No real API key, provider secret, `.env.local`, database, log, `.tmp` screenshot/report, build artifact, manuscript payload, prompt payload, or raw provider payload is intended for commit.
+- **Current position / next step**: Phase 15 progress: M122 and M123 complete. Remaining Phase 15 items: M124 browser E2E hardening/selector cleanup, M125 optional real MiniMax sample only when a live provider check is useful, and M126 Phase 15 closeout report.
+- **Commit**: Included in this round git commit after staged diff and secret scan.
+
 ### M122: Phase 15 Characters visual smoke check ✅
 - **Date**: 2026-05-13
 - **Summary**: Added the Characters page to the repeatable browser E2E smoke path with mock API data. The browser check now covers character cards, dynamic status cards, character consistency issue scanning, revision-draft preview, manual apply, rollback, screenshot creation, and key-shaped text leak assertions.

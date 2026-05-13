@@ -21,6 +21,7 @@ const SELF_CHECK_PLAN_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-self
 const TASK_CENTER_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-task-center.png')
 const CHARACTERS_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-characters.png')
 const CHARACTER_DRAFT_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-character-issue-draft.png')
+const GENERATION_TIMELINE_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-generation-timeline.png')
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -151,6 +152,7 @@ async function setupApiMocks(page) {
     characterIssueDraftRequests: [],
     characterIssueApplyRequests: [],
     characterIssueRollbackRequests: [],
+    generationPhaseOverviewCalls: 0,
     exposeRecoverableRevisionBatch: false,
     requests: [],
   }
@@ -607,6 +609,66 @@ async function setupApiMocks(page) {
         total_chapters: 3,
         current_chapter: 3,
         estimated_time_remaining: 0,
+      }))
+    }
+
+    if (method === 'GET' && endpoint === '/generator/tasks/browser-e2e-generation/phase-overview') {
+      state.generationPhaseOverviewCalls += 1
+      return reply(success({
+        task_id: 'browser-e2e-generation',
+        status: 'completed',
+        current_chapter: 3,
+        total_chapters: 3,
+        completed_chapters: 3,
+        failed_chapters: 0,
+        retry_count: 1,
+        quality_score: 88,
+        error_summary: '',
+        content_included: false,
+        prompt_included: false,
+        raw_provider_payload_included: false,
+        phases: [
+          {
+            phase: 'prepare_context',
+            label: '准备上下文',
+            status: 'completed',
+            duration_ms: 320,
+          },
+          {
+            phase: 'generate',
+            label: 'AI 生成',
+            status: 'completed',
+            duration_ms: 1480,
+          },
+          {
+            phase: 'rule_audit',
+            label: '规则审查',
+            status: 'completed',
+            duration_ms: 260,
+          },
+          {
+            phase: 'quality_check',
+            label: '质量检查',
+            status: 'completed',
+            duration_ms: 410,
+            overall_score: 88,
+            ai_score: 91,
+            coherence_score: 86,
+            consistency_score: 89,
+          },
+          {
+            phase: 'postprocess',
+            label: '后处理',
+            status: 'completed',
+            duration_ms: 140,
+          },
+          {
+            phase: 'save',
+            label: '保存完成',
+            status: 'completed',
+            duration_ms: 190,
+          },
+        ],
       }))
     }
 
@@ -1935,6 +1997,18 @@ async function runBrowserFlow(baseUrl) {
 
     await page.locator('[data-testid="open-full-generator"]').click()
     await page.locator('[data-testid="start-full-generation"]').click()
+    await page.locator('[data-testid="generation-timeline"]').waitFor({ state: 'visible', timeout: 10000 })
+    await page.locator('[data-testid="generation-timeline-phase-quality_check"] .quality-badge').waitFor({ state: 'visible', timeout: 10000 })
+    assert(await page.locator('[data-testid^="generation-timeline-phase-"]').count() === 6, 'generation timeline did not render all 6 phases')
+    assert(state.generationPhaseOverviewCalls >= 1, 'generation phase overview was not requested through the UI')
+    const generationTimelineText = await page.locator('[data-testid="generation-timeline"]').innerText()
+    assert(generationTimelineText.includes('88'), 'generation timeline did not render the quality score')
+    assert(!sensitivePattern.test(generationTimelineText), 'generation timeline exposed key-shaped sensitive text')
+    await page.locator('[data-testid="generation-timeline"]').screenshot({ path: GENERATION_TIMELINE_SCREENSHOT })
+    assert(
+      fs.existsSync(GENERATION_TIMELINE_SCREENSHOT) && fs.statSync(GENERATION_TIMELINE_SCREENSHOT).size > 0,
+      `missing browser screenshot: ${GENERATION_TIMELINE_SCREENSHOT}`
+    )
     await page.locator('[data-testid="pipeline-next-actions"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.screenshot({ path: ACTION_PANEL_SCREENSHOT, fullPage: false })
     const publishReadinessBefore = state.publishReadinessCalls
@@ -1982,12 +2056,14 @@ async function runBrowserFlow(baseUrl) {
     console.log('- Previewed and opened an actionable low-score self-check queue target')
     console.log('- Displayed mocked character cards, dynamic status cards, and issue remediation draft')
     console.log('- Applied and rolled back a mocked character consistency revision')
+    console.log('- Displayed the mocked full-novel generation phase timeline with quality score')
     console.log('- Displayed and exercised generation follow-up actions')
     console.log(`- Screenshot: ${ACTION_PANEL_SCREENSHOT}`)
     console.log(`- Screenshot: ${SELF_CHECK_PLAN_SCREENSHOT}`)
     console.log(`- Screenshot: ${TASK_CENTER_SCREENSHOT}`)
     console.log(`- Screenshot: ${CHARACTERS_SCREENSHOT}`)
     console.log(`- Screenshot: ${CHARACTER_DRAFT_SCREENSHOT}`)
+    console.log(`- Screenshot: ${GENERATION_TIMELINE_SCREENSHOT}`)
   } finally {
     await context.close()
     await browser.close()
