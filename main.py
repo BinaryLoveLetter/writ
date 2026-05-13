@@ -204,8 +204,10 @@ def revise(
             console.print(f"[green]✅ 第{number}章修订完成[/green]")
         
         elif target == "title":
-            console.print("[yellow]标题修订功能待实现[/yellow]")
-            # TODO: 实现标题修订
+            revised_chapter = business.revise_title(
+                novel_state, number, instruction
+            )
+            console.print(f"[green]✅ 第{number}章标题修订完成[/green]")
         
         else:
             console.print(f"[red]未知的修订目标: {target}[/red]")

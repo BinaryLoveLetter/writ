@@ -15,6 +15,13 @@
 - **自审**: 未提交真实 Key、`.env.local`、数据库或日志。
 - **提交**: 本轮提交
 
+### M136+M137: 代码结构优化 ✅
+- **日期**: 2026-05-09
+- **摘要**: (M136) 审计 `chapter_engine.py`（794行），确认 Phase 14 已完成充分拆分——`ContextHygienePipeline`、`rule_based_audit`、`check_plot_repetition`、`calc_coherence/consistency`、`ChapterTaskRegistry`、`ChapterLifecycleTracker` 等均已提取为独立模块，无需再拆。(M137) 实现 CLI `revise title` 功能：`business.py` 新增 `revise_title()` 方法（支持指令式/自由生成两种模式），`main.py` 消除唯一 TODO 标记。
+- **修改文件**: `business.py`（+74行 `revise_title` 方法），`main.py`（TODO→实现）
+- **验证**: `py_compile` 通过，`pytest` 39 passed
+- **提交**: 本轮提交
+
 ### M131: Agent 单元测试补全 ✅
 - **日期**: 2026-05-09
 - **摘要**: 为 8 个 Agent（Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar）编写了 38 个单元测试，覆盖 fallback 路径、规则引擎、LLM mock 成功/失败、数据归一化等核心逻辑。所有测试使用 `AsyncMock` 模拟 LLM，无真实 API 调用。

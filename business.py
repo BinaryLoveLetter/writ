@@ -552,6 +552,80 @@ class NovelBusiness:
         
         return revised_chapter
 
+    def revise_title(self, novel_state: NovelState, chapter_number: int,
+                     instruction: str = None) -> Chapter:
+        """
+        修订章节标题
+        
+        Args:
+            novel_state: 小说状态
+            chapter_number: 章节号
+            instruction: 可选的修订指令（如"更悬疑一点"）
+        
+        Returns:
+            修订后的章节（仅标题变更）
+        """
+        chapter = load_chapter(chapter_number)
+        if not chapter:
+            for ch in novel_state.chapters:
+                if ch.chapter_number == chapter_number:
+                    chapter = ch
+                    break
+        
+        if not chapter:
+            raise ValueError(f"第{chapter_number}章不存在")
+        
+        console.print(f"\n[bold blue]🔧 开始修订第{chapter_number}章标题...[/bold blue]")
+        console.print(f"当前标题: {chapter.title}")
+        
+        if instruction:
+            prompt = f"""请根据用户指令，为以下章节生成一个新标题。
+
+当前标题：{chapter.title}
+章节内容（前500字）：{chapter.content[:500]}
+用户指令：{instruction}
+
+只输出新标题，不要其他内容。"""
+        else:
+            prompt = f"""请为以下章节重新生成一个更贴切、更有吸引力的标题。
+
+当前标题：{chapter.title}
+章节内容（前500字）：{chapter.content[:500]}
+
+只输出新标题，不要其他内容。"""
+        
+        new_title = self.llm_client.generate_text(
+            prompt=prompt,
+            system_prompt="你是一个网文标题专家，擅长起吸引眼球又贴合内容的标题。",
+            max_tokens=50,
+            temperature=0.8
+        ).strip()
+        
+        if not new_title:
+            console.print("[yellow]标题生成失败，保持原标题[/yellow]")
+            return chapter
+        
+        console.print(f"新标题: [bold green]{new_title}[/bold green]")
+        
+        revised_chapter = Chapter(
+            chapter_number=chapter_number,
+            title=new_title,
+            content=chapter.content,
+            word_count=chapter.word_count,
+            revised=True,
+            revision_history=chapter.revision_history + [{
+                "timestamp": datetime.now().isoformat(),
+                "instruction": f"标题修订: {chapter.title} → {new_title}" + (f"（{instruction}）" if instruction else ""),
+                "mode": "title_revise"
+            }]
+        )
+        
+        save_chapter(revised_chapter, novel_state)
+        
+        console.print(f"[bold green]✅ 第{chapter_number}章标题修订完成！[/bold green]\n")
+        
+        return revised_chapter
+
     def _full_rewrite(self, chapter, chapter_number: int, instruction: str,
                       world_desc: str, related_chars: list) -> str:
         prompt = self.prompt_engine.render_revise_prompt(
