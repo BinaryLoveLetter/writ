@@ -36,3 +36,6 @@ httpx>=0.25.0
 
 # 调度
 apscheduler>=3.10.0
+
+# 语义检索
+FlagEmbedding>=1.4.0

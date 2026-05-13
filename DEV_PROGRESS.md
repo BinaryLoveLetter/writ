@@ -15,6 +15,14 @@
 - **自审**: 未提交真实 Key、`.env.local`、数据库或日志。
 - **提交**: 本轮提交
 
+### M128: 语义检索修复 — FlagEmbedding 安装 + BGE-M3 GPU 加载恢复 ✅
+- **日期**: 2026-05-09
+- **摘要**: 修复了语义检索运行时降级为关键词回退的问题。根因是 `FlagEmbedding`（BGE-M3 首选后端）未安装，fallback 到 `sentence-transformers` 时又因缺 `torchvision` 导致 `PreTrainedModel` 加载失败。安装 `FlagEmbedding 1.4.0` 后，BGE-M3 模型成功通过 FlagEmbedding 后端加载到 CUDA（RTX 3060），38120 条向量索引可用。`semantic_search_ready: True`，`degraded_to_keyword: False`。
+- **修改文件**: `requirements.txt`（新增 `FlagEmbedding>=1.4.0`）
+- **验证**: `get_comprehensive_diagnostics(check_model=True)` → `semantic_search_ready=True, model_backend=flag, device=cuda`；`pytest tests/test_vector_search_diagnostics.py` 14 passed；`test_api_smoke.py` passed。
+- **自审**: 未提交真实 Key、`.env.local`、数据库或日志。
+- **提交**: 本轮提交
+
 ### M124: Phase 15 browser E2E hardening and selector cleanup ✅
 - **Date**: 2026-05-14
 - **Summary**: Hardened the browser E2E smoke path after the Characters and Full Novel Generator visual checks. Character surfaces now expose stable `data-testid` hooks for the page, character cards, dynamic status cards, issue scan panel, draft preview, apply, and rollback controls. The browser script now centralizes SPA navigation, screenshot non-empty assertions, expected-count checks, and key-shaped text leak checks so future visual smoke additions have less duplicated and flakier logic.
