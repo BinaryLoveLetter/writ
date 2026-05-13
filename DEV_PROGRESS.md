@@ -3,9 +3,17 @@
 ## 项目信息
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
-- **最后更新**: 2026-05-14
+- **最后更新**: 2026-05-09
 
 ## 里程碑
+
+### M127: API Key 连通性修复 ✅
+- **日期**: 2026-05-09
+- **摘要**: 修复了长期存在的 API Key 与端点不匹配问题。`.env.local` 中 `sk-cp-` (MiniMax) key 之前配了 `api.deepseek.com` 端点，导致认证失败。现已修正为 MiniMax 正确端点 `api.minimaxi.com/v1` + 模型 `MiniMax-M2.7`。实测 `test_connection()` 返回成功。同时更新 `config.py` 的 `provider_map` 中 minimax 默认模型从 `abab6.5-chat`（旧版）升级为 `MiniMax-M2`（当前主力模型）。
+- **修改文件**: `config.py` (provider_map 默认模型更新)
+- **验证**: `py_compile config.py` 通过，`test_api_smoke.py` 1 passed，`LLMClient.test_connection()` 实测成功。
+- **自审**: 未提交真实 Key、`.env.local`、数据库或日志。
+- **提交**: 本轮提交
 
 ### M124: Phase 15 browser E2E hardening and selector cleanup ✅
 - **Date**: 2026-05-14

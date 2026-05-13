@@ -99,7 +99,7 @@ class Config(BaseSettings):
             "deepseek": "deepseek/deepseek-chat",
             "qwen": "qwen/qwen-max",
             "google": "gemini/gemini-pro",
-            "minimax": "minimax/abab6.5-chat",
+            "minimax": "minimax/MiniMax-M2",
         }
         
         if self.llm_base_url:
