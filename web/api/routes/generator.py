@@ -12,7 +12,10 @@ import uuid
 
 from web.api.services.novel_generator import GenerationConfig, NovelScale, SCALE_PRESETS, VolumeConfig
 from web.api.services.task_manager import task_manager
-from web.api.services.generation_batch_store import GenerationBatchStore
+from web.api.services.generation_batch_store import (
+    BATCH_TERMINAL_STATUSES,
+    GenerationBatchStore,
+)
 from web.api.services.generation_batch_executor import get_batch_executor
 from web.api.services.generation_task_store import redact_sensitive_text
 from web.api.services.quality_prompts import (
@@ -1792,6 +1795,7 @@ BATCH_MIN_TIMEOUT_SECONDS = 60
 BATCH_MAX_TIMEOUT_SECONDS = 3600
 BATCH_MIN_CHECKPOINT_INTERVAL = 1
 BATCH_MAX_CHECKPOINT_INTERVAL = 50
+BATCH_EXPORT_FORMATS = {"txt", "markdown", "json"}
 
 
 class CreateBatchRequest(BaseModel):
@@ -1809,6 +1813,10 @@ class BatchItemConfig(BaseModel):
     checkpoint_interval: int = 1
     chapter_timeout_seconds: int = 600
     scale: str = "medium"
+
+
+class CleanupBatchesRequest(BaseModel):
+    keep_latest_terminal: int = 20
 
 
 def _safe_int(
@@ -1986,6 +1994,177 @@ def _enforce_batch_guardrails(
         _raise_batch_guardrail_error("批次规模较大，请确认后再创建", estimate)
 
 
+def _batch_export_target(novel_id: str, export_format: str) -> str:
+    return f"/api/novels/{novel_id}/publish-export?format={export_format}"
+
+
+def _batch_export_reason(item: dict[str, Any]) -> str:
+    status = item.get("status") or ""
+    export_status = item.get("export_status") or ""
+    if status == "failed":
+        return "generation_failed"
+    if status == "cancelled":
+        return "generation_cancelled"
+    if export_status == "blocked":
+        return "publish_blocked"
+    if export_status == "warnings":
+        return "publish_warnings"
+    if export_status == "ready":
+        return "ready"
+    if status not in {"completed", "completed_with_issues"}:
+        return "generation_not_finished"
+    return "publish_status_unknown"
+
+
+def _batch_export_action(reason: str) -> str:
+    actions = {
+        "ready": "download_export",
+        "publish_warnings": "inspect_publish_warnings",
+        "publish_blocked": "fix_publish_blockers",
+        "generation_failed": "retry_failed_item",
+        "generation_cancelled": "restart_or_retry_batch",
+        "generation_not_finished": "wait_for_completion",
+        "publish_status_unknown": "rerun_publish_readiness",
+    }
+    return actions.get(reason, "inspect_item")
+
+
+def _build_batch_export_summary(
+    batch: dict[str, Any],
+    items: list[dict[str, Any]],
+    *,
+    export_format: str = "txt",
+) -> dict[str, Any]:
+    if export_format not in BATCH_EXPORT_FORMATS:
+        raise ValueError("format 必须是 txt/markdown/json")
+
+    export_items: list[dict[str, Any]] = []
+    exportable_count = 0
+    warning_count = 0
+    blocked_count = 0
+    failed_count = 0
+
+    for item in items:
+        status = item.get("status") or ""
+        export_status = item.get("export_status") or ""
+        reason = _batch_export_reason(item)
+        is_exportable = status in {"completed", "completed_with_issues"} and export_status == "ready"
+        if is_exportable:
+            exportable_count += 1
+        if export_status == "warnings":
+            warning_count += 1
+        if export_status == "blocked":
+            blocked_count += 1
+        if status == "failed":
+            failed_count += 1
+
+        novel_id = str(item.get("novel_id") or "")
+        export_items.append({
+            "item_id": item.get("item_id") or "",
+            "novel_id": novel_id,
+            "status": status,
+            "export_status": export_status,
+            "publish_readiness_score": item.get("publish_readiness_score"),
+            "exportable": is_exportable,
+            "export_target": _batch_export_target(novel_id, export_format) if is_exportable else None,
+            "reason": reason,
+            "recommended_action": _batch_export_action(reason),
+        })
+
+    next_actions: list[dict[str, Any]] = []
+    ready_targets = [
+        item["export_target"] for item in export_items
+        if item.get("export_target")
+    ]
+    if ready_targets:
+        next_actions.append({
+            "action": "download_ready_exports",
+            "label": f"下载可发布导出 ({len(ready_targets)})",
+            "method": "GET",
+            "targets": ready_targets,
+        })
+    if blocked_count:
+        next_actions.append({
+            "action": "inspect_blockers",
+            "label": f"检查发布阻断 ({blocked_count})",
+        })
+    if warning_count:
+        next_actions.append({
+            "action": "inspect_warnings",
+            "label": f"复核发布警告 ({warning_count})",
+        })
+    if failed_count:
+        next_actions.append({
+            "action": "retry_failed",
+            "label": f"重试失败作品 ({failed_count})",
+            "method": "POST",
+            "target": f"/api/generator/batches/{batch['batch_id']}/retry-failed",
+        })
+
+    return {
+        "batch_id": batch["batch_id"],
+        "batch_status": batch["status"],
+        "format": export_format,
+        "exportable_count": exportable_count,
+        "blocked_count": blocked_count,
+        "warning_count": warning_count,
+        "failed_count": failed_count,
+        "items": export_items,
+        "next_actions": next_actions,
+        "content_included": False,
+        "secret_values_exposed": False,
+    }
+
+
+def _safe_float_ratio(numerator: int, denominator: int) -> float:
+    if denominator <= 0:
+        return 0.0
+    return round(numerator / denominator, 4)
+
+
+def _build_batch_cost_report(batch: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
+    estimate = batch.get("cost_estimate") or (batch.get("metadata") or {}).get("cost_estimate") or {}
+    estimated_total_chapters = int(estimate.get("total_chapters") or 0)
+    estimated_total_calls = int(estimate.get("estimated_total_calls") or 0)
+
+    completed_chapters = sum(int(item.get("completed_chapter_count") or 0) for item in items)
+    failed_chapters = sum(int(item.get("failed_chapter_count") or 0) for item in items)
+    completed_items = sum(1 for item in items if item.get("status") in {"completed", "completed_with_issues"})
+    failed_items = sum(1 for item in items if item.get("status") == "failed")
+
+    actual_total_chapters = completed_chapters + failed_chapters
+    recommendations: list[str] = []
+    if failed_items or failed_chapters:
+        recommendations.append("retry_failed_items")
+    if estimated_total_chapters and actual_total_chapters < estimated_total_chapters:
+        recommendations.append("check_unfinished_items")
+    if not recommendations:
+        recommendations.append("review_publish_exports")
+
+    return {
+        "batch_id": batch["batch_id"],
+        "batch_status": batch["status"],
+        "estimate": estimate,
+        "actual": {
+            "item_count": len(items),
+            "completed_items": completed_items,
+            "failed_items": failed_items,
+            "completed_chapters": completed_chapters,
+            "failed_chapters": failed_chapters,
+            "observed_total_chapters": actual_total_chapters,
+            "estimated_total_calls": estimated_total_calls,
+        },
+        "variance": {
+            "chapter_completion_rate": _safe_float_ratio(completed_chapters, estimated_total_chapters),
+            "failed_chapter_rate": _safe_float_ratio(failed_chapters, max(actual_total_chapters, estimated_total_chapters)),
+            "completion_delta_chapters": completed_chapters - estimated_total_chapters,
+        },
+        "recommendations": recommendations,
+        "content_included": False,
+        "secret_values_exposed": False,
+    }
+
+
 @router.post("/batches/estimate")
 async def estimate_batch(request: CreateBatchRequest):
     try:
@@ -1996,6 +2175,8 @@ async def estimate_batch(request: CreateBatchRequest):
         raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
         raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"估算批次失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="估算批次失败")
@@ -2049,14 +2230,44 @@ async def create_batch(request: CreateBatchRequest):
 
 
 @router.get("/batches")
-async def list_batches():
+async def list_batches(status: Optional[str] = None, limit: int = 50):
     try:
         store = GenerationBatchStore()
-        batches = store.list_batches()
+        batches = store.list_batches(status=status, limit=limit)
         return {"success": True, "data": batches}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"列出批次失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="列出批次失败")
+
+
+@router.post("/batches/cleanup")
+async def cleanup_batches(request: CleanupBatchesRequest):
+    try:
+        store = GenerationBatchStore()
+        result = store.cleanup_terminal_batches(keep_latest=request.keep_latest_terminal)
+        return {"success": True, "data": result}
+    except Exception as e:
+        logger.error(f"cleanup generation batches failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="cleanup generation batches failed")
+
+
+@router.delete("/batches/{batch_id}")
+async def delete_batch(batch_id: str):
+    try:
+        store = GenerationBatchStore()
+        deleted = store.delete_batch(batch_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="batch not found")
+        return {"success": True, "data": {"deleted": True, "batch_id": batch_id}}
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"delete generation batch failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="delete generation batch failed")
 
 
 @router.get("/batches/{batch_id}")
@@ -2163,6 +2374,42 @@ async def get_batch_events(batch_id: str, limit: int = 100):
     except Exception as e:
         logger.error(f"获取批次事件失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="获取批次事件失败")
+
+
+@router.get("/batches/{batch_id}/export-summary")
+async def get_batch_export_summary(batch_id: str, format: str = "txt"):
+    try:
+        store = GenerationBatchStore()
+        batch = store.get_batch(batch_id)
+        if not batch:
+            raise HTTPException(status_code=404, detail="batch not found")
+        items = store.list_items(batch_id)
+        data = _build_batch_export_summary(batch, items, export_format=format)
+        return {"success": True, "data": data}
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"get batch export summary failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="get batch export summary failed")
+
+
+@router.get("/batches/{batch_id}/cost-report")
+async def get_batch_cost_report(batch_id: str):
+    try:
+        store = GenerationBatchStore()
+        batch = store.get_batch(batch_id)
+        if not batch:
+            raise HTTPException(status_code=404, detail="batch not found")
+        items = store.list_items(batch_id)
+        data = _build_batch_cost_report(batch, items)
+        return {"success": True, "data": data}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"get batch cost report failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="get batch cost report failed")
 
 
 def _batch_item_error_category(item: dict[str, Any], task_status: dict[str, Any] | None) -> str:
@@ -2367,6 +2614,10 @@ async def get_batch_readiness_summary(batch_id: str):
 
         next_actions = []
         if publishable > 0:
+            export_targets = [
+                _batch_export_target(it["novel_id"], "txt") for it in items
+                if it.get("export_status") == "ready"
+            ]
             next_actions.append({
                 "action": "export_all_passed",
                 "label": f"导出全部已通过作品 ({publishable})",
@@ -2374,6 +2625,7 @@ async def get_batch_readiness_summary(batch_id: str):
                     it["novel_id"] for it in items
                     if it.get("export_status") == "ready"
                 ],
+                "export_targets": export_targets,
             })
         if failed > 0:
             next_actions.append({

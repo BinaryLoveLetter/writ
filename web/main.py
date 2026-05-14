@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from contextlib import asynccontextmanager
 import logging
 import sys
@@ -34,6 +35,23 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+
+class SPAStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            request_path = str(scope.get("path") or "").lstrip("/")
+            if path == "api" or path.startswith("api/") or request_path == "api" or request_path.startswith("api/"):
+                raise
+            if path in {"health", "docs", "openapi.json"} or request_path in {"health", "docs", "openapi.json"}:
+                raise
+            if "." in Path(path).name:
+                raise
+            return await super().get_response("index.html", scope)
 
 
 @asynccontextmanager
@@ -336,7 +354,7 @@ _FRONTEND_DIST = Path(__file__).parent / "frontend" / "dist"
 
 try:
     if _FRONTEND_DIST.exists():
-        app.mount("/", StaticFiles(directory=str(_FRONTEND_DIST.resolve()), html=True), name="frontend")
+        app.mount("/", SPAStaticFiles(directory=str(_FRONTEND_DIST.resolve()), html=True), name="frontend")
     else:
         logger.warning(f"前端构建产物目录不存在: {_FRONTEND_DIST.resolve()}")
 except Exception as e:

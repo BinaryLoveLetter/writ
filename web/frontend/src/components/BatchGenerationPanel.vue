@@ -42,6 +42,35 @@
         新建批次
       </button>
 
+      <div class="batch-list-tools" data-testid="batch-list-tools">
+        <label>
+          状态
+          <select
+            v-model="batchStatusFilter"
+            class="gothic-select"
+            data-testid="batch-status-filter"
+            @change="loadBatches"
+          >
+            <option value="">全部</option>
+            <option value="pending">待执行</option>
+            <option value="running">运行中</option>
+            <option value="paused">已暂停</option>
+            <option value="completed">已完成</option>
+            <option value="completed_with_issues">完成但有问题</option>
+            <option value="failed">失败</option>
+            <option value="cancelled">已取消</option>
+          </select>
+        </label>
+        <button
+          class="btn-gothic btn-small"
+          data-testid="batch-cleanup-terminal"
+          :disabled="loading"
+          @click="handleCleanup"
+        >
+          清理历史
+        </button>
+      </div>
+
       <div v-if="batches.length === 0 && !loading" class="batch-empty">
         暂无批次。点击"新建批次"开始批量生成。
       </div>
@@ -76,6 +105,14 @@
             @click="loadBatch(batch.batch_id)"
           >
             查看详情
+          </button>
+          <button
+            v-if="isTerminalBatch(batch.status)"
+            class="btn-gothic btn-small btn-danger"
+            data-testid="batch-delete"
+            @click="handleDeleteBatch(batch.batch_id)"
+          >
+            删除
           </button>
         </div>
       </div>
@@ -418,6 +455,85 @@
       </div>
 
       <div
+        v-if="batchExportSummary"
+        class="batch-export-summary gothic-card"
+        data-testid="batch-export-summary"
+      >
+        <h4>导出联动</h4>
+        <div class="readiness-stats">
+          <div class="readiness-stat">
+            <strong data-testid="export-ready-count">{{ batchExportSummary.exportable_count }}</strong>
+            <span>可导出</span>
+          </div>
+          <div class="readiness-stat blocker">
+            <strong data-testid="export-blocked-count">{{ batchExportSummary.blocked_count }}</strong>
+            <span>阻断</span>
+          </div>
+          <div class="readiness-stat warning">
+            <strong data-testid="export-warning-count">{{ batchExportSummary.warning_count }}</strong>
+            <span>警告</span>
+          </div>
+          <div class="readiness-stat failed">
+            <strong data-testid="export-failed-count">{{ batchExportSummary.failed_count }}</strong>
+            <span>失败</span>
+          </div>
+        </div>
+        <div class="export-items">
+          <div
+            v-for="item in batchExportSummary.items"
+            :key="'export-' + item.item_id"
+            class="export-item"
+            :class="{ ready: item.exportable }"
+          >
+            <span>{{ getNovelName(item.novel_id) }}</span>
+            <small>{{ item.reason }}</small>
+            <button
+              v-if="item.export_target"
+              class="btn-gothic btn-small"
+              data-testid="export-open"
+              @click="openApiTarget(item.export_target)"
+            >
+              导出
+            </button>
+            <button
+              v-else
+              class="btn-gothic btn-small"
+              data-testid="export-inspect"
+              @click="openNovelTarget(item.novel_id)"
+            >
+              查看
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div
+        v-if="batchCostReport"
+        class="batch-cost-report gothic-card"
+        data-testid="batch-cost-report"
+      >
+        <h4>成本回放</h4>
+        <div class="cost-grid">
+          <div>
+            <strong data-testid="cost-estimated-chapters">{{ batchCostReport.estimate?.total_chapters || 0 }}</strong>
+            <span>预计章节</span>
+          </div>
+          <div>
+            <strong data-testid="cost-completed-chapters">{{ batchCostReport.actual?.completed_chapters || 0 }}</strong>
+            <span>完成章节</span>
+          </div>
+          <div>
+            <strong data-testid="cost-failed-chapters">{{ batchCostReport.actual?.failed_chapters || 0 }}</strong>
+            <span>失败章节</span>
+          </div>
+          <div>
+            <strong data-testid="cost-completion-rate">{{ formatPercent(batchCostReport.variance?.chapter_completion_rate) }}</strong>
+            <span>完成率</span>
+          </div>
+        </div>
+      </div>
+
+      <div
         v-if="batchDiagnostics"
         class="batch-diagnostics gothic-card"
         data-testid="batch-diagnostics"
@@ -503,6 +619,8 @@ const {
   batchEvents,
   readinessSummary,
   batchDiagnostics,
+  batchExportSummary,
+  batchCostReport,
   batchCreateEstimate,
   loading,
   batchStatus,
@@ -532,6 +650,10 @@ const {
   stopPolling,
   fetchReadinessSummary,
   fetchDiagnostics,
+  fetchExportSummary,
+  fetchCostReport,
+  deleteBatch,
+  cleanupBatches,
 } = useBatchGeneration();
 
 const showCreateForm = ref(false);
@@ -540,6 +662,7 @@ const availableNovels = ref([]);
 const selectedNovelIds = ref([]);
 const itemConfigs = ref({});
 const confirmLargeBatch = ref(false);
+const batchStatusFilter = ref("");
 
 const selectedBatchItems = computed(() => {
   return selectedNovelIds.value.map((nid) => ({
@@ -562,12 +685,14 @@ const actionableDiagnostics = computed(() => {
 });
 
 async function loadBatches() {
-  await fetchBatches();
+  await fetchBatches({ status: batchStatusFilter.value || undefined });
 }
 
 async function loadBatch(batchId) {
   await fetchBatch(batchId);
   await fetchReadinessSummary(batchId);
+  await fetchExportSummary(batchId);
+  await fetchCostReport(batchId);
   await fetchDiagnostics(batchId);
   if (
     currentBatch.value &&
@@ -581,6 +706,8 @@ function goBackToList() {
   stopPolling();
   currentBatch.value = null;
   batchDiagnostics.value = null;
+  batchExportSummary.value = null;
+  batchCostReport.value = null;
   loadBatches();
 }
 
@@ -697,7 +824,31 @@ async function handleRetry() {
   if (currentBatch.value) {
     await retryFailed(currentBatch.value.batch_id);
     batchDiagnostics.value = null;
+    batchExportSummary.value = null;
+    batchCostReport.value = null;
   }
+}
+
+async function handleCleanup() {
+  await cleanupBatches(20);
+  if (batchStatusFilter.value) {
+    await loadBatches();
+  }
+}
+
+async function handleDeleteBatch(batchId) {
+  const deleted = await deleteBatch(batchId);
+  if (deleted && currentBatch.value?.batch_id === batchId) {
+    currentBatch.value = null;
+    batchDiagnostics.value = null;
+    batchExportSummary.value = null;
+    batchCostReport.value = null;
+  }
+  await loadBatches();
+}
+
+function isTerminalBatch(status) {
+  return ["completed", "completed_with_issues", "failed", "cancelled"].includes(status);
 }
 
 function batchProgressPercent(batch) {
@@ -733,6 +884,11 @@ function formatNumber(value) {
   return numeric.toLocaleString("zh-CN");
 }
 
+function formatPercent(value) {
+  const numeric = Number(value || 0);
+  return `${Math.round(numeric * 100)}%`;
+}
+
 function diagnosisLabel(category) {
   const labels = {
     failed_chapters: "章节失败",
@@ -763,18 +919,32 @@ async function handleDiagnosticAction(action) {
   }
 }
 
+function openApiTarget(target) {
+  if (!target) return;
+  window.open(target, "_blank");
+}
+
+function openNovelTarget(novelId) {
+  if (!novelId) return;
+  window.open(`/novels/${novelId}`, "_blank");
+}
+
 function handleReadinessAction(action) {
   if (action.action === "retry_failed" && currentBatch.value) {
     handleRetry();
+  } else if (action.action === "export_all_passed" && action.export_targets?.length > 0) {
+    for (const target of action.export_targets) {
+      openApiTarget(target);
+    }
   } else if (action.action === "export_all_passed" && action.novel_ids?.length > 0) {
     for (const nid of action.novel_ids) {
-      window.open(`/novels/${nid}`, "_blank");
+      openApiTarget(`/api/novels/${nid}/publish-export?format=txt`);
     }
   } else if (
     (action.action === "view_warnings" || action.action === "view_blockers") &&
     action.novel_ids?.length > 0
   ) {
-    window.open(`/novels/${action.novel_ids[0]}`, "_blank");
+    openNovelTarget(action.novel_ids[0]);
   }
 }
 
@@ -897,6 +1067,26 @@ onUnmounted(() => {
 .batch-card-actions {
   display: flex;
   gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.batch-list-tools {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  border: 1px solid var(--color-border, #444);
+  border-radius: 6px;
+  padding: 0.6rem 0.75rem;
+}
+
+.batch-list-tools label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+  color: var(--color-muted, #888);
 }
 
 .batch-create-form {
@@ -1261,13 +1451,73 @@ onUnmounted(() => {
   color: var(--color-muted, #888);
 }
 
+.batch-export-summary,
+.batch-cost-report,
 .batch-diagnostics {
   padding: 0.75rem;
   margin-top: 0.5rem;
 }
 
+.batch-export-summary h4,
+.batch-cost-report h4,
 .batch-diagnostics h4 {
   margin: 0 0 0.5rem;
+}
+
+.export-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.export-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(90px, auto) auto;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid var(--color-border, #444);
+  border-radius: 4px;
+  padding: 0.5rem 0.6rem;
+  font-size: 0.85rem;
+}
+
+.export-item.ready {
+  border-color: rgba(80, 192, 80, 0.45);
+}
+
+.export-item span,
+.export-item small {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.export-item small {
+  color: var(--color-muted, #888);
+}
+
+.cost-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 0.6rem;
+}
+
+.cost-grid div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0.45rem;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.cost-grid strong {
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.cost-grid span {
+  font-size: 0.75rem;
+  color: var(--color-muted, #888);
 }
 
 .diagnostic-stats {

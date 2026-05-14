@@ -5,9 +5,20 @@
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
 - **最后更新**: 2026-05-15
-- **当前位置**: M152 ✅ Phase 16 批次护栏与失败诊断完成
+- **当前位置**: M156 ✅ Phase 16 批次发布导出联动、历史治理、成本回放与生产路由 fallback 完成
 
 ## 里程碑
+
+### M153-M156: Phase 16 批次发布导出联动、历史治理、成本回放与生产路由 fallback ✅
+
+- **日期**: 2026-05-15
+- **摘要**: 完成 Phase 16 剩余四项。M153 新增批次导出摘要 `GET /api/generator/batches/{batch_id}/export-summary?format=txt`，按作品给出可导出状态、阻断/警告/失败原因和导出 API 目标，并把发布就绪汇总的 `export_all_passed` 动作补充 `export_targets`。M154 批次列表支持 `status`/`limit` 筛选，新增终态批次删除 `DELETE /api/generator/batches/{batch_id}` 和历史清理 `POST /api/generator/batches/cleanup`，只允许清理 completed / completed_with_issues / failed / cancelled 等终态批次。M155 新增批次成本回放 `GET /api/generator/batches/{batch_id}/cost-report`，对比创建时估算章节/调用与实际完成/失败章节，并给出重试或复核建议。M156 后端生产静态挂载改为 `SPAStaticFiles`，支持 `/batches` 等前端 history 路由直接刷新，同时避免吞掉未知 `/api/*`、`/health`、`/docs`、`/openapi.json` 和缺失静态资源。自审时修复前端“导出”按钮错误剥离 `/api` 前缀的问题，避免把导出 API 打到 SPA 路由。
+- **修改文件**: `web/api/routes/generator.py`, `web/api/services/generation_batch_store.py`, `web/main.py`, `web/frontend/src/composables/useBatchGeneration.js`, `web/frontend/src/components/BatchGenerationPanel.vue`, `tests/test_generation_batch_api.py`, `tests/test_generation_batch_store.py`, `tests/test_api_smoke.py`, `web/frontend/src/tests/batch-generation.test.js`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\api\routes\generator.py web\api\services\generation_batch_store.py web\main.py tests\test_generation_batch_api.py tests\test_generation_batch_store.py tests\test_api_smoke.py` passed；`pytest -q tests\test_generation_batch_api.py tests\test_generation_batch_store.py tests\test_api_smoke.py --basetemp=.tmp\pytest_phase16_remaining_final2 -p no:cacheprovider` = 78 passed；`npm test -- src/tests/batch-generation.test.js --run` = 26 passed；`npm run build` passed；`git diff --check` passed（仅 LF/CRLF 换行提示）。
+- **手动验证**: 使用 `.tmp\manual_phase16_remaining_db` 临时数据库启动本地后端和 Vite 前端，验证 `GET /batches` 可返回生产 SPA HTML，批次列表筛选、清理/删除按钮、导出联动面板、成本回放面板和失败诊断面板均可渲染。DOM 验证确认导出联动显示“可导出 1 / 阻断 1”，成本回放显示“预计章节 4 / 完成章节 3 / 失败章节 1 / 完成率 75%”。浏览器截图捕获接口超时，未生成截图文件；DOM 级检查已确认关键 UI 状态。
+- **自审 / 密钥**: 本轮未调用真实 LLM，没有写入或提交 API Key、`.env.local`、`.tmp`、`data`、数据库、日志、截图、构建产物、章节正文、prompt payload 或 provider payload。API Key 仍只通过本地忽略文件或临时环境变量使用；进度记录只保留环境变量与路径级安全元数据。`web/api/services/vector_search.py` 仍为非本轮换行状态，不纳入本轮提交。
+- **当前位置 / 下一步**: 最新完成 M156。Phase 16 的 M150-M156 已全部完成，当前没有本阶段剩余计划项；下一步建议进入新阶段规划，优先方向是 Web 主产品批量跑书真实样本工作台、长篇质量校准、生产部署令牌/CORS/DB 持久化收口，或多进程持久 worker 队列。
+- **提交**: 本轮提交
 
 ### M150-M152: Phase 16 生产预检、批次成本护栏与失败诊断 ✅
 

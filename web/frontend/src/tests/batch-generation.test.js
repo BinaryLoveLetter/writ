@@ -1,10 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { mount, flushPromises } from "@vue/test-utils";
 import { useBatchGeneration } from "../composables/useBatchGeneration";
+import BatchGenerationPanel from "../components/BatchGenerationPanel.vue";
 
 vi.mock("../utils/axios", () => ({
   default: {
     get: vi.fn(),
     post: vi.fn(),
+    delete: vi.fn(),
   },
 }));
 
@@ -85,6 +88,20 @@ describe("useBatchGeneration composable", () => {
     expect(axios.get).toHaveBeenCalledWith("/generator/batches");
     expect(batch.batches.value).toHaveLength(2);
     expect(batch.batches.value[0].name).toBe("B1");
+  });
+
+  it("fetches filtered batches list", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: { data: [makeBatch({ name: "Done", status: "completed" })] },
+    });
+
+    const batch = useBatchGeneration();
+    await batch.fetchBatches({ status: "completed", limit: 25 });
+
+    expect(axios.get).toHaveBeenCalledWith("/generator/batches", {
+      params: { status: "completed", limit: 25 },
+    });
+    expect(batch.batches.value[0].status).toBe("completed");
   });
 
   it("fetches single batch detail with items and events", async () => {
@@ -448,6 +465,184 @@ describe("useBatchGeneration composable", () => {
     expect(axios.get).toHaveBeenCalledWith("/generator/batches/batch-1/diagnostics");
     expect(diagnostics.summary.failed_items).toBe(1);
     expect(batch.batchDiagnostics.value.items[0].failed_chapters).toEqual([3]);
+  });
+
+  it("fetches batch export summary", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          batch_id: "batch-1",
+          exportable_count: 1,
+          blocked_count: 0,
+          failed_count: 0,
+          items: [
+            {
+              novel_id: "novel-1",
+              exportable: true,
+              export_target: "/api/novels/novel-1/publish-export?format=txt",
+            },
+          ],
+          content_included: false,
+        },
+      },
+    });
+
+    const batch = useBatchGeneration();
+    const summary = await batch.fetchExportSummary("batch-1");
+
+    expect(axios.get).toHaveBeenCalledWith("/generator/batches/batch-1/export-summary", {
+      params: { format: "txt" },
+    });
+    expect(summary.exportable_count).toBe(1);
+    expect(batch.batchExportSummary.value.content_included).toBe(false);
+  });
+
+  it("fetches batch cost report", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          batch_id: "batch-1",
+          estimate: { total_chapters: 10, estimated_total_calls: 11 },
+          actual: { completed_chapters: 8, failed_chapters: 2 },
+          variance: { chapter_completion_rate: 0.8 },
+        },
+      },
+    });
+
+    const batch = useBatchGeneration();
+    const report = await batch.fetchCostReport("batch-1");
+
+    expect(axios.get).toHaveBeenCalledWith("/generator/batches/batch-1/cost-report");
+    expect(report.variance.chapter_completion_rate).toBe(0.8);
+  });
+
+  it("deletes terminal batch from local list", async () => {
+    axios.delete.mockResolvedValueOnce({
+      data: { data: { deleted: true, batch_id: "batch-1" } },
+    });
+
+    const batch = useBatchGeneration();
+    batch.batches.value = [makeBatch(), makeBatch({ batch_id: "batch-2" })];
+    const deleted = await batch.deleteBatch("batch-1");
+
+    expect(axios.delete).toHaveBeenCalledWith("/generator/batches/batch-1");
+    expect(deleted).toBe(true);
+    expect(batch.batches.value.map((b) => b.batch_id)).toEqual(["batch-2"]);
+  });
+
+  it("cleans up terminal batches and refreshes list", async () => {
+    axios.post.mockResolvedValueOnce({
+      data: { data: { deleted_count: 2, kept_latest: 5 } },
+    });
+    axios.get.mockResolvedValueOnce({
+      data: { data: [] },
+    });
+
+    const batch = useBatchGeneration();
+    const result = await batch.cleanupBatches(5);
+
+    expect(axios.post).toHaveBeenCalledWith("/generator/batches/cleanup", {
+      keep_latest_terminal: 5,
+    });
+    expect(result.deleted_count).toBe(2);
+  });
+
+  it("opens publish export API targets without stripping the api prefix", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const completedBatch = makeBatch({
+      status: "completed",
+      total_items: 1,
+      completed_items: 1,
+      failed_items: 0,
+      items: [
+        {
+          item_id: "item-1",
+          batch_id: "batch-1",
+          novel_id: "novel-1",
+          task_id: "",
+          status: "completed",
+          order_index: 0,
+          config: { total_chapters: 3 },
+          completed_chapters: [1, 2, 3],
+          failed_chapters: [],
+          completed_chapter_count: 3,
+          failed_chapter_count: 0,
+          publish_readiness_score: 96,
+          export_status: "ready",
+          error_summary: "",
+        },
+      ],
+      events: [],
+    });
+
+    axios.get.mockImplementation((url) => {
+      if (url === "/novels/") {
+        return Promise.resolve({
+          data: { data: [{ id: "novel-1", title: "可导出小说" }] },
+        });
+      }
+      if (url === "/generator/batches") {
+        return Promise.resolve({ data: { data: [completedBatch] } });
+      }
+      if (url === "/generator/batches/batch-1") {
+        return Promise.resolve({ data: { data: completedBatch } });
+      }
+      if (url === "/generator/batches/batch-1/readiness-summary") {
+        return Promise.resolve({
+          data: { data: { publishable: 1, next_actions: [] } },
+        });
+      }
+      if (url === "/generator/batches/batch-1/export-summary") {
+        return Promise.resolve({
+          data: {
+            data: {
+              batch_id: "batch-1",
+              exportable_count: 1,
+              blocked_count: 0,
+              warning_count: 0,
+              failed_count: 0,
+              items: [
+                {
+                  item_id: "item-1",
+                  novel_id: "novel-1",
+                  exportable: true,
+                  export_target: "/api/novels/novel-1/publish-export?format=txt",
+                  reason: "ready",
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (url === "/generator/batches/batch-1/cost-report") {
+        return Promise.resolve({
+          data: {
+            data: {
+              estimate: { total_chapters: 3 },
+              actual: { completed_chapters: 3, failed_chapters: 0 },
+              variance: { chapter_completion_rate: 1 },
+            },
+          },
+        });
+      }
+      if (url === "/generator/batches/batch-1/diagnostics") {
+        return Promise.resolve({
+          data: { data: { summary: {}, items: [] } },
+        });
+      }
+      return Promise.resolve({ data: { data: [] } });
+    });
+
+    const wrapper = mount(BatchGenerationPanel);
+    await flushPromises();
+    await wrapper.find('[data-testid="batch-view-detail"]').trigger("click");
+    await flushPromises();
+    await wrapper.find('[data-testid="export-open"]').trigger("click");
+
+    expect(openSpy).toHaveBeenCalledWith(
+      "/api/novels/novel-1/publish-export?format=txt",
+      "_blank",
+    );
   });
 
   it("estimates total chapter count for batch overview", () => {

@@ -133,13 +133,68 @@ class GenerationBatchStore:
             db.fetch_one("SELECT * FROM generation_batches WHERE id = ?", (batch_id,))
         )
 
-    def list_batches(self) -> list[dict[str, Any]]:
+    def list_batches(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
         self.ensure_schema()
         import web.database as db
-        rows = db.fetch_all(
-            "SELECT * FROM generation_batches ORDER BY updated_at DESC, created_at DESC"
-        )
+        safe_limit = max(1, min(int(limit or 50), 200))
+        if status:
+            if status not in BATCH_STATUSES:
+                raise ValueError(f"无效的批次状态: {status}")
+            rows = db.fetch_all(
+                """SELECT * FROM generation_batches
+                   WHERE status = ?
+                   ORDER BY updated_at DESC, created_at DESC
+                   LIMIT ?""",
+                (status, safe_limit),
+            )
+        else:
+            rows = db.fetch_all(
+                """SELECT * FROM generation_batches
+                   ORDER BY updated_at DESC, created_at DESC
+                   LIMIT ?""",
+                (safe_limit,),
+            )
         return [self._batch_row_to_record(row) for row in rows]
+
+    def delete_batch(self, batch_id: str) -> bool:
+        self.ensure_schema()
+        import web.database as db
+        batch = self.get_batch(batch_id)
+        if not batch:
+            return False
+        if batch["status"] not in BATCH_TERMINAL_STATUSES:
+            raise ValueError("只能删除已结束的批次")
+        conn = db.get_connection()
+        conn.execute("DELETE FROM generation_batch_events WHERE batch_id = ?", (batch_id,))
+        conn.execute("DELETE FROM generation_batch_items WHERE batch_id = ?", (batch_id,))
+        conn.execute("DELETE FROM generation_batches WHERE id = ?", (batch_id,))
+        conn.commit()
+        return True
+
+    def cleanup_terminal_batches(self, *, keep_latest: int = 20) -> dict[str, Any]:
+        self.ensure_schema()
+        import web.database as db
+        safe_keep = max(0, min(int(keep_latest or 20), 200))
+        placeholders = ",".join("?" for _ in sorted(BATCH_TERMINAL_STATUSES))
+        rows = db.fetch_all(
+            f"""SELECT id FROM generation_batches
+                WHERE status IN ({placeholders})
+                ORDER BY updated_at DESC, created_at DESC""",
+            tuple(sorted(BATCH_TERMINAL_STATUSES)),
+        )
+        delete_ids = [row["id"] for row in rows[safe_keep:]]
+        for batch_id in delete_ids:
+            self.delete_batch(batch_id)
+        return {
+            "deleted_count": len(delete_ids),
+            "kept_latest": safe_keep,
+            "deleted_batch_ids": delete_ids,
+        }
 
     def update_batch_status(
         self,

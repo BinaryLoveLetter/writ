@@ -121,6 +121,8 @@ export function useBatchGeneration() {
   const batchEvents = ref([]);
   const readinessSummary = ref(null);
   const batchDiagnostics = ref(null);
+  const batchExportSummary = ref(null);
+  const batchCostReport = ref(null);
   const batchCreateEstimate = ref(buildCostEstimate([]));
   const loading = ref(false);
   const pollingTimer = ref(null);
@@ -187,10 +189,16 @@ export function useBatchGeneration() {
     return Boolean(batchCreateEstimate.value?.limit_exceeded);
   });
 
-  async function fetchBatches() {
+  async function fetchBatches(options = {}) {
     try {
       loading.value = true;
-      const r = await axios.get("/generator/batches");
+      const params = {};
+      if (options.status) params.status = options.status;
+      if (options.limit) params.limit = options.limit;
+      const r =
+        Object.keys(params).length > 0
+          ? await axios.get("/generator/batches", { params })
+          : await axios.get("/generator/batches");
       if (r.data?.data) {
         batches.value = r.data.data;
       }
@@ -210,10 +218,10 @@ export function useBatchGeneration() {
         currentBatch.value = data;
         batchItems.value = data.items || [];
         batchEvents.value = data.events || [];
-        if (TERMINAL_BATCH_STATUSES.includes(data.status)) {
-          await fetchDiagnostics(batchId);
-        } else {
+        if (!TERMINAL_BATCH_STATUSES.includes(data.status)) {
           batchDiagnostics.value = null;
+          batchExportSummary.value = null;
+          batchCostReport.value = null;
         }
       }
     } catch (err) {
@@ -391,6 +399,66 @@ export function useBatchGeneration() {
     }
   }
 
+  async function fetchExportSummary(batchId, format = "txt") {
+    try {
+      const r = await axios.get(`/generator/batches/${batchId}/export-summary`, {
+        params: { format },
+      });
+      if (r.data?.data) {
+        batchExportSummary.value = r.data.data;
+      }
+      return batchExportSummary.value;
+    } catch (err) {
+      console.error("获取批次导出摘要失败:", err);
+      return null;
+    }
+  }
+
+  async function fetchCostReport(batchId) {
+    try {
+      const r = await axios.get(`/generator/batches/${batchId}/cost-report`);
+      if (r.data?.data) {
+        batchCostReport.value = r.data.data;
+      }
+      return batchCostReport.value;
+    } catch (err) {
+      console.error("获取批次成本报告失败:", err);
+      return null;
+    }
+  }
+
+  async function deleteBatch(batchId) {
+    try {
+      const r = await axios.delete(`/generator/batches/${batchId}`);
+      if (r.data?.data?.deleted) {
+        batches.value = batches.value.filter((batch) => batch.batch_id !== batchId);
+        showToast("批次已删除", "success");
+        return true;
+      }
+    } catch (err) {
+      const detail = err.response?.data?.detail || "删除批次失败";
+      showToast(detail, "error");
+    }
+    return false;
+  }
+
+  async function cleanupBatches(keepLatestTerminal = 20) {
+    try {
+      const r = await axios.post("/generator/batches/cleanup", {
+        keep_latest_terminal: keepLatestTerminal,
+      });
+      if (r.data?.data) {
+        showToast(`已清理 ${r.data.data.deleted_count || 0} 个历史批次`, "success");
+        await fetchBatches();
+        return r.data.data;
+      }
+    } catch (err) {
+      const detail = err.response?.data?.detail || "清理历史批次失败";
+      showToast(detail, "error");
+    }
+    return null;
+  }
+
   function startPolling(batchId) {
     stopPolling();
     pollingBatchId.value = batchId;
@@ -405,6 +473,8 @@ export function useBatchGeneration() {
       ];
       if (currentBatch.value && doneStatuses.includes(currentBatch.value.status)) {
         await fetchReadinessSummary(batchId);
+        await fetchExportSummary(batchId);
+        await fetchCostReport(batchId);
         await fetchDiagnostics(batchId);
         stopPolling();
       }
@@ -430,6 +500,8 @@ export function useBatchGeneration() {
     batchEvents,
     readinessSummary,
     batchDiagnostics,
+    batchExportSummary,
+    batchCostReport,
     batchCreateEstimate,
     loading,
     batchStatus,
@@ -459,6 +531,10 @@ export function useBatchGeneration() {
     fetchEvents,
     fetchReadinessSummary,
     fetchDiagnostics,
+    fetchExportSummary,
+    fetchCostReport,
+    deleteBatch,
+    cleanupBatches,
     startPolling,
     stopPolling,
   };

@@ -97,6 +97,21 @@ def test_list_batches():
     assert "A" in names and "B" in names
 
 
+def test_list_batches_filters_status_and_limit():
+    _ensure_db()
+    store = _make_store()
+    pending = store.create_batch("filter-pending")
+    done = store.create_batch("filter-done")
+    store.update_batch_status(done["batch_id"], "completed")
+
+    completed = store.list_batches(status="completed", limit=1)
+
+    assert len(completed) == 1
+    assert completed[0]["status"] == "completed"
+    assert completed[0]["batch_id"] == done["batch_id"]
+    assert pending["batch_id"] not in {b["batch_id"] for b in completed}
+
+
 # ====== 3. 批次状态更新 ======
 
 def test_update_batch_status_valid():
@@ -124,6 +139,45 @@ def test_update_batch_status_invalid():
     batch = store.create_batch("无效状态")
     with pytest.raises(ValueError):
         store.update_batch_status(batch["batch_id"], "not_a_status")
+
+
+def test_delete_batch_only_allows_terminal_statuses():
+    _ensure_db()
+    store = _make_store()
+    running = store.create_batch("delete-running")
+    item = store.add_item(running["batch_id"], "novel-test-1")
+    store.record_event(running["batch_id"], "created")
+
+    with pytest.raises(ValueError):
+        store.delete_batch(running["batch_id"])
+
+    store.update_item_status(item["item_id"], "completed")
+    store.update_batch_status(running["batch_id"], "completed")
+    assert store.delete_batch(running["batch_id"]) is True
+    assert store.get_batch(running["batch_id"]) is None
+    assert store.list_items(running["batch_id"]) == []
+    assert store.list_events(running["batch_id"]) == []
+
+
+def test_cleanup_terminal_batches_keeps_latest_terminal():
+    _ensure_db()
+    store = _make_store()
+    terminal_ids = []
+    for idx in range(3):
+        batch = store.create_batch(f"cleanup-{idx}")
+        store.update_batch_status(batch["batch_id"], "completed")
+        terminal_ids.append(batch["batch_id"])
+    active = store.create_batch("cleanup-active")
+
+    result = store.cleanup_terminal_batches(keep_latest=1)
+
+    assert result["deleted_count"] >= 2
+    assert store.get_batch(active["batch_id"]) is not None
+    remaining_terminal = [
+        batch for batch in store.list_batches(status="completed", limit=20)
+        if batch["batch_id"] in terminal_ids
+    ]
+    assert len(remaining_terminal) == 1
 
 
 def test_update_batch_status_with_error_summary():

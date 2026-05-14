@@ -15,9 +15,15 @@ from web.api.routes.generator import (
     CreateBatchRequest,
     _estimate_batch_plan,
     _normalize_batch_items,
+    cleanup_batches,
     create_batch,
+    delete_batch,
     estimate_batch,
+    get_batch_cost_report,
     get_batch_diagnostics,
+    get_batch_export_summary,
+    list_batches,
+    CleanupBatchesRequest,
 )
 from web.api.services.generation_batch_store import (
     BATCH_TERMINAL_STATUSES,
@@ -175,6 +181,48 @@ def test_list_batches_pagination():
     store.create_batch("批B")
     batches = store.list_batches()
     assert len(batches) >= 2
+
+
+def test_list_batches_endpoint_filters_status():
+    _ensure_db()
+    store = _make_store()
+    done = store.create_batch("api-filter-done")
+    store.update_batch_status(done["batch_id"], "completed")
+    store.create_batch("api-filter-pending")
+
+    result = asyncio.run(list_batches(status="completed", limit=10))
+
+    batches = result["data"]
+    assert batches
+    assert all(batch["status"] == "completed" for batch in batches)
+
+
+def test_delete_batch_endpoint_rejects_running_and_deletes_terminal():
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("api-delete")
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(delete_batch(batch["batch_id"]))
+    assert exc.value.status_code == 400
+
+    store.update_batch_status(batch["batch_id"], "completed")
+    result = asyncio.run(delete_batch(batch["batch_id"]))
+
+    assert result["data"]["deleted"] is True
+    assert store.get_batch(batch["batch_id"]) is None
+
+
+def test_cleanup_batches_endpoint_keeps_recent_terminal():
+    _ensure_db()
+    store = _make_store()
+    for idx in range(3):
+        batch = store.create_batch(f"api-cleanup-{idx}")
+        store.update_batch_status(batch["batch_id"], "completed")
+
+    result = asyncio.run(cleanup_batches(CleanupBatchesRequest(keep_latest_terminal=1)))
+
+    assert result["data"]["deleted_count"] >= 2
 
 
 def test_get_batch_with_items_and_events():
@@ -689,6 +737,74 @@ def test_batch_diagnostics_completed_with_publish_blocker(monkeypatch):
 
 
 # ====== 8. 批次执行器状态查询 ======
+
+def test_batch_export_summary_metadata_only():
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("export-summary")
+    ready = store.add_item(batch["batch_id"], "novel-m144-1")
+    blocked = store.add_item(batch["batch_id"], "novel-m144-2", order_index=1)
+    failed = store.add_item(batch["batch_id"], "novel-m144-1", order_index=2)
+    store.update_item_status(
+        ready["item_id"],
+        "completed",
+        completed_chapters=[1, 2],
+        publish_readiness_score=96,
+        export_status="ready",
+    )
+    store.update_item_status(
+        blocked["item_id"],
+        "completed_with_issues",
+        completed_chapters=[1],
+        publish_readiness_score=55,
+        export_status="blocked",
+    )
+    store.update_item_status(failed["item_id"], "failed", failed_chapters=[1])
+    store.update_batch_status(batch["batch_id"], "completed_with_issues")
+
+    result = asyncio.run(get_batch_export_summary(batch["batch_id"], format="txt"))
+
+    data = result["data"]
+    assert data["exportable_count"] == 1
+    assert data["blocked_count"] == 1
+    assert data["failed_count"] == 1
+    assert data["content_included"] is False
+    ready_item = [item for item in data["items"] if item["exportable"]][0]
+    assert ready_item["export_target"] == "/api/novels/novel-m144-1/publish-export?format=txt"
+    text = json.dumps(data, ensure_ascii=False)
+    assert "prompt" not in text.lower()
+    assert "sk-" not in text
+
+
+def test_batch_cost_report_uses_estimate_and_actuals():
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch(
+        "cost-report",
+        metadata={
+            "cost_estimate": {
+                "total_chapters": 5,
+                "estimated_total_calls": 7,
+                "estimated_tokens": 18000,
+            },
+        },
+    )
+    completed = store.add_item(batch["batch_id"], "novel-m144-1")
+    failed = store.add_item(batch["batch_id"], "novel-m144-2", order_index=1)
+    store.update_item_status(completed["item_id"], "completed", completed_chapters=[1, 2, 3])
+    store.update_item_status(failed["item_id"], "failed", failed_chapters=[1])
+    store.update_batch_status(batch["batch_id"], "completed_with_issues")
+
+    result = asyncio.run(get_batch_cost_report(batch["batch_id"]))
+
+    data = result["data"]
+    assert data["estimate"]["total_chapters"] == 5
+    assert data["actual"]["completed_chapters"] == 3
+    assert data["actual"]["failed_chapters"] == 1
+    assert data["variance"]["chapter_completion_rate"] == 0.6
+    assert data["content_included"] is False
+    assert "retry_failed_items" in data["recommendations"]
+
 
 def test_get_batch_status_not_started():
     _ensure_db()

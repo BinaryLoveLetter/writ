@@ -10,6 +10,35 @@ def _reset_db_connection(db_module):
         db_module._local.db_connection = None
 
 
+def test_spa_history_fallback_serves_index_for_frontend_routes(tmp_path):
+    from web.main import SPAStaticFiles
+
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text('<div id="app"></div>', encoding="utf-8")
+    (dist / "asset.js").write_text('console.log("ok")', encoding="utf-8")
+
+    from fastapi import FastAPI
+
+    app = FastAPI()
+    app.mount("/", SPAStaticFiles(directory=str(dist), html=True), name="frontend")
+
+    with TestClient(app) as client:
+        route_resp = client.get("/batches")
+        assert route_resp.status_code == 200
+        assert 'id="app"' in route_resp.text
+
+        asset_resp = client.get("/asset.js")
+        assert asset_resp.status_code == 200
+        assert "console.log" in asset_resp.text
+
+        missing_asset_resp = client.get("/missing.js")
+        assert missing_asset_resp.status_code == 404
+
+        missing_api_resp = client.get("/api/missing")
+        assert missing_api_resp.status_code == 404
+
+
 def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
     """Exercise the core non-LLM API path against an isolated SQLite DB."""
     import web.database as db
