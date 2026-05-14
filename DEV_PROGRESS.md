@@ -5,7 +5,7 @@
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
 - **最后更新**: 2026-05-14
-- **当前位置**: M147 ✅ → 下一步 M148 全量回归、记录、提交
+- **当前位置**: M148 ✅ Phase 15 完成
 
 ## 里程碑
 
@@ -17,7 +17,7 @@
 - **验证**: 真实 MiniMax 5 章 live drill 最终通过：任务 `task_f6c1b39054c3`，小说 `69f9ed2d-dbc6-406f-8c6e-6df66bed6f12`，5/5 章完成，2 次断点取消/恢复，JSON/TXT/Markdown 导出通过，JSON 导出 `total_chapters=5`、`total_words=11949`，发布就绪 `passed=true`、score `96`，失败章节 0，干净完成后 checkpoint 已清理，语义依赖状态 ready。回归验证：后端 `pytest -q --basetemp=.tmp\pytest_m142_final2 -p no:cacheprovider` = 287 passed；前端 `npm test -- --run` = 14 files / 82 tests passed；`npm run build` passed；本轮补充 `python scripts/llm_connection_check.py --live --timeout 60 --max-tokens 8` passed。
 - **运行结论**: 项目当前可以用于本地 Web/API 小批量真实生成验证；真实 5 章、双断点恢复、导出和发布门槛已经跑通。距离“无人值守批量跑多本/长篇生产队列”还差产品化批量队列、并发/限流/失败重试策略、批次级进度面板和 10+ 章压力复验。
 - **自审 / 密钥**: 真实 Key 只通过本地忽略的 `.env.local` 或临时进程环境使用；未写入或提交 API Key、`.env.local`、`.tmp` live 报告/日志、数据库、截图、构建产物、章节正文、prompt payload 或 provider payload。进度记录只保留安全元数据。
-- **当前位置 / 下一步**: 最新完成里程碑 M142。下一阶段建议进入“批量跑书产品化”：先做 Web 批量队列与批次级状态/取消/恢复，再做 10+ 章真实 MiniMax 压力复验和成本/失败报告收口。
+- **当前位置 / 下一步**: Phase 15（M143-M148）批量跑书产品化与 10+ 章真实压力复验已完成。Web 批次面板、批次 API、发布就绪汇总已可用。下一阶段建议进入生产部署硬化或长篇质量控制优化。
 - **提交**: 本轮提交
 
 ***
@@ -1362,6 +1362,13 @@
 
 ### 2026-05-14
 
+- M143-M148 Phase 15 批量跑书产品化与 10+ 章真实压力复验全部完成
+- M143: 后端批量任务数据模型（3 张表 + GenerationBatchStore + 28 单测）
+- M144: 批量生成 API 与执行器（9 个 API + GenerationBatchExecutor + 24 单测）
+- M145: Web 批量跑书界面（useBatchGeneration + BatchGenerationPanel + 路由 + 15 前端单测）
+- M146: 批次级导出与发布就绪汇总（readiness-summary API + 前端汇总面板 + 4 单测）
+- M147: 真实 MiniMax 10+ 章压力复验（单本 10 章 + 2 次断点恢复 + 2 本最小批次全部通过）
+- M148: 全量回归 343 后端 + 97 前端 + build 通过 + 密钥扫描 0 + 提交
 - M143-M148 批次跑书产品化计划已写入 DEV\_PROGRESS.md，待执行
 - M142 修复真实 MiniMax 5 章演练暴露的部分失败误标 `completed`、规则审计重试配置、checkpoint 保存竞争、能力连跳误报和删除小说关联表清理问题；最终真实 5/5 章、2 次断点恢复、三格式导出、发布就绪 score 96 通过。
 - 当前定位：Web/API 小批量真实生成可用；下一阶段进入批量跑书产品化和 10+ 章压力复验。真实 Key 仍只在本地忽略配置或临时进程环境使用，不进入仓库。
