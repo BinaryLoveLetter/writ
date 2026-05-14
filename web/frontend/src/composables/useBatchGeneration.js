@@ -39,6 +39,13 @@ const ITEM_STATUS_LABELS = {
   cancelled: "已取消",
 };
 
+const TERMINAL_BATCH_STATUSES = [
+  "cancelled",
+  "completed",
+  "completed_with_issues",
+  "failed",
+];
+
 export function useBatchGeneration() {
   const batches = ref([]);
   const currentBatch = ref(null);
@@ -79,7 +86,7 @@ export function useBatchGeneration() {
   });
 
   const canStart = computed(() => {
-    return batchStatus.value === "pending" || batchStatus.value === "paused";
+    return batchStatus.value === "pending";
   });
 
   const canPause = computed(() => {
@@ -88,9 +95,8 @@ export function useBatchGeneration() {
 
   const canCancel = computed(() => {
     return (
-      batchStatus.value !== "cancelled" &&
-      batchStatus.value !== "completed" &&
-      batchStatus.value !== "failed"
+      !TERMINAL_BATCH_STATUSES.includes(batchStatus.value) &&
+      batchStatus.value !== "cancelling"
     );
   });
 
@@ -138,11 +144,13 @@ export function useBatchGeneration() {
         items,
       });
       if (r.data?.data) {
-        currentBatch.value = r.data.data;
-        batchItems.value = [];
+        const data = r.data.data;
+        currentBatch.value = data;
+        batchItems.value = data.items || [];
+        batchEvents.value = data.events || [];
         showToast("批次创建成功", "success");
         await fetchBatches();
-        return r.data.data;
+        return data;
       }
     } catch (err) {
       const detail = err.response?.data?.detail || "创建批次失败";

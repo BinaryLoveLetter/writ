@@ -1816,7 +1816,11 @@ async def create_batch(request: CreateBatchRequest):
                 "scale": item_data.get("scale", "medium"),
             }
             store.add_item(batch["batch_id"], novel_id, order_index=idx, config=cfg)
-        return {"success": True, "data": store.get_batch(batch["batch_id"])}
+        executor = get_batch_executor()
+        return {
+            "success": True,
+            "data": await executor.get_batch_status(batch["batch_id"]),
+        }
     except Exception as e:
         logger.error(f"创建批次失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="创建批次失败")

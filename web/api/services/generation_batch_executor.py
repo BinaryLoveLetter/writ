@@ -46,7 +46,7 @@ class GenerationBatchExecutor:
         batch = self._store.get_batch(batch_id)
         if not batch:
             raise LookupError(f"批次不存在: {batch_id}")
-        if batch["status"] not in ("pending", "paused", "completed_with_issues"):
+        if batch["status"] not in ("pending", "paused"):
             raise ValueError(f"批次状态不可启动: {batch['status']}")
         existing = self._active_batches.get(batch_id)
         if existing and not existing.done():
@@ -68,6 +68,7 @@ class GenerationBatchExecutor:
         event = self._batch_pause_events.get(batch_id)
         if event:
             event.clear()
+        await self._control_active_items(batch_id, "pause_task", target_status="paused")
         self._store.update_batch_status(batch_id, "paused")
         self._store.record_event(
             batch_id, "batch_paused", message="批次已暂停。"
@@ -83,6 +84,14 @@ class GenerationBatchExecutor:
         event = self._batch_pause_events.get(batch_id)
         if event:
             event.set()
+        await self._control_active_items(batch_id, "resume_task", target_status="running")
+        existing = self._active_batches.get(batch_id)
+        if existing and not existing.done():
+            self._store.update_batch_status(batch_id, "running")
+            self._store.record_event(
+                batch_id, "batch_resumed", message="批次已恢复。"
+            )
+            return self._store.get_batch(batch_id) or {}
         return await self.start_batch(batch_id)
 
     async def cancel_batch(self, batch_id: str) -> dict[str, Any]:
@@ -95,9 +104,23 @@ class GenerationBatchExecutor:
         self._store.record_event(
             batch_id, "batch_cancelling", severity="warning", message="批次正在取消..."
         )
+        await self._control_active_items(batch_id, "cancel_task", target_status="cancelled")
         bg_task = self._active_batches.get(batch_id)
         if bg_task and not bg_task.done():
             bg_task.cancel()
+        else:
+            for item in self._store.list_items(batch_id):
+                if item["status"] not in ITEM_TERMINAL_STATUSES:
+                    self._store.update_item_status(
+                        item["item_id"],
+                        "cancelled",
+                        error_summary="批次取消",
+                    )
+            self._store.update_batch_status(batch_id, "cancelled")
+            self._store.record_event(
+                batch_id, "batch_cancelled",
+                severity="warning", message="批次已取消。"
+            )
         return self._store.get_batch(batch_id) or {}
 
     async def retry_failed(self, batch_id: str) -> dict[str, Any]:
@@ -118,6 +141,7 @@ class GenerationBatchExecutor:
                     completed_chapters=[],
                     failed_chapters=[],
                 )
+        self._store.update_batch_status(batch_id, "pending")
         self._store.record_event(
             batch_id,
             "batch_retry",
@@ -138,6 +162,41 @@ class GenerationBatchExecutor:
             "items": items,
             "events": self._store.list_events(batch_id, limit=20),
         }
+
+    async def _control_active_items(
+        self,
+        batch_id: str,
+        method_name: str,
+        *,
+        target_status: str | None = None,
+    ) -> None:
+        control = getattr(self._tm, method_name, None)
+        for item in self._store.list_items(batch_id):
+            if item["status"] not in {"running", "paused"}:
+                continue
+            task_id = item.get("task_id")
+            if not task_id:
+                continue
+            if callable(control):
+                try:
+                    result = control(task_id)
+                    if asyncio.iscoroutine(result):
+                        await result
+                except Exception as exc:
+                    logger.warning(
+                        "批次 item %s 控制底层任务 %s 失败: %s",
+                        item["item_id"],
+                        method_name,
+                        exc,
+                    )
+            if target_status:
+                self._store.update_item_status(
+                    item["item_id"],
+                    target_status,
+                    completed_chapters=item.get("completed_chapters") or [],
+                    failed_chapters=item.get("failed_chapters") or [],
+                    error_summary="批次取消" if target_status == "cancelled" else "",
+                )
 
     async def _execute_batch(self, batch_id: str) -> None:
         self._store.update_batch_status(batch_id, "running")
@@ -233,32 +292,43 @@ class GenerationBatchExecutor:
         config_dict = item.get("config", {})
         total_chapters = int(config_dict.get("total_chapters", 10) or 10)
         chapter_length = int(config_dict.get("chapter_length", 3000) or 3000)
+        task_id = str(item.get("task_id") or "")
+        existing_task_status = await self._tm.get_task_status(task_id) if task_id else None
 
-        generation_config = GenerationConfig(
-            novel_id=item["novel_id"],
-            total_chapters=total_chapters,
-            chapter_length=chapter_length,
-            checkpoint_interval=config_dict.get("checkpoint_interval", 1),
-            max_concurrent=1,
-            sequential_generation=True,
-            chapter_timeout_seconds=config_dict.get("chapter_timeout_seconds", 600),
-        )
+        if existing_task_status:
+            self._store.update_item_status(
+                item["item_id"], "running", task_id=task_id
+            )
+            self._store.record_event(
+                batch_id, "item_task_resumed",
+                novel_id=item["novel_id"], task_id=task_id,
+                message=f"继续监控生成任务: {task_id}",
+            )
+        else:
+            generation_config = GenerationConfig(
+                novel_id=item["novel_id"],
+                total_chapters=total_chapters,
+                chapter_length=chapter_length,
+                checkpoint_interval=config_dict.get("checkpoint_interval", 1),
+                max_concurrent=1,
+                sequential_generation=True,
+                chapter_timeout_seconds=config_dict.get("chapter_timeout_seconds", 600),
+            )
 
-        task_id = await self._tm.start_full_novel_generation(
-            generation_config,
-        )
+            task_id = await self._tm.start_full_novel_generation(
+                generation_config,
+            )
 
-        self._store.update_item_status(
-            item["item_id"], "running", task_id=task_id
-        )
-        self._store.record_event(
-            batch_id, "item_task_created",
-            novel_id=item["novel_id"], task_id=task_id,
-            message=f"创建生成任务: {task_id}",
-        )
+            self._store.update_item_status(
+                item["item_id"], "running", task_id=task_id
+            )
+            self._store.record_event(
+                batch_id, "item_task_created",
+                novel_id=item["novel_id"], task_id=task_id,
+                message=f"创建生成任务: {task_id}",
+            )
 
         while True:
-            await asyncio.sleep(2)
             event = self._batch_pause_events.get(batch_id)
             if event:
                 await event.wait()
@@ -279,6 +349,7 @@ class GenerationBatchExecutor:
 
             if task_status.get("is_done") or status in {"completed", "completed_with_issues", "failed", "cancelled"}:
                 break
+            await asyncio.sleep(2)
 
         final_status = await self._tm.get_task_status(task_id)
         if not final_status:

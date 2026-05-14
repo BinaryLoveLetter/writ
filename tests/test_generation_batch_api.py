@@ -63,12 +63,24 @@ def _make_batch_with_items(store: GenerationBatchStore, item_count: int = 2) -> 
     return store.get_batch(batch["batch_id"])
 
 
+def _cancel_executor_tasks(loop: asyncio.AbstractEventLoop, executor: GenerationBatchExecutor) -> None:
+    tasks = [task for task in executor._active_batches.values() if not task.done()]
+    if not tasks:
+        return
+    for task in tasks:
+        task.cancel()
+    loop.run_until_complete(asyncio.gather(*tasks, return_exceptions=True))
+
+
 class MockTaskManager:
     """模拟 BackgroundTaskManager，不实际调 LLM。"""
 
     def __init__(self):
         self._task_statuses: dict[str, dict] = {}
         self._counter = 0
+        self.paused_tasks: list[str] = []
+        self.resumed_tasks: list[str] = []
+        self.cancelled_tasks: list[str] = []
 
     async def start_full_novel_generation(self, config, **kwargs):
         self._counter += 1
@@ -95,6 +107,27 @@ class MockTaskManager:
             self._task_statuses[task_id]["is_done"] = True
             self._task_statuses[task_id]["failed_chapter_numbers"] = [1]
             self._task_statuses[task_id]["completed_chapter_numbers"] = []
+
+    async def pause_task(self, task_id: str):
+        self.paused_tasks.append(task_id)
+        if task_id in self._task_statuses:
+            self._task_statuses[task_id]["status"] = "paused"
+            self._task_statuses[task_id]["is_done"] = False
+        return True
+
+    async def resume_task(self, task_id: str):
+        self.resumed_tasks.append(task_id)
+        if task_id in self._task_statuses:
+            self._task_statuses[task_id]["status"] = "running"
+            self._task_statuses[task_id]["is_done"] = False
+        return True
+
+    async def cancel_task(self, task_id: str):
+        self.cancelled_tasks.append(task_id)
+        if task_id in self._task_statuses:
+            self._task_statuses[task_id]["status"] = "cancelled"
+            self._task_statuses[task_id]["is_done"] = True
+        return True
 
 
 # ====== 1. Batch Store 集成 (创建/列表/详情 API) ======
@@ -153,6 +186,7 @@ def test_executor_start_batch():
         assert result is not None
         assert result["status"] in ("running", "pending", "completed", "completed_with_issues")
     finally:
+        _cancel_executor_tasks(loop, executor)
         loop.close()
 
 
@@ -163,16 +197,56 @@ def test_executor_pause_resume_cycle():
     store.update_batch_status(batch["batch_id"], "running")
 
     executor = GenerationBatchExecutor(MockTaskManager())
-    paused = asyncio.run(executor.pause_batch(batch["batch_id"]))
-    assert paused["status"] == "paused"
+    loop = asyncio.new_event_loop()
+    try:
+        paused = loop.run_until_complete(executor.pause_batch(batch["batch_id"]))
+        assert paused["status"] == "paused"
 
-    events_before = store.list_events(batch["batch_id"])
+        events_before = store.list_events(batch["batch_id"])
 
-    resumed = asyncio.run(executor.resume_batch(batch["batch_id"]))
-    assert resumed["status"] == "running"
+        resumed = loop.run_until_complete(executor.resume_batch(batch["batch_id"]))
+        assert resumed["status"] == "running"
 
-    events_after = store.list_events(batch["batch_id"])
-    assert len(events_after) > len(events_before)
+        events_after = store.list_events(batch["batch_id"])
+        assert len(events_after) > len(events_before)
+    finally:
+        _cancel_executor_tasks(loop, executor)
+        loop.close()
+
+
+def test_pause_resume_controls_running_underlying_task():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+    item = store.list_items(batch["batch_id"])[0]
+    store.update_item_status(item["item_id"], "running", task_id="task-active")
+    store.update_batch_status(batch["batch_id"], "running")
+
+    task_manager = MockTaskManager()
+    task_manager._task_statuses["task-active"] = {
+        "task_id": "task-active",
+        "status": "running",
+        "is_done": False,
+        "completed_chapter_numbers": [1],
+        "failed_chapter_numbers": [],
+    }
+    executor = GenerationBatchExecutor(task_manager)
+    loop = asyncio.new_event_loop()
+    try:
+        paused = loop.run_until_complete(executor.pause_batch(batch["batch_id"]))
+        assert paused["status"] == "paused"
+        assert task_manager.paused_tasks == ["task-active"]
+        item_after_pause = store.get_item(item["item_id"])
+        assert item_after_pause["status"] == "paused"
+
+        resumed = loop.run_until_complete(executor.resume_batch(batch["batch_id"]))
+        assert resumed["status"] == "running"
+        assert task_manager.resumed_tasks == ["task-active"]
+        item_after_resume = store.get_item(item["item_id"])
+        assert item_after_resume["status"] == "running"
+    finally:
+        _cancel_executor_tasks(loop, executor)
+        loop.close()
 
 
 def test_executor_cancel_batch():
@@ -185,7 +259,35 @@ def test_executor_cancel_batch():
     loop = asyncio.new_event_loop()
     try:
         cancelled = loop.run_until_complete(executor.cancel_batch(batch["batch_id"]))
-        assert cancelled["status"] == "cancelling"
+        assert cancelled["status"] == "cancelled"
+    finally:
+        loop.close()
+
+
+def test_cancel_controls_running_underlying_task_without_active_batch_loop():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+    item = store.list_items(batch["batch_id"])[0]
+    store.update_item_status(item["item_id"], "running", task_id="task-active")
+    store.update_batch_status(batch["batch_id"], "running")
+
+    task_manager = MockTaskManager()
+    task_manager._task_statuses["task-active"] = {
+        "task_id": "task-active",
+        "status": "running",
+        "is_done": False,
+        "completed_chapter_numbers": [1],
+        "failed_chapter_numbers": [],
+    }
+    executor = GenerationBatchExecutor(task_manager)
+    loop = asyncio.new_event_loop()
+    try:
+        cancelled = loop.run_until_complete(executor.cancel_batch(batch["batch_id"]))
+        assert cancelled["status"] == "cancelled"
+        assert task_manager.cancelled_tasks == ["task-active"]
+        item_after_cancel = store.get_item(item["item_id"])
+        assert item_after_cancel["status"] == "cancelled"
     finally:
         loop.close()
 
@@ -206,6 +308,7 @@ def test_executor_completes_with_items():
         assert final is not None
         assert final["status"] in ("running", "completed", "completed_with_issues")
     finally:
+        _cancel_executor_tasks(loop, executor)
         loop.close()
 
 
@@ -227,6 +330,7 @@ def test_executor_items_marked_completed():
         assert item_after is not None
         assert item_after["status"] in ("running", "completed")
     finally:
+        _cancel_executor_tasks(loop, executor)
         loop.close()
 
 
@@ -296,6 +400,7 @@ def test_retry_failed_resets_failed_items():
         result = loop.run_until_complete(executor.retry_failed(batch["batch_id"]))
         assert result is not None
     finally:
+        _cancel_executor_tasks(loop, executor)
         loop.close()
 
 
@@ -414,6 +519,21 @@ def test_start_completed_batch_raises():
     store = _make_store()
     batch = _make_batch_with_items(store, item_count=1)
     store.update_batch_status(batch["batch_id"], "completed")
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(ValueError, match="不可启动"):
+            loop.run_until_complete(executor.start_batch(batch["batch_id"]))
+    finally:
+        loop.close()
+
+
+def test_start_completed_with_issues_batch_raises():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+    store.update_batch_status(batch["batch_id"], "completed_with_issues")
 
     executor = GenerationBatchExecutor(MockTaskManager())
     loop = asyncio.new_event_loop()

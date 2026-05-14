@@ -5,9 +5,19 @@
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
 - **最后更新**: 2026-05-14
-- **当前位置**: M148 ✅ Phase 15 完成
+- **当前位置**: M149 ✅ Phase 15 自审修复完成
 
 ## 里程碑
+
+### M149: Phase 15 批次状态机自审修复 ✅
+
+- **日期**: 2026-05-14
+- **摘要**: 复核外部 AI 完成的 M143-M148 批量跑书功能，修复 4 个遗留问题：批次暂停/恢复/取消现在会同步控制底层单本生成任务；恢复已有 `task_id` 的 paused/running item 时继续监控原任务，不再重复创建新生成任务；创建批次 API 返回完整详情（含 items/events），前端创建后立即能看到 item 列表；前端不再对 `completed_with_issues` 终态显示启动/取消控制。
+- **修改文件**: `web/api/services/generation_batch_executor.py`, `web/api/routes/generator.py`, `web/frontend/src/composables/useBatchGeneration.js`, `tests/test_generation_batch_api.py`, `web/frontend/src/tests/batch-generation.test.js`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\api\services\generation_batch_executor.py web\api\routes\generator.py` passed；`pytest -q tests/test_generation_batch_api.py tests/test_generation_batch_store.py --basetemp=.tmp\pytest_batch_fix_focus8 -p no:cacheprovider` = 59 passed；`pytest -q --basetemp=.tmp\pytest_phase15_review_full -p no:cacheprovider` = 346 passed, 3 warnings；`npm test -- src/tests/batch-generation.test.js --run` = 16 passed；`npm test -- --run` = 15 files / 98 tests passed；`npm run build` passed；`npm run e2e:browser` passed；浏览器打开 `/batches` 页面确认批量面板可渲染并生成临时截图 `.tmp\m149-batches-browser.png`；`git diff --check` passed；working diff 密钥扫描 clean。
+- **自审 / 密钥**: 本轮未调用真实 LLM，没有写入或提交 API Key、`.env.local`、`.tmp`、`data`、数据库、日志、截图、构建产物、章节正文、prompt payload 或 provider payload。`web/api/services/vector_search.py` 仍只显示 CRLF/LF 工作区状态，无内容 diff，不纳入本轮提交。
+- **当前位置 / 下一步**: 最新完成 M149。Phase 15 批量跑书功能通过代码审查和全量回归；下一阶段建议做生产部署硬化，或围绕 10+ 章真实样本继续优化长篇质量控制和成本/失败报告。
+- **提交**: 本轮提交
 
 ### M142: 真实 MiniMax 5 章断点恢复稳定性修复 ✅
 
@@ -15,7 +25,7 @@
 - **摘要**: 针对真实 MiniMax 小批量生成做稳定性复验和修复。初始 5 章演练暴露“存在失败章节但任务仍被标记为 `completed`”的问题，导致导出阶段只拿到 4/5 章。已新增 `completed_with_issues` 终态，带失败章节的生成会保留 checkpoint、保持可恢复，并在报告中标记 `success=false`；干净完成才清理 checkpoint 并标记 `success=true`。同时修复规则审计在 `auto_retry=false`/`max_retries=0` 时仍触发重试、checkpoint 异步保存竞争、能力连跳误报，以及删除小说时遗漏 `temporal_kg` 等关联表清理的问题。
 - **修改文件**: `web/api/services/task_manager.py`, `web/api/services/novel_generator.py`, `web/api/services/generation_task_store.py`, `web/api/services/task_snapshot.py`, `web/api/services/chapter_engine.py`, `web/api/services/chapter_character_audit.py`, `web/api/routes/generator.py`, `web/api/routes/novels.py`, `scripts/live_minimax_e2e_check.py`, `tests/test_generation_resume.py`, `tests/test_api_smoke.py`, `tests/test_chapter_task_registry.py`, `tests/test_character_consistency_audit.py`, `tests/test_pipeline_persistence.py`, `tests/test_publish_readiness.py`, `DEV_PROGRESS.md`
 - **验证**: 真实 MiniMax 5 章 live drill 最终通过：任务 `task_f6c1b39054c3`，小说 `69f9ed2d-dbc6-406f-8c6e-6df66bed6f12`，5/5 章完成，2 次断点取消/恢复，JSON/TXT/Markdown 导出通过，JSON 导出 `total_chapters=5`、`total_words=11949`，发布就绪 `passed=true`、score `96`，失败章节 0，干净完成后 checkpoint 已清理，语义依赖状态 ready。回归验证：后端 `pytest -q --basetemp=.tmp\pytest_m142_final2 -p no:cacheprovider` = 287 passed；前端 `npm test -- --run` = 14 files / 82 tests passed；`npm run build` passed；本轮补充 `python scripts/llm_connection_check.py --live --timeout 60 --max-tokens 8` passed。
-- **运行结论**: 项目当前可以用于本地 Web/API 小批量真实生成验证；真实 5 章、双断点恢复、导出和发布门槛已经跑通。距离“无人值守批量跑多本/长篇生产队列”还差产品化批量队列、并发/限流/失败重试策略、批次级进度面板和 10+ 章压力复验。
+- **运行结论**: 项目当前可以用于本地 Web/API 小批量真实生成验证；真实 5 章、双断点恢复、导出和发布门槛已经跑通。Phase 15（M143-M148）已补齐批量跑书产品化与 10+ 章压力复验。
 - **自审 / 密钥**: 真实 Key 只通过本地忽略的 `.env.local` 或临时进程环境使用；未写入或提交 API Key、`.env.local`、`.tmp` live 报告/日志、数据库、截图、构建产物、章节正文、prompt payload 或 provider payload。进度记录只保留安全元数据。
 - **当前位置 / 下一步**: Phase 15（M143-M148）批量跑书产品化与 10+ 章真实压力复验已完成。Web 批次面板、批次 API、发布就绪汇总已可用。下一阶段建议进入生产部署硬化或长篇质量控制优化。
 - **提交**: 本轮提交
@@ -24,8 +34,8 @@
 
 ## Phase 15: M143-M148 批量跑书产品化与 10+ 章真实压力复验 📋
 
-> **状态**: 计划已制定，待执行\
-> **基线**: M142 已完成，真实 MiniMax 5 章、2 次断点恢复、三格式导出、发布就绪检查已跑通\
+> **状态**: 全部完成 ✅\
+> **基线**: M143-M148 全部完成，真实 MiniMax 10+ 章压力复验通过，批次面板/API/发布就绪汇总已上线\
 > **总原则**: 不创建新分支，继续在 master；不提交 .env.local/.tmp/data/数据库/日志/截图/构建产物/真实章节正文/prompt payload/provider payload；API Key 只从本地 .env.local 或临时环境变量读取；每完成一个里程碑必须更新 DEV\_PROGRESS.md，最后提交 git；Web 是主产品，CLI/scripts 只作为验证工具
 
 ### M143：后端批量任务数据模型 ✅
@@ -1354,7 +1364,7 @@
 | 4 | `chapter_engine.py` 2467 行巨型文件，可拆分                 | 🟢  | 已开始处理（M21-M29 拆出文本工具、上下文卫生管道、规则审计、质量指标、记忆抽取、任务 registry、角色格式化、桥段复读检测和质量阈值加载，后续可继续小步拆分） |
 | 5 | 浏览器级创建、章节、生成、修订、导出流程缺少 E2E                         | 🟢  | 已处理（M19 覆盖）                                                                            |
 | 6 | 旧 CLI `python main.py revise title` 仍提示“标题修订功能待实现” | 🟡  | 已收敛为 legacy 维护项；如继续维护 CLI，需要接入 `business._generate_title` 并补 CLI 回归测试                  |
-| 7 | 尚未具备生产级“多本小说批量无人值守队列”                              | 🟡  | M142 已跑通真实 5 章双断点小批量；下一阶段需要 Web 批量队列、批次级限流/取消/恢复、失败重试和 10+ 章压力复验                       |
+| 7 | 批次队列并发限制为 1，不支持多本并行                                   | 🟢  | Phase 15（M143-M149）已完成 Web 批次面板/API/发布就绪汇总，并通过批次状态机自审修复；当前并发=1，后续可按需增加并发 concurrency 参数 |
 
 ***
 
@@ -1362,6 +1372,7 @@
 
 ### 2026-05-14
 
+- M149 完成 Phase 15 批次状态机自审：暂停/恢复/取消会同步控制底层生成任务，恢复已有 task_id 时不重复创建任务，创建批次立即返回 items，前端终态控制按钮收敛；全量后端 346 passed、前端 98 passed、构建通过。
 - M143-M148 Phase 15 批量跑书产品化与 10+ 章真实压力复验全部完成
 - M143: 后端批量任务数据模型（3 张表 + GenerationBatchStore + 28 单测）
 - M144: 批量生成 API 与执行器（9 个 API + GenerationBatchExecutor + 24 单测）
@@ -1498,4 +1509,3 @@
 - 7 个 Agent 新增 `asyncio.wait_for(..., timeout=90)` 超时保护
 - `llm_client.py` 从 `_get_config()` 改为 `import config as _config_module`
 - `_model_to_dict` 移除 Pydantic v1 fallback，`storage.py`/`business.py` 中 `.dict()` 全部替换为 `.model_dump()`
-
