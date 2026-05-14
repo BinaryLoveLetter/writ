@@ -46,12 +46,82 @@ const TERMINAL_BATCH_STATUSES = [
   "failed",
 ];
 
+const BATCH_LIMITS = {
+  max_items: 5,
+  max_total_chapters: 500,
+  max_estimated_tokens: 3600000,
+  large_chapter_threshold: 20,
+  large_token_threshold: 60000,
+};
+
+function toSafeInt(value, fallback, min = 0, max = Number.MAX_SAFE_INTEGER) {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function buildCostEstimate(items = []) {
+  let totalChapters = 0;
+  let estimatedWords = 0;
+
+  items.forEach((item) => {
+    const chapters = toSafeInt(item?.total_chapters, 10, 1, 500);
+    const chapterLength = toSafeInt(item?.chapter_length, 3000, 500, 8000);
+    totalChapters += chapters;
+    estimatedWords += chapters * chapterLength;
+  });
+
+  const estimatedTokens = Math.round(estimatedWords * 1.8);
+  const estimatedWritingCalls = totalChapters;
+  const estimatedMonitoringCalls = items.length;
+  const warnings = [];
+  const hardViolations = [];
+
+  if (items.length > BATCH_LIMITS.max_items) {
+    hardViolations.push(`作品数 ${items.length} 超过上限 ${BATCH_LIMITS.max_items}`);
+  }
+  if (totalChapters > BATCH_LIMITS.max_total_chapters) {
+    hardViolations.push(`预计章节数 ${totalChapters} 超过上限 ${BATCH_LIMITS.max_total_chapters}`);
+  }
+  if (estimatedTokens > BATCH_LIMITS.max_estimated_tokens) {
+    hardViolations.push(`估算 token ${estimatedTokens} 超过上限 ${BATCH_LIMITS.max_estimated_tokens}`);
+  }
+
+  const largeReasons = [];
+  if (totalChapters > BATCH_LIMITS.large_chapter_threshold) {
+    largeReasons.push(`预计章节数超过 ${BATCH_LIMITS.large_chapter_threshold}`);
+  }
+  if (estimatedTokens > BATCH_LIMITS.large_token_threshold) {
+    largeReasons.push(`估算 token 超过 ${BATCH_LIMITS.large_token_threshold}`);
+  }
+  if (largeReasons.length > 0) {
+    warnings.push(`批次规模较大，创建前需要显式确认: ${largeReasons.join("；")}`);
+  }
+  warnings.push(...hardViolations);
+
+  return {
+    item_count: items.length,
+    total_chapters: totalChapters,
+    estimated_words: estimatedWords,
+    estimated_tokens: estimatedTokens,
+    estimated_writing_calls: estimatedWritingCalls,
+    estimated_monitoring_calls: estimatedMonitoringCalls,
+    estimated_total_calls: estimatedWritingCalls + estimatedMonitoringCalls,
+    requires_confirmation: largeReasons.length > 0,
+    limit_exceeded: hardViolations.length > 0,
+    warnings,
+    limits: { ...BATCH_LIMITS },
+  };
+}
+
 export function useBatchGeneration() {
   const batches = ref([]);
   const currentBatch = ref(null);
   const batchItems = ref([]);
   const batchEvents = ref([]);
   const readinessSummary = ref(null);
+  const batchDiagnostics = ref(null);
+  const batchCreateEstimate = ref(buildCostEstimate([]));
   const loading = ref(false);
   const pollingTimer = ref(null);
   const pollingBatchId = ref(null);
@@ -76,6 +146,11 @@ export function useBatchGeneration() {
 
   const estimatedCallCount = computed(() => {
     if (!currentBatch.value) return 0;
+    const storedEstimate =
+      currentBatch.value.cost_estimate || currentBatch.value.metadata?.cost_estimate;
+    if (storedEstimate?.estimated_total_calls) {
+      return storedEstimate.estimated_total_calls;
+    }
     const items = batchItems.value.length || currentBatch.value.total_items || 0;
     let total = 0;
     batchItems.value.forEach((item) => {
@@ -104,6 +179,14 @@ export function useBatchGeneration() {
     return batchItems.value.some((i) => i.status === "failed");
   });
 
+  const needsLargeBatchConfirmation = computed(() => {
+    return Boolean(batchCreateEstimate.value?.requires_confirmation);
+  });
+
+  const createGuardrailExceeded = computed(() => {
+    return Boolean(batchCreateEstimate.value?.limit_exceeded);
+  });
+
   async function fetchBatches() {
     try {
       loading.value = true;
@@ -127,6 +210,11 @@ export function useBatchGeneration() {
         currentBatch.value = data;
         batchItems.value = data.items || [];
         batchEvents.value = data.events || [];
+        if (TERMINAL_BATCH_STATUSES.includes(data.status)) {
+          await fetchDiagnostics(batchId);
+        } else {
+          batchDiagnostics.value = null;
+        }
       }
     } catch (err) {
       console.error("获取批次详情失败:", err);
@@ -135,13 +223,32 @@ export function useBatchGeneration() {
     }
   }
 
-  async function createBatch(name, items) {
+  async function estimateBatch(items) {
+    const localEstimate = buildCostEstimate(items);
+    batchCreateEstimate.value = localEstimate;
+    try {
+      const r = await axios.post("/generator/batches/estimate", {
+        name: "",
+        concurrency: 1,
+        items,
+      });
+      if (r.data?.data?.cost_estimate) {
+        batchCreateEstimate.value = r.data.data.cost_estimate;
+      }
+    } catch (err) {
+      console.error("获取批次估算失败，使用本地估算:", err);
+    }
+    return batchCreateEstimate.value;
+  }
+
+  async function createBatch(name, items, options = {}) {
     try {
       loading.value = true;
       const r = await axios.post("/generator/batches", {
         name,
         concurrency: 1,
         items,
+        confirm_large_batch: Boolean(options.confirmLargeBatch),
       });
       if (r.data?.data) {
         const data = r.data.data;
@@ -154,7 +261,14 @@ export function useBatchGeneration() {
       }
     } catch (err) {
       const detail = err.response?.data?.detail || "创建批次失败";
-      showToast(detail, "error");
+      if (typeof detail === "object") {
+        if (detail.cost_estimate) {
+          batchCreateEstimate.value = detail.cost_estimate;
+        }
+        showToast(detail.message || "创建批次失败", "error");
+      } else {
+        showToast(detail, "error");
+      }
       return null;
     } finally {
       loading.value = false;
@@ -264,6 +378,19 @@ export function useBatchGeneration() {
     }
   }
 
+  async function fetchDiagnostics(batchId) {
+    try {
+      const r = await axios.get(`/generator/batches/${batchId}/diagnostics`);
+      if (r.data?.data) {
+        batchDiagnostics.value = r.data.data;
+      }
+      return batchDiagnostics.value;
+    } catch (err) {
+      console.error("获取批次诊断失败:", err);
+      return null;
+    }
+  }
+
   function startPolling(batchId) {
     stopPolling();
     pollingBatchId.value = batchId;
@@ -278,6 +405,7 @@ export function useBatchGeneration() {
       ];
       if (currentBatch.value && doneStatuses.includes(currentBatch.value.status)) {
         await fetchReadinessSummary(batchId);
+        await fetchDiagnostics(batchId);
         stopPolling();
       }
     }, 3000);
@@ -301,10 +429,14 @@ export function useBatchGeneration() {
     batchItems,
     batchEvents,
     readinessSummary,
+    batchDiagnostics,
+    batchCreateEstimate,
     loading,
     batchStatus,
     batchOverview,
     estimatedCallCount,
+    needsLargeBatchConfirmation,
+    createGuardrailExceeded,
     canStart,
     canPause,
     canCancel,
@@ -313,8 +445,11 @@ export function useBatchGeneration() {
     PRESET_CONFIGS,
     STATUS_LABELS,
     ITEM_STATUS_LABELS,
+    BATCH_LIMITS,
+    buildCostEstimate,
     fetchBatches,
     fetchBatch,
+    estimateBatch,
     createBatch,
     startBatch,
     pauseBatch,
@@ -323,6 +458,7 @@ export function useBatchGeneration() {
     retryFailed,
     fetchEvents,
     fetchReadinessSummary,
+    fetchDiagnostics,
     startPolling,
     stopPolling,
   };

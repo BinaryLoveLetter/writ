@@ -3,8 +3,8 @@
 """
 
 from fastapi import APIRouter, HTTPException, BackgroundTasks
-from pydantic import BaseModel
-from typing import Optional, List, Dict
+from pydantic import BaseModel, Field
+from typing import Any, Optional, List, Dict
 import logging
 import json
 import re
@@ -14,6 +14,7 @@ from web.api.services.novel_generator import GenerationConfig, NovelScale, SCALE
 from web.api.services.task_manager import task_manager
 from web.api.services.generation_batch_store import GenerationBatchStore
 from web.api.services.generation_batch_executor import get_batch_executor
+from web.api.services.generation_task_store import redact_sensitive_text
 from web.api.services.quality_prompts import (
     get_genre_rules_block, OUTLINE_GENERATION_PROMPT,
     PLOT_STRUCTURE_TEMPLATES, THRILL_DENSITY_PRESETS,
@@ -1778,10 +1779,27 @@ async def get_task_phase_overview(task_id: str):
 
 # ====== 批次生成 API (M144) ======
 
+BATCH_MAX_ITEMS = 5
+BATCH_MAX_TOTAL_CHAPTERS = 500
+BATCH_MAX_ESTIMATED_TOKENS = 3_600_000
+BATCH_LARGE_CHAPTER_THRESHOLD = 20
+BATCH_LARGE_TOKEN_THRESHOLD = 60_000
+BATCH_MIN_CHAPTERS = 1
+BATCH_MAX_CHAPTERS_PER_ITEM = 500
+BATCH_MIN_CHAPTER_LENGTH = 500
+BATCH_MAX_CHAPTER_LENGTH = 8000
+BATCH_MIN_TIMEOUT_SECONDS = 60
+BATCH_MAX_TIMEOUT_SECONDS = 3600
+BATCH_MIN_CHECKPOINT_INTERVAL = 1
+BATCH_MAX_CHECKPOINT_INTERVAL = 50
+
+
 class CreateBatchRequest(BaseModel):
     name: str = ""
     concurrency: int = 1
-    items: list[dict] = []
+    items: list[dict] = Field(default_factory=list)
+    confirm_large_batch: bool = False
+    dry_run: bool = False
 
 
 class BatchItemConfig(BaseModel):
@@ -1793,34 +1811,238 @@ class BatchItemConfig(BaseModel):
     scale: str = "medium"
 
 
+def _safe_int(
+    value: Any,
+    default: int,
+    *,
+    min_value: int | None = None,
+    max_value: int | None = None,
+) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = int(default)
+    if min_value is not None:
+        parsed = max(min_value, parsed)
+    if max_value is not None:
+        parsed = min(max_value, parsed)
+    return parsed
+
+
+def _safe_scale(value: Any) -> str:
+    scale = str(value or "medium").strip()
+    scale = re.sub(r"[^a-zA-Z0-9_-]", "", scale)
+    return (scale or "medium")[:40]
+
+
+async def _normalize_batch_items(raw_items: list[dict]) -> list[dict[str, Any]]:
+    if not isinstance(raw_items, list) or not raw_items:
+        raise ValueError("请至少选择一部小说")
+
+    normalized: list[dict[str, Any]] = []
+    invalid_items: list[str] = []
+
+    for idx, item_data in enumerate(raw_items):
+        if not isinstance(item_data, dict):
+            invalid_items.append(f"第{idx + 1}项格式无效")
+            continue
+
+        novel_id = str(item_data.get("novel_id", "") or "").strip()
+        if not novel_id:
+            invalid_items.append(f"第{idx + 1}项缺少 novel_id")
+            continue
+
+        novel = await async_fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,))
+        if not novel:
+            invalid_items.append(novel_id)
+            continue
+
+        total_chapters = _safe_int(
+            item_data.get("total_chapters", 10),
+            10,
+            min_value=BATCH_MIN_CHAPTERS,
+            max_value=BATCH_MAX_CHAPTERS_PER_ITEM,
+        )
+        chapter_length = _safe_int(
+            item_data.get("chapter_length", 3000),
+            3000,
+            min_value=BATCH_MIN_CHAPTER_LENGTH,
+            max_value=BATCH_MAX_CHAPTER_LENGTH,
+        )
+        checkpoint_interval = _safe_int(
+            item_data.get("checkpoint_interval", 1),
+            1,
+            min_value=BATCH_MIN_CHECKPOINT_INTERVAL,
+            max_value=BATCH_MAX_CHECKPOINT_INTERVAL,
+        )
+        chapter_timeout_seconds = _safe_int(
+            item_data.get("chapter_timeout_seconds", 600),
+            600,
+            min_value=BATCH_MIN_TIMEOUT_SECONDS,
+            max_value=BATCH_MAX_TIMEOUT_SECONDS,
+        )
+
+        normalized.append({
+            "novel_id": novel_id,
+            "config": {
+                "total_chapters": total_chapters,
+                "chapter_length": chapter_length,
+                "checkpoint_interval": checkpoint_interval,
+                "chapter_timeout_seconds": chapter_timeout_seconds,
+                "scale": _safe_scale(item_data.get("scale", "medium")),
+            },
+        })
+
+    if invalid_items:
+        preview = ", ".join(invalid_items[:5])
+        suffix = "..." if len(invalid_items) > 5 else ""
+        raise ValueError(f"批次包含不可用小说: {preview}{suffix}")
+    if not normalized:
+        raise ValueError("没有可创建的小说条目")
+    return normalized
+
+
+def _estimate_batch_plan(items: list[dict[str, Any]]) -> dict[str, Any]:
+    total_chapters = 0
+    estimated_words = 0
+
+    for item in items:
+        cfg = item.get("config", {})
+        chapters = _safe_int(cfg.get("total_chapters", 10), 10, min_value=1)
+        chapter_length = _safe_int(cfg.get("chapter_length", 3000), 3000, min_value=1)
+        total_chapters += chapters
+        estimated_words += chapters * chapter_length
+
+    estimated_tokens = int(round(estimated_words * 1.8))
+    item_count = len(items)
+    writing_calls = total_chapters
+    monitoring_calls = item_count
+    total_calls = writing_calls + monitoring_calls
+    warnings: list[str] = []
+    hard_violations: list[str] = []
+
+    if item_count > BATCH_MAX_ITEMS:
+        hard_violations.append(f"作品数 {item_count} 超过上限 {BATCH_MAX_ITEMS}")
+    if total_chapters > BATCH_MAX_TOTAL_CHAPTERS:
+        hard_violations.append(f"预计章节数 {total_chapters} 超过上限 {BATCH_MAX_TOTAL_CHAPTERS}")
+    if estimated_tokens > BATCH_MAX_ESTIMATED_TOKENS:
+        hard_violations.append(
+            f"估算 token {estimated_tokens} 超过上限 {BATCH_MAX_ESTIMATED_TOKENS}"
+        )
+
+    large_reasons: list[str] = []
+    if total_chapters > BATCH_LARGE_CHAPTER_THRESHOLD:
+        large_reasons.append(f"预计章节数超过 {BATCH_LARGE_CHAPTER_THRESHOLD}")
+    if estimated_tokens > BATCH_LARGE_TOKEN_THRESHOLD:
+        large_reasons.append(f"估算 token 超过 {BATCH_LARGE_TOKEN_THRESHOLD}")
+    if large_reasons:
+        warnings.append("批次规模较大，创建前需要显式确认: " + "；".join(large_reasons))
+    warnings.extend(hard_violations)
+
+    return {
+        "item_count": item_count,
+        "total_chapters": total_chapters,
+        "estimated_words": estimated_words,
+        "estimated_tokens": estimated_tokens,
+        "estimated_writing_calls": writing_calls,
+        "estimated_monitoring_calls": monitoring_calls,
+        "estimated_total_calls": total_calls,
+        "requires_confirmation": bool(large_reasons),
+        "limit_exceeded": bool(hard_violations),
+        "warnings": warnings,
+        "limits": {
+            "max_items": BATCH_MAX_ITEMS,
+            "max_total_chapters": BATCH_MAX_TOTAL_CHAPTERS,
+            "max_estimated_tokens": BATCH_MAX_ESTIMATED_TOKENS,
+            "large_chapter_threshold": BATCH_LARGE_CHAPTER_THRESHOLD,
+            "large_token_threshold": BATCH_LARGE_TOKEN_THRESHOLD,
+            "max_chapters_per_item": BATCH_MAX_CHAPTERS_PER_ITEM,
+            "chapter_length_range": [BATCH_MIN_CHAPTER_LENGTH, BATCH_MAX_CHAPTER_LENGTH],
+        },
+    }
+
+
+def _raise_batch_guardrail_error(
+    message: str,
+    estimate: dict[str, Any],
+) -> None:
+    raise HTTPException(
+        status_code=400,
+        detail={
+            "message": message,
+            "cost_estimate": estimate,
+        },
+    )
+
+
+def _enforce_batch_guardrails(
+    estimate: dict[str, Any],
+    *,
+    confirm_large_batch: bool,
+) -> None:
+    if estimate.get("limit_exceeded"):
+        _raise_batch_guardrail_error("批次超过安全上限，请拆分后再创建", estimate)
+    if estimate.get("requires_confirmation") and not confirm_large_batch:
+        _raise_batch_guardrail_error("批次规模较大，请确认后再创建", estimate)
+
+
+@router.post("/batches/estimate")
+async def estimate_batch(request: CreateBatchRequest):
+    try:
+        normalized_items = await _normalize_batch_items(request.items)
+        estimate = _estimate_batch_plan(normalized_items)
+        return {"success": True, "data": {"cost_estimate": estimate}}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"估算批次失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="估算批次失败")
+
+
 @router.post("/batches")
 async def create_batch(request: CreateBatchRequest):
     try:
+        normalized_items = await _normalize_batch_items(request.items)
+        estimate = _estimate_batch_plan(normalized_items)
+        if request.dry_run:
+            return {"success": True, "data": {"dry_run": True, "cost_estimate": estimate}}
+        _enforce_batch_guardrails(
+            estimate,
+            confirm_large_batch=bool(request.confirm_large_batch),
+        )
+
         store = GenerationBatchStore()
         batch = store.create_batch(
             request.name,
             concurrency=request.concurrency,
+            metadata={
+                "cost_estimate": estimate,
+                "guardrails": {
+                    "confirmed_large_batch": bool(request.confirm_large_batch),
+                },
+            },
         )
-        for idx, item_data in enumerate(request.items):
-            novel_id = item_data.get("novel_id", "")
-            if not novel_id:
-                continue
-            novel = await async_fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,))
-            if not novel:
-                continue
-            cfg = {
-                "total_chapters": item_data.get("total_chapters", 10),
-                "chapter_length": item_data.get("chapter_length", 3000),
-                "checkpoint_interval": item_data.get("checkpoint_interval", 1),
-                "chapter_timeout_seconds": item_data.get("chapter_timeout_seconds", 600),
-                "scale": item_data.get("scale", "medium"),
-            }
-            store.add_item(batch["batch_id"], novel_id, order_index=idx, config=cfg)
+        for idx, item_data in enumerate(normalized_items):
+            store.add_item(
+                batch["batch_id"],
+                item_data["novel_id"],
+                order_index=idx,
+                config=item_data["config"],
+            )
         executor = get_batch_executor()
+        batch_status = await executor.get_batch_status(batch["batch_id"])
+        if batch_status is not None:
+            batch_status["cost_estimate"] = estimate
         return {
             "success": True,
-            "data": await executor.get_batch_status(batch["batch_id"]),
+            "data": batch_status,
         }
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"创建批次失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="创建批次失败")
@@ -1941,6 +2163,170 @@ async def get_batch_events(batch_id: str, limit: int = 100):
     except Exception as e:
         logger.error(f"获取批次事件失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="获取批次事件失败")
+
+
+def _batch_item_error_category(item: dict[str, Any], task_status: dict[str, Any] | None) -> str:
+    if item.get("failed_chapters"):
+        return "failed_chapters"
+    if item.get("status") == "failed":
+        return "task_failed"
+    if item.get("export_status") == "blocked":
+        return "publish_blocked"
+    if item.get("status") == "completed_with_issues":
+        return "completed_with_issues"
+    if task_status and task_status.get("is_stale"):
+        return "stale_task"
+    return "ok"
+
+
+def _batch_item_error_summary(
+    item: dict[str, Any],
+    task_status: dict[str, Any] | None,
+    category: str,
+) -> str:
+    if item.get("error_summary"):
+        return redact_sensitive_text(str(item.get("error_summary") or ""))[:300]
+    if task_status and task_status.get("error_summary"):
+        return redact_sensitive_text(str(task_status.get("error_summary") or ""))[:300]
+    if category == "failed_chapters":
+        failed = item.get("failed_chapters") or []
+        return f"失败章节: {', '.join(str(ch) for ch in failed[:20])}"
+    if category == "publish_blocked":
+        return "发布就绪检查存在 blocker"
+    if category == "stale_task":
+        return "任务长时间未更新"
+    if category == "task_failed":
+        return "生成任务失败"
+    return ""
+
+
+def _batch_item_recommended_actions(
+    batch_id: str,
+    item: dict[str, Any],
+    *,
+    is_resumable: bool,
+    category: str,
+) -> list[dict[str, str]]:
+    actions: list[dict[str, str]] = []
+    task_id = item.get("task_id") or ""
+    if item.get("status") == "failed" or category in {"failed_chapters", "task_failed"}:
+        actions.append({
+            "code": "retry_failed_item",
+            "label": "重试失败作品",
+            "method": "POST",
+            "target": f"/api/generator/batches/{batch_id}/retry-failed",
+        })
+    if is_resumable and task_id:
+        actions.append({
+            "code": "resume_checkpoint",
+            "label": "从断点恢复",
+            "method": "POST",
+            "target": f"/api/generator/resume/{task_id}",
+        })
+    if item.get("export_status") in {"blocked", "warnings"}:
+        actions.append({
+            "code": "inspect_publish_readiness",
+            "label": "查看发布就绪",
+            "method": "GET",
+            "target": f"/api/novels/{item.get('novel_id')}/publish-readiness",
+            "novel_id": str(item.get("novel_id") or ""),
+        })
+    return actions
+
+
+@router.get("/batches/{batch_id}/diagnostics")
+async def get_batch_diagnostics(batch_id: str):
+    try:
+        store = GenerationBatchStore()
+        batch = store.get_batch(batch_id)
+        if not batch:
+            raise HTTPException(status_code=404, detail="批次不存在")
+        items = store.list_items(batch_id)
+
+        diagnostic_items: list[dict[str, Any]] = []
+        summary = {
+            "total_items": len(items),
+            "failed_items": 0,
+            "completed_with_issues": 0,
+            "resumable_items": 0,
+            "blocked_exports": 0,
+            "warning_exports": 0,
+            "stale_tasks": 0,
+        }
+
+        for item in items:
+            task_id = item.get("task_id") or ""
+            task_status = None
+            if task_id:
+                try:
+                    task_status = await task_manager.get_task_status(task_id)
+                except Exception as exc:
+                    logger.warning(f"读取批次任务状态失败 {task_id}: {exc}")
+                    task_status = None
+
+            category = _batch_item_error_category(item, task_status)
+            has_checkpoint = bool(task_status and task_status.get("has_checkpoint"))
+            is_resumable = bool(
+                task_status and task_status.get("is_resumable")
+            ) or bool(
+                has_checkpoint and item.get("status") in {"failed", "completed_with_issues", "cancelled", "paused"}
+            )
+            if item.get("status") == "failed":
+                summary["failed_items"] += 1
+            if item.get("status") == "completed_with_issues":
+                summary["completed_with_issues"] += 1
+            if is_resumable:
+                summary["resumable_items"] += 1
+            if item.get("export_status") == "blocked":
+                summary["blocked_exports"] += 1
+            if item.get("export_status") == "warnings":
+                summary["warning_exports"] += 1
+            if category == "stale_task":
+                summary["stale_tasks"] += 1
+
+            diagnostic_items.append({
+                "item_id": item.get("item_id") or "",
+                "novel_id": item.get("novel_id") or "",
+                "task_id": task_id,
+                "status": item.get("status") or "",
+                "failed_chapters": item.get("failed_chapters") or [],
+                "completed_chapters": item.get("completed_chapters") or [],
+                "error_category": category,
+                "error_summary": _batch_item_error_summary(item, task_status, category),
+                "is_resumable": is_resumable,
+                "has_checkpoint": has_checkpoint,
+                "checkpoint_completed_chapters": int(
+                    (task_status or {}).get("checkpoint_completed_chapters") or 0
+                ),
+                "checkpoint_total_chapters": int(
+                    (task_status or {}).get("checkpoint_total_chapters")
+                    or item.get("config", {}).get("total_chapters")
+                    or 0
+                ),
+                "publish_readiness_score": item.get("publish_readiness_score"),
+                "export_status": item.get("export_status") or "",
+                "recommended_actions": _batch_item_recommended_actions(
+                    batch_id,
+                    item,
+                    is_resumable=is_resumable,
+                    category=category,
+                ),
+            })
+
+        return {
+            "success": True,
+            "data": {
+                "batch_id": batch_id,
+                "batch_status": batch["status"],
+                "summary": summary,
+                "items": diagnostic_items,
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取批次诊断失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="获取批次诊断失败")
 
 
 @router.get("/batches/{batch_id}/readiness-summary")

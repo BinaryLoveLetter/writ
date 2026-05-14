@@ -174,8 +174,54 @@
           </div>
         </div>
 
-        <div class="batch-estimate" v-if="selectedNovelIds.length > 0">
-          预计章节数: {{ estimatedChapterCount }} 章
+        <div
+          class="batch-estimate"
+          :class="{ warning: needsLargeBatchConfirmation, blocked: createGuardrailExceeded }"
+          v-if="selectedNovelIds.length > 0"
+          data-testid="batch-create-estimate"
+        >
+          <div class="estimate-grid">
+            <div>
+              <strong data-testid="estimate-item-count">{{ batchCreateEstimate.item_count }}</strong>
+              <span>作品</span>
+            </div>
+            <div>
+              <strong data-testid="estimate-total-chapters">{{ batchCreateEstimate.total_chapters }}</strong>
+              <span>章节</span>
+            </div>
+            <div>
+              <strong data-testid="estimate-words">{{ formatNumber(batchCreateEstimate.estimated_words) }}</strong>
+              <span>字数</span>
+            </div>
+            <div>
+              <strong data-testid="estimate-tokens">{{ formatNumber(batchCreateEstimate.estimated_tokens) }}</strong>
+              <span>Token</span>
+            </div>
+            <div>
+              <strong data-testid="estimate-calls">{{ batchCreateEstimate.estimated_total_calls }}</strong>
+              <span>调用</span>
+            </div>
+          </div>
+          <div
+            v-if="batchCreateEstimate.warnings?.length"
+            class="estimate-warnings"
+            data-testid="batch-estimate-warnings"
+          >
+            <div v-for="warning in batchCreateEstimate.warnings" :key="warning">
+              {{ warning }}
+            </div>
+          </div>
+          <label
+            v-if="needsLargeBatchConfirmation && !createGuardrailExceeded"
+            class="large-batch-confirm"
+          >
+            <input
+              v-model="confirmLargeBatch"
+              type="checkbox"
+              data-testid="batch-large-confirm"
+            />
+            <span>确认执行较大批次</span>
+          </label>
         </div>
 
         <div class="form-actions">
@@ -188,7 +234,7 @@
           </button>
           <button
             class="btn-gothic btn-primary btn-small"
-            :disabled="selectedNovelIds.length === 0 || loading"
+            :disabled="!canSubmitCreateBatch"
             data-testid="batch-submit-create"
             @click="submitCreateBatch"
           >
@@ -370,6 +416,77 @@
           </div>
         </div>
       </div>
+
+      <div
+        v-if="batchDiagnostics"
+        class="batch-diagnostics gothic-card"
+        data-testid="batch-diagnostics"
+      >
+        <h4>失败诊断</h4>
+        <div class="diagnostic-stats">
+          <div class="diagnostic-stat failed">
+            <strong data-testid="diagnostic-failed">{{ batchDiagnostics.summary.failed_items }}</strong>
+            <span>失败作品</span>
+          </div>
+          <div class="diagnostic-stat warning">
+            <strong data-testid="diagnostic-issues">{{ batchDiagnostics.summary.completed_with_issues }}</strong>
+            <span>部分完成</span>
+          </div>
+          <div class="diagnostic-stat">
+            <strong data-testid="diagnostic-resumable">{{ batchDiagnostics.summary.resumable_items }}</strong>
+            <span>可恢复</span>
+          </div>
+          <div class="diagnostic-stat blocker">
+            <strong data-testid="diagnostic-blocked">{{ batchDiagnostics.summary.blocked_exports }}</strong>
+            <span>发布阻断</span>
+          </div>
+        </div>
+        <div class="diagnostic-items">
+          <div
+            v-for="item in actionableDiagnostics"
+            :key="item.item_id"
+            class="diagnostic-item"
+            :class="item.error_category"
+          >
+            <div class="diagnostic-item-header">
+              <strong>{{ getNovelName(item.novel_id) }}</strong>
+              <span>{{ diagnosisLabel(item.error_category) }}</span>
+            </div>
+            <div class="diagnostic-meta">
+              <span v-if="item.failed_chapters?.length">
+                失败章节: {{ item.failed_chapters.join(", ") }}
+              </span>
+              <span v-if="item.is_resumable">
+                断点 {{ item.checkpoint_completed_chapters }}/{{ item.checkpoint_total_chapters }}
+              </span>
+              <span v-if="item.publish_readiness_score !== null && item.publish_readiness_score !== undefined">
+                就绪 {{ item.publish_readiness_score }}%
+              </span>
+              <span v-if="item.export_status">{{ item.export_status }}</span>
+            </div>
+            <div v-if="item.error_summary" class="diagnostic-error">
+              {{ item.error_summary }}
+            </div>
+            <div
+              v-if="item.recommended_actions?.length"
+              class="diagnostic-actions"
+            >
+              <button
+                v-for="action in item.recommended_actions"
+                :key="item.item_id + '-' + action.code"
+                class="btn-gothic btn-small"
+                :data-testid="'diagnostic-action-' + action.code"
+                @click="handleDiagnosticAction(action)"
+              >
+                {{ action.label }}
+              </button>
+            </div>
+          </div>
+          <div v-if="actionableDiagnostics.length === 0" class="diagnostic-empty">
+            暂无需要处理的失败项。
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 </template>
@@ -385,10 +502,14 @@ const {
   batchItems,
   batchEvents,
   readinessSummary,
+  batchDiagnostics,
+  batchCreateEstimate,
   loading,
   batchStatus,
   batchOverview,
   estimatedCallCount,
+  needsLargeBatchConfirmation,
+  createGuardrailExceeded,
   canStart,
   canPause,
   canCancel,
@@ -397,8 +518,10 @@ const {
   PRESET_CONFIGS,
   STATUS_LABELS,
   ITEM_STATUS_LABELS,
+  buildCostEstimate,
   fetchBatches,
   fetchBatch,
+  estimateBatch,
   createBatch,
   startBatch,
   pauseBatch,
@@ -408,6 +531,7 @@ const {
   startPolling,
   stopPolling,
   fetchReadinessSummary,
+  fetchDiagnostics,
 } = useBatchGeneration();
 
 const showCreateForm = ref(false);
@@ -415,14 +539,26 @@ const newBatchName = ref("");
 const availableNovels = ref([]);
 const selectedNovelIds = ref([]);
 const itemConfigs = ref({});
+const confirmLargeBatch = ref(false);
 
-const estimatedChapterCount = computed(() => {
-  let total = 0;
-  selectedNovelIds.value.forEach((nid) => {
-    const cfg = itemConfigs.value[nid] || {};
-    total += cfg.total_chapters || 67;
+const selectedBatchItems = computed(() => {
+  return selectedNovelIds.value.map((nid) => ({
+    novel_id: nid,
+    ...itemConfigs.value[nid],
+  }));
+});
+
+const canSubmitCreateBatch = computed(() => {
+  if (selectedNovelIds.value.length === 0 || loading.value) return false;
+  if (createGuardrailExceeded.value) return false;
+  if (needsLargeBatchConfirmation.value && !confirmLargeBatch.value) return false;
+  return true;
+});
+
+const actionableDiagnostics = computed(() => {
+  return (batchDiagnostics.value?.items || []).filter((item) => {
+    return item.error_category && item.error_category !== "ok";
   });
-  return total;
 });
 
 async function loadBatches() {
@@ -432,6 +568,7 @@ async function loadBatches() {
 async function loadBatch(batchId) {
   await fetchBatch(batchId);
   await fetchReadinessSummary(batchId);
+  await fetchDiagnostics(batchId);
   if (
     currentBatch.value &&
     ["running", "paused"].includes(currentBatch.value.status)
@@ -443,12 +580,13 @@ async function loadBatch(batchId) {
 function goBackToList() {
   stopPolling();
   currentBatch.value = null;
+  batchDiagnostics.value = null;
   loadBatches();
 }
 
 async function loadNovels() {
   try {
-    const r = await axios.get("/novels");
+    const r = await axios.get("/novels/");
     if (r.data?.data) {
       availableNovels.value = r.data.data;
     }
@@ -478,6 +616,7 @@ function toggleNovelSelection(novelId) {
       };
     }
   }
+  refreshLocalEstimate();
 }
 
 function applyPreset(novelId, scale) {
@@ -489,6 +628,7 @@ function applyPreset(novelId, scale) {
       total_chapters: preset.total_chapters,
       chapter_length: preset.chapter_length,
     };
+    refreshLocalEstimate();
   }
 }
 
@@ -497,19 +637,35 @@ function setConfig(novelId, key, value) {
     itemConfigs.value[novelId] = {};
   }
   itemConfigs.value[novelId][key] = value;
+  refreshLocalEstimate();
+}
+
+function refreshLocalEstimate() {
+  batchCreateEstimate.value = buildCostEstimate(selectedBatchItems.value);
+  if (!batchCreateEstimate.value.requires_confirmation) {
+    confirmLargeBatch.value = false;
+  }
 }
 
 async function submitCreateBatch() {
-  const items = selectedNovelIds.value.map((nid) => ({
-    novel_id: nid,
-    ...itemConfigs.value[nid],
-  }));
-  const batch = await createBatch(newBatchName.value || "批次", items);
+  const items = selectedBatchItems.value;
+  const latestEstimate = await estimateBatch(items);
+  if (latestEstimate?.limit_exceeded) {
+    return;
+  }
+  if (latestEstimate?.requires_confirmation && !confirmLargeBatch.value) {
+    return;
+  }
+  const batch = await createBatch(newBatchName.value || "批次", items, {
+    confirmLargeBatch: confirmLargeBatch.value,
+  });
   if (batch) {
     showCreateForm.value = false;
     newBatchName.value = "";
     selectedNovelIds.value = [];
     itemConfigs.value = {};
+    confirmLargeBatch.value = false;
+    refreshLocalEstimate();
   }
 }
 
@@ -540,6 +696,7 @@ async function handleCancel() {
 async function handleRetry() {
   if (currentBatch.value) {
     await retryFailed(currentBatch.value.batch_id);
+    batchDiagnostics.value = null;
   }
 }
 
@@ -568,6 +725,41 @@ function formatTime(timestamp) {
     });
   } catch {
     return timestamp;
+  }
+}
+
+function formatNumber(value) {
+  const numeric = Number(value || 0);
+  return numeric.toLocaleString("zh-CN");
+}
+
+function diagnosisLabel(category) {
+  const labels = {
+    failed_chapters: "章节失败",
+    task_failed: "任务失败",
+    publish_blocked: "发布阻断",
+    completed_with_issues: "部分完成",
+    stale_task: "任务停滞",
+    ok: "正常",
+  };
+  return labels[category] || category;
+}
+
+async function handleDiagnosticAction(action) {
+  if (action.code === "retry_failed_item") {
+    await handleRetry();
+    return;
+  }
+  if (action.code === "resume_checkpoint" && action.target) {
+    await axios.post(action.target.replace(/^\/api/, ""));
+    if (currentBatch.value) {
+      await loadBatch(currentBatch.value.batch_id);
+    }
+    return;
+  }
+  if (action.code === "inspect_publish_readiness" && action.target) {
+    const novelTarget = action.novel_id ? `/novels/${action.novel_id}` : action.target.replace(/^\/api/, "");
+    window.open(novelTarget, "_blank");
   }
 }
 
@@ -788,6 +980,57 @@ onUnmounted(() => {
   font-size: 0.85rem;
   color: var(--color-muted, #888);
   margin-bottom: 0.75rem;
+  border: 1px solid var(--color-border, #444);
+  border-radius: 6px;
+  padding: 0.6rem;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.batch-estimate.warning {
+  border-color: rgba(208, 144, 80, 0.55);
+  background: rgba(208, 144, 80, 0.07);
+}
+
+.batch-estimate.blocked {
+  border-color: rgba(208, 80, 80, 0.6);
+  background: rgba(208, 80, 80, 0.08);
+}
+
+.estimate-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(70px, 1fr));
+  gap: 0.5rem;
+}
+
+.estimate-grid div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.estimate-grid strong {
+  color: var(--color-text, #ddd);
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.estimate-grid span {
+  font-size: 0.72rem;
+  color: var(--color-muted, #888);
+}
+
+.estimate-warnings {
+  margin-top: 0.5rem;
+  color: #d09050;
+  line-height: 1.45;
+}
+
+.large-batch-confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+  color: var(--color-text, #ddd);
 }
 
 .form-actions {
@@ -1016,6 +1259,122 @@ onUnmounted(() => {
   margin: 0 0 0.4rem;
   font-size: 0.85rem;
   color: var(--color-muted, #888);
+}
+
+.batch-diagnostics {
+  padding: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.batch-diagnostics h4 {
+  margin: 0 0 0.5rem;
+}
+
+.diagnostic-stats {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+
+.diagnostic-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 65px;
+  padding: 0.4rem;
+  border-radius: 4px;
+  background: rgba(91, 160, 208, 0.08);
+}
+
+.diagnostic-stat strong {
+  font-size: 1.1rem;
+  color: #5ba0d0;
+}
+
+.diagnostic-stat span {
+  font-size: 0.75rem;
+  color: var(--color-muted, #888);
+}
+
+.diagnostic-stat.failed,
+.diagnostic-stat.blocker {
+  background: rgba(208, 80, 80, 0.1);
+}
+
+.diagnostic-stat.failed strong,
+.diagnostic-stat.blocker strong {
+  color: #d05050;
+}
+
+.diagnostic-stat.warning {
+  background: rgba(208, 144, 80, 0.08);
+}
+
+.diagnostic-stat.warning strong {
+  color: #d09050;
+}
+
+.diagnostic-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.diagnostic-item {
+  border: 1px solid var(--color-border, #444);
+  border-radius: 4px;
+  padding: 0.6rem 0.75rem;
+}
+
+.diagnostic-item.failed_chapters,
+.diagnostic-item.task_failed,
+.diagnostic-item.publish_blocked {
+  border-color: rgba(208, 80, 80, 0.55);
+}
+
+.diagnostic-item.completed_with_issues,
+.diagnostic-item.stale_task {
+  border-color: rgba(208, 144, 80, 0.55);
+}
+
+.diagnostic-item-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
+.diagnostic-item-header span {
+  color: var(--color-muted, #888);
+  font-size: 0.78rem;
+}
+
+.diagnostic-meta {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: var(--color-muted, #888);
+}
+
+.diagnostic-error {
+  margin-top: 0.35rem;
+  color: #d05050;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.diagnostic-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-top: 0.5rem;
+}
+
+.diagnostic-empty {
+  color: var(--color-muted, #888);
+  font-size: 0.85rem;
 }
 
 .action-buttons {

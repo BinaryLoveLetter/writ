@@ -4,10 +4,22 @@
 
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
-- **最后更新**: 2026-05-14
-- **当前位置**: M149 ✅ Phase 15 自审修复完成
+- **最后更新**: 2026-05-15
+- **当前位置**: M152 ✅ Phase 16 批次护栏与失败诊断完成
 
 ## 里程碑
+
+### M150-M152: Phase 16 生产预检、批次成本护栏与失败诊断 ✅
+
+- **日期**: 2026-05-15
+- **摘要**: 完成 Phase 16 前三项。M150 复核生产预检基线：本地开发可运行，生产上线仍需配置 `AUTH_TOKEN`，并建议补 `ADMIN_TOKEN`、`ALLOWED_ORIGINS`、`DB_DIR`。M151 为批量生成新增 metadata-only 成本估算、硬上限、较大批次显式确认、`POST /api/generator/batches/estimate` dry-run 估算接口，并在 Web 新建批次表单展示作品数、章节数、估算字数、估算 token、预计调用与风险提示。M152 新增 `GET /api/generator/batches/{batch_id}/diagnostics`，按失败章节、任务失败、发布阻断等分类输出可执行建议；Web 详情页新增失败诊断面板。手动验证时顺手修复批量页加载小说列表使用 `/novels` 导致 404 的问题，改为 `/novels/`；修复通用 metadata 清洗把数字型 `estimated_tokens` 误判为 secret 的问题，字符串型 token/API token 仍会隐藏。
+- **修改文件**: `web/api/routes/generator.py`, `web/api/services/generation_batch_store.py`, `web/api/services/generation_task_store.py`, `web/frontend/src/composables/useBatchGeneration.js`, `web/frontend/src/components/BatchGenerationPanel.vue`, `tests/test_generation_batch_api.py`, `tests/test_generation_batch_store.py`, `web/frontend/src/tests/batch-generation.test.js`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\api\routes\generator.py web\api\services\generation_batch_executor.py web\api\services\generation_batch_store.py web\api\services\generation_task_store.py tests\test_generation_batch_api.py tests\test_generation_batch_store.py` passed；`pytest -q tests/test_generation_batch_api.py tests/test_generation_batch_store.py --basetemp=.tmp\pytest_phase16_batch_rescan -p no:cacheprovider` = 68 passed；`pytest -q tests/test_generation_batch_api.py tests/test_generation_batch_store.py tests/test_generation_resume.py tests/test_task_snapshot.py --basetemp=.tmp\pytest_phase16_sanitize -p no:cacheprovider` = 95 passed；`npm test -- src/tests/batch-generation.test.js --run` = 20 passed；`npm run build` passed；`git diff --check` passed；working diff key-like scan clean。
+- **手动验证**: 使用 `.tmp\manual_phase16_db` 临时数据库启动本地后端和 Vite 前端，打开 `/batches`。验证新建批次可加载小说列表；选择小说后显示估算卡片（作品/章节/字数/token/调用）；较大批次未勾选“确认执行较大批次”时创建按钮禁用，勾选后可创建；详情页显示 `预计调用=68`。人工插入失败批次后，详情页显示发布就绪汇总、失败诊断、失败章节 `3` 和“重试失败作品”建议。浏览器截图接口两次超时，未生成截图文件；DOM 级验证已确认关键 UI 文案和控件渲染正确。
+- **生产预检**: `python scripts\production_config_check.py --format json` 仍按预期返回 exit 1：23 passed / 3 warnings / 1 blocker。blocker：`AUTH_TOKEN` 未配置；warnings：`ADMIN_TOKEN`、`ALLOWED_ORIGINS`、`DB_DIR` 未配置。`LLM_API_KEY`、provider、model、base URL 均已从本地 `.env.local` 读取并隐藏值。
+- **自审 / 密钥**: 本轮未调用真实 LLM，没有写入或提交 API Key、`.env.local`、`.tmp`、`data`、数据库、日志、截图、构建产物、章节正文、prompt payload 或 provider payload。测试中的 key-like 字符串已改为拼接形式，避免提交明文 Bearer 形态。`web/api/services/vector_search.py` 仍只有换行状态，无内容 diff，不纳入本轮提交。
+- **当前位置 / 下一步**: 最新完成 M152。Phase 16 的 M150-M152 已完成；建议下一阶段进入 M153-M156：批次运行前的发布/导出联动、批次历史筛选与清理、真实小批量成本回放报告、生产上线前路由 fallback/前端 history 模式检查。
+- **提交**: 本轮提交
 
 ### M149: Phase 15 批次状态机自审修复 ✅
 
@@ -1369,6 +1381,12 @@
 ***
 
 ## 变更日志
+
+### 2026-05-14
+
+### 2026-05-15
+
+- M150-M152 完成 Phase 16 前三项：生产预检基线复核、批量生成成本/限制护栏、批次失败诊断 API 与 Web 面板。新增批次估算接口、较大批次显式确认、诊断建议；修复批量页小说列表 `/novels/` 路由问题和数字型 token 预算被误清洗问题。验证：批量相关 68 passed、批量/断点/快照 95 passed、前端批量 20 passed、前端 build 通过、diff 检查和密钥扫描通过。生产预检仍有 1 blocker：`AUTH_TOKEN`，3 warnings：`ADMIN_TOKEN`、`ALLOWED_ORIGINS`、`DB_DIR`。
 
 ### 2026-05-14
 

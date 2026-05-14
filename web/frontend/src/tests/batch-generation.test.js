@@ -161,6 +161,7 @@ describe("useBatchGeneration composable", () => {
     expect(axios.post).toHaveBeenCalledWith("/generator/batches", {
       name: "新批次",
       concurrency: 1,
+      confirm_large_batch: false,
       items: [
         { novel_id: "novel-1", total_chapters: 10, chapter_length: 3000 },
         { novel_id: "novel-2", total_chapters: 5, chapter_length: 3000 },
@@ -168,6 +169,75 @@ describe("useBatchGeneration composable", () => {
     });
     expect(result.name).toBe("新批次");
     expect(batch.batchItems.value).toHaveLength(2);
+  });
+
+  it("creates a confirmed large batch when requested", async () => {
+    axios.post.mockResolvedValueOnce({
+      data: { data: makeBatch({ name: "大批次", total_items: 1 }) },
+    });
+    axios.get.mockResolvedValueOnce({
+      data: { data: [makeBatch({ name: "大批次" })] },
+    });
+
+    const batch = useBatchGeneration();
+    await batch.createBatch(
+      "大批次",
+      [{ novel_id: "novel-1", total_chapters: 67, chapter_length: 3000 }],
+      { confirmLargeBatch: true },
+    );
+
+    expect(axios.post).toHaveBeenCalledWith("/generator/batches", {
+      name: "大批次",
+      concurrency: 1,
+      confirm_large_batch: true,
+      items: [{ novel_id: "novel-1", total_chapters: 67, chapter_length: 3000 }],
+    });
+  });
+
+  it("updates batch creation estimate from estimate endpoint", async () => {
+    axios.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          cost_estimate: {
+            item_count: 1,
+            total_chapters: 67,
+            estimated_words: 201000,
+            estimated_tokens: 361800,
+            estimated_writing_calls: 67,
+            estimated_monitoring_calls: 1,
+            estimated_total_calls: 68,
+            requires_confirmation: true,
+            limit_exceeded: false,
+            warnings: ["批次规模较大"],
+          },
+        },
+      },
+    });
+
+    const batch = useBatchGeneration();
+    const estimate = await batch.estimateBatch([
+      { novel_id: "novel-1", total_chapters: 67, chapter_length: 3000 },
+    ]);
+
+    expect(axios.post).toHaveBeenCalledWith("/generator/batches/estimate", {
+      name: "",
+      concurrency: 1,
+      items: [{ novel_id: "novel-1", total_chapters: 67, chapter_length: 3000 }],
+    });
+    expect(estimate.requires_confirmation).toBe(true);
+    expect(batch.needsLargeBatchConfirmation.value).toBe(true);
+  });
+
+  it("computes local guardrails for oversized batch creation", () => {
+    const batch = useBatchGeneration();
+    const estimate = batch.buildCostEstimate([
+      { novel_id: "novel-1", total_chapters: 500, chapter_length: 8000 },
+      { novel_id: "novel-2", total_chapters: 500, chapter_length: 8000 },
+    ]);
+
+    expect(estimate.limit_exceeded).toBe(true);
+    expect(estimate.total_chapters).toBe(1000);
+    expect(estimate.estimated_total_calls).toBe(1002);
   });
 
   it("starts a batch and begins polling", async () => {
@@ -329,7 +399,16 @@ describe("useBatchGeneration composable", () => {
       data: { data: makeBatch({ status: "completed" }) },
     });
     axios.get.mockResolvedValueOnce({
+      data: { data: { summary: {}, items: [] } },
+    });
+    axios.get.mockResolvedValueOnce({
       data: { data: [] },
+    });
+    axios.get.mockResolvedValueOnce({
+      data: { data: { publishable: 1, with_warnings: 0, with_blockers: 0, failed: 0, average_score: 95, next_actions: [] } },
+    });
+    axios.get.mockResolvedValueOnce({
+      data: { data: { summary: {}, items: [] } },
     });
 
     const batch = useBatchGeneration();
@@ -341,6 +420,34 @@ describe("useBatchGeneration composable", () => {
     await vi.advanceTimersByTimeAsync(4000);
 
     expect(batch.currentBatch.value.status).toBe("completed");
+  });
+
+  it("fetches batch diagnostics", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          batch_id: "batch-1",
+          batch_status: "completed_with_issues",
+          summary: { failed_items: 1, completed_with_issues: 0, resumable_items: 1, blocked_exports: 0 },
+          items: [
+            {
+              item_id: "item-1",
+              novel_id: "novel-1",
+              status: "failed",
+              failed_chapters: [3],
+              recommended_actions: [{ code: "retry_failed_item", label: "重试失败作品" }],
+            },
+          ],
+        },
+      },
+    });
+
+    const batch = useBatchGeneration();
+    const diagnostics = await batch.fetchDiagnostics("batch-1");
+
+    expect(axios.get).toHaveBeenCalledWith("/generator/batches/batch-1/diagnostics");
+    expect(diagnostics.summary.failed_items).toBe(1);
+    expect(batch.batchDiagnostics.value.items[0].failed_chapters).toEqual([3]);
   });
 
   it("estimates total chapter count for batch overview", () => {

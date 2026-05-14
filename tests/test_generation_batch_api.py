@@ -9,7 +9,16 @@ from __future__ import annotations
 import asyncio
 import json
 import pytest
+from fastapi import HTTPException
 
+from web.api.routes.generator import (
+    CreateBatchRequest,
+    _estimate_batch_plan,
+    _normalize_batch_items,
+    create_batch,
+    estimate_batch,
+    get_batch_diagnostics,
+)
 from web.api.services.generation_batch_store import (
     BATCH_TERMINAL_STATUSES,
     GenerationBatchStore,
@@ -61,6 +70,18 @@ def _make_batch_with_items(store: GenerationBatchStore, item_count: int = 2) -> 
             config={"total_chapters": 3, "chapter_length": 1500, "scale": "short_story"},
         )
     return store.get_batch(batch["batch_id"])
+
+
+def _make_create_request_payload(**overrides):
+    payload = {
+        "name": "API创建批次",
+        "items": [
+            {"novel_id": "novel-m144-1", "total_chapters": 10, "chapter_length": 3000},
+            {"novel_id": "novel-m144-2", "total_chapters": 5, "chapter_length": 3000},
+        ],
+    }
+    payload.update(overrides)
+    return CreateBatchRequest(**payload)
 
 
 def _cancel_executor_tasks(loop: asyncio.AbstractEventLoop, executor: GenerationBatchExecutor) -> None:
@@ -167,6 +188,110 @@ def test_get_batch_with_items_and_events():
     assert len(events) >= 1
     items = store.list_items(batch["batch_id"])
     assert len(items) == 1
+
+
+# ====== 1b. 批次成本估算与护栏 ======
+
+def test_batch_cost_estimate_metadata_only():
+    items = [
+        {"novel_id": "novel-m144-1", "config": {"total_chapters": 2, "chapter_length": 1000}},
+        {"novel_id": "novel-m144-2", "config": {"total_chapters": 3, "chapter_length": 2000}},
+    ]
+
+    estimate = _estimate_batch_plan(items)
+
+    assert estimate["item_count"] == 2
+    assert estimate["total_chapters"] == 5
+    assert estimate["estimated_words"] == 8000
+    assert estimate["estimated_total_calls"] == 7
+    assert "api_key" not in json.dumps(estimate, ensure_ascii=False).lower()
+    assert "prompt" not in json.dumps(estimate, ensure_ascii=False).lower()
+
+
+def test_estimate_batch_endpoint_returns_safe_metadata():
+    _ensure_db()
+    request = _make_create_request_payload(
+        items=[
+            {"novel_id": "novel-m144-1", "total_chapters": 2, "chapter_length": 1200},
+        ],
+    )
+
+    result = asyncio.run(estimate_batch(request))
+
+    estimate = result["data"]["cost_estimate"]
+    assert estimate["item_count"] == 1
+    assert estimate["total_chapters"] == 2
+    assert estimate["estimated_words"] == 2400
+    assert estimate["limit_exceeded"] is False
+
+
+def test_create_large_batch_requires_confirmation():
+    _ensure_db()
+    request = _make_create_request_payload(
+        items=[
+            {"novel_id": "novel-m144-1", "total_chapters": 21, "chapter_length": 3000},
+        ],
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(create_batch(request))
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail["message"] == "批次规模较大，请确认后再创建"
+    assert exc.value.detail["cost_estimate"]["requires_confirmation"] is True
+
+
+def test_create_large_batch_with_confirmation_allowed():
+    _ensure_db()
+    request = _make_create_request_payload(
+        confirm_large_batch=True,
+        items=[
+            {"novel_id": "novel-m144-1", "total_chapters": 21, "chapter_length": 3000},
+        ],
+    )
+
+    result = asyncio.run(create_batch(request))
+
+    assert result["success"] is True
+    assert result["data"]["total_items"] == 1
+    assert result["data"]["cost_estimate"]["requires_confirmation"] is True
+    assert result["data"]["metadata"]["guardrails"]["confirmed_large_batch"] is True
+
+
+def test_create_oversized_batch_rejected():
+    _ensure_db()
+    request = _make_create_request_payload(
+        confirm_large_batch=True,
+        items=[
+            {"novel_id": "novel-m144-1", "total_chapters": 500, "chapter_length": 8000},
+            {"novel_id": "novel-m144-2", "total_chapters": 500, "chapter_length": 8000},
+        ],
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(create_batch(request))
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail["message"] == "批次超过安全上限，请拆分后再创建"
+    assert exc.value.detail["cost_estimate"]["limit_exceeded"] is True
+
+
+def test_create_batch_rejects_invalid_or_empty_items():
+    _ensure_db()
+    with pytest.raises(ValueError, match="请至少选择"):
+        asyncio.run(_normalize_batch_items([]))
+
+    request = _make_create_request_payload(
+        items=[
+            {"novel_id": "missing-novel", "total_chapters": 1, "chapter_length": 1000},
+        ],
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(create_batch(request))
+
+    assert exc.value.status_code == 400
+    assert "missing-novel" in exc.value.detail
 
 
 # ====== 2. 执行器控制逻辑 ======
@@ -465,6 +590,102 @@ def test_batch_data_no_manuscript_content():
     item = store.list_items(batch["batch_id"])[0]
     assert item["config"].get("chapter_content") == "[redacted-content]"
     assert item["config"].get("prompt") == "[redacted-content]"
+
+
+# ====== 7b. 批次失败诊断 ======
+
+def test_batch_diagnostics_failed_item_recommendations(monkeypatch):
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("诊断批次")
+    item = store.add_item(
+        batch["batch_id"],
+        "novel-m144-1",
+        config={"total_chapters": 5, "chapter_length": 1500},
+    )
+    store.update_item_status(
+        item["item_id"],
+        "failed",
+        task_id="task-diagnostics-1",
+        completed_chapters=[1, 2],
+        failed_chapters=[3],
+        error_summary=" ".join(["Bearer", "diagnostic-token-value"]) + " 超时",
+    )
+
+    class DiagnosticsTaskManager:
+        async def get_task_status(self, task_id: str):
+            return {
+                "task_id": task_id,
+                "status": "failed",
+                "has_checkpoint": True,
+                "is_resumable": True,
+                "checkpoint_completed_chapters": 2,
+                "checkpoint_total_chapters": 5,
+                "error_summary": "timeout",
+            }
+
+    monkeypatch.setattr("web.api.routes.generator.task_manager", DiagnosticsTaskManager())
+
+    result = asyncio.run(get_batch_diagnostics(batch["batch_id"]))
+
+    data = result["data"]
+    assert data["summary"]["failed_items"] == 1
+    assert data["summary"]["resumable_items"] == 1
+    diagnostic = data["items"][0]
+    assert diagnostic["error_category"] == "failed_chapters"
+    assert diagnostic["failed_chapters"] == [3]
+    assert diagnostic["has_checkpoint"] is True
+    assert diagnostic["checkpoint_completed_chapters"] == 2
+    assert "diagnostic-token-value" not in diagnostic["error_summary"]
+    assert {a["code"] for a in diagnostic["recommended_actions"]} == {
+        "retry_failed_item",
+        "resume_checkpoint",
+    }
+
+
+def test_batch_diagnostics_completed_with_publish_blocker(monkeypatch):
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("发布 blocker 诊断")
+    item = store.add_item(
+        batch["batch_id"],
+        "novel-m144-1",
+        config={"total_chapters": 3, "chapter_length": 1500},
+    )
+    store.update_item_status(
+        item["item_id"],
+        "completed_with_issues",
+        task_id="task-diagnostics-2",
+        completed_chapters=[1, 2, 3],
+        failed_chapters=[],
+        publish_readiness_score=56,
+        export_status="blocked",
+        error_summary="",
+    )
+
+    class DiagnosticsTaskManager:
+        async def get_task_status(self, task_id: str):
+            return {
+                "task_id": task_id,
+                "status": "completed_with_issues",
+                "has_checkpoint": False,
+                "is_resumable": False,
+            }
+
+    monkeypatch.setattr("web.api.routes.generator.task_manager", DiagnosticsTaskManager())
+
+    result = asyncio.run(get_batch_diagnostics(batch["batch_id"]))
+
+    data = result["data"]
+    assert data["summary"]["completed_with_issues"] == 1
+    assert data["summary"]["blocked_exports"] == 1
+    diagnostic = data["items"][0]
+    assert diagnostic["error_category"] == "publish_blocked"
+    assert diagnostic["publish_readiness_score"] == 56
+    assert diagnostic["export_status"] == "blocked"
+    assert [a["code"] for a in diagnostic["recommended_actions"]] == [
+        "inspect_publish_readiness",
+    ]
 
 
 # ====== 8. 批次执行器状态查询 ======

@@ -397,6 +397,7 @@ class GenerationBatchStore:
         if not row:
             return None
         status = row.get("status") or "pending"
+        metadata = _json_loads(row.get("metadata_json"), {})
         return {
             "batch_id": row["id"],
             "name": row.get("name") or "",
@@ -411,7 +412,8 @@ class GenerationBatchStore:
             "updated_at": row.get("updated_at") or "",
             "started_at": row.get("started_at"),
             "completed_at": row.get("completed_at"),
-            "metadata": _json_loads(row.get("metadata_json"), {}),
+            "metadata": metadata,
+            "cost_estimate": metadata.get("cost_estimate") if isinstance(metadata, dict) else None,
             "error_summary": row.get("error_summary") or "",
         }
 

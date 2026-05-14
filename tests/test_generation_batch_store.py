@@ -334,6 +334,28 @@ def test_config_json_sanitized():
     assert item["config"].get("chapters") == 5
 
 
+def test_metadata_token_counts_are_not_redacted():
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch(
+        "估算元数据",
+        metadata={
+            "cost_estimate": {
+                "estimated_tokens": 361800,
+                "max_estimated_tokens": 3600000,
+                "token_label": "public-count",
+                "api_token": "secret-token-value",
+            },
+        },
+    )
+
+    estimate = batch["metadata"]["cost_estimate"]
+    assert estimate["estimated_tokens"] == 361800
+    assert estimate["max_estimated_tokens"] == 3600000
+    assert estimate["token_label"] == "[redacted-secret]"
+    assert estimate["api_token"] == "[redacted-secret]"
+
+
 def test_batch_error_summary_redaction():
     _ensure_db()
     store = _make_store()
