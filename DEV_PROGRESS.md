@@ -5,9 +5,19 @@
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
 - **最后更新**: 2026-05-15
-- **当前位置**: M156 ✅ Phase 16 批次发布导出联动、历史治理、成本回放与生产路由 fallback 完成
+- **当前位置**: M157 ✅ 生产上线手动操作流程文档完成
 
 ## 里程碑
+
+### M157: 生产上线手动操作流程文档 ✅
+
+- **日期**: 2026-05-15
+- **摘要**: 新增 `MANUAL_PRODUCTION_DEPLOYMENT_STEPS.md`，把需要用户亲自完成的生产部署环境配置沉淀为可照做流程：生产 token 生成、Docker 部署、直接 Python 部署、`AUTH_TOKEN`/`ADMIN_TOKEN`/`ALLOWED_ORIGINS`/`DB_DIR`/LLM 环境变量配置、生产预检、smoke check、反向代理 HTTPS、上线前检查、备份与回滚。文档只记录变量名、占位符和流程，不包含任何真实 API Key、token、私有 URL 或密码。
+- **修改文件**: `MANUAL_PRODUCTION_DEPLOYMENT_STEPS.md`, `DEV_PROGRESS.md`
+- **验证**: 文档内容人工复核；目标文件密钥模式扫描 clean。
+- **需用户手动操作**: 按 `MANUAL_PRODUCTION_DEPLOYMENT_STEPS.md` 在真实部署环境设置生产密钥和持久化目录，并在同一环境执行 `python scripts\production_config_check.py --strict` 与 `python scripts\production_preflight.py --port 8000`。这些步骤涉及真实 token、服务器域名、持久化路径和部署平台，不能由 Codex 安全代办。
+- **当前位置 / 下一步**: 最新完成 M157。Phase 16 代码计划已完成；上线前剩余事项是用户按手动文档完成部署环境配置。配置完成后再进行生产预检与最终 smoke check。
+- **提交**: 本轮提交
 
 ### M153-M156: Phase 16 批次发布导出联动、历史治理、成本回放与生产路由 fallback ✅
 
