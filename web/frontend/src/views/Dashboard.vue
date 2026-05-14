@@ -32,6 +32,13 @@
         <span class="action-label">一键成书</span>
         <span class="action-desc">落笔生花</span>
       </button>
+      <button class="action-card" @click="$router.push('/batches')">
+        <div class="action-icon-wrap">
+          <span class="action-icon">📦</span>
+        </div>
+        <span class="action-label">批量生成</span>
+        <span class="action-desc">多卷齐发</span>
+      </button>
       <button class="action-card" @click="$router.push('/references')">
         <div class="action-icon-wrap">
           <span class="action-icon">📖</span>

@@ -12,6 +12,8 @@ import uuid
 
 from web.api.services.novel_generator import GenerationConfig, NovelScale, SCALE_PRESETS, VolumeConfig
 from web.api.services.task_manager import task_manager
+from web.api.services.generation_batch_store import GenerationBatchStore
+from web.api.services.generation_batch_executor import get_batch_executor
 from web.api.services.quality_prompts import (
     get_genre_rules_block, OUTLINE_GENERATION_PROMPT,
     PLOT_STRUCTURE_TEMPLATES, THRILL_DENSITY_PRESETS,
@@ -1772,3 +1774,261 @@ async def get_task_phase_overview(task_id: str):
     if overview is None:
         raise HTTPException(status_code=404, detail="任务不存在或进度不可用")
     return {"success": True, "data": overview}
+
+
+# ====== 批次生成 API (M144) ======
+
+class CreateBatchRequest(BaseModel):
+    name: str = ""
+    concurrency: int = 1
+    items: list[dict] = []
+
+
+class BatchItemConfig(BaseModel):
+    novel_id: str
+    total_chapters: int = 10
+    chapter_length: int = 3000
+    checkpoint_interval: int = 1
+    chapter_timeout_seconds: int = 600
+    scale: str = "medium"
+
+
+@router.post("/batches")
+async def create_batch(request: CreateBatchRequest):
+    try:
+        store = GenerationBatchStore()
+        batch = store.create_batch(
+            request.name,
+            concurrency=request.concurrency,
+        )
+        for idx, item_data in enumerate(request.items):
+            novel_id = item_data.get("novel_id", "")
+            if not novel_id:
+                continue
+            novel = await async_fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,))
+            if not novel:
+                continue
+            cfg = {
+                "total_chapters": item_data.get("total_chapters", 10),
+                "chapter_length": item_data.get("chapter_length", 3000),
+                "checkpoint_interval": item_data.get("checkpoint_interval", 1),
+                "chapter_timeout_seconds": item_data.get("chapter_timeout_seconds", 600),
+                "scale": item_data.get("scale", "medium"),
+            }
+            store.add_item(batch["batch_id"], novel_id, order_index=idx, config=cfg)
+        return {"success": True, "data": store.get_batch(batch["batch_id"])}
+    except Exception as e:
+        logger.error(f"创建批次失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="创建批次失败")
+
+
+@router.get("/batches")
+async def list_batches():
+    try:
+        store = GenerationBatchStore()
+        batches = store.list_batches()
+        return {"success": True, "data": batches}
+    except Exception as e:
+        logger.error(f"列出批次失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="列出批次失败")
+
+
+@router.get("/batches/{batch_id}")
+async def get_batch(batch_id: str):
+    try:
+        executor = get_batch_executor()
+        batch = await executor.get_batch_status(batch_id)
+        if batch is None:
+            raise HTTPException(status_code=404, detail="批次不存在")
+        return {"success": True, "data": batch}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取批次失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="获取批次失败")
+
+
+@router.post("/batches/{batch_id}/start")
+async def start_batch(batch_id: str):
+    try:
+        executor = get_batch_executor()
+        batch = await executor.start_batch(batch_id)
+        return {"success": True, "data": batch}
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"启动批次失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="启动批次失败")
+
+
+@router.post("/batches/{batch_id}/pause")
+async def pause_batch(batch_id: str):
+    try:
+        executor = get_batch_executor()
+        batch = await executor.pause_batch(batch_id)
+        return {"success": True, "data": batch}
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"暂停批次失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="暂停批次失败")
+
+
+@router.post("/batches/{batch_id}/resume")
+async def resume_batch(batch_id: str):
+    try:
+        executor = get_batch_executor()
+        batch = await executor.resume_batch(batch_id)
+        return {"success": True, "data": batch}
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"恢复批次失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="恢复批次失败")
+
+
+@router.post("/batches/{batch_id}/cancel")
+async def cancel_batch(batch_id: str):
+    try:
+        executor = get_batch_executor()
+        batch = await executor.cancel_batch(batch_id)
+        return {"success": True, "data": batch}
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"取消批次失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="取消批次失败")
+
+
+@router.post("/batches/{batch_id}/retry-failed")
+async def retry_failed_batch(batch_id: str):
+    try:
+        executor = get_batch_executor()
+        batch = await executor.retry_failed(batch_id)
+        return {"success": True, "data": batch}
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"重试失败批次失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="重试失败批次失败")
+
+
+@router.get("/batches/{batch_id}/events")
+async def get_batch_events(batch_id: str, limit: int = 100):
+    try:
+        store = GenerationBatchStore()
+        batch = store.get_batch(batch_id)
+        if not batch:
+            raise HTTPException(status_code=404, detail="批次不存在")
+        events = store.list_events(batch_id, limit=limit)
+        return {"success": True, "data": events}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取批次事件失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="获取批次事件失败")
+
+
+@router.get("/batches/{batch_id}/readiness-summary")
+async def get_batch_readiness_summary(batch_id: str):
+    try:
+        store = GenerationBatchStore()
+        batch = store.get_batch(batch_id)
+        if not batch:
+            raise HTTPException(status_code=404, detail="批次不存在")
+        items = store.list_items(batch_id)
+
+        total_completed = 0
+        publishable = 0
+        with_warnings = 0
+        with_blockers = 0
+        failed = 0
+        scores = []
+
+        for item in items:
+            if item["status"] in ("completed", "completed_with_issues"):
+                total_completed += 1
+                es = item.get("export_status", "")
+                if es == "ready":
+                    publishable += 1
+                elif es == "warnings":
+                    with_warnings += 1
+                elif es == "blocked":
+                    with_blockers += 1
+                else:
+                    with_warnings += 1
+                score = item.get("publish_readiness_score")
+                if score is not None:
+                    scores.append(float(score))
+            elif item["status"] == "failed":
+                failed += 1
+
+        avg_score = round(sum(scores) / len(scores), 1) if scores else None
+
+        next_actions = []
+        if publishable > 0:
+            next_actions.append({
+                "action": "export_all_passed",
+                "label": f"导出全部已通过作品 ({publishable})",
+                "novel_ids": [
+                    it["novel_id"] for it in items
+                    if it.get("export_status") == "ready"
+                ],
+            })
+        if failed > 0:
+            next_actions.append({
+                "action": "retry_failed",
+                "label": f"重试失败作品 ({failed})",
+                "novel_ids": [
+                    it["novel_id"] for it in items
+                    if it["status"] == "failed"
+                ],
+            })
+        if with_warnings > 0:
+            next_actions.append({
+                "action": "view_warnings",
+                "label": f"查看 warning 作品 ({with_warnings})",
+                "novel_ids": [
+                    it["novel_id"] for it in items
+                    if it.get("export_status") == "warnings"
+                ],
+            })
+        if with_blockers > 0:
+            next_actions.append({
+                "action": "view_blockers",
+                "label": f"查看 blocker 作品 ({with_blockers})",
+                "novel_ids": [
+                    it["novel_id"] for it in items
+                    if it.get("export_status") == "blocked"
+                ],
+            })
+
+        return {
+            "success": True,
+            "data": {
+                "batch_id": batch_id,
+                "batch_status": batch["status"],
+                "total_completed": total_completed,
+                "publishable": publishable,
+                "with_warnings": with_warnings,
+                "with_blockers": with_blockers,
+                "failed": failed,
+                "average_score": avg_score,
+                "next_actions": next_actions,
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"获取批次发布就绪汇总失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="获取批次发布就绪汇总失败")

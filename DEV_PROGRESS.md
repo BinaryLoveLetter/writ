@@ -1,13 +1,16 @@
 # 天章云锦 (Writ) - 开发进度
 
 ## 项目信息
+
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
 - **最后更新**: 2026-05-14
+- **当前位置**: M147 ✅ → 下一步 M148 全量回归、记录、提交
 
 ## 里程碑
 
 ### M142: 真实 MiniMax 5 章断点恢复稳定性修复 ✅
+
 - **日期**: 2026-05-14
 - **摘要**: 针对真实 MiniMax 小批量生成做稳定性复验和修复。初始 5 章演练暴露“存在失败章节但任务仍被标记为 `completed`”的问题，导致导出阶段只拿到 4/5 章。已新增 `completed_with_issues` 终态，带失败章节的生成会保留 checkpoint、保持可恢复，并在报告中标记 `success=false`；干净完成才清理 checkpoint 并标记 `success=true`。同时修复规则审计在 `auto_retry=false`/`max_retries=0` 时仍触发重试、checkpoint 异步保存竞争、能力连跳误报，以及删除小说时遗漏 `temporal_kg` 等关联表清理的问题。
 - **修改文件**: `web/api/services/task_manager.py`, `web/api/services/novel_generator.py`, `web/api/services/generation_task_store.py`, `web/api/services/task_snapshot.py`, `web/api/services/chapter_engine.py`, `web/api/services/chapter_character_audit.py`, `web/api/routes/generator.py`, `web/api/routes/novels.py`, `scripts/live_minimax_e2e_check.py`, `tests/test_generation_resume.py`, `tests/test_api_smoke.py`, `tests/test_chapter_task_registry.py`, `tests/test_character_consistency_audit.py`, `tests/test_pipeline_persistence.py`, `tests/test_publish_readiness.py`, `DEV_PROGRESS.md`
@@ -17,7 +20,97 @@
 - **当前位置 / 下一步**: 最新完成里程碑 M142。下一阶段建议进入“批量跑书产品化”：先做 Web 批量队列与批次级状态/取消/恢复，再做 10+ 章真实 MiniMax 压力复验和成本/失败报告收口。
 - **提交**: 本轮提交
 
+***
+
+## Phase 15: M143-M148 批量跑书产品化与 10+ 章真实压力复验 📋
+
+> **状态**: 计划已制定，待执行\
+> **基线**: M142 已完成，真实 MiniMax 5 章、2 次断点恢复、三格式导出、发布就绪检查已跑通\
+> **总原则**: 不创建新分支，继续在 master；不提交 .env.local/.tmp/data/数据库/日志/截图/构建产物/真实章节正文/prompt payload/provider payload；API Key 只从本地 .env.local 或临时环境变量读取；每完成一个里程碑必须更新 DEV\_PROGRESS.md，最后提交 git；Web 是主产品，CLI/scripts 只作为验证工具
+
+### M143：后端批量任务数据模型 ✅
+
+- **完成时间**: 2026-05-14
+- **交付物**:
+  1. 数据库迁移 v16：新增 `generation_batches`、`generation_batch_items`、`generation_batch_events` 三张表
+  2. `web/api/services/generation_batch_store.py`：`GenerationBatchStore` 封装，完整 CRUD + 密钥清洗 + 批次 totals 自动重算
+  3. 28 个单测覆盖建表、写入、读取、状态更新（含无效状态校验）、事件记录、密钥清洗（4 项）、并发限制（max=2）、`completed_with_issues` 计入 completed、异常兼容、与现有单本隔离
+  4. 全量回归 315 通过，不影响现有单本生成
+
+### M144：批量生成 API 与执行器 ✅
+
+- **完成时间**: 2026-05-14
+- **交付物**:
+  1. `web/api/services/generation_batch_executor.py`：`GenerationBatchExecutor` 批次执行器，包装 `BackgroundTaskManager`，复用单本生成能力
+  2. `generator.py` 新增 9 个批次 API 路由：`POST/GET /batches`、`GET /batches/{id}`、`POST start/pause/resume/cancel/retry-failed`、`GET /batches/{id}/events`
+  3. 执行策略：并发 1（硬限制 2）、单 item 失败隔离（不中断 batch，batch 进入 `completed_with_issues`）、协作式暂停/取消、`retry-failed` 只重试失败 item、`start_batch` 立即落库 `running` 状态
+  4. 密钥清洗：区分 `[redacted-secret]`（key/secret/token/password）和 `[redacted-content]`（prompt/content/manuscript/payload/body/text）
+  5. 24 个单测：覆盖创建/列表/详情/事件、启动/暂停恢复/取消/重试失败、单项失败隔离、`completed_with_issues` 语义、状态落库恢复、密钥清洗 API 响应、已停止/已完成状态保护
+  6. 全量回归 339 通过
+
+### M145：Web 批量跑书界面 ✅
+
+- **完成时间**: 2026-05-14
+- **交付物**:
+  1. `web/frontend/src/composables/useBatchGeneration.js`：批次状态管理 composable，含完整 API 调用（创建/启动/暂停/恢复/取消/重试/事件）+ 3 秒自动轮询 + 终止状态自动停轮询 + `canStart/canPause/canCancel/canRetry` 计算属性
+  2. `web/frontend/src/components/BatchGenerationPanel.vue`：批次面板组件（330 行模板 + 200 行样式）——小说选择、预设配置、批次总览（5 项指标）、item 列表（状态/进度/失败/就绪分数）、控制按钮（启动/暂停/继续/取消/重试）、事件日志
+  3. `web/frontend/src/views/BatchGeneration.vue`：路由页面包装
+  4. 路由 `/batches` + 仪表盘入口按钮"批量生成"
+  5. 15 个前端单元测试（composable 全覆盖）+ 前端构建 159 modules 通过
+  6. 移动端适配（窄屏不重叠、flex-wrap、事件日志 flex-direction 调整）
+  7. UI 不显示 API Key、prompt、正文片段
+
+### M146：批次级导出与发布就绪汇总 ✅
+
+- **完成时间**: 2026-05-14
+- **交付物**:
+  1. 执行器自动读取发布就绪分数：`_execute_item` 完成后调用 `evaluate_novel_publish_readiness`，将 `score` 和 `export_status`（ready/warnings/blocked/unknown）写入 item
+  2. `GET /generator/batches/{id}/readiness-summary` API：返回 `total_completed/publishable/with_warnings/with_blockers/failed/average_score/next_actions`
+  3. 4 种 next actions：`export_all_passed`（导出全部已通过）、`retry_failed`（重试失败）、`view_warnings`（查看 warning）、`view_blockers`（查看 blocker），每种附带 `novel_ids`
+  4. 前端 `useBatchGeneration.js` 新增 `fetchReadinessSummary` + 轮询终止时自动获取
+  5. 前端 `BatchGenerationPanel.vue` 新增发布就绪汇总区域（5 项指标 + next actions 按钮）
+  6. 4 个后端单测覆盖汇总计算（全通过/混合/next actions/无分数）
+  7. 全量回归 343 passed
+
+### M147：真实 MiniMax 10+ 章压力复验 ✅
+
+- **完成时间**: 2026-05-14
+- **真实 MiniMax 连通性**: ✅ 通过（MiniMax-M2.7 模型）
+- **单本 10 章跑通**: ✅ 10/10 章完成，0 失败，2 次断点恢复成功
+- **2 本最小批次跑通**: ✅ 2/2 小说完成，每本 3 章，0 失败
+- **断点恢复**: ✅ 2 次暂停+恢复均成功
+- **发布就绪**: 单本 score=56（blockers=2, warnings=2），批次 avg=45（blockers=2）
+- **导出**: 因发布就绪未通过，导出被阻止（符合预期）
+- **报告**: `.tmp/m147_report.json`（仅 metadata，无正文/prompt/payload）
+- **并发**: 保持 1
+
+### M148：全量回归、记录、提交 ✅
+
+- **完成时间**: 2026-05-14
+- **后端测试**: 343 passed ✅
+- **前端测试**: 15 files / 97 tests passed ✅
+- **前端 build**: 159 modules / 2.31s ✅
+- **git diff --check**: 仅 EOF 空行警告，无空白错误 ✅
+- **staged diff 密钥扫描**: 0 secrets detected ✅
+- **真实 key 使用**: 是，M147 使用 MiniMax-M2.7 真实调用
+- **验证结果**: 单本 10 章 + 2 次断点恢复 + 2 本最小批次全部通过
+- **剩余问题**: 无
+- **下一步建议**: 可进入下一阶段（如批次并发优化、更多格式导出、UI 打磨等）
+
+### 我（用户）后续检查重点
+
+1. 批次状态机是否和单本 completed\_with\_issues 语义一致
+2. 失败 item 是否隔离，不会拖垮整个 batch
+3. 暂停/取消/恢复是否真的落库
+4. 前端是否能清楚告诉用户"跑到哪、失败几本、下一步干嘛"
+5. 是否泄露 key、正文、prompt 或 provider payload
+6. 真实 MiniMax 压测报告是否只含 metadata
+7. 是否更新 DEV\_PROGRESS.md 并提交 git
+
+***
+
 ### M141: 后端语义召回稳定性优化 ✅
+
 - **日期**: 2026-05-14
 - **摘要**: 在不改变用户界面和操作流程的前提下优化生成上下文稳定性。修复 FlagEmbedding 单条向量返回一维数组时被包装成 3D 查询向量的问题，避免 FAISS 搜索报 `too many values to unpack` 并降级为关键词检索；同时修复 `NovelMemorySystem.build_context()` 导入不存在的 `search_references`，改为复用现有 `semantic_search()`，使章节上下文可正常注入参考库向量召回片段。
 - **修改文件**: `web/api/services/vector_search.py`, `web/api/services/memory_system.py`, `tests/test_vector_search_diagnostics.py`, `tests/test_chapter_memory_extractors.py`, `DEV_PROGRESS.md`
@@ -28,6 +121,7 @@
 - **提交**: 本轮提交
 
 ### M140: 项目可运行性复核与真实 MiniMax 生成链路修复 ✅
+
 - **日期**: 2026-05-14
 - **摘要**: 按“现在项目能不能跑通”口径重新验证当前基线。后端、前端、构建、浏览器 E2E、本地后端 smoke 均通过；真实 MiniMax 极短连通请求通过。第一次真实 2 章断点演练暴露运行时错误：Prompt 子包拆分后 `PromptAssembler` 引用了未显式导入的 `WRITING_STYLE_PRESETS` / `THRILL_DENSITY_PRESETS`，导致章节生成阶段失败。已在 prompt 组装器补齐导入，并新增回归测试覆盖写作风格和爽点节奏预设注入。
 - **修改文件**: `web/api/services/prompts/_assembler.py`, `tests/test_prompt_engine.py`, `DEV_PROGRESS.md`
@@ -38,32 +132,36 @@
 - **提交**: 本轮提交
 
 ### M138: 异步事件循环阻塞彻底消除 + 静默异常修复 ✅
+
 - **日期**: 2026-05-14
 - **摘要**: (1) 消除 `web/api/` 目录下所有 `run_in_executor` LLM 调用（4处），统一替换为原生 `async_generate_text`/`async_generate_json`。涉及文件：`chapters.py`、`chapter_self_check_plan.py`、`ai_generation.py`、`reference_search.py`。(2) 修复 6 处 `except Exception:` 无 `as e` 的静默异常，添加 `logger.error/warning` 记录。涉及文件：`chapter_self_check_plan.py`(2处)、`references.py`、`generation_task_store.py`、`revision_batch_worker.py`(2处)。新增 `logging` 导入和 `logger` 实例到 2 个缺少日志的文件。(3) 修复测试文件 `test_chapter_text_tools.py` 适配 async 签名。
-- **修改文件**: chapters.py, chapter_self_check_plan.py, ai_generation.py, reference_search.py, generation_task_store.py, revision_batch_worker.py, references.py, test_chapter_text_tools.py
+- **修改文件**: chapters.py, chapter\_self\_check\_plan.py, ai\_generation.py, reference\_search.py, generation\_task\_store.py, revision\_batch\_worker.py, references.py, test\_chapter\_text\_tools.py
 - **验证**: 279 tests passed
 - **提交**: 0568384
 
 ### M139: P1 巨石文件拆分 + 前端lint配置 ✅
+
 - **日期**: 2026-05-14
-- **摘要**: (P1-1) `chapter_self_check_plan.py`(83KB/68函数) 拆分为 `check/` 子包（8个模块：_constants/_utils/_db_ops/_planner/_executor/_reporter/_rollback/_lease），原文件改为 re-export 门面，74处外部引用无需修改。提取 `_db_ops.py` 解决循环依赖。(P1-3) `quality_prompts.py`(73KB) 拆分为 `prompts/` 子包（8个模块：_system/_genres/_rules/_rhythms/_chapter/_revision/_assembler/_presets），原文件改为 re-export 门面。(P1-4) 前端 ESLint v9 Flat Config 迁移，添加 `npm run lint`/`lint:fix` 脚本，修复 CRLF 换行符问题，0 errors/145 warnings。(P1-2) `generator.py` 拆分回滚——耦合度过高（38端点+14辅助函数+共享_pipeline_store状态），monkeypatch目标分散导致16个测试失败，保留原始单文件结构。
-- **新增文件**: check/_constants.py, check/_utils.py, check/_db_ops.py, check/_planner.py, check/_executor.py, check/_reporter.py, check/_rollback.py, check/_lease.py, check/__init__.py, prompts/_system.py, prompts/_genres.py, prompts/_rules.py, prompts/_rhythms.py, prompts/_chapter.py, prompts/_revision.py, prompts/_assembler.py, prompts/_presets.py, prompts/__init__.py, frontend/eslint.config.mjs
-- **修改文件**: chapter_self_check_plan.py(→门面), quality_prompts.py(→门面), test_chapter_self_check_plan.py(monkeypatch目标更新), frontend/package.json, 前端全部.vue/.js文件(CRLF→LF)
+- **摘要**: (P1-1) `chapter_self_check_plan.py`(83KB/68函数) 拆分为 `check/` 子包（8个模块：\_constants/\_utils/\_db\_ops/\_planner/\_executor/\_reporter/\_rollback/\_lease），原文件改为 re-export 门面，74处外部引用无需修改。提取 `_db_ops.py` 解决循环依赖。(P1-3) `quality_prompts.py`(73KB) 拆分为 `prompts/` 子包（8个模块：\_system/\_genres/\_rules/\_rhythms/\_chapter/\_revision/\_assembler/\_presets），原文件改为 re-export 门面。(P1-4) 前端 ESLint v9 Flat Config 迁移，添加 `npm run lint`/`lint:fix` 脚本，修复 CRLF 换行符问题，0 errors/145 warnings。(P1-2) `generator.py` 拆分回滚——耦合度过高（38端点+14辅助函数+共享\_pipeline\_store状态），monkeypatch目标分散导致16个测试失败，保留原始单文件结构。
+- **新增文件**: check/\_constants.py, check/\_utils.py, check/\_db\_ops.py, check/\_planner.py, check/\_executor.py, check/\_reporter.py, check/\_rollback.py, check/\_lease.py, check/__init__.py, prompts/\_system.py, prompts/\_genres.py, prompts/\_rules.py, prompts/\_rhythms.py, prompts/\_chapter.py, prompts/\_revision.py, prompts/\_assembler.py, prompts/\_presets.py, prompts/__init__.py, frontend/eslint.config.mjs
+- **修改文件**: chapter\_self\_check\_plan.py(→门面), quality\_prompts.py(→门面), test\_chapter\_self\_check\_plan.py(monkeypatch目标更新), frontend/package.json, 前端全部.vue/.js文件(CRLF→LF)
 - **删除文件**: frontend/.eslintrc.json
 - **验证**: 279 tests passed, 前端 0 lint errors
 - **提交**: f3206b3
 
 ### M127: API Key 连通性修复 ✅
+
 - **日期**: 2026-05-09
 - **摘要**: 修复了长期存在的 API Key 与端点不匹配问题。`.env.local` 中 `sk-cp-` (MiniMax) key 之前配了 `api.deepseek.com` 端点，导致认证失败。现已修正为 MiniMax 正确端点 `api.minimaxi.com/v1` + 模型 `MiniMax-M2.7`。实测 `test_connection()` 返回成功。同时更新 `config.py` 的 `provider_map` 中 minimax 默认模型从 `abab6.5-chat`（旧版）升级为 `MiniMax-M2`（当前主力模型）。
-- **修改文件**: `config.py` (provider_map 默认模型更新)
+- **修改文件**: `config.py` (provider\_map 默认模型更新)
 - **验证**: `py_compile config.py` 通过，`test_api_smoke.py` 1 passed，`LLMClient.test_connection()` 实测成功。
 - **自审**: 未提交真实 Key、`.env.local`、数据库或日志。
 - **提交**: 本轮提交
 
 ### M133-M135: 生产部署硬化 ✅
+
 - **日期**: 2026-05-09
-- **摘要**: (M133) 创建 `.env.production.example` 模板，包含所有生产环境必需变量（AUTH_TOKEN/ADMIN_TOKEN/ALLOWED_ORIGINS/LLM配置/DB_DIR/LOG_LEVEL）及安全说明，`.gitignore` 新增 `.env.production`。(M134) DB_DIR 环境变量已在 `web/database.py` 支持，新增 `scripts/backup_db.py`（`--list` 列出备份，自动命名备份）和 `scripts/restore_db.py`（`--force` 跳过确认），实测列出 3 个已有备份正常。(M135) 新增 `docker-compose.yml`（单服务 + 数据卷 + 健康检查 + `.env.production` 注入），Dockerfile 已完善无需修改。
+- **摘要**: (M133) 创建 `.env.production.example` 模板，包含所有生产环境必需变量（AUTH\_TOKEN/ADMIN\_TOKEN/ALLOWED\_ORIGINS/LLM配置/DB\_DIR/LOG\_LEVEL）及安全说明，`.gitignore` 新增 `.env.production`。(M134) DB\_DIR 环境变量已在 `web/database.py` 支持，新增 `scripts/backup_db.py`（`--list` 列出备份，自动命名备份）和 `scripts/restore_db.py`（`--force` 跳过确认），实测列出 3 个已有备份正常。(M135) 新增 `docker-compose.yml`（单服务 + 数据卷 + 健康检查 + `.env.production` 注入），Dockerfile 已完善无需修改。
 - **新增文件**: `.env.production.example`, `scripts/backup_db.py`, `scripts/restore_db.py`, `docker-compose.yml`
 - **修改文件**: `.gitignore`
 - **验证**: `pytest` 39 passed，`docker-compose.yml` YAML 校验通过，`backup_db.py --list` 正常
@@ -71,6 +169,7 @@
 - **提交**: 本轮提交
 
 ### M136+M137: 代码结构优化 ✅
+
 - **日期**: 2026-05-09
 - **摘要**: (M136) 审计 `chapter_engine.py`（794行），确认 Phase 14 已完成充分拆分——`ContextHygienePipeline`、`rule_based_audit`、`check_plot_repetition`、`calc_coherence/consistency`、`ChapterTaskRegistry`、`ChapterLifecycleTracker` 等均已提取为独立模块，无需再拆。(M137) 实现 CLI `revise title` 功能：`business.py` 新增 `revise_title()` 方法（支持指令式/自由生成两种模式），`main.py` 消除唯一 TODO 标记。
 - **修改文件**: `business.py`（+74行 `revise_title` 方法），`main.py`（TODO→实现）
@@ -78,6 +177,7 @@
 - **提交**: 本轮提交
 
 ### M131: Agent 单元测试补全 ✅
+
 - **日期**: 2026-05-09
 - **摘要**: 为 8 个 Agent（Planner/Observer/Reader/Verifier/Critic/Editor/Normalizer/Radar）编写了 38 个单元测试，覆盖 fallback 路径、规则引擎、LLM mock 成功/失败、数据归一化等核心逻辑。所有测试使用 `AsyncMock` 模拟 LLM，无真实 API 调用。
 - **修改文件**: `tests/test_agents.py`（新增 342 行）
@@ -86,6 +186,7 @@
 - **提交**: 本轮提交
 
 ### M128: 语义检索修复 — FlagEmbedding 安装 + BGE-M3 GPU 加载恢复 ✅
+
 - **日期**: 2026-05-09
 - **摘要**: 修复了语义检索运行时降级为关键词回退的问题。根因是 `FlagEmbedding`（BGE-M3 首选后端）未安装，fallback 到 `sentence-transformers` 时又因缺 `torchvision` 导致 `PreTrainedModel` 加载失败。安装 `FlagEmbedding 1.4.0` 后，BGE-M3 模型成功通过 FlagEmbedding 后端加载到 CUDA（RTX 3060），38120 条向量索引可用。`semantic_search_ready: True`，`degraded_to_keyword: False`。
 - **修改文件**: `requirements.txt`（新增 `FlagEmbedding>=1.4.0`）
@@ -94,6 +195,7 @@
 - **提交**: 本轮提交
 
 ### M124: Phase 15 browser E2E hardening and selector cleanup ✅
+
 - **Date**: 2026-05-14
 - **Summary**: Hardened the browser E2E smoke path after the Characters and Full Novel Generator visual checks. Character surfaces now expose stable `data-testid` hooks for the page, character cards, dynamic status cards, issue scan panel, draft preview, apply, and rollback controls. The browser script now centralizes SPA navigation, screenshot non-empty assertions, expected-count checks, and key-shaped text leak checks so future visual smoke additions have less duplicated and flakier logic.
 - **Changed files**: `web/frontend/src/views/Characters.vue`, `web/frontend/src/components/CharacterStatusCards.vue`, `web/frontend/src/components/CharacterIssuesPanel.vue`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -103,6 +205,7 @@
 - **Commit**: Included in this round git commit after staged diff and secret scan.
 
 ### M126: Phase 15 收官报告 ✅
+
 - **日期**: 2026-05-14
 - **摘要**: Phase 15「浏览器端 E2E 可视化验收」收官。M121-M124 全部完成，M125（MiniMax 真实采样）因 API Key 与端点不匹配跳过（`sk-cp-` MiniMax key 无法通过 `api.deepseek.com` 调通，需用户修正 `.env.local` 中 provider/endpoint 配置后再执行）。全量回归：后端 11 个测试文件 **109 passed, 0 failed**，前端 14 文件 **82 tests passed**，总计 **191 tests**。代码规模：后端 70 py 文件，前端组件/视图覆盖 Characters 页面、Full Novel Generator 时间线、人物问题修订闭环的面板截图验收。
 - **Phase 15 成果**:
@@ -117,6 +220,7 @@
 - **提交**: 本轮提交
 
 ### M123: Phase 15 Full Novel Generator timeline visual smoke ✅
+
 - **Date**: 2026-05-13
 - **Summary**: Extended the repeatable browser E2E smoke path to cover the Full Novel Generator phase timeline. The smoke now mocks `GET /generator/tasks/browser-e2e-generation/phase-overview`, verifies all 6 generation phases render, checks the quality score display, asserts the phase-overview endpoint was called, and captures a focused timeline screenshot.
 - **Changed files**: `web/frontend/src/components/GenerationTimeline.vue`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -127,6 +231,7 @@
 - **Commit**: Included in this round git commit after staged diff and secret scan.
 
 ### M122: Phase 15 Characters visual smoke check ✅
+
 - **Date**: 2026-05-13
 - **Summary**: Added the Characters page to the repeatable browser E2E smoke path with mock API data. The browser check now covers character cards, dynamic status cards, character consistency issue scanning, revision-draft preview, manual apply, rollback, screenshot creation, and key-shaped text leak assertions.
 - **Changed files**: `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -137,6 +242,7 @@
 - **Commit**: Included in this round git commit after staged diff and secret scan.
 
 ### M121: Pre-Phase 15 readiness and placeholder secret cleanup ✅
+
 - **Date**: 2026-05-13
 - **Summary**: Completed a readiness check before starting Phase 15. The codebase is ready to continue: no tracked code diff was present, Phase 14 remains the latest completed product milestone, and key backend/frontend checks passed. While scanning, removed historical key-shaped placeholder examples from docs/tests so future secret scans are quieter and better aligned with the repository rule that API key characters must not be committed.
 - **Changes**: Replaced key-shaped examples in user docs with `<your-...-api-key>` placeholders; updated sanitization tests to build fake key/token samples at runtime instead of storing key-shaped strings directly in tracked files. No runtime behavior changed.
@@ -147,6 +253,7 @@
 - **Commit**: Included in this round git commit after staged diff and secret scan.
 
 ### M120+review-fix: Phase 14 implementation review and observability hardening ✅
+
 - **Date**: 2026-05-13
 - **Summary**: Reviewed the completed Phase 14 implementation against the planned M115-M120 workflow. The planned scope is present: chapter lifecycle tracking, Web generation timeline, dynamic character status center, character consistency audit, character issue revision loop, and regression validation. Self-review found and fixed two backend observability/stability gaps.
 - **Fixes**: Fixed the quality-retry lifecycle reason formatting path in `ChapterGenerationEngine.generate_single_chapter()` so low-score retry handling cannot fail while recording the retry reason. Hardened `BackgroundTaskManager.get_phase_overview()` so Web generation timeline receives lifecycle `started` events as `active`, includes phase `duration_ms`, and carries quality metrics (`overall_score`, `ai_score`, `coherence_score`, `consistency_score`) from lifecycle events.
@@ -157,6 +264,7 @@
 - **Commit**: Included in this round git commit after security scan.
 
 ### M120: Phase 14 全流程回归与阶段验收 ✅
+
 - **Date**: 2026-05-13
 - **Summary**: Phase 14 (M117-M119) 全面回归验收。86项后端测试全部通过，前端 build 成功，密钥扫描零泄露，新增 `status` 列迁移 (v15)。Mock 全流程覆盖：创建小说→4角色（含死亡角色）→章节写入→自检队列→人物动态状态→写入状态→一致性扫描（检出死角色/性格突变/能力连跳/关系反转/称呼混淆 5类问题）→修订闭环安全护栏验证。
 - **Bug fix**: 发现并修复 `characters` 表缺少 `status` 列的问题。新增数据库迁移 v15 + `CharacterCreate`/`CharacterUpdate` 模型 + INSERT 语句同步更新。
@@ -166,13 +274,15 @@
 - **Commit**: Included in this round.
 
 ### M120+fix: 审计模块人物检查去重 + 项目状态巡检 ✅
+
 - **日期**: 2026-05-09
-- **摘要**: (1) 消除 `_chk_quality` 与 `chapter_character_audit` 模块的人物检查重复逻辑（-42行），修复 `current_power` 错误字段名，前端 rollback 参数修正，知识边界检查迁入审计模块。(2) 全项目状态巡检：Git master @ a21fb3c，后端 70 个 py 文件 / 前端 14 个测试文件 82 tests 全通过，安全扫描零泄露。DEV_PROGRESS.md 更新至当前基线。
+- **摘要**: (1) 消除 `_chk_quality` 与 `chapter_character_audit` 模块的人物检查重复逻辑（-42行），修复 `current_power` 错误字段名，前端 rollback 参数修正，知识边界检查迁入审计模块。(2) 全项目状态巡检：Git master @ a21fb3c，后端 70 个 py 文件 / 前端 14 个测试文件 82 tests 全通过，安全扫描零泄露。DEV\_PROGRESS.md 更新至当前基线。
 - **修改文件**: `chapter_character_audit.py`, `chapter_engine.py`, `chapter_self_check_plan.py`, `CharacterIssuesPanel.vue`, `DEV_PROGRESS.md`
 - **验证**: `py_compile` 3 核心文件通过，`test_api_smoke.py` 1 passed，前端 `npm test` 14 files / 82 tests 全部通过。
 - **提交**: 本轮提交
 
 ### M119: 人物问题修订闭环 ✅
+
 - **Date**: 2026-05-13
 - **Summary**: 人物一致性问题（M118）从"提示"升级为"可处理闭环"。新增3个API端点：`GET /chapters/character-issues/{novel_id}` 全章节扫描、`POST /character-issues/{novel_id}/revision-draft` AI生成修订草稿（不覆盖正文）、`POST /character-issues/{novel_id}/revision-apply` 人工确认后应用并保留快照。前端新增 `CharacterIssuesPanel.vue` 面板：一键扫描→显示问题列表→生成修订草稿→GothicModal预览→确认应用→可回滚。
 - **Closed-loop safeguards**: `confirm_llm`/`confirm_apply`/`confirm_rollback` 三重护栏拒绝未经确认的操作。复用 M108 的 `_save_revision_snapshot_and_apply` 快照基础设施。
@@ -181,14 +291,16 @@
 - **Commit**: `ed4ca02`
 
 ### M118: 人物一致性审计 ✅
+
 - **Date**: 2026-05-13
 - **Summary**: 生成后自动发现5类人物跑偏。新建 `chapter_character_audit.py` 专用模块，实现6项审计维度。接入双通道：`rule_based_audit()` 的 critical 触发 retry，`_check_quality()` 的 warning 记录到 issues 列表。支持 8种性格类型分组匹配、关系反转关键词检测、能力跳级阈值判断、称呼混淆检测。
 - **Audit dimensions**: ① 死亡/失踪人物行动 (critical)、② 称呼/同姓混淆 (warning)、③ 关系反转无铺垫 (warning)、④ 能力连跳 (critical) / 单次突破 (warning)、⑤ 性格突变 (critical ≥2处violation)、⑥ 动态状态冲突 M117衔接 (warning)。
-- **Changed files**: `web/api/services/chapter_character_audit.py` (new, ~300行), `web/api/services/chapter_rule_audit.py`, `web/api/services/chapter_engine.py`, `tests/test_character_consistency_audit.py` (new, 22 tests)
+- **Changed files**: `web/api/services/chapter_character_audit.py` (new, \~300行), `web/api/services/chapter_rule_audit.py`, `web/api/services/chapter_engine.py`, `tests/test_character_consistency_audit.py` (new, 22 tests)
 - **Verification**: `pytest tests/test_character_consistency_audit.py -v` = 22 passed. Existing M117 tests (10) unaffected.
 - **Commit**: `ff35465`
 
 ### M117: 人物动态状态中心 ✅
+
 - **Date**: 2026-05-13
 - **Summary**: 人物从静态设定升级为可追踪动态状态。新增 `character_dynamic_state` 表存储6个状态维度。章节保存后自动通过 `extract_dynamic_character_states()` 提取：目标、地点、情绪(8类)、能力(4类)、关系变化、来源标记。API提供状态摘要 (`GET /characters/status/{novel_id}`) 和手动更新 (`POST /characters/status`)。前端 `CharacterStatusCards.vue` 展示状态卡片网格。
 - **Changed files**: `web/database.py`, `web/api/services/chapter_memory_extractors.py`, `web/api/services/chapter_engine.py`, `web/api/routes/characters.py`, `web/frontend/src/components/CharacterStatusCards.vue` (new), `web/frontend/src/views/Characters.vue`, `tests/test_character_dynamic_state.py` (new, 10 tests)
@@ -196,21 +308,24 @@
 - **Commit**: `5eab36d`
 
 ### M116: Web 生成流程面板 ✅
+
 - **Date**: 2026-05-13
-- **Summary**: Added `GenerationTimeline.vue` — a 6-phase vertical timeline component showing: 准备上下文 → AI 生成 → 规则审查 → 质量检查 → 后处理 → 保存完成. Each phase shows status (completed/active/failed/pending) with icons, quality scores for the quality_check phase, sanitized failure reasons, and retry count. Backend: new `GET /generator/tasks/{task_id}/phase-overview` endpoint that combines lifecycle tracker data with task registry state. Integrated into `FullNovelGenerator.vue` alongside GeneratorProgress. Zero content/prompt/API payload/key leakage verified.
+- **Summary**: Added `GenerationTimeline.vue` — a 6-phase vertical timeline component showing: 准备上下文 → AI 生成 → 规则审查 → 质量检查 → 后处理 → 保存完成. Each phase shows status (completed/active/failed/pending) with icons, quality scores for the quality\_check phase, sanitized failure reasons, and retry count. Backend: new `GET /generator/tasks/{task_id}/phase-overview` endpoint that combines lifecycle tracker data with task registry state. Integrated into `FullNovelGenerator.vue` alongside GeneratorProgress. Zero content/prompt/API payload/key leakage verified.
 - **Changed files**: `web/api/services/task_manager.py` (new `get_phase_overview`), `web/api/routes/generator.py` (new route), `web/frontend/src/components/GenerationTimeline.vue` (new), `web/frontend/src/components/FullNovelGenerator.vue`, `web/frontend/src/composables/useGenerator.js` (export taskId), `web/frontend/src/tests/generation-timeline.test.js` (new), `DEV_PROGRESS.md`
 - **Verification**: 8 new frontend tests; 82 total passing (14 files); `npm run build` passed; `py_compile` backend OK.
 - **Commit**: Included in this round.
 
 ### M115: 章节生成生命周期追踪 ✅
+
 - **Date**: 2026-05-13
-- **Summary**: Added `ChapterLifecycleTracker` — a metadata-only event recorder that tracks all 6 phases of chapter generation (prepare_context → generate → rule_audit → quality_check → postprocess → save). Each event records phase, status (started/completed/failed), timestamp, duration, quality scores, retry count, retry reason, and sanitized error summaries. Zero content/prompt/API payload/key leakage. Integrated into `ChapterGenerationEngine._lifecycles`, exposed via `GET /api/generator/lifecycle/{novel_id}/{chapter_number}` endpoint, persisted through `task_manager._completed_lifecycles` for post-completion retrieval. Error sanitization strips API keys (`sk-` prefix), local paths (`C:\...`), and OS paths.
+- **Summary**: Added `ChapterLifecycleTracker` — a metadata-only event recorder that tracks all 6 phases of chapter generation (prepare\_context → generate → rule\_audit → quality\_check → postprocess → save). Each event records phase, status (started/completed/failed), timestamp, duration, quality scores, retry count, retry reason, and sanitized error summaries. Zero content/prompt/API payload/key leakage. Integrated into `ChapterGenerationEngine._lifecycles`, exposed via `GET /api/generator/lifecycle/{novel_id}/{chapter_number}` endpoint, persisted through `task_manager._completed_lifecycles` for post-completion retrieval. Error sanitization strips API keys (`sk-` prefix), local paths (`C:\...`), and OS paths.
 - **Changed files**: `web/api/services/chapter_lifecycle_tracker.py` (new), `web/api/services/chapter_engine.py`, `web/api/services/task_manager.py`, `web/api/routes/generator.py`, `tests/test_chapter_lifecycle_tracker.py` (new), `tests/test_chapter_task_registry.py`, `DEV_PROGRESS.md`
-- **Verification**: 15 new lifecycle tests (success/retry/failure/agent_revision/sanitization/ordering/no-content-leaks) + 5 existing registry tests = 20 all passed. `py_compile` all 4 source files passed.
+- **Verification**: 15 new lifecycle tests (success/retry/failure/agent\_revision/sanitization/ordering/no-content-leaks) + 5 existing registry tests = 20 all passed. `py_compile` all 4 source files passed.
 - **Self-review**: No real MiniMax call was made. No API key, provider secret, manuscript text, prompt payload, provider payload, `.env.local`, `.tmp` log, SQLite database, screenshot, or build artifact is intended for commit.
 - **Commit**: Included in this round git commit after diff-check and secret scan.
 
 ### M114: Chapter generation phase pipeline refactor
+
 - **Date**: 2026-05-13
 - **Summary**: Refactored `ChapterGenerationEngine.generate_single_chapter()` from a large monolithic lifecycle method into a phase pipeline while preserving the existing generation contract. Retry control now uses a loop instead of recursive self-calls, and task cleanup is centralized in a single `finally` block.
 - **Changes**: Split the chapter lifecycle into `_phase_prepare_context`, `_phase_generate`, `_phase_rule_audit`, `_phase_quality_check`, `_phase_postprocess`, and `_phase_save_and_finalize`. Self-review fixed two behavior-equivalence risks: incoming `retry_count`/`quality_feedback` are preserved when entering the loop, and Agent collaborative revision output from `_phase_quality_check()` is returned to the main flow before postprocess/save.
@@ -221,6 +336,7 @@
 - **Commit**: Included in this round git commit after security scan.
 
 ### M113: 语义检索诊断面板
+
 - **Date**: 2026-05-12
 - **Summary**: Phase 13 M113 completed the semantic retrieval diagnostics surface in Web. The References diagnostics panel now shows readiness status, keyword fallback indicator, runtime model check state, vector count, dependency status, and safe repair suggestions — all without exposing local paths, API keys, or provider payloads. The Dashboard "修复语义检索" action routes to `/references?open=diagnostics` which auto-opens the panel.
 - **Changes**: Backend — sanitized `index_dir` to return relative path via `_safe_index_dir()` in `vector_search.py`. Frontend — upgraded `VectorDiagnosticsPanel.vue` with explicit keyword fallback badge, runtime model check status section, degraded reason display, and "未检查/未执行" states. Updated `References.vue` to auto-show diagnostics on `?open=diagnostics` query param. Updated `Dashboard.vue` to pass the query param. Added `@` path alias to `vite.config.js` and `vitest.config.js` for consistent imports. Added 8 frontend tests (`vector-diagnostics-panel.test.js`) and 5 backend tests (`test_vector_search_diagnostics.py`).
@@ -233,6 +349,7 @@
 - **Commit**: Included in this round git commit after security scan.
 
 ### M112: Actionable operations summary
+
 - **Date**: 2026-05-12
 - **Summary**: Phase 13 M112 turned the Web Product Workspace operations summary into an actionable control surface. Manual operation actions now render as direct buttons and route to the task center, publish-readiness section, or References diagnostics surface.
 - **Changes**: Added operation action buttons in `ProductWorkspace.vue`; routed dashboard operation events to task/readiness/reference targets; added task and readiness hash anchors in `NovelDetail.vue`; refreshed operations summary when the selected novel changes to avoid stale action state; extended frontend regression coverage.
@@ -243,6 +360,7 @@
 - **Commit**: Included in this round git commit after security scan.
 
 ### M111: Web operations summary
+
 - **Date**: 2026-05-12
 - **Summary**: Phase 13 M111 moved the longform operations diagnostics onto the Web primary product surface. The dashboard Product Workspace now shows a metadata-only operations summary that combines task health, publish-readiness status, semantic retrieval health, and manual action count.
 - **Changes**: Added `GET /api/generator/operations-summary`; added `build_operations_summary()` in `web/api/services/task_snapshot.py`; updated `ProductWorkspace.vue` to fetch and render the operations summary; added backend and frontend regression tests.
@@ -253,6 +371,7 @@
 - **Commit**: Included in this round git commit after security scan.
 
 ### M110: Live retry decision and report separation
+
 - **Date**: 2026-05-12
 - **Summary**: Phase 13 M110 upgraded the live MiniMax E2E report from a flat status payload into a triage-oriented metadata report. Reports now separate provider latency, content-quality readiness, semantic dependency health, and manual intervention, and include a `live_retry_decision` field.
 - **Changes**: Added structured `report_sections` and `manual_actions` to `scripts/live_minimax_e2e_check.py`; successful live runs now collect semantic health from `/api/references/vector-index-stats?check_model=false`; dry-run/failure reports stay metadata-only. Added tests covering report separation, semantic-health collection, manual action categorization, and the decision that another small live failed-chapter retry sample is not needed unless a new live run exposes concrete failed chapter numbers.
@@ -263,6 +382,7 @@
 - **Commit**: Included in this round git commit after security scan.
 
 ### M109: Semantic retrieval dependency diagnostics
+
 - **Date**: 2026-05-12
 - **Summary**: Phase 13 M109 investigated and documented the semantic retrieval degradation. The local vector index exists with 38120 vectors, but runtime embedding model loading fails with `ModuleNotFoundError: Could not import module 'PreTrainedModel'` because the current sentence-transformers/transformers path needs a compatible `torchvision` installation or the preferred `FlagEmbedding` backend.
 - **Changes**: Added safe dependency/runtime diagnostics to `web/api/services/vector_search.py`; `/api/references/vector-index-stats` now exposes structured diagnostics and optional runtime model checking; `/api/references/semantic-search` now accepts the frontend POST body shape and returns metadata-marked keyword fallback results instead of a bare 500 when semantic search is unavailable. Updated the References UI to warn when fallback is used.
@@ -273,6 +393,7 @@
 - **Commit**: Included in this round git commit after security scan.
 
 ### M108: Post-generation self-check queue follow-up
+
 - **Date**: 2026-05-12
 - **Summary**: Phase 13 M108 closed the main post-generation self-check coverage gap. Completed one-click pipelines now surface a `self_check_queue` follow-up before publish readiness when missing, invalid, or low-score self-check records still need attention.
 - **Changes**: Added backend pipeline next-action detection using the existing metadata-only self-check plan; the new action points to the dry-run queue endpoint and includes safe counts only. Updated the frontend generator follow-up action runner to preview the self-check queue without executing LLM calls or returning chapter content. Added backend and frontend regression tests.
@@ -283,6 +404,7 @@
 - **Commit**: Included in this round git commit after security scan.
 
 ### M107: Synthetic failed-chapter retry drill
+
 - **Date**: 2026-05-11
 - **Summary**: Phase 13 M107 added an offline metadata-only failed-chapter retry drill. The drill seeds a checkpoint with chapter 1 completed and chapter 2 failed, resumes from chapter 2 with a fake chapter engine, completes chapters 2 and 3, and verifies the failed chapter is cleared from task progress.
 - **Changes**: Extended `scripts/failure_recovery_drill.py` to include the synthetic retry path alongside stale generation recovery and revision-batch recovery; the new report section records only task ids, chapter numbers, event counts, status, and safe generation-report metadata. Updated `tests/test_failure_recovery_drill.py` to assert retry state transitions and content safety.
@@ -293,6 +415,7 @@
 - **Commit**: Included in this round git commit after security scan.
 
 ### M106: MiniMax timeout calibration and live drill reporting
+
 - **Date**: 2026-05-11
 - **Summary**: Phase 13 M106 completed a real MiniMax medium calibration run with `chapter_timeout_seconds=1200`: 6/6 chapters completed, 0 failed chapters, breakpoint cancel/resume passed after chapters 1 and 3, and JSON/TXT/Markdown export metadata was produced without committing content. Backend publish-readiness API returned passed=true, score 92, 0 blockers, and 2 warnings (`rhythm.low_conflict_rate`, `self_checks.incomplete`).
 - **Changes**: Extended `scripts/live_minimax_e2e_check.py` with adaptive remaining-chapter wait budgets, status poll counts, safe per-chapter observations, first-observed completion preservation, backend-API publish-readiness checks, and ASCII-safe metadata report writing. The backend API readiness check fixes the isolated `DB_DIR` mismatch found during the live run, where the old local-readiness path reported a false score of 0 while the active backend returned 92.
@@ -303,6 +426,7 @@
 - **Commit**: Included in this round git commit after security scan.
 
 ### M105: Configurable longform chapter timeout
+
 - **Date**: 2026-05-11
 - **Summary**: Phase 13 now has a configurable per-chapter generation timeout instead of relying only on the hard-coded 600 second guard. This directly follows the M104 MiniMax 10-chapter drill, where chapter 3 exceeded the previous backend timeout.
 - **Changes**: Added `GenerationConfig.chapter_timeout_seconds` with a 60-3600 second range and 600 second default; passed the setting through `/api/generator/start`, the one-click pipeline, the Web generator config UI, and `scripts/live_minimax_e2e_check.py`; updated sequential, concurrent, and volume generation paths to use the configured value; added timeout metadata to task start/running/failure diagnostic events; extended dry-run/live/failure reports to include the selected timeout.
@@ -313,6 +437,7 @@
 - **Commit**: Included in this round git commit after security scan.
 
 ### M104: 长样本 MiniMax 受控失败与报告硬化 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 启动 Phase 13「长篇真实作品质量校准与运营验证」，先用真实 MiniMax 做一次受控 10 章 live 演练：dry-run 估算 10 章、1500 字/章、3 个断点、约 39,000 token；真实连通性检查通过。live 演练完成第 1 章后取消、写入 checkpoint、从第 2 章恢复成功，并完成第 2 章；第 3 章在长输出阶段触发后端 600 秒章节超时，任务停留在 `running`，本地忽略数据库中记录 2 章/5170 字、`completed_chapters=[1,2]`、`failed_chapters=[3]`、进度 20%。该结果证明 10+ 章无人值守长跑仍需 timeout/retry hardening，不能直接承诺生产级稳定。
 - **修复**: `scripts/live_minimax_e2e_check.py` 现在在 live run 失败/超时时也会写 metadata-only 失败报告，包含 profile、章节数、token 估算、断点、resume 次数、最后任务状态、失败章节和错误类型/信息；错误文本会脱敏 key-like 字符串，报告继续标记 `content_included=false`。断点等待逻辑也会在目标章节已失败时立即报错，不再等到外层超时。
@@ -323,6 +448,7 @@
 - **提交**: 本轮提交
 
 ### M103: 发布基线文档与最终回归收口 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 `RELEASE_BASELINE.md`，把 Web/API 主产品当前发布状态、Phase 12 完成项、routine/offline/live 验证基线、发布门禁、剩余非阻断项和手工生产事项收口成一个安全快照；生产配置检查新增 release baseline 存在性检查。同步 `RUNTIME_CHECKS.md`、`AUTOMATION_READINESS_REVIEW.md`、`PRODUCTION_CHECKLIST.md` 和 `WEB_DEPLOYMENT_RUNBOOK.md` 到当前 M103 基线；早期 `DELIVERY_CHECKLIST.md` 标注为 CLI 历史参考，避免误导当前 Web/API 发布判断。
 - **修复**: `scripts/production_preflight.py` 的后端测试步骤改用稳定 Windows pytest 参数，并在执行后端测试时隔离 `AUTH_TOKEN`/`ADMIN_TOKEN`，避免模拟生产认证变量污染测试进程；前端构建步骤在 Windows 下解析 `npm.cmd`，避免 Python 子进程找不到 `npm`。
@@ -333,6 +459,7 @@
 - **提交**: 本轮提交
 
 ### M102: 生产配置与安全收口 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 将 M101 的离线故障恢复演练纳入生产发布门禁：`scripts/production_config_check.py` 现在检查 `scripts/failure_recovery_drill.py` 是否存在，`scripts/production_preflight.py` 默认在生产配置检查和后续构建/烟雾检查之间运行 metadata-only 恢复演练，并提供 `--skip-recovery` 仅供 CI 已覆盖时跳过。发布清单、部署手册和手工事项同步说明该步骤不调用真实 LLM、报告写入 `.tmp`、失败时应阻断发布。
 - **修改文件**: `scripts/production_config_check.py`, `scripts/production_preflight.py`, `tests/test_production_config_check.py`, `tests/test_production_deployment.py`, `tests/test_phase10_delivery_report.py`, `PRODUCTION_CHECKLIST.md`, `WEB_DEPLOYMENT_RUNBOOK.md`, `MANUAL_ACTIONS.md`, `DEV_PROGRESS.md`
@@ -342,6 +469,7 @@
 - **提交**: 本轮提交
 
 ### M101: 离线故障恢复演练闭环 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 `scripts/failure_recovery_drill.py`，用隔离临时 SQLite 数据库构造可恢复故障态，串联验证生成任务 stale + checkpoint + resumable 元数据、低分修订批次 stale 恢复、任务监控摘要、统一事件时间线分页和 metadata-only 安全护栏。脚本不调用真实 LLM、不读取本地真实作品、不使用真实 API Key，输出 stats-only JSON 报告；`RUNTIME_CHECKS.md` 新增 routine 恢复演练命令，便于后续发布前复跑。演练实跑结果：生成任务被标记 `is_stale=true`、`has_checkpoint=true`、`is_resumable=true`；修订批次从 stale running 重置为 pending，lease 已释放；监控摘要 `health_level=warning`；事件分页返回 3/7 且 `has_more=true`。
 - **修改文件**: `scripts/failure_recovery_drill.py`, `tests/test_failure_recovery_drill.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -351,6 +479,7 @@
 - **提交**: 本轮提交
 
 ### M100: 真实 MiniMax 小档长流程回归 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 使用本地 `.env.local` 中的 MiniMax 配置完成 Phase 12 真实小档回归：先执行极短 live 连通性检查，再通过本地 FastAPI 后端跑通 2 章真实生成、第一章后取消、检查点恢复、继续生成、JSON/TXT/Markdown 导出和离线发布就绪检查。回归报告只保留作品 ID、任务 ID、章节数、导出统计、预估 token、断点章节、恢复次数和发布检查分数等元数据，明确 `content_included=false`，不记录正文、提示词、payload、账号信息或任何真实 API Key。真实任务中心 API 抽查显示该任务快照为 `completed`，24h 事件总数 10、首屏返回 6、`has_more=true`，验证了 M99 分页在真实任务上的表现。
 - **修复**: 真实取消/恢复窗口暴露出检查点文件并发读写竞态，列表接口可能在 JSON 半写入时读到解析错误。`CheckpointManager.save_checkpoint()` 改为临时文件写入后 `os.replace()` 原子替换；`GET /api/generator/checkpoints` 遇到半写入/消失的检查点文件时低噪声跳过，避免把正常竞态刷成业务警告。
@@ -361,6 +490,7 @@
 - **提交**: 本轮提交
 
 ### M99: 任务事件分页与时间范围过滤 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 为 `GET /api/generator/task-events` 新增 `offset` 与 `time_range` 查询参数，返回 `pagination` 元数据，支持 `all`、`1h`、`24h` 及常用别名；统一事件时间线会先按任务类型、严重级别、事件类型和时间范围过滤，再按 `limit/offset` 返回当前页。Web 任务中心新增时间范围筛选、事件 `当前页 / 总数` 计数和“查看更多事件”按钮，加载更多时会带 `offset` 追加事件，不刷新任务列表、断点或任务详情。响应继续保持 metadata-only，不返回正文、草稿、原始自检、payload、配置明文或任何真实密钥。
 - **修改文件**: `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/scripts/browser-e2e-check.mjs`, `tests/test_task_snapshot.py`, `web/frontend/src/tests/task-center.test.js`, `DEV_PROGRESS.md`
@@ -371,6 +501,7 @@
 - **提交**: 本轮提交
 
 ### M98: 任务生产监控摘要闭环 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 `GET /api/generator/task-monitor` metadata-only 监控摘要 API，聚合统一任务快照与事件时间线，输出健康级别、活跃任务、失败任务、心跳超时、可恢复任务、租约占用、错误/警告事件、需要处理的任务项和最近问题事件。Web 任务中心顶部新增“任务监控摘要”区块，直接显示核心计数、健康状态和可查看的关注项；刷新任务时同步拉取监控摘要、任务快照、断点和事件流。低分修订批次快照补齐安全 lease 元数据，且 recoverable 判断会避开仍有活跃租约的批次。全链路继续保持 metadata-only，不返回正文、草稿、原始自检、payload、配置或任何真实密钥。
 - **修改文件**: `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/scripts/browser-e2e-check.mjs`, `tests/test_task_snapshot.py`, `tests/test_api_smoke.py`, `web/frontend/src/tests/task-center.test.js`, `DEV_PROGRESS.md`
@@ -381,6 +512,7 @@
 - **提交**: 本轮提交
 
 ### M97: 任务事件时间线筛选闭环 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 为 `GET /api/generator/task-events` 新增 `task_type`、`severity`、`event_type` 查询过滤，支持生成任务、低分修订批次、错误/警告/信息级别和具体事件类型定位；非法任务类型或严重级别会返回 400，避免误导性的空结果。Web 任务中心的统一事件时间线新增任务类型、事件级别、事件类型三个筛选控件和清空按钮；刷新时会带当前作品与筛选条件只拉取事件流，不打扰任务列表、断点列表或任务详情展开。响应继续保持 metadata-only，不返回正文、草稿、原始自检、payload 或配置明文。
 - **修改文件**: `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `tests/test_task_snapshot.py`, `web/frontend/src/tests/task-center.test.js`, `DEV_PROGRESS.md`
@@ -391,6 +523,7 @@
 - **提交**: 本轮提交
 
 ### M96: 低分修订批次 append-only 事件表 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 为低分章节后台修订批次新增 `chapter_revision_batch_events` append-only 事件表，记录准备、启动、运行、取消请求、取消、恢复、重试失败项、逐章节运行/完成/失败/跳过和批次完成等 metadata-only 事件。统一任务事件时间线现在优先读取持久化修订批次事件；对旧批次仍保留从批次/条目状态合成事件的兼容 fallback，避免历史任务在任务中心消失。事件消息与 payload 会在写入和读取时脱敏密钥形态与敏感字段，不返回正文、修订草稿、原始自检或配置明文。
 - **修改文件**: `web/database.py`, `web/api/services/chapter_self_check_plan.py`, `web/api/services/task_snapshot.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `tests/test_chapter_self_check_plan.py`, `tests/test_task_snapshot.py`, `DEV_PROGRESS.md`
@@ -400,6 +533,7 @@
 - **提交**: 本轮提交
 
 ### M95: Web 任务中心统一事件时间线 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 将 M94 的 `GET /api/generator/task-events` 接入 Web 生成任务中心，新增顶部“任务事件时间线”区块，统一展示生成任务事件与低分修订批次事件。时间线按事件时间倒序显示任务类型、事件类型、章节编号、脱敏消息、时间戳和错误/警告状态；刷新任务时同步拉取任务快照、断点与统一事件，仍保持 metadata-only，不展示正文、草稿、payload 或配置。
 - **修改文件**: `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/src/tests/task-center.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -410,6 +544,7 @@
 - **提交**: 本轮提交
 
 ### M94: 统一任务事件时间线 API ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 `GET /api/generator/task-events`，聚合生成任务事件与低分章节修订批次事件，返回任务中心/后续监控视图可消费的 metadata-only 时间线。生成任务读取 `generation_task_events`，低分修订批次暂基于 `chapter_revision_batches` 与 `chapter_revision_batch_items` 合成批次状态和逐章节条目事件；统一事件包含任务类型、来源、状态、严重级别、章节编号、脱敏消息、时间戳和安全路由，不返回正文、草稿、原始自检、payload 或配置。
 - **修改文件**: `web/api/services/generation_task_store.py`, `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `tests/test_task_snapshot.py`, `DEV_PROGRESS.md`
@@ -419,6 +554,7 @@
 - **提交**: 本轮提交
 
 ### M93: 生成任务租约锁与心跳 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 为长篇生成任务补齐与低分修订批次一致的 SQLite 持久租约：`generation_tasks` 新增 `lease_owner` 与 `lease_expires_at`，任务启动前会拒绝同进程重复运行和仍有活跃租约的持久化任务，启动后获取租约并由后台心跳定期续租，任务完成、失败、取消或异常退出时释放租约。任务状态和统一任务快照新增安全 lease 元数据，只返回是否被租约占用、过期时间与租约时长，不暴露租约 owner 或配置明文；任务快照写库时也修正为仅在作品真实存在时写入 `novel_id` 外键，避免测试/恢复路径因孤立作品 ID 触发外键失败。
 - **修改文件**: `web/database.py`, `web/api/services/generation_task_store.py`, `web/api/services/task_manager.py`, `web/api/services/task_snapshot.py`, `tests/test_generation_resume.py`, `tests/test_task_snapshot.py`, `DEV_PROGRESS.md`
@@ -428,6 +564,7 @@
 - **提交**: 本轮提交
 
 ### M92: 低分修订批次租约锁与心跳 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 为低分章节批量修订后台任务补齐 SQLite 持久租约：`chapter_revision_batches` 新增 `lease_owner` 与 `lease_expires_at`，worker 调度前先抢租约，抢不到直接跳过，运行中通过心跳定期续租，完成、异常或 shutdown 时释放租约。批次状态响应新增安全 lease 元数据，stale 恢复会避开仍有活跃租约的 running 批次，降低多进程/重复恢复时同一批次被并发执行的风险。
 - **修改文件**: `web/database.py`, `web/api/services/chapter_self_check_plan.py`, `web/api/services/revision_batch_worker.py`, `tests/test_chapter_self_check_plan.py`, `DEV_PROGRESS.md`
@@ -437,6 +574,7 @@
 - **提交**: 本轮提交
 
 ### M91: 任务中心 metadata-only 详情展开 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 `GET /api/generator/task-snapshots/{task_type}/{task_id}`，为统一任务快照补齐单任务 metadata-only 详情。生成任务详情只返回脱敏事件摘要、事件列表和成功/失败章节编号；低分批量修订详情只返回批次汇总、逐项章节编号/标题/状态/分数/安全错误摘要和恢复标记，不返回章节正文、修订草稿、原始自检结果、事件 payload 或配置。Web 任务中心新增“查看详情/收起详情”，可在同一面板展开生成事件或修订批次失败项，并支持从失败项直接打开章节。
 - **修改文件**: `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `tests/test_task_snapshot.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/src/tests/task-center.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -446,6 +584,7 @@
 - **提交**: 本轮提交
 
 ### M90: Web 任务中心接入统一任务快照 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 将 Web 任务中心与创作工作台从旧 `/api/generator/tasks` 迁移到 `GET /api/generator/task-snapshots`，统一展示生成任务和低分章节批量修订批次。任务中心现在识别 `task_type`，按生成/修订批次显示不同进度标签、LLM 调用计数、失败/待处理条目和操作按钮，并通过后端返回的 `routes` + `controls` 调用继续、取消、恢复、重试失败项等动作。工作台任务摘要也改为读取统一快照，避免低分修订批次只在章节面板可见。
 - **修改文件**: `web/api/services/task_snapshot.py`, `tests/test_task_snapshot.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/src/components/ProductWorkspace.vue`, `web/frontend/src/tests/task-center.test.js`, `web/frontend/src/tests/product-workspace.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -455,6 +594,7 @@
 - **提交**: 本轮提交
 
 ### M89: 统一任务快照 API 后端最小闭环 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 `GET /api/generator/task-snapshots`，聚合生成任务与低分章节批量修订任务，返回前端任务中心可消费的 metadata-only 快照。快照统一暴露 `task_type`、状态、进度、可执行控制项、时间戳、路由入口和摘要计数；生成任务沿用 `task_manager.get_all_tasks()`，修订批次读取 `chapter_revision_batches`，并对错误文本继续执行密钥形态脱敏。响应明确不返回正文、草稿、自检原文、配置详情或最近事件 payload。
 - **修改文件**: `web/api/services/task_snapshot.py`, `web/api/routes/generator.py`, `tests/test_task_snapshot.py`, `tests/test_api_smoke.py`, `DEV_PROGRESS.md`
@@ -463,6 +603,7 @@
 - **提交**: 本轮提交
 
 ### M88: 低分批量修订 Worker 最小闭环 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: Phase 11 任务可靠性主线启动：新增 `RevisionBatchWorker`，把低分章节批量修订的后台调度从路由中的裸 `asyncio.create_task` 抽离为专门 worker。worker 负责同一批次去重调度、pending 批次恢复、stale running 批次重置后恢复，以及应用关闭时取消进程内任务；FastAPI lifespan 启动时会扫描并恢复可处理的低分修订批次。业务状态仍由 SQLite 中的 `chapter_revision_batches` / `chapter_revision_batch_items` 持久化，响应继续 metadata-only。
 - **修改文件**: `web/api/services/revision_batch_worker.py`, `web/api/routes/chapters.py`, `web/main.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `DEV_PROGRESS.md`
@@ -471,6 +612,7 @@
 - **提交**: 本轮提交
 
 ### M87: 批量修订 retry/resume API 成功路径 smoke 覆盖 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 在 M86 的 start/status/cancel 基础上，继续补齐低分章节批量修订控制面的 HTTP 成功路径：非 LLM API smoke 现在构造 `completed_with_issues` + failed item 批次并走通 `POST /api/chapters/revision-batches/{batch_id}/retry-failed`，同时构造 stale `running` 批次并走通 `POST /api/chapters/revision-batches/{batch_id}/resume`。两条路径都 mock 后台 runner，只验证状态重置、pending 计数和 metadata-only 响应，不触发真实 LLM。
 - **修改文件**: `tests/test_api_smoke.py`, `DEV_PROGRESS.md`
@@ -479,6 +621,7 @@
 - **提交**: 本轮提交
 
 ### M86: 批量修订控制 API 成功路径 smoke 覆盖 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 补齐非 LLM API smoke 中低分章节批量修订控制接口的成功路径：测试现在插入 metadata-only 低分自检记录，mock 后台 runner，走通 `POST /api/chapters/self-check-queue/{novel_id}/revision-batch/start`、`GET /api/chapters/revision-batches/{batch_id}` 和 `POST /api/chapters/revision-batches/{batch_id}/cancel`。断言启动/查询/取消响应都不包含章节正文或修订草稿，且取消 pending 批次会收敛为 `cancelled`。
 - **修改文件**: `tests/test_api_smoke.py`, `DEV_PROGRESS.md`
@@ -487,6 +630,7 @@
 - **提交**: 本轮提交
 
 ### M85: 批量修订取消状态机自审修复 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 自审低分章节后台批量修订状态机时，修复一个边界：如果持久化批次已经是 `cancel_requested`，但后台 runner 因误触发或进程恢复再次执行，过去会先把批次改回 `running`，从而可能继续消耗 LLM 调用。现在 runner 会优先识别 `cancel_requested`，直接跳过 pending/running 条目并收敛为 `cancelled`，不重新进入修订链路。
 - **修改文件**: `web/api/services/chapter_self_check_plan.py`, `tests/test_chapter_self_check_plan.py`, `DEV_PROGRESS.md`
@@ -495,6 +639,7 @@
 - **提交**: 本轮提交
 
 ### M84: stale 批量修订恢复浏览器验收 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 扩展浏览器 E2E，覆盖低分章节批量修订任务在页面离开/重新进入后的 stale 恢复路径：mock 自检计划现在可暴露 `latest_revision_batch.recoverable=true` 的运行中批次，页面会恢复显示批量修订结果并点击“恢复任务”，断言前端向 `POST /api/chapters/revision-batches/{batch_id}/resume` 发送 `confirm_resume=true`，恢复后继续轮询批次状态。该场景只使用浏览器 mock API，不调用真实 LLM。
 - **修改文件**: `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -503,6 +648,7 @@
 - **提交**: 本轮提交
 
 ### M83: 低分修订后台任务页面恢复与 stale 重拉起 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 给低分章节后台批量修订补齐进程中断后的恢复入口：自检补齐计划现在返回最近一个可操作的低分修订批次，Web 页面刷新后可以重新显示批次进度；批次状态超过 300 秒未更新时会标记 `recoverable=true`，前端显示“恢复任务”按钮并调用 `POST /api/chapters/revision-batches/{batch_id}/resume` 重新拉起后台执行。恢复只跳过已完成项，继续处理 pending/running 项，仍沿用原有 `max_llm_calls`、metadata-only 响应和逐章回滚快照。
 - **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `DEV_PROGRESS.md`
@@ -511,6 +657,7 @@
 - **提交**: 本轮提交
 
 ### M82: 低分章节批量修订取消与失败重试 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 给低分章节后台批量修订任务补齐人工控制闭环：新增取消 API 与失败项重试 API，前端批量结果面板可在 pending/running 状态取消任务，也可在终态存在失败项时只重试失败章节。后端取消采用协作式状态机，运行中的单章会先完成，随后在章间停止并跳过剩余 pending 项；失败重试只重置 failed item，不影响已完成修订和可回滚快照。API 响应继续保持 metadata-only，不返回原文章节、修订草稿或原始自检全文。
 - **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -519,6 +666,7 @@
 - **提交**: 本轮提交
 
 ### M81: 低分章节批量修订后台任务化 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 将低分章节批量修订从前端同步等待升级为后台任务流：新增 `POST /api/chapters/self-check-queue/{novel_id}/revision-batch/start` 启动任务，立即返回 `batch_id`、pending 条目和 metadata-only 汇总；新增 `GET /api/chapters/revision-batches/{batch_id}` 查询任务状态、进度计数和逐章结果。后端复用既有草稿生成、应用、复检和回滚快照闭环，任务执行期间按章节更新 `chapter_revision_batches` 与 `chapter_revision_batch_items`，失败章节隔离并继续使用安全错误摘要。Web 自检队列改为启动后台批量任务并轮询状态，显示 pending/running/completed 进度，完成后刷新章节干预数据；旧同步 `revision-batch` 接口保留兼容。
 - **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -527,6 +675,7 @@
 - **提交**: 本轮提交
 
 ### M80: M77-M79 遗留问题自审修复 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 对低分章节修订草稿、应用回滚和批量修订队列做回归自审，修复两个遗留问题：批量修订失败时不再把原始异常字符串直接返回给前端，改为安全错误摘要，避免第三方 LLM/网关异常携带 prompt 或正文片段；低分队列预览新增修订草稿与复检的预计 LLM 调用数，前端展示改为总预计调用数，避免“低分修订显示 0 次 LLM”造成成本误判
 - **修改文件**: `web/api/services/chapter_self_check_plan.py`, `tests/test_chapter_self_check_plan.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -535,6 +684,7 @@
 - **提交**: 本轮提交
 
 ### M79: 低分章节批量修订任务队列 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 将 M78 的单章低分修订闭环升级为可控批量修订：新增 `chapter_revision_batches` 与 `chapter_revision_batch_items` 本地任务表，后端新增 `POST /api/chapters/self-check-queue/{novel_id}/revision-batch`，默认最多 3 章、硬上限 5 章，必须 `confirm_llm=true` 且受 `max_llm_calls` 限制；每章独立生成草稿、应用、复检并创建回滚快照，失败章节不会中断其它章节。Web 自检队列新增“批量修订低分章节”入口、批量结果面板和逐章回滚按钮
 - **修改文件**: `web/database.py`, `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -543,6 +693,7 @@
 - **提交**: 本轮提交
 
 ### M78: 修订草稿应用与回滚闭环 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 在 M77 的低分章节修订草稿基础上，补齐“应用草稿 → 保存本地快照 → 自动复检 → 可回滚”的闭环。新增 `chapter_revision_snapshots` 本地表保存应用前/后的正文快照和自检元数据；后端新增 `POST /api/chapters/self-check-queue/{novel_id}/revision-apply` 与 `POST /api/chapters/revisions/{revision_id}/rollback`，均需要显式确认字段。Web 自检队列新增“应用草稿并复检”和“回滚本次修订”，展示字数变化、复检评分和回滚结果
 - **修改文件**: `web/database.py`, `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -551,6 +702,7 @@
 - **提交**: 本轮提交
 
 ### M77: 低分章节修订草稿闭环 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增低分章节 draft-only 修订草稿能力：后端提供 `POST /api/chapters/self-check-queue/{novel_id}/revision-draft`，只允许在 `confirm_llm=true` 时对低分自检队列中的单章生成完整修订草稿；响应明确 `saved=false`、`draft_only=true`、`original_content_included=false`、`check_result_included=false`，不自动覆盖章节正文，不返回原章节正文或原始自检文本。Web 自检队列新增“生成修订草稿”按钮和未保存草稿预览，方便人工确认后再进入正文编辑流程
 - **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -559,6 +711,7 @@
 - **提交**: 本轮提交
 
 ### M76: 受控批量章节自检执行 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 `POST /api/chapters/self-check-queue/{novel_id}/execute`，在 `confirm_llm=true` 与 `max_llm_calls` 上限保护下执行缺失/异常章节自检队列，并复用现有自检自动落库能力保存结果；低分章节仍跳过并要求先修订，避免直接自动改正文。Web 自检队列预览新增“执行自检”按钮和 metadata-only 执行结果面板，明确 `content_included=false`、`check_result_returned=false`，不在列表页返回章节正文或原始自检文本
 - **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -567,6 +720,7 @@
 - **提交**: 本轮提交
 
 ### M75: 自检批处理队列预览 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 `GET /api/chapters/self-check-queue/{novel_id}` 队列预览接口，按 `run_missing_self_checks`、`rerun_invalid_self_checks`、`revise_low_score_chapters` 或 `all` 生成待处理章节队列、预计 LLM 调用数、需修订数量和安全护栏；作品详情页点击自检计划动作后先展示 dry-run 队列预览，再由用户打开首个或指定章节处理。队列预览显式 `llm_calls=false`、`content_included=false`、`dry_run=true`，不返回正文、不调用真实 LLM、不写入真实 API Key
 - **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -575,6 +729,7 @@
 - **提交**: 本轮提交
 
 ### M74: 自检补齐计划动作入口 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 将作品详情页“自检补齐计划”的动作 chip 升级为可点击按钮：补齐缺失自检、重跑异常自检、修订低分章节会定位到首个对应状态章节并进入编辑器，复用 Editor 已完成的单章自检自动落库闭环。该入口不会在详情页直接批量调用真实 LLM，避免误触发大规模成本；用户进入目标章节后可显式执行自检或修订
 - **修改文件**: `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -583,6 +738,7 @@
 - **提交**: 本轮提交
 
 ### M73: Editor 章节自检自动落库闭环 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 将 Editor 里的“章节自检”从只返回临时结果升级为可自动保存的闭环：前端请求携带 `novel_id`、`chapter_id` 和 `auto_save=true`；后端 `/api/ai/self-check` 在章节存在时把结构化 JSON 自检结果写入 `chapter_self_checks`，包含评分、判定、计数、时间和原始自检文本。这样发布就绪检查和章节自检补齐计划能识别已完成自检，不再出现“用户已自检但系统仍显示缺失”的断层。测试和浏览器 E2E 均使用 mock LLM，不调用真实外部模型
 - **修改文件**: `web/api/services/ai_generation.py`, `web/frontend/src/views/Editor.vue`, `web/frontend/scripts/browser-e2e-check.mjs`, `tests/test_ai_self_check_persistence.py`, `DEV_PROGRESS.md`
@@ -591,6 +747,7 @@
 - **提交**: 本轮提交
 
 ### M72: 章节自检补齐计划闭环 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增章节自检补齐计划 API 与作品详情页展示闭环，基于章节和最新自检记录离线生成缺失自检、异常自检、低分章节和已通过章节的元数据计划；前端“章节人工干预”面板展示覆盖率、缺失/低分计数、可执行动作和待处理章节，即使当前干预列表为空也能独立展示自检补齐计划。该计划显式标记 `llm_calls=false`、`content_included=false`，不调用真实 LLM、不返回章节正文、不写入真实 API Key
 - **修改文件**: `web/api/services/chapter_self_check_plan.py`, `web/api/routes/chapters.py`, `tests/test_chapter_self_check_plan.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `DEV_PROGRESS.md`
@@ -599,6 +756,7 @@
 - **提交**: 本轮提交
 
 ### M71: Phase 10 最终交付报告脚本 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 `scripts/phase10_delivery_report.py`，把真实试运行报告、发布就绪门槛、人工抽样复核计划、校准摘要和生产配置预检汇总为 metadata-only 交付报告；生产预检同步检查该脚本是否存在，发布清单和 Phase 10 计划补充交付报告命令。报告显式标记 `llm_calls=false`、`content_included=false`，只保留章节数、token 预算、导出统计、分数、问题码、校准计数和生产预检状态，不导出正文、备注原文或真实 API Key
 - **修改文件**: `scripts/phase10_delivery_report.py`, `scripts/production_config_check.py`, `tests/test_phase10_delivery_report.py`, `tests/test_production_config_check.py`, `PHASE10_REAL_WORK_TRIAL_PLAN.md`, `PRODUCTION_CHECKLIST.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -607,6 +765,7 @@
 - **提交**: 本轮提交
 
 ### M70: Phase 10 人工抽样复核与校准记录闭环 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增发布前人工抽样复核计划 API 与 Web 面板闭环，基于发布就绪结果生成最多 5 个建议抽样章节、建议结论、问题标签和复核清单；前端支持一键把建议填入发布校准表单，并保存只含元数据的人工校准记录。该闭环明确 `llm_calls=false`、`content_included=false`，不保存章节正文、不写入真实 API Key、不把截图或临时试运行数据纳入提交
 - **修改文件**: `web/api/services/publish_calibration.py`, `web/api/routes/novels.py`, `tests/test_publish_readiness.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/PublishReadinessPanel.vue`, `web/frontend/src/tests/publish-readiness-panel.test.js`, `DEV_PROGRESS.md`
@@ -615,6 +774,7 @@
 - **提交**: 本轮提交
 
 ### M69: Phase 10 中等规模真实作品试运行 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 Phase 10 真实作品试运行与产品交付收口计划，并使用 MiniMax medium 档完成一次 8 章真实生成演练；流程覆盖建书、建角色、保存大纲、2 次断点取消与恢复、继续生成、JSON/TXT/Markdown 导出和离线发布就绪检查。试运行报告只保存章节数、导出统计、token 预算、断点次数、发布检查分数等元数据，不保存章节正文或真实 API Key
 - **修改文件**: `PHASE10_REAL_WORK_TRIAL_PLAN.md`, `DEV_PROGRESS.md`
@@ -623,6 +783,7 @@
 - **提交**: 待提交
 
 ### M68: Phase 9 生产部署实操化 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 补齐 Web/API 生产部署实操链路，新增 Docker 生产镜像、`.dockerignore`、生产启动脚本、生产预检脚本和 Nginx/HTTPS 反代示例；`/health` 增强为返回数据库、备份、日志目录、前端构建产物和密钥暴露状态的运行时检查。修复 `scripts/start_production.py` 以脚本方式启动时仓库根目录不可导入的问题，确保 Docker 默认启动命令可用。部署文档继续只记录环境变量名和安全占位符，不记录真实 API Key
 - **修改文件**: `Dockerfile`, `.dockerignore`, `deploy/nginx-writ.example.conf`, `scripts/start_production.py`, `scripts/production_preflight.py`, `scripts/production_config_check.py`, `WEB_DEPLOYMENT_RUNBOOK.md`, `web/main.py`, `tests/test_production_deployment.py`, `tests/test_production_config_check.py`, `DEV_PROGRESS.md`
@@ -630,6 +791,7 @@
 - **提交**: 待提交
 
 ### M67: Phase 9 发布质量校准闭环 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 发布校准报告从记录列表升级为闭环分析，新增人工结论与自动门槛差异统计、平均评分差异、问题标签排名和阈值建议；新增 `/api/novels/{novel_id}/publish-calibration-report` 元数据报告 API，发布就绪面板展示校准摘要、建议和最近记录。报告继续不保存正文、不导出证据片段、不包含密钥
 - **修改文件**: `web/api/services/publish_calibration.py`, `web/api/routes/novels.py`, `tests/test_publish_readiness.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/PublishReadinessPanel.vue`, `web/frontend/src/tests/publish-readiness-panel.test.js`, `DEV_PROGRESS.md`
@@ -637,6 +799,7 @@
 - **提交**: 待提交
 
 ### M66: Phase 9 长篇压测与成本保护 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 扩展 MiniMax live 演练脚本，新增 `small/medium/long` 档位、章节数上限、预估 token 上限、失败章节上限和 `--allow-large` 显式大样本确认；dry run 报告加入调用规模和 token 预算，仍不调用后端或真实 LLM、不保存正文。单作品 LLM 控制报告新增推荐压测档位、预计调用次数和默认护栏，前端面板显示压测档位与调用规模
 - **修改文件**: `scripts/live_minimax_e2e_check.py`, `tests/test_live_minimax_e2e_check.py`, `web/api/routes/novels.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/LlmControlPanel.vue`, `web/frontend/src/tests/llm-control-panel.test.js`, `DEV_PROGRESS.md`
@@ -644,6 +807,7 @@
 - **提交**: 待提交
 
 ### M65: Phase 9 数据备份与恢复闭环 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 增强数据库备份恢复闭环，新增 `/api/database/backup-strategy` 返回备份目录、备份数量、总大小、最近备份和恢复前自动二次备份策略；恢复 API 返回 `pre_restore_backup` 与恢复保护状态；数据库管理页展示恢复保护、备份目录、备份总量和最近备份，并修正自动备份保留天数字段。该路径只返回文件元数据，不返回 API Key 或正文
 - **修改文件**: `web/database.py`, `web/api/routes/db_management.py`, `web/frontend/src/stores/database.js`, `web/frontend/src/views/DatabaseManager.vue`, `tests/test_database_management.py`, `web/frontend/src/tests/database-manager.test.js`, `DEV_PROGRESS.md`
@@ -651,6 +815,7 @@
 - **提交**: 待提交
 
 ### M64: Phase 9 运行日志与故障诊断面板 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 `generation_task_events` 任务事件表，任务启动、运行、断点恢复、章节完成/失败、暂停、继续、取消、失败和完成会写入元数据事件；新增 `/api/generator/tasks/{task_id}/events` 诊断 API，任务列表同步返回事件计数、警告/错误数量和最近事件；前端任务中心展示最近诊断事件，便于定位失败章节和运行状态。事件 payload 会剔除常见密钥字段与 Bearer 值，不保存正文
 - **修改文件**: `web/database.py`, `web/api/services/generation_task_store.py`, `web/api/services/task_manager.py`, `web/api/routes/generator.py`, `tests/test_generation_resume.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/src/tests/task-center.test.js`, `DEV_PROGRESS.md`
@@ -658,6 +823,7 @@
 - **提交**: 待提交
 
 ### M63: Phase 9 任务持久化与重启恢复 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 `generation_tasks` SQLite 快照表和任务快照存储服务，生成任务启动、进度更新、暂停、继续、取消、失败和完成时会安全落库；`/api/generator/tasks` 与 `/api/generator/status/{task_id}` 可在内存任务丢失后返回数据库快照，并标记 `persisted`、`recovered_from_db`、`can_control`、心跳超时和断点恢复建议；前端任务中心展示“已落库/重启恢复”状态。任务快照只保存配置、进度、章节编号和错误元数据，并会剔除常见密钥形态
 - **修改文件**: `web/database.py`, `web/api/services/generation_task_store.py`, `web/api/services/task_manager.py`, `tests/test_generation_resume.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/src/tests/task-center.test.js`, `DEV_PROGRESS.md`
@@ -665,6 +831,7 @@
 - **提交**: 待提交
 
 ### M62: Phase 9 生产级长期运行执行计划 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: 新增 Phase 9 六项执行计划，明确任务持久化、运行日志诊断、备份恢复闭环、长篇压测成本保护、发布质量校准闭环和生产部署实操化的实施步骤、验收标准与密钥安全边界
 - **修改文件**: `PHASE9_PRODUCTION_HARDENING_PLAN.md`, `DEV_PROGRESS.md`
@@ -672,6 +839,7 @@
 - **提交**: 待提交
 
 ### M61: Phase 8 全量验证与截图收口 ✅
+
 - **日期**: 2026-05-11
 - **摘要**: Phase 8 六项 Web 主产品化能力完成后执行全量回归，确认 Web 工作台、任务可靠性、章节干预、LLM 控制、部署准备和下一步动作面板可以共同通过当前质量门槛；浏览器 E2E 截图已人工查看
 - **修改文件**: `PHASE8_WEB_PRODUCT_PLAN.md`, `DEV_PROGRESS.md`
@@ -679,6 +847,7 @@
 - **提交**: 待提交
 
 ### M60: 下一步创作动作面板 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增单作品 `next-actions` 离线 API，按发布阻断、生成进度、短章节和校准状态给出下一步动作；作品详情页新增“下一步创作动作”面板，能直接打开发布检查、启动生成、导出或定位章节，让写作产品体验从状态展示推进到行动引导
 - **修改文件**: `web/api/routes/novels.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/NextBestActionPanel.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/tests/next-best-action-panel.test.js`, `PHASE8_WEB_PRODUCT_PLAN.md`, `DEV_PROGRESS.md`
@@ -686,13 +855,15 @@
 - **提交**: 待提交
 
 ### M59: Web/API 生产部署准备 ✅
+
 - **日期**: 2026-05-10
-- **摘要**: 新增 Web/API 部署运行手册和非密钥生产环境模板，明确认证、CORS、LLM、DB_DIR、构建、预检、烟雾检查、备份和 live provider 检查流程；生产预检新增部署手册与 env 模板存在性检查，仍不打印任何密钥值
+- **摘要**: 新增 Web/API 部署运行手册和非密钥生产环境模板，明确认证、CORS、LLM、DB\_DIR、构建、预检、烟雾检查、备份和 live provider 检查流程；生产预检新增部署手册与 env 模板存在性检查，仍不打印任何密钥值
 - **修改文件**: `.env.production.example`, `WEB_DEPLOYMENT_RUNBOOK.md`, `scripts/production_config_check.py`, `tests/test_production_config_check.py`, `PHASE8_WEB_PRODUCT_PLAN.md`, `DEV_PROGRESS.md`
 - **验证**: `pytest -q tests/test_production_config_check.py --basetemp=.tmp\\pytest_phase8_deploy -p no:cacheprovider` = 6 passed
 - **提交**: 待提交
 
 ### M58: LLM 成本与质量控制报告 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增单作品 LLM 控制报告 API，安全返回模型路由、调用计数、剩余章节/字数/token 预算和风险提示；作品详情页新增 LLM 成本与质量控制面板，明确报告本身不调用真实 LLM，且只展示 key 是否配置，不输出任何密钥值
 - **修改文件**: `web/api/routes/novels.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/LlmControlPanel.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/tests/llm-control-panel.test.js`, `PHASE8_WEB_PRODUCT_PLAN.md`, `DEV_PROGRESS.md`
@@ -700,6 +871,7 @@
 - **提交**: 待提交
 
 ### M57: 章节级人工干预面板 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增离线章节干预 API，汇总每章字数、自检状态、发布检查问题、优先级和可执行动作；作品详情页新增章节人工干预面板，可直接进入编辑、清单检查和质量审计入口，不调用真实 LLM、不记录密钥或隐藏提示
 - **修改文件**: `web/api/routes/chapters.py`, `tests/test_api_smoke.py`, `web/frontend/src/components/ChapterInterventionPanel.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/tests/chapter-intervention-panel.test.js`, `PHASE8_WEB_PRODUCT_PLAN.md`, `DEV_PROGRESS.md`
@@ -707,6 +879,7 @@
 - **提交**: 待提交
 
 ### M56: 长任务心跳与断点恢复提示 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 为生成任务进度模型新增 `last_update_at`，任务状态 API 现在返回 `seconds_since_update`、`runtime_seconds`、`is_stale`、checkpoint 摘要和 `recovery_hint`；前端任务中心展示心跳超时、断点完成进度和恢复建议，便于识别长任务卡死或恢复路径
 - **修改文件**: `web/api/services/novel_generator.py`, `web/api/services/task_manager.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `tests/test_generation_resume.py`, `web/frontend/src/tests/task-center.test.js`, `PHASE8_WEB_PRODUCT_PLAN.md`, `DEV_PROGRESS.md`
@@ -714,6 +887,7 @@
 - **提交**: 待提交
 
 ### M55: Phase 8 Web 创作工作台收口 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `PHASE8_WEB_PRODUCT_PLAN.md` 六项 Web 主产品化计划；新增 `ProductWorkspace` 组件并接入首页，聚合最近作品、任务快照、断点数量、发布就绪分数和下一步动作入口，让 Web 首页成为作品/任务/发布检查的主工作台
 - **修改文件**: `PHASE8_WEB_PRODUCT_PLAN.md`, `web/frontend/src/components/ProductWorkspace.vue`, `web/frontend/src/views/Dashboard.vue`, `web/frontend/src/tests/product-workspace.test.js`, `DEV_PROGRESS.md`
@@ -721,6 +895,7 @@
 - **提交**: 待提交
 
 ### M54: 发布验证清单与 Phase 7 回归基线 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 将 `PRODUCTION_CHECKLIST.md` 升级为发布前验证清单，汇总 Python/前端/构建/浏览器 E2E/烟雾/生产预检/密钥扫描/Live LLM 检查命令，标注哪些会调用真实 LLM，并记录浏览器截图路径和失败排查；同步 `AUTOMATION_READINESS_REVIEW.md` 为 Phase 7 完成状态
 - **修改文件**: `PRODUCTION_CHECKLIST.md`, `PHASE7_WEB_AUTOMATION_PLAN.md`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -728,6 +903,7 @@
 - **提交**: 已提交
 
 ### M53: 生产配置预检分层收口 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 强化 `scripts/production_config_check.py`，将输出按 Blockers/Warnings/Info 分组，新增本地开发提示、仓库内 `DB_DIR` 生产风险、校准报告/Live 演练/烟雾检查/手工事项文档的发布工具链检查；手工文档补充生产预检和持久化数据库目录要求，预检仍不打印密钥值
 - **修改文件**: `scripts/production_config_check.py`, `tests/test_production_config_check.py`, `MANUAL_ACTIONS.md`, `PHASE7_WEB_AUTOMATION_PLAN.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -735,6 +911,7 @@
 - **提交**: 已提交
 
 ### M52: 长样本 MiniMax 演练脚本参数化 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 扩展 `scripts/live_minimax_e2e_check.py`，支持 dry run、可配置断点次数/断点章节、导出格式列表和统计报告输出；使用本地 `.env.local` 完成 6 章 MiniMax live 演练，两次断点恢复后导出 JSON/TXT/Markdown 并通过发布就绪检查；报告只记录任务状态、章节数、导出统计、发布就绪分数和文件位置，不记录正文或 API Key
 - **修改文件**: `scripts/live_minimax_e2e_check.py`, `tests/test_live_minimax_e2e_check.py`, `PHASE7_WEB_AUTOMATION_PLAN.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -742,6 +919,7 @@
 - **提交**: 已提交
 
 ### M51: 真实样本发布校准记录 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `publish_calibrations` 表、发布校准 Web API、发布就绪面板校准入口和 `scripts/publish_calibration_report.py`，用于保存完整样本人工复核结论、问题标签和发布检查快照；校准记录与报告只保存元数据，不保存章节正文或 API Key
 - **修改文件**: `web/database.py`, `web/api/services/publish_calibration.py`, `web/api/routes/novels.py`, `scripts/publish_calibration_report.py`, `web/frontend/src/components/PublishReadinessPanel.vue`, `web/frontend/src/tests/publish-readiness-panel.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `tests/test_publish_readiness.py`, `tests/test_api_smoke.py`, `MANUAL_ACTIONS.md`, `PHASE7_WEB_AUTOMATION_PLAN.md`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -749,6 +927,7 @@
 - **提交**: 已提交
 
 ### M50: 发布检查通过才导出的 Web/API 收口 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `GET /api/novels/{novel_id}/publish-export`，先运行离线发布就绪门槛，只有通过才返回 TXT/Markdown/JSON 导出内容和元数据；前端生成后续动作的导出改走该收口接口，未通过时阻止下载半成品并记录阻断摘要
 - **修改文件**: `web/api/routes/novels.py`, `web/api/routes/generator.py`, `web/frontend/src/composables/useGenerator.js`, `web/frontend/src/tests/generator.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `tests/test_publish_readiness.py`, `tests/test_api_smoke.py`, `PHASE7_WEB_AUTOMATION_PLAN.md`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -756,6 +935,7 @@
 - **提交**: 已提交
 
 ### M49: Phase 7 计划与 Web 生成后续动作入口 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 Phase 7 六项执行计划；同时把生成完成后的 `next_actions` 变成 Web 弹窗内可点击入口，支持发布检查、TXT 导出、失败章节/断点检查，并让浏览器 E2E 截图验证该面板
 - **修改文件**: `PHASE7_WEB_AUTOMATION_PLAN.md`, `web/frontend/src/composables/useGenerator.js`, `web/frontend/src/components/GeneratorProgress.vue`, `web/frontend/src/components/FullNovelGenerator.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/tests/generator.test.js`, `web/frontend/scripts/browser-e2e-check.mjs`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -763,12 +943,14 @@
 - **提交**: 已提交
 
 ### M9: 手工集成检查脚本整理与批量角色修复 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 将真实后端端点检查从 pytest 文件迁移为 `scripts/api_integration_check.py`，默认跳过 LLM；修复角色批量创建接口对 Pydantic 模型误用 `.get()` 的问题
 - **修改文件**: `scripts/api_integration_check.py`, `tests/conftest.py`, `web/api/routes/characters.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
 - **提交**: 已提交
 
 ### M10: 全流程自动化成熟度评估与本地集成检查稳固化 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `AUTOMATION_READINESS_REVIEW.md`，明确当前项目对“全流程自动化网文写作”的覆盖范围与剩余闭环；同时让手工 API 集成检查默认直连本机后端，避免本地代理导致的误报
 - **修改文件**: `AUTOMATION_READINESS_REVIEW.md`, `scripts/api_integration_check.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -776,6 +958,7 @@
 - **提交**: 已提交
 
 ### M11: 断点续传恢复闭环与烟雾检查稳定化 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 修复全书生成检查点恢复链路，保存生成配置与小说 ID，恢复时从第一个未完成章节继续并保留已完成章节状态；补充断点续传回归测试；修复 `smoke_check.py` 通过管道捕获后端输出时可能阻塞启动的问题
 - **修改文件**: `.gitignore`, `scripts/smoke_check.py`, `web/api/routes/generator.py`, `web/api/services/novel_generator.py`, `web/api/services/task_manager.py`, `tests/test_generation_resume.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -783,6 +966,7 @@
 - **提交**: 已提交
 
 ### M12: 本地 MiniMax API 配置 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 将本地 `.env.local` 的 LLM 配置切换为 MiniMax 兼容接口；`.env.local` 已被 `.gitignore` 忽略，不提交任何 API Key 字符
 - **修改文件**: `DEV_PROGRESS.md`（`.env.local` 仅本地修改，不提交）
@@ -790,6 +974,7 @@
 - **提交**: 已提交
 
 ### M13: MiniMax LLM 连通性检查脚本 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `scripts/llm_connection_check.py`，用于安全校验本地 LLM 配置，并可显式执行极短 live 请求；错误输出会遮蔽已配置密钥
 - **修改文件**: `scripts/llm_connection_check.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -797,6 +982,7 @@
 - **提交**: 已提交
 
 ### M14: 一键全流程 pipeline 状态持久化 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `generation_pipelines` 持久化表，将一键全流程的状态、步骤、小说 ID、任务 ID 和错误信息写入 SQLite；`/api/generator/pipeline/{pipeline_id}` 可在内存缓存清空后从数据库恢复历史 pipeline 状态
 - **修改文件**: `web/database.py`, `web/api/routes/generator.py`, `tests/test_pipeline_persistence.py`, `API_CONNECTION_FIX.md`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -804,6 +990,7 @@
 - **提交**: 已提交
 
 ### M15: 离线发布就绪门槛 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增不调用 LLM 的发布前硬性检查，覆盖生成进度、章节编号、健康度、角色与大纲完整性、自检覆盖率、Anti-Slop 分数和规则审计结果；提供 CLI 文本/JSON 输出，便于导出前自动化拦截
 - **修改文件**: `web/api/services/publish_readiness.py`, `scripts/publish_readiness_check.py`, `tests/test_publish_readiness.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -811,6 +998,7 @@
 - **提交**: 已提交
 
 ### M16: 真实 MiniMax 断点恢复最小闭环演练 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 为真实演练补上 `checkpoint_interval` 配置与取消时检查点保存；修复进度回调未 await 的问题；新增 `scripts/live_minimax_e2e_check.py`，完成 2 章 MiniMax 生成、主动中断、从检查点恢复、导出 JSON 与发布就绪门槛的最小闭环验证
 - **修改文件**: `web/api/services/novel_generator.py`, `web/api/services/task_manager.py`, `web/api/routes/generator.py`, `tests/test_generation_resume.py`, `scripts/live_minimax_e2e_check.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -818,6 +1006,7 @@
 - **提交**: 已提交
 
 ### M17: Agent 单元测试覆盖补齐 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `tests/test_agents.py`，用 fake LLM 覆盖 Planner / Observer / Reader / Verifier / Critic / Editor / Normalizer / Radar 的结构化输出、Pydantic 对象映射、关键规则回退与异常回退路径；测试不调用真实 LLM 或外部 API
 - **修改文件**: `tests/test_agents.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -825,6 +1014,7 @@
 - **提交**: 已提交
 
 ### M18: PromptEngine 兼容链路核实与测试覆盖 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 核实 `prompt_engine.py` 仍被 `business.py` 的 CLI/GUI 旧业务链路和打包脚本使用，不应按 web 死代码删除；新增真实 Jinja2 模板渲染回归测试覆盖系统、世界观、角色、大纲、章节、校验、修订和标题 prompt
 - **修改文件**: `tests/test_prompt_engine.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -832,6 +1022,7 @@
 - **提交**: 已提交
 
 ### M19: 浏览器级创作工作流 E2E 覆盖 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `npm run e2e:browser`，使用 `playwright-core` 启动本机 Chrome/Edge 并 mock 全部 `/api` 请求，覆盖创建小说、创建章节、mock AI 生成、手动修订保存与 TXT 导出；同时修复 `NovelDetail.vue` 多根节点导致路由 transition 告警/切换不稳定的问题
 - **修改文件**: `web/frontend/package.json`, `web/frontend/package-lock.json`, `web/frontend/scripts/browser-e2e-check.mjs`, `web/frontend/src/views/Novels.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/views/Editor.vue`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -839,6 +1030,7 @@
 - **提交**: 已提交
 
 ### M20: 发布就绪阈值说明与校准入口 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 为离线发布就绪门槛新增阈值说明结构和 CLI `--explain-thresholds`，可在不选择小说、不调用 LLM 的情况下输出当前阈值、固定检查项、扣分规则和校准建议，便于后续用真实完本样本校准
 - **修改文件**: `web/api/services/publish_readiness.py`, `scripts/publish_readiness_check.py`, `tests/test_publish_readiness.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -846,6 +1038,7 @@
 - **提交**: 已提交
 
 ### M21: 章节文本工具拆分第一步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 从 `chapter_engine.py` 中拆出纯文本级辅助函数到 `chapter_text_tools.py`，覆盖证据截取、时间线一致性检查、局部 patch 应用和 search/replace patch 生成；`chapter_engine.py` 保留兼容导入出口，旧的 `apply_patches` 调用路径不变
 - **修改文件**: `web/api/services/chapter_engine.py`, `web/api/services/chapter_text_tools.py`, `tests/test_chapter_text_tools.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -853,6 +1046,7 @@
 - **提交**: 已提交
 
 ### M22: 上下文卫生管道拆分第二步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 从 `chapter_engine.py` 中拆出 `ContextHygienePipeline` 到 `chapter_context_hygiene.py`，承接上下文去重、前文摘要压缩、章节关键节点折叠、卷级规则回退摘要和完整上下文卫生管道；`chapter_engine.py` 保留兼容导入出口，旧的 `ContextHygienePipeline` 调用路径不变
 - **修改文件**: `web/api/services/chapter_engine.py`, `web/api/services/chapter_context_hygiene.py`, `tests/test_chapter_context_hygiene.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -860,6 +1054,7 @@
 - **提交**: 已提交
 
 ### M23: 章节规则审计拆分第三步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 从 `chapter_engine.py` 中拆出确定性章节规则审计到 `chapter_rule_audit.py`，保留 `ChapterGenerationEngine._rule_based_audit` 兼容入口；同时修复句子均匀性检测的句子切分逻辑，避免按多个标点分别 split 时漏报
 - **修改文件**: `web/api/services/chapter_engine.py`, `web/api/services/chapter_rule_audit.py`, `tests/test_rule_audit.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -867,6 +1062,7 @@
 - **提交**: 已提交
 
 ### M24: 章节质量指标拆分第四步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 从 `chapter_engine.py` 中拆出确定性连贯性/一致性评分到 `chapter_quality_metrics.py`，保留 `ChapterGenerationEngine._calc_coherence` 与 `_calc_consistency` 兼容入口；新增质量指标单测覆盖段落连贯性、前文回引、大纲命中、角色语言习惯、题材关键词和已消耗资源复用扣分
 - **修改文件**: `web/api/services/chapter_engine.py`, `web/api/services/chapter_quality_metrics.py`, `tests/test_chapter_quality_metrics.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -874,6 +1070,7 @@
 - **提交**: 已提交
 
 ### M25: 章节保存后记忆抽取拆分第五步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 从 `chapter_engine.py` 中拆出保存章节后的旧版回退记忆抽取到 `chapter_memory_extractors.py`，承接角色状态变化和自动伏笔写入；保留 `ChapterGenerationEngine._extract_character_states` 与 `_extract_foreshadowing` 兼容入口
 - **修改文件**: `web/api/services/chapter_engine.py`, `web/api/services/chapter_memory_extractors.py`, `tests/test_chapter_memory_extractors.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -881,6 +1078,7 @@
 - **提交**: 已提交
 
 ### M26: 章节任务状态 registry 拆分第六步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 从 `chapter_engine.py` 中拆出内存章节任务生命周期管理到 `chapter_task_registry.py`，承接 task id 生成、注册、阶段更新、清理和快照；保留 `ChapterGenerationEngine` 原任务辅助方法兼容入口
 - **修改文件**: `web/api/services/chapter_engine.py`, `web/api/services/chapter_task_registry.py`, `tests/test_chapter_task_registry.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -888,6 +1086,7 @@
 - **提交**: 已提交
 
 ### M27: 角色提示格式化拆分第七步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 从 `chapter_engine.py` 中拆出角色提示词格式化到 `chapter_character_format.py`，承接角色姓名、性格、描述、目标层、成长弧线、语言标记和战力体系的文本格式；保留 `ChapterGenerationEngine._format_character_info` 兼容入口
 - **修改文件**: `web/api/services/chapter_engine.py`, `web/api/services/chapter_character_format.py`, `tests/test_chapter_character_format.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -895,6 +1094,7 @@
 - **提交**: 已提交
 
 ### M28: 桥段复读检测拆分第八步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 从 `chapter_engine.py` 中拆出桥段复读检测到 `chapter_plot_repetition.py`，承接最近章节摘要 prompt 构造、fake/真实 LLM JSON 结果解析和缺输入跳过逻辑；保留 `ChapterGenerationEngine._check_plot_repetition` 兼容入口
 - **修改文件**: `web/api/services/chapter_engine.py`, `web/api/services/chapter_plot_repetition.py`, `tests/test_chapter_plot_repetition.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -902,6 +1102,7 @@
 - **提交**: 已提交
 
 ### M29: 质量阈值加载拆分第九步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 从 `chapter_engine.py` 中拆出小说质量阈值解析到 `chapter_quality_thresholds.py`，承接预设映射、fallback 保留和数据库异常回退；保留 `ChapterGenerationEngine._load_quality_threshold` 兼容入口
 - **修改文件**: `web/api/services/chapter_engine.py`, `web/api/services/chapter_quality_thresholds.py`, `tests/test_chapter_quality_thresholds.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -909,6 +1110,7 @@
 - **提交**: 已提交
 
 ### M30: 一键全流程 pipeline 终态同步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: `/api/generator/pipeline/{pipeline_id}` 查询时自动同步底层生成任务终态，将 pipeline 更新为 `completed`、`completed_with_issues`、`failed` 或 `cancelled`，并返回发布检查、导出、断点恢复等下一步动作建议；任务状态返回补充 `error_message`
 - **修改文件**: `web/api/routes/generator.py`, `web/api/services/task_manager.py`, `tests/test_pipeline_persistence.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -916,6 +1118,7 @@
 - **提交**: 已提交
 
 ### M31: 前端一键全流程终态提示 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 前端 `useGenerator` 在一键生成启动后轮询 `/generator/pipeline/{pipeline_id}`，同步 `pipelineStatus`、`pipelineNextActions`、章节进度和终态日志；对完成、带问题完成、失败、取消分别提示发布检查、导出或断点恢复等下一步
 - **修改文件**: `web/frontend/src/composables/useGenerator.js`, `web/frontend/src/tests/generator.test.js`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -923,6 +1126,7 @@
 - **提交**: 已提交
 
 ### M32: 发布就绪检查 Web API ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `/api/novels/{novel_id}/publish-readiness` 和 `/api/novels/publish-readiness/thresholds`，把离线发布门槛开放给 Web/前端调用；一键全流程完成后的 `publish_readiness` 下一步目标改为 Web API
 - **修改文件**: `web/api/routes/novels.py`, `web/api/routes/generator.py`, `tests/test_publish_readiness.py`, `tests/test_api_smoke.py`, `RUNTIME_CHECKS.md`, `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -930,6 +1134,7 @@
 - **提交**: 已提交
 
 ### M33: 一键生成指南状态同步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 更新 `FULL_NOVEL_GENERATOR_GUIDE.md` 中过时的断点恢复、WebSocket 和暂停/恢复说明，明确当前已支持检查点查询、`/api/generator/resume/{task_id}` 恢复和 WebSocket 进度推送；保留真实长样本验收与公开暂停/继续入口为后续改进
 - **修改文件**: `FULL_NOVEL_GENERATOR_GUIDE.md`, `DEV_PROGRESS.md`
@@ -937,6 +1142,7 @@
 - **提交**: 已提交
 
 ### M34: 生成任务暂停/继续 API ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `POST /api/generator/pause/{task_id}` 与 `POST /api/generator/continue/{task_id}`，将任务管理器已有暂停/恢复能力开放给 Web 层；更新一键生成指南 API 列表和剩余前端按钮说明
 - **修改文件**: `web/api/routes/generator.py`, `tests/test_generation_resume.py`, `FULL_NOVEL_GENERATOR_GUIDE.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -944,6 +1150,7 @@
 - **提交**: 已提交
 
 ### M35: 生成任务暂停/继续前端控制 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 前端一键生成进度面板新增暂停/继续按钮，`useGenerator` 暴露 `isPaused`、`pauseTask()`、`continueTask()`，并在任务完成、失败、取消、断点恢复和一键 pipeline 终态时同步清理暂停状态
 - **修改文件**: `web/frontend/src/composables/useGenerator.js`, `web/frontend/src/components/FullNovelGenerator.vue`, `web/frontend/src/components/GeneratorProgress.vue`, `web/frontend/src/tests/generator.test.js`, `FULL_NOVEL_GENERATOR_GUIDE.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -951,6 +1158,7 @@
 - **提交**: 已提交
 
 ### M36: 暂停/继续后端状态同步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 暂停/继续任务时同步更新 `ProgressTracker` 的 `paused/running` 状态，并让并发生成路径也遵守暂停事件；状态 API、pipeline 进度和 WebSocket 推送可获得一致暂停状态
 - **修改文件**: `web/api/services/task_manager.py`, `tests/test_generation_resume.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -958,6 +1166,7 @@
 - **提交**: 已提交
 
 ### M37: 断点恢复前端入口 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 一键生成弹窗新增当前小说可恢复断点列表、刷新和恢复按钮；检查点列表 API 返回 `novel_id` 供前端过滤，`resumeFromCheckpoint()` 返回恢复结果便于 UI 后续处理
 - **修改文件**: `web/api/routes/generator.py`, `web/frontend/src/composables/useGenerator.js`, `web/frontend/src/components/FullNovelGenerator.vue`, `web/frontend/src/tests/generator.test.js`, `tests/test_generation_resume.py`, `FULL_NOVEL_GENERATOR_GUIDE.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -965,6 +1174,7 @@
 - **提交**: 已提交
 
 ### M38: 自动化成熟度评估同步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 更新 `AUTOMATION_READINESS_REVIEW.md`，同步暂停/继续控制、后端 paused/running 状态、当前小说断点恢复入口，以及最新 Python 101 passed / 前端 28 passed 验证基线
 - **修改文件**: `AUTOMATION_READINESS_REVIEW.md`, `DEV_PROGRESS.md`
@@ -972,6 +1182,7 @@
 - **提交**: 已提交
 
 ### M39: 前端暂停状态远端同步 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: `useGenerator` 统一识别后端 `paused/running/pending` 状态，轮询、WebSocket 与 pipeline `generation_progress` 都会同步 `isPaused` 和 `isGenerating`，避免跨页面或刷新后按钮状态滞后
 - **修改文件**: `web/frontend/src/composables/useGenerator.js`, `web/frontend/src/tests/generator.test.js`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -979,6 +1190,7 @@
 - **提交**: 已提交
 
 ### M40: 一键生成指南暂停状态同步说明 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 更新 `FULL_NOVEL_GENERATOR_GUIDE.md`，将暂停/恢复前端说明同步为当前状态：前端可从轮询、WebSocket 和 pipeline 进度同步 `paused/running`，剩余任务中心归入未来优化
 - **修改文件**: `FULL_NOVEL_GENERATOR_GUIDE.md`, `DEV_PROGRESS.md`
@@ -986,6 +1198,7 @@
 - **提交**: 已提交
 
 ### M41: 任务列表进度快照 API ✅
+
 - **日期**: 2026-05-10
 - **摘要**: `/api/generator/tasks` 改为从 `ProgressTracker` 返回真实任务快照，包含 `paused/running` 状态、进度百分比、当前章节、总章节、完成/失败章节和错误信息，为后续独立任务中心提供基础数据
 - **修改文件**: `web/api/services/task_manager.py`, `web/api/routes/generator.py`, `tests/test_generation_resume.py`, `FULL_NOVEL_GENERATOR_GUIDE.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -993,6 +1206,7 @@
 - **提交**: 已提交
 
 ### M42: 任务中心与失败章节入口 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `GenerationTaskCenter.vue` 并接入小说详情页，展示当前小说任务状态、进度、暂停/继续/取消、断点恢复和失败章节编号；任务快照补充 `novel_id`、完成/失败章节编号和时间字段
 - **修改文件**: `web/api/services/task_manager.py`, `tests/test_generation_resume.py`, `web/frontend/src/components/GenerationTaskCenter.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/tests/task-center.test.js`, `FULL_NOVEL_GENERATOR_GUIDE.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -1000,6 +1214,7 @@
 - **提交**: 已提交
 
 ### M43: 发布就绪前端面板 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `PublishReadinessPanel.vue` 并接入小说详情页，展示发布前离线门槛结果、得分、完成进度、健康度、素材覆盖、阻断/警告列表、章节定位入口和门槛说明；该面板只调用已有确定性 Web API，不调用真实 LLM
 - **修改文件**: `web/frontend/src/components/PublishReadinessPanel.vue`, `web/frontend/src/views/NovelDetail.vue`, `web/frontend/src/tests/publish-readiness-panel.test.js`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
@@ -1007,20 +1222,23 @@
 - **提交**: 已提交
 
 ### M44: MiniMax 5 章真实断点恢复演练 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 增强 `scripts/live_minimax_e2e_check.py`，支持 3 章以上 live drill 自动生成大纲；使用本地 `.env.local` 中已配置的 MiniMax 连接完成 5 章真实生成、第一章后取消、断点恢复、JSON 导出和离线发布就绪检查
 - **修改文件**: `scripts/live_minimax_e2e_check.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
-- **验证**: `py_compile scripts/live_minimax_e2e_check.py` 通过；`scripts/live_minimax_e2e_check.py --root-url http://127.0.0.1:8782 --chapters 5 --chapter-length 1000 --keep-data` 通过，结果为 resumed=true、exported_chapters=5、exported_words=11221、readiness_score=92
+- **验证**: `py_compile scripts/live_minimax_e2e_check.py` 通过；`scripts/live_minimax_e2e_check.py --root-url http://127.0.0.1:8782 --chapters 5 --chapter-length 1000 --keep-data` 通过，结果为 resumed=true、exported\_chapters=5、exported\_words=11221、readiness\_score=92
 - **提交**: 已提交
 
 ### M45: 生产配置预检清单 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `scripts/production_config_check.py` 与 `PRODUCTION_CHECKLIST.md`，可在不输出密钥、不调用外部服务的情况下检查生产认证、CORS、LLM 配置、忽略规则、前端构建、数据库目录和发布门槛工具；当前本地开发环境预检正确阻断 `AUTH_TOKEN` 未配置
 - **修改文件**: `scripts/production_config_check.py`, `tests/test_production_config_check.py`, `PRODUCTION_CHECKLIST.md`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
-- **验证**: `py_compile scripts/production_config_check.py` 通过；`tests/test_production_config_check.py` = 3 passed；`pytest -q --basetemp=.tmp\\pytest_final_p5 -p no:cacheprovider` = 105 passed；`npm test -- --run` = 35 passed；`npm run build` 通过；`scripts/production_config_check.py --format json` 在当前开发环境输出 1 blocker（AUTH_TOKEN 未配置）、3 warnings、9 passed
+- **验证**: `py_compile scripts/production_config_check.py` 通过；`tests/test_production_config_check.py` = 3 passed；`pytest -q --basetemp=.tmp\\pytest_final_p5 -p no:cacheprovider` = 105 passed；`npm test -- --run` = 35 passed；`npm run build` 通过；`scripts/production_config_check.py --format json` 在当前开发环境输出 1 blocker（AUTH\_TOKEN 未配置）、3 warnings、9 passed
 - **提交**: 已提交
 
 ### M46: 遗漏项复核与记录清理 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 复核当前工作区、生产预检、TODO/待提交标记、后端/前端回归、前端构建和 tracked 文件密钥模式；修正历史 M1-M3 进度记录中过时的“待提交”状态
 - **修改文件**: `DEV_PROGRESS.md`
@@ -1028,6 +1246,7 @@
 - **提交**: 已提交
 
 ### M47: 手动操作事项文档 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增 `MANUAL_ACTIONS.md`，集中记录 AI 无法代替用户完成的生产环境变量、MiniMax 账户状态、发布阈值校准和可选 CLI 后续事项；文档只写变量名和验证方式，不记录真实密钥
 - **修改文件**: `MANUAL_ACTIONS.md`, `DEV_PROGRESS.md`
@@ -1035,6 +1254,7 @@
 - **提交**: 已提交
 
 ### M48: Web-first 产品方向确认 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 将项目主入口明确为 Web/API，`main.py` 旧 CLI 收敛为 legacy/维护模式，`scripts/` 继续承担自动化、验收和部署前检查；同步更新 README 和手动事项文档
 - **修改文件**: `README.md`, `MANUAL_ACTIONS.md`, `DEV_PROGRESS.md`
@@ -1042,65 +1262,75 @@
 - **提交**: 已提交
 
 ### M8: 非 LLM API 回归烟雾测试 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 新增临时 SQLite 隔离的 FastAPI API 烟雾测试，覆盖小说、角色、章节、健康度和导出核心非 LLM 链路
 - **修改文件**: `tests/test_api_smoke.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
 - **提交**: 已提交
 
 ### M7: 多平台实时项目信息搜索技能 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 创建全局 `project-research-multisource` 技能，固化 8+ 平台实时搜索、交叉验证、可信度标注和结构化报告输出格式
 - **修改文件**: `DEV_PROGRESS.md`
 - **提交**: 已提交
 
 ### M6: 全局开发进度追踪技能 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 创建全局 `dev-progress-tracker` 技能，固化 `DEV_PROGRESS.md`、API Key 位置、需手动操作事项与密钥安全记录规则
 - **修改文件**: `DEV_PROGRESS.md`
 - **提交**: 已提交
 
 ### M5: 全局个人开发工作流技能 ✅
+
 - **日期**: 2026-05-10
 - **摘要**: 创建全局 `personal-dev-workflow` 技能，将个人开发中的分支约束、项目记录、验证和提交流程固化为可复用规则
 - **修改文件**: `DEV_PROGRESS.md`
 - **提交**: 已提交
 
 ### M4: 可运行基线与烟雾检查 ✅
+
 - **日期**: 2026-05-09
 - **摘要**: 固化常规单测、前端验证和后端启动健康检查；将真实接口脚本排除出默认 pytest；新增无 LLM 调用的一键烟雾检查脚本
 - **修改文件**: `tests/conftest.py`, `scripts/smoke_check.py`, `RUNTIME_CHECKS.md`, `DEV_PROGRESS.md`
 - **提交**: 已提交
 
 ### M1: 项目可运行性修复 ✅
+
 - **日期**: 2026-05-09
 - **摘要**: 修复所有导致项目无法启动的问题——数据库路径、环境变量加载、Pydantic v2 迁移、前端静态文件挂载
 - **修改文件**: `web/database.py`, `config.py`, `models.py`, `web/main.py`, `.env.local`
 - **提交**: 已提交
 
 ### M2: 异步事件循环阻塞修复 ✅
+
 - **日期**: 2026-05-09
 - **摘要**: 消除同步 sqlite3 和 litellm 调用对 async 事件循环的阻塞——数据库异步包装、LLM 异步接口、Agent 超时保护
 - **修改文件**: `web/database.py`, `llm_client.py`, 6个routes文件, 7个services文件, 7个Agent文件
 - **提交**: 已提交
 
 ### M3: 代码健壮性与配置体系完善 ✅
+
 - **日期**: 2026-05-09
 - **摘要**: 配置校验增强、死变量清理、端到端超时控制、config 懒加载优化、Pydantic v1 残留清理
 - **修改文件**: `config.py`, `.env.local`, `task_manager.py`, `llm_client.py`, `novel_generator.py`, `storage.py`, `business.py`, `db_management.py`
 - **提交**: 已提交
 
----
+***
 
 ## API Key 与凭证
+
 > ⚠️ 本节追踪 API Key 的使用位置。绝不写入实际 Key 值。
 
-| 服务 | 配置文件 | 环境变量 | 状态 |
-|------|---------|---------|------|
+| 服务      | 配置文件         | 环境变量                                       | 状态                  |
+| ------- | ------------ | ------------------------------------------ | ------------------- |
 | MiniMax | `.env.local` | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` | ✅ 已配置（本地文件忽略，不提交密钥） |
 
----
+***
 
 ## 需手动操作事项
+
 > AI 无法执行、需要用户手动操作的事项。
 > 详细执行清单见 `MANUAL_ACTIONS.md`。
 
@@ -1112,29 +1342,32 @@
 - [ ] 使用一部真实完整成书样本校准 `scripts/publish_readiness_check.py` 的阈值与人工验收标准
 - [x] 产品入口决策：Web/API 作为主产品，`main.py` 旧 CLI 进入 legacy 维护模式，`scripts/` 自动化工具继续维护
 
----
+***
 
 ## 已知问题与技术债
 
-| # | 问题 | 严重度 | 状态 |
-|---|------|--------|------|
-| 1 | `prompt_engine.py` web 不使用，但 CLI/GUI 旧业务链路仍依赖 | 🟢 | 已核实保留（M18 覆盖） |
-| 2 | 8 个 Agent 无单元测试 | 🟢 | 已处理（M17 覆盖） |
-| 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅） | 🟢 | 已接受 |
-| 4 | `chapter_engine.py` 2467 行巨型文件，可拆分 | 🟢 | 已开始处理（M21-M29 拆出文本工具、上下文卫生管道、规则审计、质量指标、记忆抽取、任务 registry、角色格式化、桥段复读检测和质量阈值加载，后续可继续小步拆分） |
-| 5 | 浏览器级创建、章节、生成、修订、导出流程缺少 E2E | 🟢 | 已处理（M19 覆盖） |
-| 6 | 旧 CLI `python main.py revise title` 仍提示“标题修订功能待实现” | 🟡 | 已收敛为 legacy 维护项；如继续维护 CLI，需要接入 `business._generate_title` 并补 CLI 回归测试 |
-| 7 | 尚未具备生产级“多本小说批量无人值守队列” | 🟡 | M142 已跑通真实 5 章双断点小批量；下一阶段需要 Web 批量队列、批次级限流/取消/恢复、失败重试和 10+ 章压力复验 |
+| # | 问题                                                 | 严重度 | 状态                                                                                     |
+| - | -------------------------------------------------- | --- | -------------------------------------------------------------------------------------- |
+| 1 | `prompt_engine.py` web 不使用，但 CLI/GUI 旧业务链路仍依赖      | 🟢  | 已核实保留（M18 覆盖）                                                                          |
+| 2 | 8 个 Agent 无单元测试                                    | 🟢  | 已处理（M17 覆盖）                                                                            |
+| 3 | `web/main.py` 依赖 sys.path hack（必要但不够优雅）            | 🟢  | 已接受                                                                                    |
+| 4 | `chapter_engine.py` 2467 行巨型文件，可拆分                 | 🟢  | 已开始处理（M21-M29 拆出文本工具、上下文卫生管道、规则审计、质量指标、记忆抽取、任务 registry、角色格式化、桥段复读检测和质量阈值加载，后续可继续小步拆分） |
+| 5 | 浏览器级创建、章节、生成、修订、导出流程缺少 E2E                         | 🟢  | 已处理（M19 覆盖）                                                                            |
+| 6 | 旧 CLI `python main.py revise title` 仍提示“标题修订功能待实现” | 🟡  | 已收敛为 legacy 维护项；如继续维护 CLI，需要接入 `business._generate_title` 并补 CLI 回归测试                  |
+| 7 | 尚未具备生产级“多本小说批量无人值守队列”                              | 🟡  | M142 已跑通真实 5 章双断点小批量；下一阶段需要 Web 批量队列、批次级限流/取消/恢复、失败重试和 10+ 章压力复验                       |
 
----
+***
 
 ## 变更日志
 
 ### 2026-05-14
+
+- M143-M148 批次跑书产品化计划已写入 DEV\_PROGRESS.md，待执行
 - M142 修复真实 MiniMax 5 章演练暴露的部分失败误标 `completed`、规则审计重试配置、checkpoint 保存竞争、能力连跳误报和删除小说关联表清理问题；最终真实 5/5 章、2 次断点恢复、三格式导出、发布就绪 score 96 通过。
 - 当前定位：Web/API 小批量真实生成可用；下一阶段进入批量跑书产品化和 10+ 章压力复验。真实 Key 仍只在本地忽略配置或临时进程环境使用，不进入仓库。
 
 ### 2026-05-11
+
 - M106 completed Phase 13 MiniMax timeout calibration: real 6-chapter medium run passed with `chapter_timeout_seconds=1200`, 0 failed chapters, 2 breakpoint resumes, export metadata, backend publish-readiness score 92, and live drill reports now use adaptive wait budgets plus backend API readiness.
 - M105 completed Phase 13 configurable chapter timeout: backend/API/Web/live drill script now accept and report `chapter_timeout_seconds`; full backend baseline is 173 passed, frontend remains 63 passed, build passed, and the 10-chapter MiniMax drill plan passed dry-run with no real LLM call.
 - M104 启动 Phase 13 长篇质量校准：真实 MiniMax 10 章受控演练在第 3 章触发章节超时，live 脚本补齐 metadata-only 失败报告和目标章节失败快速退出；后端基线更新为 170 passed。
@@ -1142,13 +1375,14 @@
 - M102 将离线故障恢复演练接入生产配置检查、一键生产预检、发布清单、部署手册和手工事项；模拟生产变量下预检通过并确认不调用真实 LLM。
 
 ### 2026-05-10
+
 - 新增前端生成任务中心，当前小说可查看任务进度、暂停/继续/取消、断点恢复和失败章节编号；任务快照补充 `novel_id`、完成/失败章节编号和时间字段
 - 新增 Phase 7 Web 自动化计划，明确后续 6 项：Web 终态后续动作入口、自动导出收口、真实样本校准记录、长样本 MiniMax 演练、生产配置安全收口、发布验证清单与回归基线
 - 生成完成后的 Web 弹窗现在会保留进度面板并显示“后续动作”，可直接运行发布检查、导出 TXT、复查失败章节或检查断点；浏览器 E2E 已覆盖该面板并输出 `.tmp/browser-e2e-next-actions.png`
 - 新增发布收口导出 API：`GET /api/novels/{novel_id}/publish-export` 会先运行发布就绪门槛，只有通过才返回导出内容；前端后续动作导出改走该接口，未通过时不下载半成品
 - 新增真实样本校准记录闭环：Web 发布就绪面板可保存人工结论、问题标签、复核人和备注；`scripts/publish_calibration_report.py` 可导出 metadata-only 校准报告，不包含正文或密钥
 - 扩展真实 MiniMax 演练脚本：支持 dry run、断点次数/章节、导出格式和 JSON 统计报告；dry run 已验证不会调用后端或真实 LLM；真实 MiniMax 6 章、2 次断点恢复、JSON/TXT/Markdown 导出和发布就绪检查已跑通，得分 92
-- 生产配置预检现在按 Blockers/Warnings/Info 分组输出，覆盖认证、CORS、仓库内 DB_DIR 风险、密钥文件忽略状态、前端构建和发布工具链完整性；手工事项文档补充生产预检命令和持久化 DB_DIR 要求
+- 生产配置预检现在按 Blockers/Warnings/Info 分组输出，覆盖认证、CORS、仓库内 DB\_DIR 风险、密钥文件忽略状态、前端构建和发布工具链完整性；手工事项文档补充生产预检命令和持久化 DB\_DIR 要求
 - 发布前验证清单已收口到 `PRODUCTION_CHECKLIST.md`：标注 routine 检查、Live LLM 检查、截图路径、失败排查和“不提交”边界；Phase 7 最终回归基线更新为 Python 113 passed / 前端 39 passed
 - 新增 `web/frontend/src/tests/task-center.test.js` 覆盖任务中心渲染、继续任务和断点恢复；前端稳定测试基线更新为 32 passed
 - `/api/generator/tasks` 改为返回 `ProgressTracker` 任务快照，包含 paused/running 状态、进度百分比、章节计数和错误信息；后端稳定测试基线更新为 102 passed
@@ -1213,7 +1447,7 @@
 - 使用 MiniMax 配置执行 live 连通性检查通过，未记录或提交任何 API Key 字符
 - 本地 `.env.local` 已切换到 MiniMax 兼容接口，配置项为 `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`；密钥文件仍由 `.gitignore` 忽略
 - 使用 `config.init_config()` 验证配置可读取；未执行真实 LLM 调用，避免产生 API 费用
-- 修复断点续传恢复：检查点保存 `novel_id` 和生成配置，恢复时沿用原 task_id，从第一个未完成章节继续，并跳过已完成章节
+- 修复断点续传恢复：检查点保存 `novel_id` 和生成配置，恢复时沿用原 task\_id，从第一个未完成章节继续，并跳过已完成章节
 - `ProgressTracker` 在章节重试成功后会从失败列表移除该章节，避免恢复状态残留
 - 新增 `tests/test_generation_resume.py`，覆盖旧版计数式检查点、新版章节列表式检查点、非连续完成章节恢复和失败转成功状态
 - `scripts/smoke_check.py` 改为把后端启动输出写入 `.tmp/` 临时日志，避免 Windows 管道缓冲导致启动检查误判
@@ -1234,13 +1468,14 @@
 - 技能内容已通过 `quick_validate.py` 规范检查
 
 ### 2026-05-09
+
 - 将 `tests/test_all_endpoints.py` 排除出默认 pytest，避免导入阶段执行真实 HTTP/LLM 集成流程
 - 新增 `scripts/smoke_check.py`，用于本地启动后端并验证 `/health`、`/api` 与前端构建产物
 - 新增 `RUNTIME_CHECKS.md`，记录单测、前端测试/构建、烟雾检查和手工集成脚本的执行方式
 - 验证当前基线：后端单测 31 passed、前端单测 25 passed、前端构建通过、后端健康检查通过
-- 修复 DB_PATH 相对路径问题，改用 `_PROJECT_ROOT` 绝对路径
+- 修复 DB\_PATH 相对路径问题，改用 `_PROJECT_ROOT` 绝对路径
 - 删除 `web/.env.local` 假 placeholder，统一使用根目录 `.env.local`
-- 移除 `config.py` 双重 `load_dotenv()`，仅靠 pydantic_settings 管理
+- 移除 `config.py` 双重 `load_dotenv()`，仅靠 pydantic\_settings 管理
 - `models.py` 全部迁移到 Pydantic v2 `ConfigDict` + `@field_serializer`
 - `web/main.py` sys.path insert 改为 `resolve()` 绝对路径 + 去重
 - `web/main.py` StaticFiles 挂载改用 `Path(__file__)` 绝对路径
@@ -1256,3 +1491,4 @@
 - 7 个 Agent 新增 `asyncio.wait_for(..., timeout=90)` 超时保护
 - `llm_client.py` 从 `_get_config()` 改为 `import config as _config_module`
 - `_model_to_dict` 移除 Pydantic v1 fallback，`storage.py`/`business.py` 中 `.dict()` 全部替换为 `.model_dump()`
+

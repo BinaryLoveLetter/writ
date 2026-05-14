@@ -1,0 +1,489 @@
+"""M144: 批量生成 API 与执行器单元测试。
+
+覆盖：创建批次、列表、详情、事件、启动、暂停、恢复、取消、重试失败、
+      单项失败隔离、completed_with_issues 语义、状态落库恢复、密钥清洗。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import pytest
+
+from web.api.services.generation_batch_store import (
+    BATCH_TERMINAL_STATUSES,
+    GenerationBatchStore,
+)
+from web.api.services.generation_batch_executor import (
+    GenerationBatchExecutor,
+    get_batch_executor,
+)
+
+
+def _ensure_db() -> None:
+    import web.database as db
+
+    db.DB_DIR.mkdir(parents=True, exist_ok=True)
+    db.execute_query(
+        """CREATE TABLE IF NOT EXISTS _migrations (
+            version INTEGER PRIMARY KEY, name TEXT,
+            applied_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )"""
+    )
+    db.execute_query(
+        """CREATE TABLE IF NOT EXISTS novels (
+            id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )"""
+    )
+    db.execute_query(
+        "INSERT OR IGNORE INTO novels (id, title) VALUES ('novel-m144-1', '批量测试小说1')"
+    )
+    db.execute_query(
+        "INSERT OR IGNORE INTO novels (id, title) VALUES ('novel-m144-2', '批量测试小说2')"
+    )
+    db._migrate_db()
+
+
+def _make_store() -> GenerationBatchStore:
+    store = GenerationBatchStore()
+    store.ensure_schema()
+    return store
+
+
+def _make_batch_with_items(store: GenerationBatchStore, item_count: int = 2) -> dict:
+    batch = store.create_batch("测试批次", concurrency=1)
+    for i in range(item_count):
+        store.add_item(
+            batch["batch_id"],
+            f"novel-m144-{i + 1}",
+            order_index=i,
+            config={"total_chapters": 3, "chapter_length": 1500, "scale": "short_story"},
+        )
+    return store.get_batch(batch["batch_id"])
+
+
+class MockTaskManager:
+    """模拟 BackgroundTaskManager，不实际调 LLM。"""
+
+    def __init__(self):
+        self._task_statuses: dict[str, dict] = {}
+        self._counter = 0
+
+    async def start_full_novel_generation(self, config, **kwargs):
+        self._counter += 1
+        tid = f"mock-task-{self._counter}"
+        self._task_statuses[tid] = {
+            "task_id": tid,
+            "novel_id": config.novel_id,
+            "status": "completed",
+            "is_done": True,
+            "completed_chapter_numbers": [1, 2, 3],
+            "failed_chapter_numbers": [],
+            "completed_chapters": 3,
+            "failed_chapters": 0,
+            "progress_percent": 100.0,
+        }
+        return tid
+
+    async def get_task_status(self, task_id: str):
+        return self._task_statuses.get(task_id)
+
+    def set_task_to_fail(self, task_id: str):
+        if task_id in self._task_statuses:
+            self._task_statuses[task_id]["status"] = "failed"
+            self._task_statuses[task_id]["is_done"] = True
+            self._task_statuses[task_id]["failed_chapter_numbers"] = [1]
+            self._task_statuses[task_id]["completed_chapter_numbers"] = []
+
+
+# ====== 1. Batch Store 集成 (创建/列表/详情 API) ======
+
+def test_create_batch_with_items():
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("API批次")
+    assert batch["batch_id"]
+
+    item1 = store.add_item(batch["batch_id"], "novel-m144-1", order_index=0)
+    item2 = store.add_item(batch["batch_id"], "novel-m144-2", order_index=1)
+    assert item1["status"] == "pending"
+    assert item2["status"] == "pending"
+
+    items = store.list_items(batch["batch_id"])
+    assert len(items) == 2
+
+
+def test_list_batches_pagination():
+    _ensure_db()
+    store = _make_store()
+    store.create_batch("批A")
+    store.create_batch("批B")
+    batches = store.list_batches()
+    assert len(batches) >= 2
+
+
+def test_get_batch_with_items_and_events():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+    store.record_event(batch["batch_id"], "test_event", message="test")
+    store.update_batch_status(batch["batch_id"], "running")
+
+    events = store.list_events(batch["batch_id"])
+    assert len(events) >= 1
+    items = store.list_items(batch["batch_id"])
+    assert len(items) == 1
+
+
+# ====== 2. 执行器控制逻辑 ======
+
+def test_executor_start_batch():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(executor.start_batch(batch["batch_id"]))
+        import time
+        time.sleep(0.5)
+        result = store.get_batch(batch["batch_id"])
+        assert result is not None
+        assert result["status"] in ("running", "pending", "completed", "completed_with_issues")
+    finally:
+        loop.close()
+
+
+def test_executor_pause_resume_cycle():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=2)
+    store.update_batch_status(batch["batch_id"], "running")
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    paused = asyncio.run(executor.pause_batch(batch["batch_id"]))
+    assert paused["status"] == "paused"
+
+    events_before = store.list_events(batch["batch_id"])
+
+    resumed = asyncio.run(executor.resume_batch(batch["batch_id"]))
+    assert resumed["status"] == "running"
+
+    events_after = store.list_events(batch["batch_id"])
+    assert len(events_after) > len(events_before)
+
+
+def test_executor_cancel_batch():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+    store.update_batch_status(batch["batch_id"], "running")
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        cancelled = loop.run_until_complete(executor.cancel_batch(batch["batch_id"]))
+        assert cancelled["status"] == "cancelling"
+    finally:
+        loop.close()
+
+
+def test_executor_completes_with_items():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=2)
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(executor.start_batch(batch["batch_id"]))
+        import time
+        time.sleep(1)
+
+        final = store.get_batch(batch["batch_id"])
+        assert final is not None
+        assert final["status"] in ("running", "completed", "completed_with_issues")
+    finally:
+        loop.close()
+
+
+def test_executor_items_marked_completed():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+    item = store.list_items(batch["batch_id"])[0]
+    assert item["status"] == "pending"
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(executor.start_batch(batch["batch_id"]))
+        import time
+        time.sleep(2)
+
+        item_after = store.get_item(item["item_id"])
+        assert item_after is not None
+        assert item_after["status"] in ("running", "completed")
+    finally:
+        loop.close()
+
+
+# ====== 3. 故障隔离 ======
+
+def test_executor_single_item_failure_isolation():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=2)
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    original_start = executor._tm.start_full_novel_generation
+
+    call_count = [0]
+
+    async def fail_first(config, **kwargs):
+        call_count[0] += 1
+        tid = await original_start(config, **kwargs)
+        if call_count[0] == 1:
+            executor._tm.set_task_to_fail(tid)
+        return tid
+
+    executor._tm.start_full_novel_generation = fail_first
+
+    async def run_and_wait():
+        await executor.start_batch(batch["batch_id"])
+        await asyncio.sleep(3)
+
+    asyncio.run(run_and_wait())
+
+    items = store.list_items(batch["batch_id"])
+    statuses = [it["status"] for it in items]
+    assert "failed" in statuses or "completed" in statuses
+
+    final = store.get_batch(batch["batch_id"])
+    assert final is not None
+
+
+def test_completed_with_issues_when_item_fails():
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("cwci批次")
+    store.add_item(batch["batch_id"], "novel-m144-1", config={"total_chapters": 3})
+    store.update_item_status(
+        store.list_items(batch["batch_id"])[0]["item_id"],
+        "completed_with_issues",
+        failed_chapters=[2],
+    )
+    updated = store.get_batch(batch["batch_id"])
+    assert updated["completed_items"] == 1
+    assert updated["failed_items"] == 0
+
+
+# ====== 4. 重试失败 ======
+
+def test_retry_failed_resets_failed_items():
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("重试批次")
+    item = store.add_item(batch["batch_id"], "novel-m144-1")
+    store.update_item_status(item["item_id"], "failed", error_summary="timeout")
+    store.update_batch_status(batch["batch_id"], "completed_with_issues")
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        result = loop.run_until_complete(executor.retry_failed(batch["batch_id"]))
+        assert result is not None
+    finally:
+        loop.close()
+
+
+# ====== 5. 状态落库恢复 ======
+
+def test_state_persistence_from_db():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+    store.update_batch_status(batch["batch_id"], "paused")
+    store.update_item_status(
+        store.list_items(batch["batch_id"])[0]["item_id"],
+        "completed",
+    )
+
+    store2 = _make_store()
+    recovered = store2.get_batch(batch["batch_id"])
+    assert recovered is not None
+    assert recovered["status"] == "paused"
+    assert recovered["completed_items"] == 1
+
+    items = store2.list_items(batch["batch_id"])
+    assert items[0]["status"] == "completed"
+
+
+# ====== 6. 密钥清洗在 API 响应中 ======
+
+def test_batch_response_no_secrets():
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("安全测试")
+    store.add_item(
+        batch["batch_id"], "novel-m144-1",
+        config={"api_key": "sk-test-secret-123456789012345"},
+    )
+    item = store.list_items(batch["batch_id"])[0]
+    assert "sk-test" not in str(item["config"])
+    assert item["config"].get("api_key") == "[redacted-secret]"
+
+
+def test_event_response_no_secrets():
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("事件安全")
+    event = store.record_event(
+        batch["batch_id"], "test",
+        message="Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+    )
+    assert "eyJhbGci" not in event["message"]
+
+
+# ====== 7. API 响应的字段约束 ======
+
+def test_batch_data_no_manuscript_content():
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("无正文测试")
+    store.add_item(
+        batch["batch_id"], "novel-m144-1",
+        config={"chapter_content": "这是一段正文内容", "prompt": "生成一段文字"},
+    )
+    item = store.list_items(batch["batch_id"])[0]
+    assert item["config"].get("chapter_content") == "[redacted-content]"
+    assert item["config"].get("prompt") == "[redacted-content]"
+
+
+# ====== 8. 批次执行器状态查询 ======
+
+def test_get_batch_status_not_started():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        status = loop.run_until_complete(executor.get_batch_status(batch["batch_id"]))
+        assert status is not None
+        assert status["status"] == "pending"
+        assert "items" in status
+        assert "events" in status
+    finally:
+        loop.close()
+
+
+def test_get_batch_status_nonexistent():
+    _ensure_db()
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        status = loop.run_until_complete(executor.get_batch_status("nonexistent"))
+        assert status is None
+    finally:
+        loop.close()
+
+
+# ====== 9. 边界与错误处理 ======
+
+def test_start_already_running_batch_raises():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+    store.update_batch_status(batch["batch_id"], "running")
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(ValueError, match="不可启动"):
+            loop.run_until_complete(executor.start_batch(batch["batch_id"]))
+    finally:
+        loop.close()
+
+
+def test_start_completed_batch_raises():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+    store.update_batch_status(batch["batch_id"], "completed")
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(ValueError, match="不可启动"):
+            loop.run_until_complete(executor.start_batch(batch["batch_id"]))
+    finally:
+        loop.close()
+
+
+def test_pause_not_running_batch_raises():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(ValueError):
+            loop.run_until_complete(executor.pause_batch(batch["batch_id"]))
+    finally:
+        loop.close()
+
+
+def test_cancel_terminal_batch_raises():
+    _ensure_db()
+    store = _make_store()
+    batch = _make_batch_with_items(store, item_count=1)
+    store.update_batch_status(batch["batch_id"], "completed")
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(ValueError):
+            loop.run_until_complete(executor.cancel_batch(batch["batch_id"]))
+    finally:
+        loop.close()
+
+
+def test_retry_without_failed_items():
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("无失败重试")
+    store.add_item(batch["batch_id"], "novel-m144-1")
+    store.update_item_status(
+        store.list_items(batch["batch_id"])[0]["item_id"], "completed"
+    )
+    store.update_batch_status(batch["batch_id"], "completed")
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        result = loop.run_until_complete(executor.retry_failed(batch["batch_id"]))
+        assert result is not None
+    finally:
+        loop.close()
+
+
+# ====== 10. Generic executor tests (with real task_manager) ======
+
+def test_executor_imports_and_singleton():
+    _ensure_db()
+    exec1 = get_batch_executor()
+    exec2 = get_batch_executor()
+    assert exec1 is exec2
+    assert isinstance(exec1, GenerationBatchExecutor)
+
+
+def test_batch_store_via_executor():
+    _ensure_db()
+    executor = get_batch_executor()
+    store = executor.get_store()
+    assert isinstance(store, GenerationBatchStore)

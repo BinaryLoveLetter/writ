@@ -707,6 +707,54 @@ def _migrate_db():
             (15, "characters_status", [
                 "ALTER TABLE characters ADD COLUMN status TEXT DEFAULT '存活'",
             ]),
+            (16, "generation_batches", [
+                """CREATE TABLE IF NOT EXISTS generation_batches (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    total_items INTEGER DEFAULT 0,
+                    completed_items INTEGER DEFAULT 0,
+                    failed_items INTEGER DEFAULT 0,
+                    running_items INTEGER DEFAULT 0,
+                    concurrency INTEGER DEFAULT 1,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    started_at TEXT,
+                    completed_at TEXT,
+                    metadata_json TEXT DEFAULT '{}',
+                    error_summary TEXT DEFAULT ''
+                )""",
+                """CREATE TABLE IF NOT EXISTS generation_batch_items (
+                    id TEXT PRIMARY KEY,
+                    batch_id TEXT NOT NULL,
+                    novel_id TEXT NOT NULL,
+                    task_id TEXT DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    order_index INTEGER DEFAULT 0,
+                    config_json TEXT DEFAULT '{}',
+                    completed_chapters TEXT DEFAULT '[]',
+                    failed_chapters TEXT DEFAULT '[]',
+                    publish_readiness_score REAL,
+                    export_status TEXT DEFAULT '',
+                    error_summary TEXT DEFAULT '',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (batch_id) REFERENCES generation_batches(id) ON DELETE CASCADE,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
+                """CREATE TABLE IF NOT EXISTS generation_batch_events (
+                    id TEXT PRIMARY KEY,
+                    batch_id TEXT NOT NULL,
+                    novel_id TEXT,
+                    task_id TEXT,
+                    event_type TEXT NOT NULL,
+                    severity TEXT DEFAULT 'info',
+                    message TEXT DEFAULT '',
+                    payload_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (batch_id) REFERENCES generation_batches(id) ON DELETE CASCADE
+                )""",
+            ]),
         ]
 
         for version, name, sqls in migrations:

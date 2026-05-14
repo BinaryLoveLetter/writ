@@ -51,6 +51,8 @@ def sanitize_runtime_metadata(value: Any) -> Any:
             lowered = str(key).lower()
             if any(token in lowered for token in ("api_key", "apikey", "secret", "token", "password")):
                 sanitized[key] = "[redacted-secret]"
+            elif any(token in lowered for token in ("prompt", "content", "manuscript", "payload", "body", "text")):
+                sanitized[key] = "[redacted-content]"
             else:
                 sanitized[key] = sanitize_runtime_metadata(item)
         return sanitized

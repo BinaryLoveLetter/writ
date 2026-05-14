@@ -38,6 +38,12 @@ const routes = [
     meta: { title: "编辑器" },
   },
   {
+    path: "/batches",
+    name: "batches",
+    component: () => import("../views/BatchGeneration.vue"),
+    meta: { title: "批量生成" },
+  },
+  {
     path: "/custom-api",
     name: "custom-api",
     component: () => import("../views/CustomAPI.vue"),
