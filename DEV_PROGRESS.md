@@ -5,9 +5,17 @@
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
 - **最后更新**: 2026-05-15
-- **当前位置**: M157 ✅ 生产上线手动操作流程文档完成
+- **当前位置**: M158 ✅ vector search dependency diagnostics hardening complete
 
 ## 里程碑
+### M158: Vector search dependency diagnostics hardening ✅
+- **日期**: 2026-05-15
+- **摘要**: Optimized `web/api/services/vector_search.py` so `numpy` is loaded lazily only when embedding/vector operations run. Vector diagnostics and metadata-only status paths can now import and report missing semantic-search dependencies instead of failing during module import. Added `numpy>=1.26.0` to `requirements.txt` so fresh environments install the base array dependency explicitly.
+- **修改文件**: `web/api/services/vector_search.py`, `requirements.txt`, `DEV_PROGRESS.md`
+- **验证**: `.venv\Scripts\python.exe -m pytest tests\test_vector_search_diagnostics.py::TestSafeIndexDir tests\test_vector_search_diagnostics.py::TestGetIndexStats tests\test_vector_search_diagnostics.py::TestGetSemanticRuntimeStatus -q` = 6 passed; `.venv\Scripts\python.exe -m pytest -q` = 364 passed, 1 warning; `npm test -- --run` = 15 files / 108 tests passed; `git diff --check` passed with LF/CRLF notices only.
+- **自审 / 密钥**: No real LLM or external API calls. No API keys, `.env.local`, `.tmp`, `data`, databases, logs, screenshots, build artifacts, chapter text, prompt payloads, or provider payloads were written or staged. Local `.venv` received `numpy` only to restore offline test coverage.
+- **当前位置 / 下一步**: Latest completed milestone is M158. Phase 16 remains complete; this pass improves semantic-retrieval diagnostics in partially installed environments. Next recommended task is production dependency install/preflight hardening or real deployment-environment smoke checks.
+- **提交**: 本轮提交
 
 ### M157: 生产上线手动操作流程文档 ✅
 

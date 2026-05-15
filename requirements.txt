@@ -39,3 +39,4 @@ apscheduler>=3.10.0
 
 # 语义检索
 FlagEmbedding>=1.4.0
+numpy>=1.26.0

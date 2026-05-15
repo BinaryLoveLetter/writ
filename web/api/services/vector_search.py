@@ -5,7 +5,6 @@ import threading
 import importlib.metadata
 import importlib.util
 import re
-import numpy as np
 from pathlib import Path
 from typing import List, Dict, Optional, Any
 
@@ -46,6 +45,7 @@ _metadata = None
 _next_faiss_id = 0
 _lock = threading.RLock()
 _index_type = "flat"
+_numpy_module = None
 
 BGE_MODEL_NAME = "BAAI/bge-m3"
 IVF_NLIST = 256
@@ -67,6 +67,14 @@ SECRET_PATTERNS = [
     re.compile(r"Bearer\s+\S+", re.IGNORECASE),
     re.compile(r"AIza[0-9A-Za-z_\-]{20,}"),
 ]
+
+
+def _get_numpy():
+    global _numpy_module
+    if _numpy_module is None:
+        import numpy as np
+        _numpy_module = np
+    return _numpy_module
 
 
 def _get_bge_model():
@@ -104,6 +112,7 @@ def _get_bge_model():
 
 
 def get_embeddings(texts: List[str]) -> List[List[float]]:
+    np = _get_numpy()
     model_info = _get_bge_model()
 
     if model_info["type"] == "flag":
@@ -230,6 +239,7 @@ def get_semantic_runtime_status(check_model: bool = False) -> dict[str, Any]:
 def _migrate_old_index(faiss_index, old_id_map):
     """将旧版 IndexFlatIP 索引迁移为 IndexIDMap"""
     import faiss
+    np = _get_numpy()
     if isinstance(faiss_index, faiss.IndexIDMap):
         return faiss_index, {}
 
@@ -257,6 +267,7 @@ def _migrate_old_index(faiss_index, old_id_map):
 def _maybe_upgrade_to_ivf():
     global _faiss_index, _index_type
     import faiss
+    np = _get_numpy()
 
     ntotal = _faiss_index.ntotal
     if ntotal < IVF_THRESHOLD:
@@ -295,6 +306,7 @@ def _maybe_upgrade_to_ivf():
 def _maybe_downgrade_to_flat():
     global _faiss_index, _index_type
     import faiss
+    np = _get_numpy()
 
     if _index_type != "ivf":
         return
@@ -411,6 +423,7 @@ def build_index():
     from web.database import fetch_all
 
     _load_index()
+    np = _get_numpy()
 
     with _lock:
         existing_ids = set(_id_map)
@@ -503,6 +516,7 @@ def build_index():
 def semantic_search(query: str, n_results: int = 50, filter_analyzed: bool = False,
                     genre: Optional[str] = None, min_words: int = 0) -> List[Dict[str, Any]]:
     _load_index()
+    np = _get_numpy()
 
     with _lock:
         if _faiss_index.ntotal == 0:
@@ -566,6 +580,7 @@ def add_to_index(ref_id: str, title: str, author: str = "", plot_types: str = ""
                  summary: str = "", preview: str = "", word_count: int = 0,
                  analysis_status: str = "pending"):
     _load_index()
+    np = _get_numpy()
 
     doc_parts = []
     if title:
