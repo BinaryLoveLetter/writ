@@ -54,6 +54,19 @@ class TestGetIndexStats:
             import os
             assert 'dev' not in index_dir.lower()
 
+    def test_missing_index_dependency_returns_degraded_stats(self):
+        from web.api.services.vector_search import get_vector_diagnostics
+        with patch(
+            'web.api.services.vector_search._load_index',
+            side_effect=ModuleNotFoundError("No module named 'faiss'"),
+        ), patch('web.api.services.vector_search._faiss_index', None):
+            stats = get_vector_diagnostics(check_model=False)
+            assert stats["total_vectors"] == 0
+            assert stats["semantic_search_ready"] is False
+            assert stats["degraded_to_keyword"] is True
+            assert stats["index_load_error"]
+            assert "faiss" in stats["degrade_reason"]
+
 
 class TestGetSemanticRuntimeStatus:
     def test_lightweight_check_no_model(self):

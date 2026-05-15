@@ -638,7 +638,14 @@ def _safe_index_dir() -> str:
 
 
 def get_index_stats() -> Dict:
-    _load_index()
+    load_error = ""
+    try:
+        _load_index()
+    except ImportError as exc:
+        load_error = _safe_error_summary(exc)
+    except Exception as exc:
+        load_error = _safe_error_summary(exc)
+
     cuda_available = False
     model_type = "unknown"
     try:
@@ -664,6 +671,7 @@ def get_index_stats() -> Dict:
         "device": "cuda" if cuda_available else "cpu",
         "gpu_name": gpu_name,
         "runtime": get_semantic_runtime_status(check_model=False),
+        "index_load_error": load_error,
     }
 
 
@@ -679,7 +687,7 @@ def get_vector_diagnostics(check_model: bool = False) -> Dict[str, Any]:
         stats["degrade_reason"] = ""
     else:
         stats["degraded_to_keyword"] = True
-        stats["degrade_reason"] = runtime.get("error") or (
+        stats["degrade_reason"] = stats.get("index_load_error") or runtime.get("error") or (
             "vector index is empty" if stats.get("total_vectors", 0) <= 0 else "embedding model has not been runtime-checked"
         )
     return stats

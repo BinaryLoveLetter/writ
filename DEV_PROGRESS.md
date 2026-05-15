@@ -5,9 +5,18 @@
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
 - **最后更新**: 2026-05-15
-- **当前位置**: M158 ✅ vector search dependency diagnostics hardening complete
+- **当前位置**: M159 ✅ vector index dependency failure diagnostics closed
 
 ## 里程碑
+### M159: Vector index dependency failure diagnostics closed ✅
+- **日期**: 2026-05-16
+- **摘要**: During the full product-engineering closure audit, `get_comprehensive_diagnostics()` still failed when `faiss` was missing because `get_index_stats()` loaded the FAISS index before returning diagnostics. The vector diagnostics path now catches index-load dependency/runtime failures, returns `index_load_error`, marks semantic search as degraded, and keeps the response metadata-only. Added a regression test for missing FAISS so the References diagnostics loop stays usable in partially installed environments.
+- **修改文件**: `web/api/services/vector_search.py`, `tests/test_vector_search_diagnostics.py`, `DEV_PROGRESS.md`
+- **验证**: `pytest tests\test_vector_search_diagnostics.py -q` = 11 passed, 1 warning; `pytest -q --basetemp=.tmp\pytest_vector_diag_fix_20260516 -p no:cacheprovider` = 365 passed, 1 warning; `scripts\smoke_check.py --wait-seconds 90` passed. Earlier in the same audit: frontend unit tests = 15 files / 108 tests passed, `npm run build` passed, browser E2E passed, offline failure recovery drill passed.
+- **自审 / 密钥**: No real LLM or external API calls. Secret-like tracked-file scan produced documentation/test/CSS-selector false positives only in redacted review; no real key values were printed or staged. `.env.local`, `.tmp`, `data`, databases, logs, screenshots, build artifacts, manuscripts, prompts, and provider payloads remain untracked.
+- **当前位置 / 下一步**: Latest completed milestone is M159. Product engineering is closed for offline Web/API workflows and release tooling. Remaining non-code closure items are production operator tasks: configure `AUTH_TOKEN`, separate `ADMIN_TOKEN`, exact `ALLOWED_ORIGINS`, persistent `DB_DIR`, provider quota validation, and optional semantic-search runtime dependencies (`faiss-cpu`, `torch`, embedding backend) if true vector search is required in production.
+- **提交**: 本轮提交
+
 ### M158: Vector search dependency diagnostics hardening ✅
 - **日期**: 2026-05-15
 - **摘要**: Optimized `web/api/services/vector_search.py` so `numpy` is loaded lazily only when embedding/vector operations run. Vector diagnostics and metadata-only status paths can now import and report missing semantic-search dependencies instead of failing during module import. Added `numpy>=1.26.0` to `requirements.txt` so fresh environments install the base array dependency explicitly.
