@@ -86,11 +86,12 @@ def _upload_file(url: str, key: str, bucket: str, object_name: str, source: Path
 def _download_file(url: str, key: str, bucket: str, object_name: str, target: Path) -> bool:
     download_url = _object_url(url, bucket, object_name)
     with requests.get(download_url, headers=_headers(key), stream=True, timeout=(20, 1800)) as response:
-        if response.status_code == 404:
-            return False
         if response.status_code >= 400:
+            body = response.text[:500]
+            if response.status_code == 404 or "not_found" in body or "Object not found" in body:
+                return False
             raise requests.HTTPError(
-                f"{response.status_code} error downloading {object_name}: {response.text[:500]}",
+                f"{response.status_code} error downloading {object_name}: {body}",
                 response=response,
             )
         with target.open("wb") as out:

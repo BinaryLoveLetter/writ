@@ -1592,3 +1592,8 @@
 - Supabase DB snapshot sync now supports chunked uploads and restores for large SQLite databases that exceed standard single-object upload limits.
 - Local migration verification: uploaded `data/novel_writer.db` as a 5-part compressed snapshot to the private `writ-data` bucket; no database file or secrets were committed.
 - Verification: Python compile passed for sync scripts.
+
+## 2026-05-17
+
+- Fixed Supabase Storage restore to treat Supabase's 400/not_found response for missing direct snapshot objects as a normal fallback to chunk manifest restore.
+- Verification: Python compile passed for Supabase snapshot scripts.
