@@ -1586,3 +1586,9 @@
 - Production startup now restores the SQLite snapshot from Supabase Storage when `SUPABASE_DB_SYNC_ENABLED=true` and the local DB is missing.
 - Verification: Python compile passed for sync/startup files; `npm run build` passed in `web/frontend`; `pytest -q tests/test_production_config_check.py tests/test_production_deployment.py tests/test_database_management.py` passed with 13 tests.
 - Security note: no Supabase URL, service-role key, API keys, tokens, database files, or private values were committed.
+
+## 2026-05-17
+
+- Supabase DB snapshot sync now supports chunked uploads and restores for large SQLite databases that exceed standard single-object upload limits.
+- Local migration verification: uploaded `data/novel_writer.db` as a 5-part compressed snapshot to the private `writ-data` bucket; no database file or secrets were committed.
+- Verification: Python compile passed for sync scripts.
