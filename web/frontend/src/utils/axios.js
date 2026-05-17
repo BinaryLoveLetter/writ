@@ -9,6 +9,24 @@ const apiClient = axios.create({
   },
 });
 
+const AUTH_TOKEN_STORAGE_KEY = "auth_token";
+
+function getStoredAuthToken() {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function saveAuthToken(token) {
+  try {
+    localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token);
+  } catch {
+    // Ignore storage failures; the retry below will still use the in-memory token.
+  }
+}
+
 let activeRequests = 0;
 
 function startLoading() {
@@ -45,6 +63,13 @@ export function restoreGlobalErrors() {
 
 apiClient.interceptors.request.use(
   (config) => {
+    const authToken = getStoredAuthToken();
+    if (authToken) {
+      config.headers = config.headers || {};
+      if (!config.headers.Authorization) {
+        config.headers.Authorization = `Bearer ${authToken}`;
+      }
+    }
     if (config.silent !== true) startLoading();
     return config;
   },
@@ -68,6 +93,17 @@ apiClient.interceptors.response.use(
 
     if (error.response) {
       const status = error.response.status;
+      if (status === 401 && !config._authRetry) {
+        const token = window.prompt("请输入访问令牌");
+        if (token && token.trim()) {
+          const authToken = token.trim();
+          saveAuthToken(authToken);
+          config._authRetry = true;
+          config.headers = config.headers || {};
+          config.headers.Authorization = `Bearer ${authToken}`;
+          return apiClient(config);
+        }
+      }
       if (status === 400 || status === 404) {
         return Promise.reject(error);
       }

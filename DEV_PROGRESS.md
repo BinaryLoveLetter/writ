@@ -1565,3 +1565,10 @@
 - 7 个 Agent 新增 `asyncio.wait_for(..., timeout=90)` 超时保护
 - `llm_client.py` 从 `_get_config()` 改为 `import config as _config_module`
 - `_model_to_dict` 移除 Pydantic v1 fallback，`storage.py`/`business.py` 中 `.dict()` 全部替换为 `.model_dump()`
+
+## 2026-05-17
+
+- Deployment fix: frontend API requests now automatically attach the browser-saved `auth_token` as a Bearer token.
+- UX fix: when the production API returns 401, the frontend asks for the access token once, saves it locally in the browser, and retries the failed request.
+- Verification: `npm run build` passed in `web/frontend`.
+- Security note: no API keys, tokens, or private values were written to source files or progress records.
