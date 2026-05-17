@@ -1572,3 +1572,9 @@
 - UX fix: when the production API returns 401, the frontend asks for the access token once, saves it locally in the browser, and retries the failed request.
 - Verification: `npm run build` passed in `web/frontend`.
 - Security note: no API keys, tokens, or private values were written to source files or progress records.
+
+## 2026-05-17
+
+- Deployment fix follow-up: frontend now requests the access token before protected API calls when no browser token is stored, preventing a burst of startup 401 toast messages.
+- Verification: `npm run build` passed in `web/frontend`.
+- Security note: no API keys, tokens, or private values were written to source files or progress records.

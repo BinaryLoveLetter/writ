@@ -10,6 +10,7 @@ const apiClient = axios.create({
 });
 
 const AUTH_TOKEN_STORAGE_KEY = "auth_token";
+let authPromptOpen = false;
 
 function getStoredAuthToken() {
   try {
@@ -25,6 +26,21 @@ function saveAuthToken(token) {
   } catch {
     // Ignore storage failures; the retry below will still use the in-memory token.
   }
+}
+
+function requestAuthToken(message = "Enter access token") {
+  if (authPromptOpen) {
+    return getStoredAuthToken();
+  }
+  authPromptOpen = true;
+  const token = window.prompt(message);
+  authPromptOpen = false;
+  if (!token || !token.trim()) {
+    return "";
+  }
+  const authToken = token.trim();
+  saveAuthToken(authToken);
+  return authToken;
 }
 
 let activeRequests = 0;
@@ -63,7 +79,10 @@ export function restoreGlobalErrors() {
 
 apiClient.interceptors.request.use(
   (config) => {
-    const authToken = getStoredAuthToken();
+    let authToken = getStoredAuthToken();
+    if (!authToken && config.requireAuth !== false) {
+      authToken = requestAuthToken();
+    }
     if (authToken) {
       config.headers = config.headers || {};
       if (!config.headers.Authorization) {
@@ -94,10 +113,8 @@ apiClient.interceptors.response.use(
     if (error.response) {
       const status = error.response.status;
       if (status === 401 && !config._authRetry) {
-        const token = window.prompt("请输入访问令牌");
-        if (token && token.trim()) {
-          const authToken = token.trim();
-          saveAuthToken(authToken);
+        const authToken = requestAuthToken("Access token expired or invalid. Enter access token");
+        if (authToken) {
           config._authRetry = true;
           config.headers = config.headers || {};
           config.headers.Authorization = `Bearer ${authToken}`;
