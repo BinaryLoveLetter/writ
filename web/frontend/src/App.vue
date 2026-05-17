@@ -86,6 +86,7 @@
           <span class="nav-indicator"></span>
         </router-link>
         <router-link
+          v-if="isAdmin"
           id="api-config-link"
           to="/custom-api"
           class="nav-item"
@@ -97,6 +98,7 @@
           <span class="nav-indicator"></span>
         </router-link>
         <router-link
+          v-if="isAdmin"
           id="database-link"
           to="/database"
           class="nav-item"
@@ -191,15 +193,18 @@ import {
 import { useRoute } from "vue-router";
 import { useToastStore } from "./stores/toast";
 import { usePresetStore } from "./stores/preset";
+import { useAuthStore } from "./stores/auth";
 
 const route = useRoute();
 const toastStore = useToastStore();
 const presetStore = usePresetStore();
+const authStore = useAuthStore();
 const globalLoading = ref(false);
 const hasError = ref(false);
 const errorMsg = ref("");
 const isDark = ref(localStorage.getItem("theme") !== "light");
 const sidebarOpen = ref(false);
+const isAdmin = computed(() => authStore.isAdmin);
 
 function toggleTheme() {
   isDark.value = !isDark.value;
@@ -229,6 +234,7 @@ onMounted(() => {
     isDark.value ? "dark" : "light",
   );
   presetStore.fetchAll().catch(() => {});
+  authStore.fetchStatus().catch(() => {});
 });
 
 onUnmounted(() => {

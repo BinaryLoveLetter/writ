@@ -52,10 +52,27 @@ def test_backup_strategy_route_returns_safe_metadata(tmp_path, monkeypatch):
     _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.routes import db_management
 
-    monkeypatch.setattr(db_management, "ADMIN_TOKEN", "")
+    monkeypatch.setattr(db_management, "ADMIN_TOKEN", "test-admin-token")
 
-    response = db_management.get_db_backup_strategy(SimpleNamespace(headers={}))
+    response = db_management.get_db_backup_strategy(
+        SimpleNamespace(headers={"Authorization": "Bearer test-admin-token"})
+    )
 
     assert response["success"] is True
     assert response["data"]["manual_backup_enabled"] is True
     assert response["data"]["restore_protection"]["pre_restore_backup_name"] == "auto_backup_before_restore.db"
+
+
+def test_database_management_requires_admin_token(tmp_path, monkeypatch):
+    _setup_tmp_db(tmp_path, monkeypatch)
+    from fastapi import HTTPException
+    from web.api.routes import db_management
+
+    monkeypatch.setattr(db_management, "ADMIN_TOKEN", "")
+
+    try:
+        db_management.get_db_backup_strategy(SimpleNamespace(headers={}))
+    except HTTPException as exc:
+        assert exc.status_code == 403
+    else:
+        raise AssertionError("database management endpoint should require ADMIN_TOKEN")

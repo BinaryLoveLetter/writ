@@ -1597,3 +1597,11 @@
 
 - Fixed Supabase Storage restore to treat Supabase's 400/not_found response for missing direct snapshot objects as a normal fallback to chunk manifest restore.
 - Verification: Python compile passed for Supabase snapshot scripts.
+
+## 2026-05-17
+
+- Public-user hardening: split normal app access from administrator maintenance by accepting either `AUTH_TOKEN` or `ADMIN_TOKEN` at the global middleware, while requiring `ADMIN_TOKEN` for reference library maintenance, API config, and database management endpoints.
+- Shared reference library remains readable/searchable for normal users, but import/upload/delete/tagging/vector-index/storage-policy/deep-analysis maintenance actions now require administrator authorization.
+- Frontend now checks `/api/auth/status` and hides API configuration and database management navigation for non-admin users.
+- Verification: Python compile passed for `web/main.py`, reference, API config, and database management routes; `pytest -q tests/test_database_management.py tests/test_api_smoke.py` passed with 5 tests; `npm run build` passed in `web/frontend`.
+- Security note: no API keys, tokens, Supabase service keys, database files, or private values were committed.

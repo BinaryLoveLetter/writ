@@ -1,7 +1,7 @@
 """
 参考数据库API路由
 """
-from fastapi import APIRouter, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from uuid import uuid4
@@ -10,6 +10,8 @@ from collections import defaultdict
 import re
 import json
 import logging
+import hmac
+import os
 import time
 from web.database import execute_query, fetch_all, fetch_one, async_fetch_one, async_fetch_all, async_execute_query
 from web.api.services.reference_search import smart_search_references, infer_genre
@@ -24,6 +26,21 @@ from web.api.services.text_extractor import extract_text, SUPPORTED_EXTENSIONS
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+
+
+def require_reference_admin(request: Request):
+    if not ADMIN_TOKEN:
+        raise HTTPException(status_code=403, detail="管理员令牌未配置")
+    auth = request.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        token = auth[7:]
+    elif auth.startswith("Token "):
+        token = auth[6:]
+    else:
+        token = ""
+    if not hmac.compare_digest(token, ADMIN_TOKEN):
+        raise HTTPException(status_code=403, detail="需要管理员权限")
 
 
 def _compute_content_hash(text: str) -> str:
@@ -302,7 +319,7 @@ class LinkImportRequest(BaseModel):
     auto_analyze: bool = True
 
 
-@router.post("/import-links")
+@router.post("/import-links", dependencies=[Depends(require_reference_admin)])
 def import_from_links(request: LinkImportRequest):
     """从链接批量导入小说
 
@@ -427,7 +444,7 @@ def import_from_links(request: LinkImportRequest):
     }
 
 
-@router.post("/import-directory")
+@router.post("/import-directory", dependencies=[Depends(require_reference_admin)])
 def import_from_directory(request: DirectoryImportRequest):
     """从本地目录批量扫描导入小说（支持90G+大规模导入）
 
@@ -554,7 +571,7 @@ def import_from_directory(request: DirectoryImportRequest):
 WATCH_FOLDER = Path(__file__).resolve().parent.parent.parent.parent / "data" / "watch_folder"
 
 
-@router.post("/scan-watch-folder")
+@router.post("/scan-watch-folder", dependencies=[Depends(require_reference_admin)])
 def scan_watch_folder(batch_size: int = Query(200, description="每批处理文件数，0=全部")):
     from web.api.services.text_extractor import SUPPORTED_EXTENSIONS, IGNORED_EXTENSIONS
     import shutil
@@ -712,21 +729,21 @@ def scan_watch_folder(batch_size: int = Query(200, description="每批处理文�
     }
 
 
-@router.get("/watch-folder-path")
+@router.get("/watch-folder-path", dependencies=[Depends(require_reference_admin)])
 async def get_watch_folder_path():
     """获取监听文件夹路径"""
     WATCH_FOLDER.mkdir(parents=True, exist_ok=True)
     return {"success": True, "data": {"path": str(WATCH_FOLDER.resolve())}}
 
 
-@router.post("/migrate-to-files")
+@router.post("/migrate-to-files", dependencies=[Depends(require_reference_admin)])
 def migrate_to_files():
     """将已有的数据库内full_text数据迁移到文件系统"""
     count = migrate_existing_to_files()
     return {"success": True, "data": {"message": f"迁移完成，共处理{count}条记录", "migrated": count}}
 
 
-@router.get("/storage-stats")
+@router.get("/storage-stats", dependencies=[Depends(require_reference_admin)])
 def storage_stats():
     """获取参考小说存储统计信息"""
     stats = get_storage_stats()
@@ -738,7 +755,7 @@ class StoragePolicyRequest(BaseModel):
     ref_ids: Optional[List[str]] = None
 
 
-@router.post("/apply-storage-policy")
+@router.post("/apply-storage-policy", dependencies=[Depends(require_reference_admin)])
 def apply_storage_policy_endpoint(request: StoragePolicyRequest):
     """批量应用存储策略
 
@@ -792,7 +809,7 @@ async def get_by_type(plot_type: str, limit: int = 10):
     return {"success": True, "data": references}
 
 
-@router.get("/scan-duplicates")
+@router.get("/scan-duplicates", dependencies=[Depends(require_reference_admin)])
 def scan_duplicates(similarity: float = Query(default=0.85, ge=0.5, le=1.0)):
     """扫描重复的参考小说（标题+内容双重检测）
 
@@ -993,7 +1010,7 @@ def scan_duplicates(similarity: float = Query(default=0.85, ge=0.5, le=1.0)):
     }
 
 
-@router.post("/remove-duplicates")
+@router.post("/remove-duplicates", dependencies=[Depends(require_reference_admin)])
 def remove_duplicates(ref_ids: List[str] = None):
     """批量删除重复的参考小说"""
     if not ref_ids:
@@ -1020,7 +1037,7 @@ def remove_duplicates(ref_ids: List[str] = None):
     }
 
 
-@router.post("/build-vector-index")
+@router.post("/build-vector-index", dependencies=[Depends(require_reference_admin)])
 def build_vector_index():
     import torch
     if torch.cuda.is_available():
@@ -1057,7 +1074,7 @@ def build_vector_index():
         raise HTTPException(status_code=500, detail=f"构建向量索引失败: {str(e)[:100]}")
 
 
-@router.get("/vector-index-stats")
+@router.get("/vector-index-stats", dependencies=[Depends(require_reference_admin)])
 def vector_index_stats(check_model: bool = Query(False, description="是否实际加载 embedding 模型做运行时诊断")):
     try:
         from web.api.services.vector_search import get_vector_diagnostics
@@ -1066,7 +1083,7 @@ def vector_index_stats(check_model: bool = Query(False, description="是否实�
         raise HTTPException(status_code=500, detail="获取索引统计失败")
 
 
-@router.get("/vector-diagnostics")
+@router.get("/vector-diagnostics", dependencies=[Depends(require_reference_admin)])
 def vector_diagnostics_api(check_model: bool = Query(False, description="是否实际加载 embedding 模型做运行时诊断")):
     try:
         from web.api.services.vector_search import get_comprehensive_diagnostics
@@ -1143,7 +1160,7 @@ async def get_genre_taxonomy():
     return {"success": True, "data": GENRE_TAXONOMY}
 
 
-@router.post("/batch-classify")
+@router.post("/batch-classify", dependencies=[Depends(require_reference_admin)])
 def batch_classify_genres():
     import time as _time
     start = _time.time()
@@ -1296,7 +1313,7 @@ def smart_search(request: SmartSearchRequest):
     return {"success": True, "data": results}
 
 
-@router.post("/add-reference")
+@router.post("/add-reference", dependencies=[Depends(require_reference_admin)])
 async def add_reference(ref: ReferenceCreate):
     if not ref.title:
         raise HTTPException(status_code=400, detail="标题不能为空")
@@ -1317,7 +1334,7 @@ async def increment_view(ref_id: str):
     return {"success": True, "data": {"message": "浏览计数已更新"}}
 
 
-@router.delete("/{ref_id}")
+@router.delete("/{ref_id}", dependencies=[Depends(require_reference_admin)])
 def delete_reference(ref_id: str):
     ref = fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))
     if not ref:
@@ -1332,7 +1349,7 @@ class UpdateTagsRequest(BaseModel):
     tags: Optional[str] = None
 
 
-@router.put("/{ref_id}/tags")
+@router.put("/{ref_id}/tags", dependencies=[Depends(require_reference_admin)])
 async def update_tags(ref_id: str, request: UpdateTagsRequest):
     """更新参考小说的题材标签和自定义标签"""
     ref = await async_fetch_one('SELECT * FROM "references" WHERE id = ?', (ref_id,))
@@ -1356,7 +1373,7 @@ async def update_tags(ref_id: str, request: UpdateTagsRequest):
     return {"success": True, "data": {"message": "标签更新成功"}}
 
 
-@router.post("/batch-import")
+@router.post("/batch-import", dependencies=[Depends(require_reference_admin)])
 def batch_import(items: List[BatchImportItem]):
     """批量导入参考网文（JSON格式）"""
     success_count = 0
@@ -1402,7 +1419,7 @@ MAX_UPLOAD_SIZE = 100 * 1024 * 1024
 MAX_BATCH_UPLOAD_COUNT = 20
 
 
-@router.post("/upload-txt")
+@router.post("/upload-txt", dependencies=[Depends(require_reference_admin)])
 def upload_txt_file(file: UploadFile = File(...)):
     """上传小说文件，支持txt/epub/pdf/mobi/azw3/html等格式，自动解析分章和元数据"""
     ext = Path(file.filename).suffix.lower() if file.filename else ""
@@ -1458,7 +1475,7 @@ def upload_txt_file(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail="文件处理失败")
 
 
-@router.post("/batch-upload-txt")
+@router.post("/batch-upload-txt", dependencies=[Depends(require_reference_admin)])
 def batch_upload_txt(files: List[UploadFile] = File(...)):
     """批量上传多个小说文件，支持txt/epub/pdf/mobi/azw3/html等格式"""
     if len(files) > MAX_BATCH_UPLOAD_COUNT:
@@ -1677,7 +1694,7 @@ async def _do_deep_analyze(ref_id: str):
         return None
 
 
-@router.post("/deep-analyze/{ref_id}")
+@router.post("/deep-analyze/{ref_id}", dependencies=[Depends(require_reference_admin)])
 async def deep_analyze_reference(ref_id: str):
     """AI深度分析参考作品 - 提取写作风格、剧情模式、角色原型、节奏特征"""
     ref = await async_fetch_one(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id = ?', (ref_id,))

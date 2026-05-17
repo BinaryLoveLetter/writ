@@ -1,0 +1,30 @@
+import { defineStore } from "pinia";
+import { computed, ref } from "vue";
+import axios from "../utils/axios";
+
+export const useAuthStore = defineStore("auth", () => {
+  const status = ref({
+    authenticated: false,
+    is_admin: false,
+  });
+  const loaded = ref(false);
+
+  const isAdmin = computed(() => !!status.value?.is_admin);
+
+  async function fetchStatus() {
+    try {
+      const res = await axios.get("/auth/status", { silent: true });
+      status.value = res.data.data || res.data || status.value;
+    } finally {
+      loaded.value = true;
+    }
+    return status.value;
+  }
+
+  return {
+    status,
+    loaded,
+    isAdmin,
+    fetchStatus,
+  };
+});

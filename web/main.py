@@ -126,6 +126,7 @@ RATE_LIMIT_AI_MAX = 20
 RATE_LIMIT_CLEANUP_INTERVAL = 300
 
 AUTH_TOKEN = os.environ.get("AUTH_TOKEN", "")
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 _AUTH_MODE = bool(AUTH_TOKEN)
 if not AUTH_TOKEN:
     logger.warning("=" * 60)
@@ -167,6 +168,19 @@ def _is_sensitive_path(path: str) -> bool:
     return False
 
 
+def _extract_bearer_token(request: Request) -> str:
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        return auth_header[7:]
+    if auth_header.startswith("Token "):
+        return auth_header[6:]
+    return ""
+
+
+def _token_matches(token: str, expected: str) -> bool:
+    return bool(token and expected and hmac.compare_digest(token, expected))
+
+
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     if request.method == "OPTIONS":
@@ -180,14 +194,9 @@ async def auth_middleware(request: Request, call_next):
             logger.warning(f"开发模式下访问敏感端点: {request.url.path}")
         return await call_next(request)
 
-    auth_header = request.headers.get("Authorization", "")
-    token = ""
-    if auth_header.startswith("Bearer "):
-        token = auth_header[7:]
-    elif auth_header.startswith("Token "):
-        token = auth_header[6:]
+    token = _extract_bearer_token(request)
 
-    if not hmac.compare_digest(token, AUTH_TOKEN):
+    if not (_token_matches(token, AUTH_TOKEN) or _token_matches(token, ADMIN_TOKEN)):
         return JSONResponse(
             status_code=401,
             content={"detail": "未授权访问，请提供有效的认证令牌"}
@@ -301,6 +310,19 @@ async def api_root():
             "version": "2.0.0",
             "docs": "/docs"
         }
+    }
+
+
+@app.get("/api/auth/status")
+async def auth_status(request: Request):
+    token = _extract_bearer_token(request)
+    is_authenticated = _token_matches(token, AUTH_TOKEN) or _token_matches(token, ADMIN_TOKEN)
+    return {
+        "success": True,
+        "data": {
+            "authenticated": is_authenticated,
+            "is_admin": _token_matches(token, ADMIN_TOKEN),
+        },
     }
 
 

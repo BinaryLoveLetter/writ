@@ -26,19 +26,24 @@ from web.api.services.auto_backup import scheduler
 
 router = APIRouter()
 
-ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", os.environ.get("AUTH_TOKEN", ""))
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 _ADMIN_MODE = bool(ADMIN_TOKEN)
 if not ADMIN_TOKEN:
-    logger.warning("⚠️  安全警告: ADMIN_TOKEN 未设置！数据库管理端点需 AUTH_TOKEN 才可访问")
+    logger.warning("ADMIN_TOKEN is not set; database management endpoints are disabled")
 
 
 def _verify_admin(request: Request):
     if not ADMIN_TOKEN:
-        return
+        raise HTTPException(status_code=403, detail="管理员令牌未配置")
     auth = request.headers.get("Authorization", "")
-    token = auth.replace("Bearer ", "") if auth.startswith("Bearer ") else ""
+    if auth.startswith("Bearer "):
+        token = auth[7:]
+    elif auth.startswith("Token "):
+        token = auth[6:]
+    else:
+        token = ""
     if not hmac.compare_digest(token, ADMIN_TOKEN):
-        raise HTTPException(status_code=401, detail="未授权访问")
+        raise HTTPException(status_code=403, detail="需要管理员权限")
 
 
 class BackupRequest(BaseModel):
