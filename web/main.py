@@ -58,6 +58,18 @@ class SPAStaticFiles(StaticFiles):
 async def lifespan(app: FastAPI):
     """应用生命周期管理"""
     # 启动时初始化
+    try:
+        from web.api.services.supabase_db_sync import download_database_snapshot, sync_enabled
+        from web.database import DB_PATH
+
+        if sync_enabled() and not DB_PATH.exists():
+            logger.info("Supabase DB sync enabled; restoring SQLite snapshot before init_db")
+            restore_result = download_database_snapshot(DB_PATH, overwrite=False)
+            logger.info("Supabase DB restore result: %s", restore_result)
+    except Exception as e:
+        logger.error("Supabase DB restore failed before init_db: %s", e, exc_info=True)
+        raise
+
     logger.info("🩸 初始化数据库...")
     init_db()
     

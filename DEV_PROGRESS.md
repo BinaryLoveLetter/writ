@@ -1578,3 +1578,11 @@
 - Deployment fix follow-up: frontend now requests the access token before protected API calls when no browser token is stored, preventing a burst of startup 401 toast messages.
 - Verification: `npm run build` passed in `web/frontend`.
 - Security note: no API keys, tokens, or private values were written to source files or progress records.
+
+## 2026-05-17
+
+- Added Supabase Storage SQLite snapshot sync for free Render deployments without persistent disks.
+- Added `scripts/supabase_db_snapshot.py` to upload/download compressed `novel_writer.db` snapshots without committing database files.
+- Production startup now restores the SQLite snapshot from Supabase Storage when `SUPABASE_DB_SYNC_ENABLED=true` and the local DB is missing.
+- Verification: Python compile passed for sync/startup files; `npm run build` passed in `web/frontend`; `pytest -q tests/test_production_config_check.py tests/test_production_deployment.py tests/test_database_management.py` passed with 13 tests.
+- Security note: no Supabase URL, service-role key, API keys, tokens, database files, or private values were committed.
