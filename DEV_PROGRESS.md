@@ -5,9 +5,18 @@
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
 - **最后更新**: 2026-05-22
-- **当前位置**: M161 ✅ product features and advantages document completed
+- **当前位置**: M162 ✅ detailed product features and advantages document completed
 
 ## 里程碑
+### M162: Detailed product features and advantages document completed ✅
+- **日期**: 2026-05-22
+- **摘要**: 按用户反馈将 `产品功能与优势说明.md` 从概要版扩展为详细产品说明书，补充目标用户、完整创作流程、模块级功能、产品优势、与普通 AI 写作工具对比、典型使用场景、工程与部署优势、当前成熟度、对外介绍口径和一句话总结。
+- **修改文件**: `产品功能与优势说明.md`, `DEV_PROGRESS.md`
+- **验证**: `git diff --check` passed；文档 provider-key 模式扫描 0 findings；文档内容人工复核通过。未运行代码测试，原因是本轮仅增强说明文档，不改运行时代码。
+- **自审 / 密钥**: 未调用真实 LLM 或外部 API；未写入或提交任何 API Key、`.env.local`、`.tmp` 报告、数据库、日志、截图、构建产物、正文样本、prompt payload 或 provider payload。
+- **当前位置 / 下一步**: 最新完成 M162。产品对外说明材料已从概览提升为可用于沟通、介绍和评审的详细版本；下一步仍是生产部署前配置上线环境变量并复跑 strict preflight。
+- **提交**: 本轮提交
+
 ### M161: Product features and advantages document completed ✅
 - **日期**: 2026-05-22
 - **摘要**: 新增 `产品功能与优势说明.md`，面向对外介绍和项目沟通整理 Writ 的产品定位、核心功能、主要优势、适用场景和一句话总结。文档口径以当前 Web/API 主产品为准，说明 CLI 为维护/兼容入口；内容不包含 API Key、token、私有 URL、正文样本或 provider payload。
