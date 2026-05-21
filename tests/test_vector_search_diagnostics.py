@@ -129,9 +129,17 @@ class TestEmbeddingShapeNormalization:
 
 
 class TestVectorDiagnosticsRoute:
+    def _auth_headers(self, monkeypatch):
+        token = "vector-diagnostics-admin-token"
+        monkeypatch.setattr("web.main.AUTH_TOKEN", token)
+        monkeypatch.setattr("web.main.ADMIN_TOKEN", token)
+        monkeypatch.setattr("web.api.routes.references.ADMIN_TOKEN", token)
+        return {"Authorization": f"Bearer {token}"}
+
     def test_vector_diagnostics_route_returns_metadata_only(self, monkeypatch):
         from fastapi.testclient import TestClient
         from web.main import app
+        headers = self._auth_headers(monkeypatch)
 
         def fake_diagnostics(check_model=False):
             assert check_model is True
@@ -152,7 +160,7 @@ class TestVectorDiagnosticsRoute:
         )
 
         with TestClient(app) as client:
-            response = client.get("/api/references/vector-diagnostics?check_model=true")
+            response = client.get("/api/references/vector-diagnostics?check_model=true", headers=headers)
 
         assert response.status_code == 200
         payload = response.json()
@@ -169,6 +177,7 @@ class TestVectorDiagnosticsRoute:
     def test_vector_diagnostics_route_error_is_sanitized(self, monkeypatch):
         from fastapi.testclient import TestClient
         from web.main import app
+        headers = self._auth_headers(monkeypatch)
 
         def fail_diagnostics(check_model=False):
             raise RuntimeError("C:\\Users\\private\\secret PRIVATE_TOKEN_SHOULD_NEVER_APPEAR")
@@ -179,7 +188,7 @@ class TestVectorDiagnosticsRoute:
         )
 
         with TestClient(app) as client:
-            response = client.get("/api/references/vector-diagnostics")
+            response = client.get("/api/references/vector-diagnostics", headers=headers)
 
         assert response.status_code == 500
         detail = response.json()["detail"]

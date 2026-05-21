@@ -4,10 +4,19 @@
 
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
-- **最后更新**: 2026-05-15
-- **当前位置**: M159 ✅ vector index dependency failure diagnostics closed
+- **最后更新**: 2026-05-21
+- **当前位置**: M160 ✅ robustness sweep environment-auth regression closed
 
 ## 里程碑
+### M160: Robustness sweep environment-auth regression closed ✅
+- **日期**: 2026-05-21
+- **摘要**: Ran the offline robustness suite across backend, frontend, build, browser E2E, smoke, failure recovery, production config, and tracked provider-key scanning. The sweep exposed two environment-sensitive vector diagnostics route tests: when `AUTH_TOKEN` exists in the process environment, the FastAPI app runs in auth mode and the route returns 403 unless admin auth is supplied. The route tests now inject test auth/admin tokens and send explicit authorization headers, making them robust under both local-dev and production-like envs. Also removed two tracked fake provider-key literals from batch-store tests by constructing them at runtime.
+- **修改文件**: `tests/test_vector_search_diagnostics.py`, `tests/test_generation_batch_store.py`, `DEV_PROGRESS.md`
+- **验证**: Initial robustness run found 2 backend failures; after the fix, targeted tests = 4 passed, backend full regression = 366 passed / 1 warning, frontend unit tests = 15 files / 108 tests passed, `npm run build` passed, browser E2E passed, `scripts\smoke_check.py --wait-seconds 90` passed, failure recovery drill passed, `git diff --check` passed, tracked provider-key scan = 0 findings. `production_config_check.py --format json` still reports the expected deployment-environment blocker/warnings: missing `AUTH_TOKEN`, separate `ADMIN_TOKEN`, `ALLOWED_ORIGINS`, and persistent `DB_DIR`.
+- **自审 / 密钥**: No real LLM or external API calls. No API keys, `.env.local`, `.tmp` reports, `data`, databases, logs, screenshots, build artifacts, manuscripts, prompt payloads, or provider payloads were staged. Test-only fake key material is no longer stored as complete key-shaped strings in tracked files.
+- **当前位置 / 下一步**: Latest completed milestone is M160. Offline product robustness is green. Remaining production-only action is to set deployment secrets and persistent paths, then rerun strict production preflight in the target environment.
+- **提交**: 本轮提交
+
 ### M159: Vector index dependency failure diagnostics closed ✅
 - **日期**: 2026-05-16
 - **摘要**: During the full product-engineering closure audit, `get_comprehensive_diagnostics()` still failed when `faiss` was missing because `get_index_stats()` loaded the FAISS index before returning diagnostics. The vector diagnostics path now catches index-load dependency/runtime failures, returns `index_load_error`, marks semantic search as degraded, and keeps the response metadata-only. Added a regression test for missing FAISS so the References diagnostics loop stays usable in partially installed environments.
