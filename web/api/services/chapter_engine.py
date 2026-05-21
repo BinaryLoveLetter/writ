@@ -480,8 +480,8 @@ class ChapterGenerationEngine:
             )
 
         try:
-            from web.api.services.memory_system import NovelMemorySystem
-            memory = NovelMemorySystem(novel_id)
+            from web.api.services.narrative_memory import create_longform_memory
+            memory = create_longform_memory(novel_id)
             content = chapter_data.get('content', '')
             if content:
                 await memory.update_speech_samples(chapter_number, content)
@@ -524,8 +524,8 @@ class ChapterGenerationEngine:
                 (novel_id, chapter_number)
             )
 
-            from web.api.services.memory_system import NovelMemorySystem
-            memory = NovelMemorySystem(novel_id)
+            from web.api.services.narrative_memory import create_longform_memory
+            memory = create_longform_memory(novel_id)
 
             truth_existing = memory.get_all_truth_files()
             if not truth_existing:
@@ -575,7 +575,7 @@ class ChapterGenerationEngine:
             )
             story_arcs = [dict(r) for r in arc_rows]
 
-            from web.api.services.memory_system import TokenBudgetManager
+            from web.api.services.narrative_memory import TokenBudgetManager
             budget_mgr = TokenBudgetManager(total_budget=128000)
 
             truth_data = memory_context.get('truth_files', {})
@@ -583,7 +583,7 @@ class ChapterGenerationEngine:
                 outline_text = outline.get('outline', '') or outline.get('content', '') or ''
                 truth_data['_outline_text'] = outline_text
 
-            formatted = NovelMemorySystem.format_truth_files_for_prompt(
+            formatted = memory.format_truth_files_for_prompt(
                 truth_data,
                 budget_manager=budget_mgr
             )
@@ -1282,8 +1282,14 @@ class ChapterGenerationEngine:
             logger.info(f"第{chapter_number}章已保存到数据库")
             
             try:
-                from web.api.services.memory_system import NovelMemorySystem
-                memory = NovelMemorySystem(novel_id)
+                from web.api.services.narrative.indexer import index_saved_chapter
+                index_saved_chapter(novel_id, chapter_number, chapter_data['content'])
+            except Exception as ne:
+                logger.warning(f"Narrative Phase A 绱㈠紩澶辫触锛屽凡璺宠繃: {ne}")
+
+            try:
+                from web.api.services.narrative_memory import create_longform_memory
+                memory = create_longform_memory(novel_id)
                 await memory.post_chapter_update(chapter_number, chapter_data['content'])
             except Exception as me:
                 logger.warning(f"记忆系统更新失败，回退到旧逻辑: {me}")
@@ -1336,10 +1342,10 @@ class ChapterGenerationEngine:
             chapter_data['word_count'] = len(result.patched_content)
             logger.info(f"Agent协作修订完成：应用{len(result.applied_patches)}个Patch，验证通过")
             try:
-                from web.api.services.memory_system import NovelMemorySystem
+                from web.api.services.narrative_memory import create_longform_memory
                 novel_id = context.get('novel', {}).get('id', '')
                 if novel_id:
-                    memory = NovelMemorySystem(novel_id)
+                    memory = create_longform_memory(novel_id)
                     chapter_num = context.get('chapter_number', 1)
                     memory.record_revision(chapter_num, result.applied_patches, mode="agent_collaborative")
             except Exception as e:

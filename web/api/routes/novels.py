@@ -223,6 +223,17 @@ def get_novel_llm_control_report(novel_id: str) -> Dict[str, Any]:
     }
 
 
+@router.get("/{novel_id}/narrative-diagnostics")
+def get_novel_narrative_diagnostics(novel_id: str, recent_limit: int = 5) -> Dict[str, Any]:
+    """Return metadata-only Narrative OS diagnostics for one novel."""
+    from web.api.services.narrative.diagnostics import build_narrative_diagnostics
+
+    diagnostics = build_narrative_diagnostics(novel_id, recent_limit=recent_limit)
+    if not diagnostics.get("exists"):
+        raise HTTPException(status_code=404, detail="Novel not found")
+    return {"success": True, "data": diagnostics}
+
+
 @router.get("/{novel_id}/next-actions")
 def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
     """Return deterministic next best actions for the Web writing workflow."""

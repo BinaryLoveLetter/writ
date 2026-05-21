@@ -1632,3 +1632,62 @@
 - Frontend now checks `/api/auth/status` and hides API configuration and database management navigation for non-admin users.
 - Verification: Python compile passed for `web/main.py`, reference, API config, and database management routes; `pytest -q tests/test_database_management.py tests/test_api_smoke.py` passed with 5 tests; `npm run build` passed in `web/frontend`.
 - Security note: no API keys, tokens, Supabase service keys, database files, or private values were committed.
+
+## 2026-05-22
+
+- Designed the million-plus chapter-scale narrative memory direction in `千万字级长篇叙事系统架构方案.md`.
+- The plan shifts longform support from summary-centered memory to evidence-backed event sourcing: original text evidence, scene slicing, entity registry, event stream, state projections, query planning, context packs, validation, and replay.
+- Current position: architecture design only; no runtime code path was changed in this segment.
+- Recommended next step: implement Phase A as a read-only evidence layer behind feature flags before touching chapter generation.
+- Security note: no API keys, tokens, provider payloads, manuscript text, database files, or private values were recorded.
+
+## 2026-05-22
+
+- Implemented Narrative OS Phase A as a sidecar evidence layer.
+- Added `narrative_entities`, `narrative_scenes`, and `narrative_evidence` tables plus indexes and migration v17.
+- Added `web/api/services/narrative/` with typed contracts, deterministic scene segmentation, entity registration, evidence persistence, and a guarded indexing entrypoint.
+- Chapter saves now call the Phase A indexer after persistence; indexing failures are logged and do not block the existing save or memory-update path.
+- Added `tests/test_narrative_phase_a.py` covering scene/evidence/entity writes, idempotent re-indexing, and chapter-save sidecar indexing.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\entity_registry.py web\api\services\narrative\scene_segmenter.py web\api\services\narrative\evidence_store.py web\api\services\narrative\indexer.py web\database.py web\api\services\chapter_engine.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 13 tests.
+- Current position: Phase A foundation is complete; next recommended phase is event stream and state projections behind separate write flags.
+- Security note: no API keys, tokens, provider payloads, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added the `narrative_memory` facade as a memory-system anti-corruption layer.
+- `chapter_engine.py` now depends on `create_longform_memory()` and the facade budget helper instead of importing `NovelMemorySystem` and `TokenBudgetManager` directly in the generation path.
+- Added `tests/test_narrative_memory_facade.py` to lock the facade contract and keep the legacy memory behavior stable during future migration.
+- Verification: `python -m py_compile web\api\services\narrative_memory\__init__.py web\api\services\narrative_memory\budget.py web\api\services\narrative_memory\facade.py web\api\services\chapter_engine.py tests\test_narrative_memory_facade.py` passed; `pytest -q tests/test_narrative_memory_facade.py tests/test_narrative_phase_a.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 15 tests.
+- Current position: memory refactor boundary is in place; legacy `memory_system.py` remains intact behind the facade and should be migrated only in controlled slices.
+- Security note: no API keys, tokens, provider payloads, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Implemented Narrative OS Phase B minimum event stream and projections.
+- Added `narrative_events` and `narrative_projections` tables plus migration v18 and indexes.
+- Added `event_store.py`, `projection_store.py`, and `fact_extractor.py` under `web/api/services/narrative/`.
+- Phase B currently performs deterministic, no-LLM extraction for `CHARACTER_APPEARS`, `ITEM_ACQUIRED`, and `HOOK_PLANTED`, then updates `character_presence`, `item_state`, and `hook_state` projections.
+- The existing saved-chapter sidecar now indexes scenes/evidence/entities, clears and rewrites that chapter's derived events, and updates projections without changing generation prompts or blocking chapter saves.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\event_store.py web\api\services\narrative\projection_store.py web\api\services\narrative\fact_extractor.py web\api\services\narrative\evidence_store.py web\api\services\narrative\indexer.py web\database.py web\api\services\chapter_engine.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 16 tests.
+- Current position: Phase B minimum is complete; next recommended step is a replay/rebuild utility for projections before expanding event types.
+- Security note: no API keys, tokens, provider payloads, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added Narrative OS projection replay support in `web/api/services/narrative/replay.py`.
+- `rebuild_projections()` can clear projection rows for a novel and rebuild latest-state projections from stored `narrative_events`, with optional chapter-range and projection-type filters.
+- Added event row conversion and ranged event listing helpers in `event_store.py`.
+- Extended `tests/test_narrative_phase_a.py` to verify projections can be deleted and rebuilt from stored events.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\event_store.py web\api\services\narrative\projection_store.py web\api\services\narrative\fact_extractor.py web\api\services\narrative\evidence_store.py web\api\services\narrative\indexer.py web\api\services\narrative\replay.py web\database.py web\api\services\chapter_engine.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 17 tests.
+- Current position: Phase B now has event storage, latest-state projections, and projection replay. Next recommended step is a small internal diagnostics endpoint or service function to inspect narrative events/projections before expanding extraction.
+- Security note: no API keys, tokens, provider payloads, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added a metadata-only Narrative OS diagnostics endpoint at `GET /api/novels/{novel_id}/narrative-diagnostics`.
+- The diagnostics response reports counts, event/projection summaries, recent event/projection metadata, and short evidence previews only; it explicitly does not return full chapter text or evidence text.
+- Manual chapter create/update API paths now trigger the same Narrative OS sidecar indexing as generated chapter saves, so API-created content is visible to diagnostics and replay flows.
+- Sidecar indexing remains non-blocking: chapter writes still succeed if narrative indexing fails, with a warning log for follow-up.
+- Verification: `python -m py_compile web\api\services\narrative\diagnostics.py web\api\routes\novels.py web\api\routes\chapters.py tests\test_api_smoke.py tests\test_narrative_phase_a.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 8 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 18 tests.
+- Current position: Phase B now has event storage, projections, replay, and metadata diagnostics. Next recommended step is Phase C query planning/context-pack design behind a feature flag, still without changing the default generation prompt.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, database files, logs, or private values were recorded.

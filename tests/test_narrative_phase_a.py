@@ -1,0 +1,240 @@
+import uuid
+
+import pytest
+
+from web.api.services.chapter_engine import ChapterGenerationEngine
+from web.api.services.narrative.indexer import index_saved_chapter
+from web.api.services.novel_generator import GenerationConfig
+
+
+def _reset_db_connection(db_module):
+    conn = getattr(db_module._local, "db_connection", None)
+    if conn is not None:
+        conn.close()
+        db_module._local.db_connection = None
+
+
+def _setup_tmp_db(tmp_path, monkeypatch):
+    import web.database as db
+
+    db_dir = tmp_path / "data"
+    monkeypatch.setattr(db, "DB_DIR", db_dir)
+    monkeypatch.setattr(db, "DB_PATH", db_dir / "novel_writer.db")
+    monkeypatch.setattr(db, "BACKUP_DIR", db_dir / "backups")
+    monkeypatch.setattr(db, "REF_TEXT_DIR", db_dir / "reference_texts")
+    _reset_db_connection(db)
+    db.init_db()
+    return db
+
+
+def _insert_novel(db):
+    novel_id = str(uuid.uuid4())
+    db.execute_query(
+        """INSERT INTO novels
+           (id, title, author, genre, description, target_chapters, chapter_length)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (novel_id, "Narrative Phase A", "tester", "玄幻", "测试", 3, 1000),
+    )
+    return novel_id
+
+
+def _insert_character(db, novel_id, name):
+    character_id = str(uuid.uuid4())
+    db.execute_query(
+        """INSERT INTO characters
+           (id, novel_id, name, role)
+           VALUES (?, ?, ?, ?)""",
+        (character_id, novel_id, name, "主角"),
+    )
+    return character_id
+
+
+def test_index_saved_chapter_writes_scenes_evidence_and_entities(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "陈平安")
+
+    content = "陈平安来到剑气长城，取出玉牌。\n\n夜色降临，他在城头想起宁姚。"
+    result = index_saved_chapter(novel_id, 1, content)
+
+    assert result.scenes_indexed == 2
+    assert result.evidence_indexed == 2
+    assert result.entities_touched >= 1
+    assert result.events_indexed >= 1
+    assert result.projections_updated >= 1
+
+    scenes = db.fetch_all(
+        "SELECT * FROM narrative_scenes WHERE novel_id = ? AND chapter_number = ? ORDER BY scene_index",
+        (novel_id, 1),
+    )
+    evidence = db.fetch_all(
+        """SELECT e.*
+           FROM narrative_evidence e
+           JOIN narrative_scenes s ON s.id = e.scene_id
+           WHERE e.novel_id = ? AND e.chapter_number = ?
+           ORDER BY s.scene_index""",
+        (novel_id, 1),
+    )
+    character = db.fetch_one(
+        """SELECT * FROM narrative_entities
+           WHERE novel_id = ? AND entity_type = 'character' AND canonical_name = ?""",
+        (novel_id, "陈平安"),
+    )
+
+    assert len(scenes) == 2
+    assert len(evidence) == 2
+    assert character is not None
+    assert "剑气长城" in evidence[0]["evidence_text"]
+    _reset_db_connection(db)
+
+
+def test_index_saved_chapter_is_idempotent_per_chapter(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "陈平安")
+
+    first = "陈平安来到剑气长城。\n\n他取出玉牌。"
+    second = "陈平安回到小镇。"
+
+    index_saved_chapter(novel_id, 2, first)
+    index_saved_chapter(novel_id, 2, second)
+
+    scenes = db.fetch_all(
+        "SELECT * FROM narrative_scenes WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, 2),
+    )
+    evidence = db.fetch_all(
+        "SELECT * FROM narrative_evidence WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, 2),
+    )
+
+    assert len(scenes) == 1
+    assert len(evidence) == 1
+    assert evidence[0]["evidence_text"] == second
+    events = db.fetch_all(
+        "SELECT * FROM narrative_events WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, 2),
+    )
+    assert len(events) == 1
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_chapter_save_runs_narrative_indexing_without_changing_save(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "陈平安")
+    monkeypatch.setattr(
+        "web.api.services.memory_system.NovelMemorySystem.post_chapter_update",
+        lambda self, chapter_number, chapter_content: None,
+    )
+
+    engine = ChapterGenerationEngine(
+        GenerationConfig(novel_id=novel_id, total_chapters=1, chapter_length=1000)
+    )
+    await engine._save_chapter(
+        novel_id,
+        1,
+        {
+            "title": "第一章",
+            "content": "陈平安来到剑气长城。\n\n夜色降临，他取出玉牌。",
+            "word_count": 25,
+        },
+    )
+
+    chapter = db.fetch_one(
+        "SELECT title, content FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        (novel_id, 1),
+    )
+    scenes = db.fetch_all(
+        "SELECT scene_index FROM narrative_scenes WHERE novel_id = ? AND chapter_number = ? ORDER BY scene_index",
+        (novel_id, 1),
+    )
+
+    assert chapter["title"] == "第一章"
+    assert "剑气长城" in chapter["content"]
+    assert [row["scene_index"] for row in scenes] == [1, 2]
+    _reset_db_connection(db)
+
+
+def test_phase_b_extracts_item_hook_and_character_projections(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "Hero")
+
+    content = "Hero \u5f97\u5230 \u7389\u724c.\n\nThe \u7389\u724c \u4f3c\u4e4e \u6697\u85cf \u795e\u79d8 clue."
+    result = index_saved_chapter(novel_id, 3, content)
+
+    events = db.fetch_all(
+        "SELECT event_type FROM narrative_events WHERE novel_id = ? AND chapter_number = ? ORDER BY event_type",
+        (novel_id, 3),
+    )
+    event_types = [row["event_type"] for row in events]
+    projections = db.fetch_all(
+        "SELECT projection_type FROM narrative_projections WHERE novel_id = ? ORDER BY projection_type",
+        (novel_id,),
+    )
+    projection_types = [row["projection_type"] for row in projections]
+
+    assert result.events_indexed >= 3
+    assert "CHARACTER_APPEARS" in event_types
+    assert "ITEM_ACQUIRED" in event_types
+    assert "HOOK_PLANTED" in event_types
+    assert "character_presence" in projection_types
+    assert "item_state" in projection_types
+    assert "hook_state" in projection_types
+    _reset_db_connection(db)
+
+
+def test_rebuild_projections_replays_stored_events(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "Hero")
+
+    content = "Hero \u5f97\u5230 \u7389\u724c.\n\nThe \u7389\u724c \u4f3c\u4e4e \u6697\u85cf \u795e\u79d8 clue."
+    index_saved_chapter(novel_id, 4, content)
+
+    before = db.fetch_all(
+        "SELECT projection_type, entity_id FROM narrative_projections WHERE novel_id = ? ORDER BY projection_type, entity_id",
+        (novel_id,),
+    )
+    assert before
+
+    db.execute_query("DELETE FROM narrative_projections WHERE novel_id = ?", (novel_id,))
+    assert db.fetch_all("SELECT * FROM narrative_projections WHERE novel_id = ?", (novel_id,)) == []
+
+    from web.api.services.narrative.replay import rebuild_projections
+
+    result = rebuild_projections(novel_id)
+    after = db.fetch_all(
+        "SELECT projection_type, entity_id FROM narrative_projections WHERE novel_id = ? ORDER BY projection_type, entity_id",
+        (novel_id,),
+    )
+
+    assert result.events_replayed >= 3
+    assert result.projections_rebuilt >= 3
+    assert after == before
+    _reset_db_connection(db)
+
+
+def test_narrative_diagnostics_returns_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "Hero")
+
+    content = "Hero \u5f97\u5230 \u7389\u724c.\n\nThe \u7389\u724c \u4f3c\u4e4e \u6697\u85cf \u795e\u79d8 clue."
+    index_saved_chapter(novel_id, 5, content)
+
+    from web.api.services.narrative.diagnostics import build_narrative_diagnostics
+
+    diagnostics = build_narrative_diagnostics(novel_id, recent_limit=2)
+
+    assert diagnostics["exists"] is True
+    assert diagnostics["content_included"] is False
+    assert diagnostics["summary"]["scenes"] == 2
+    assert diagnostics["summary"]["events"] >= 3
+    assert diagnostics["event_counts"]["CHARACTER_APPEARS"] >= 1
+    assert len(diagnostics["recent_evidence"]) == 2
+    assert "evidence_text" not in diagnostics["recent_evidence"][0]
+    assert "preview" in diagnostics["recent_evidence"][0]
+    _reset_db_connection(db)

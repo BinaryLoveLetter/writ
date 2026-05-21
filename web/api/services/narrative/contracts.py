@@ -1,0 +1,79 @@
+"""Typed contracts for Narrative OS Phase A."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class NarrativeEntity(BaseModel):
+    id: str
+    novel_id: str
+    entity_type: str
+    canonical_name: str
+    aliases: list[str] = Field(default_factory=list)
+    first_seen_chapter: int = 0
+    status: str = "active"
+    metadata: dict = Field(default_factory=dict)
+
+
+class SceneSlice(BaseModel):
+    id: str
+    novel_id: str
+    chapter_number: int
+    scene_index: int
+    title: str = ""
+    location_entity_id: str = ""
+    time_label: str = ""
+    participant_entity_ids: list[str] = Field(default_factory=list)
+    summary: str = ""
+    start_offset: int = 0
+    end_offset: int = 0
+    content_hash: str = ""
+    content: str = ""
+
+
+class EvidenceSpan(BaseModel):
+    id: str
+    novel_id: str
+    chapter_number: int
+    scene_id: str
+    start_offset: int = 0
+    end_offset: int = 0
+    evidence_text: str
+    evidence_hash: str
+
+
+class ChapterEvidenceIndexResult(BaseModel):
+    novel_id: str
+    chapter_number: int
+    scenes_indexed: int = 0
+    evidence_indexed: int = 0
+    entities_touched: int = 0
+    events_indexed: int = 0
+    projections_updated: int = 0
+
+
+class NarrativeEvent(BaseModel):
+    id: str
+    novel_id: str
+    chapter_number: int
+    scene_id: str = ""
+    event_type: str
+    subject_entity_id: str = ""
+    object_entity_id: str = ""
+    target_entity_id: str = ""
+    event_time_label: str = ""
+    payload: dict = Field(default_factory=dict)
+    evidence_id: str = ""
+    confidence: float = 1.0
+    source: str = "phase_b_heuristic"
+
+
+class NarrativeProjection(BaseModel):
+    id: str
+    novel_id: str
+    projection_type: str
+    entity_id: str
+    chapter_number: int
+    state_json: dict = Field(default_factory=dict)
+    source_event_ids: list[str] = Field(default_factory=list)

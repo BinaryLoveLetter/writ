@@ -79,10 +79,7 @@ export function restoreGlobalErrors() {
 
 apiClient.interceptors.request.use(
   (config) => {
-    let authToken = getStoredAuthToken();
-    if (!authToken && config.requireAuth !== false) {
-      authToken = requestAuthToken();
-    }
+    const authToken = getStoredAuthToken();
     if (authToken) {
       config.headers = config.headers || {};
       if (!config.headers.Authorization) {

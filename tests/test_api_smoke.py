@@ -162,6 +162,14 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert llm_report["drill"]["recommended_profile"] == "small"
         assert llm_report["drill"]["guards"]["report_content_included"] is False
 
+        narrative_diag_resp = client.get(f"/api/novels/{novel_id}/narrative-diagnostics?recent_limit=2")
+        assert narrative_diag_resp.status_code == 200
+        narrative_diag = narrative_diag_resp.json()["data"]
+        assert narrative_diag["content_included"] is False
+        assert narrative_diag["summary"]["scenes"] >= 1
+        assert "event_counts" in narrative_diag
+        assert all("evidence_text" not in item for item in narrative_diag["recent_evidence"])
+
         next_actions_resp = client.get(f"/api/novels/{novel_id}/next-actions")
         assert next_actions_resp.status_code == 200
         next_actions_data = next_actions_resp.json()["data"]

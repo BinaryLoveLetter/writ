@@ -344,6 +344,98 @@ def init_db():
     """)
 
     cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_entities (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            entity_type TEXT NOT NULL,
+            canonical_name TEXT NOT NULL,
+            aliases TEXT DEFAULT '[]',
+            first_seen_chapter INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'active',
+            metadata TEXT DEFAULT '{}',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            UNIQUE(novel_id, entity_type, canonical_name)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_scenes (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            chapter_number INTEGER NOT NULL,
+            scene_index INTEGER NOT NULL,
+            title TEXT DEFAULT '',
+            location_entity_id TEXT DEFAULT '',
+            time_label TEXT DEFAULT '',
+            participant_entity_ids TEXT DEFAULT '[]',
+            summary TEXT DEFAULT '',
+            start_offset INTEGER DEFAULT 0,
+            end_offset INTEGER DEFAULT 0,
+            content_hash TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            UNIQUE(novel_id, chapter_number, scene_index)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_evidence (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            chapter_number INTEGER NOT NULL,
+            scene_id TEXT NOT NULL,
+            start_offset INTEGER DEFAULT 0,
+            end_offset INTEGER DEFAULT 0,
+            evidence_text TEXT NOT NULL,
+            evidence_hash TEXT NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            FOREIGN KEY (scene_id) REFERENCES narrative_scenes(id) ON DELETE CASCADE,
+            UNIQUE(novel_id, chapter_number, scene_id, evidence_hash)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_events (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            chapter_number INTEGER NOT NULL,
+            scene_id TEXT DEFAULT '',
+            event_type TEXT NOT NULL,
+            subject_entity_id TEXT DEFAULT '',
+            object_entity_id TEXT DEFAULT '',
+            target_entity_id TEXT DEFAULT '',
+            event_time_label TEXT DEFAULT '',
+            payload TEXT DEFAULT '{}',
+            evidence_id TEXT DEFAULT '',
+            confidence REAL DEFAULT 1.0,
+            source TEXT DEFAULT 'phase_b_heuristic',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            FOREIGN KEY (scene_id) REFERENCES narrative_scenes(id) ON DELETE SET NULL,
+            FOREIGN KEY (evidence_id) REFERENCES narrative_evidence(id) ON DELETE SET NULL,
+            UNIQUE(novel_id, chapter_number, scene_id, event_type, subject_entity_id, object_entity_id, target_entity_id, evidence_id)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_projections (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            projection_type TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            chapter_number INTEGER NOT NULL,
+            state_json TEXT NOT NULL DEFAULT '{}',
+            source_event_ids TEXT DEFAULT '[]',
+            built_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            UNIQUE(novel_id, projection_type, entity_id)
+        )
+    """)
+
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS publish_calibrations (
             id TEXT PRIMARY KEY,
             novel_id TEXT NOT NULL,
@@ -488,6 +580,16 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_task ON generation_task_events(task_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_novel ON generation_task_events(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_type ON generation_task_events(event_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_entities_novel_type ON narrative_entities(novel_id, entity_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_entities_name ON narrative_entities(novel_id, canonical_name)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_scenes_chapter ON narrative_scenes(novel_id, chapter_number, scene_index)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_evidence_scene ON narrative_evidence(scene_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_evidence_chapter ON narrative_evidence(novel_id, chapter_number)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_events_chapter ON narrative_events(novel_id, chapter_number)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_events_type ON narrative_events(novel_id, event_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_events_subject ON narrative_events(novel_id, subject_entity_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_projections_type ON narrative_projections(novel_id, projection_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_projections_entity ON narrative_projections(novel_id, entity_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_publish_calibrations_novel ON publish_calibrations(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_novel ON chapter_revision_snapshots(novel_id, applied_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_chapter ON chapter_revision_snapshots(chapter_id, applied_at)')
@@ -753,6 +855,87 @@ def _migrate_db():
                     payload_json TEXT DEFAULT '{}',
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (batch_id) REFERENCES generation_batches(id) ON DELETE CASCADE
+                )""",
+            ]),
+            (17, "narrative_phase_a", [
+                """CREATE TABLE IF NOT EXISTS narrative_entities (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    entity_type TEXT NOT NULL,
+                    canonical_name TEXT NOT NULL,
+                    aliases TEXT DEFAULT '[]',
+                    first_seen_chapter INTEGER DEFAULT 0,
+                    status TEXT DEFAULT 'active',
+                    metadata TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    UNIQUE(novel_id, entity_type, canonical_name)
+                )""",
+                """CREATE TABLE IF NOT EXISTS narrative_scenes (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    chapter_number INTEGER NOT NULL,
+                    scene_index INTEGER NOT NULL,
+                    title TEXT DEFAULT '',
+                    location_entity_id TEXT DEFAULT '',
+                    time_label TEXT DEFAULT '',
+                    participant_entity_ids TEXT DEFAULT '[]',
+                    summary TEXT DEFAULT '',
+                    start_offset INTEGER DEFAULT 0,
+                    end_offset INTEGER DEFAULT 0,
+                    content_hash TEXT DEFAULT '',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    UNIQUE(novel_id, chapter_number, scene_index)
+                )""",
+                """CREATE TABLE IF NOT EXISTS narrative_evidence (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    chapter_number INTEGER NOT NULL,
+                    scene_id TEXT NOT NULL,
+                    start_offset INTEGER DEFAULT 0,
+                    end_offset INTEGER DEFAULT 0,
+                    evidence_text TEXT NOT NULL,
+                    evidence_hash TEXT NOT NULL,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    FOREIGN KEY (scene_id) REFERENCES narrative_scenes(id) ON DELETE CASCADE,
+                    UNIQUE(novel_id, chapter_number, scene_id, evidence_hash)
+                )""",
+            ]),
+            (18, "narrative_phase_b_events", [
+                """CREATE TABLE IF NOT EXISTS narrative_events (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    chapter_number INTEGER NOT NULL,
+                    scene_id TEXT DEFAULT '',
+                    event_type TEXT NOT NULL,
+                    subject_entity_id TEXT DEFAULT '',
+                    object_entity_id TEXT DEFAULT '',
+                    target_entity_id TEXT DEFAULT '',
+                    event_time_label TEXT DEFAULT '',
+                    payload TEXT DEFAULT '{}',
+                    evidence_id TEXT DEFAULT '',
+                    confidence REAL DEFAULT 1.0,
+                    source TEXT DEFAULT 'phase_b_heuristic',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    FOREIGN KEY (scene_id) REFERENCES narrative_scenes(id) ON DELETE SET NULL,
+                    FOREIGN KEY (evidence_id) REFERENCES narrative_evidence(id) ON DELETE SET NULL,
+                    UNIQUE(novel_id, chapter_number, scene_id, event_type, subject_entity_id, object_entity_id, target_entity_id, evidence_id)
+                )""",
+                """CREATE TABLE IF NOT EXISTS narrative_projections (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    projection_type TEXT NOT NULL,
+                    entity_id TEXT NOT NULL,
+                    chapter_number INTEGER NOT NULL,
+                    state_json TEXT NOT NULL DEFAULT '{}',
+                    source_event_ids TEXT DEFAULT '[]',
+                    built_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    UNIQUE(novel_id, projection_type, entity_id)
                 )""",
             ]),
         ]

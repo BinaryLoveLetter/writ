@@ -4,6 +4,7 @@ import axios from "../utils/axios";
 
 export const useAuthStore = defineStore("auth", () => {
   const status = ref({
+    auth_required: true,
     authenticated: false,
     is_admin: false,
   });

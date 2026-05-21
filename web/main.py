@@ -135,7 +135,7 @@ if not AUTH_TOKEN:
     logger.warning("⚠️  生产环境请务必设置 AUTH_TOKEN 环境变量")
     logger.warning("=" * 60)
 PUBLIC_PATHS = {
-    "/", "/health", "/api", "/docs", "/openapi.json",
+    "/", "/health", "/api", "/api/auth/status", "/docs", "/openapi.json",
 }
 PUBLIC_PREFIXES = (
     "/assets/", "/api/presets",
@@ -316,10 +316,20 @@ async def api_root():
 @app.get("/api/auth/status")
 async def auth_status(request: Request):
     token = _extract_bearer_token(request)
+    if not AUTH_TOKEN:
+        return {
+            "success": True,
+            "data": {
+                "auth_required": False,
+                "authenticated": True,
+                "is_admin": True,
+            },
+        }
     is_authenticated = _token_matches(token, AUTH_TOKEN) or _token_matches(token, ADMIN_TOKEN)
     return {
         "success": True,
         "data": {
+            "auth_required": True,
             "authenticated": is_authenticated,
             "is_admin": _token_matches(token, ADMIN_TOKEN),
         },

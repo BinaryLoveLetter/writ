@@ -30,6 +30,17 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _index_narrative_sidecar(novel_id: str, chapter_number: int, content: str) -> None:
+    if not content:
+        return
+    try:
+        from web.api.services.narrative.indexer import index_saved_chapter
+
+        index_saved_chapter(novel_id, chapter_number, content)
+    except Exception as exc:
+        logger.warning("Narrative sidecar indexing skipped: %s", exc, exc_info=True)
+
+
 class ChapterCreate(BaseModel):
     novel_id: str
     chapter_number: Optional[int] = None
@@ -465,6 +476,8 @@ async def create_chapter(chapter: ChapterCreate) -> Dict[str, Any]:
             created_chapter_id = chapter_id
             results.append(f"正文第{ch_num}章已创建")
 
+        _index_narrative_sidecar(chapter.novel_id, ch_num, chapter.content)
+
     if not results:
         ch_num = chapter.chapter_number or 1
         outline_id = str(uuid4())
@@ -541,6 +554,8 @@ async def update_chapter(chapter_id: str, data: ChapterUpdate):
             f"UPDATE chapters SET {', '.join(updates)} WHERE id = ?",
             tuple(params)
         )
+        if data.content is not None:
+            _index_narrative_sidecar(chapter["novel_id"], chapter["chapter_number"], data.content)
     
     return {"success": True, "data": {"message": "章节已更新"}}
 
