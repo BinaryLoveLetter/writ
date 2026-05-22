@@ -81,6 +81,11 @@ experiment. This process is metadata-only and must not enable
 5. Click save evidence to persist the backend-computed go/no-go snapshot.
 6. Export the latest snapshot as Markdown or JSON and attach it to the release
    review notes.
+7. Run the shadow prompt audit only after the go/no-go evidence is saved. This
+   persists metadata for one target chapter, compares prompt budget and guard
+   status, and still does not assemble full prompt text or call an LLM.
+8. Export the latest shadow prompt audit as Markdown or JSON. Treat `GO` as
+   approval for human review only, not permission to change generation behavior.
 
 Required API equivalents:
 
@@ -91,6 +96,10 @@ GET  /api/novels/{novel_id}/narrative-prompt-assembly-preview
 GET  /api/novels/{novel_id}/narrative-go-no-go
 POST /api/novels/{novel_id}/narrative-go-no-go
 GET  /api/novels/{novel_id}/narrative-go-no-go/export?format=md
+GET  /api/novels/{novel_id}/narrative-shadow-prompt-audit
+POST /api/novels/{novel_id}/narrative-shadow-prompt-audit
+GET  /api/novels/{novel_id}/narrative-shadow-prompt-audit/trend
+GET  /api/novels/{novel_id}/narrative-shadow-prompt-audit/export?format=md
 ```
 
 Local browser smoke:
@@ -105,14 +114,15 @@ Run this against a locally started backend and frontend, with the same local
 access credential environment available to the smoke process. The script seeds
 an isolated smoke novel through the real API, opens the real Narrative OS
 diagnostics panel, saves the backend-computed go/no-go snapshot, downloads the
-Markdown and JSON exports, checks they are metadata-only, writes artifacts under
-`.tmp`, and deletes the smoke novel afterward.
+Markdown and JSON go/no-go exports, runs the shadow prompt audit, downloads the
+shadow prompt Markdown and JSON exports, checks they are metadata-only, writes
+artifacts under `.tmp`, and deletes the smoke novel afterward.
 
-Do not proceed to any generation-chain experiment unless the exported snapshot
-is reviewed by a human and the code change remains behind an off-by-default
-feature flag. Snapshot exports must remain metadata-only: no manuscript text,
-full evidence text, prompt text, provider payloads, API keys, tokens, database
-files, or logs.
+Do not proceed to any generation-chain experiment unless the exported go/no-go
+snapshot and shadow prompt audit are reviewed by a human and the code change
+remains behind an off-by-default feature flag. Exports must remain
+metadata-only: no manuscript text, full evidence text, prompt text, provider
+payloads, API keys, tokens, database files, or logs.
 
 ## One-Command Preflight
 

@@ -246,6 +246,9 @@ async def build_operations_summary(
             "semantic_status": semantic_health.get("status"),
             "narrative_context_status": narrative_context.get("status"),
             "narrative_go_no_go_saved": (narrative_context.get("go_no_go") or {}).get("snapshot_saved"),
+            "narrative_shadow_prompt_audit_saved": (
+                narrative_context.get("shadow_prompt_audit") or {}
+            ).get("audit_saved"),
             "content_included": False,
         },
         "filters": {
@@ -732,11 +735,17 @@ def _operations_narrative_context(novel_id: str | None) -> dict[str, Any]:
     try:
         from web.api.services.narrative.prompt_preview import build_prompt_assembly_preview
         from web.api.services.narrative.go_no_go import list_go_no_go_snapshots
+        from web.api.services.narrative.shadow_prompt_audit import (
+            build_shadow_prompt_audit_trend,
+            get_latest_shadow_prompt_audit,
+        )
 
         preview = build_prompt_assembly_preview(novel_id)
         readiness = preview.readiness
         snapshots = list_go_no_go_snapshots(novel_id, limit=1)
         latest_snapshot = snapshots[0] if snapshots else None
+        latest_shadow_audit = get_latest_shadow_prompt_audit(novel_id)
+        shadow_trend = build_shadow_prompt_audit_trend(novel_id, limit=50)
         status = "ready" if readiness.ready else "blocked"
         if preview.summary.get("status") == "preview_only" and not preview.enabled_for_generation:
             status = "preview_ready"
@@ -767,6 +776,19 @@ def _operations_narrative_context(novel_id: str | None) -> dict[str, Any]:
                 "export_ready": latest_snapshot is not None,
                 "content_included": False,
             },
+            "shadow_prompt_audit": {
+                "audit_saved": latest_shadow_audit is not None,
+                "latest_audit_id": latest_shadow_audit.id if latest_shadow_audit else "",
+                "latest_decision": latest_shadow_audit.decision if latest_shadow_audit else "",
+                "latest_ready": latest_shadow_audit.ready if latest_shadow_audit else None,
+                "latest_created_at": latest_shadow_audit.created_at if latest_shadow_audit else "",
+                "export_ready": latest_shadow_audit is not None,
+                "audit_count": shadow_trend.audit_count,
+                "chapter_count": shadow_trend.chapter_count,
+                "avg_token_ratio": shadow_trend.summary.get("avg_token_ratio", 0),
+                "max_warning_count": shadow_trend.summary.get("max_warning_count", 0),
+                "content_included": False,
+            },
             "blocker_count": len(readiness.blockers),
             "warning_count": len(readiness.warnings),
             "routes": {
@@ -776,6 +798,8 @@ def _operations_narrative_context(novel_id: str | None) -> dict[str, Any]:
                 "drill": f"/api/novels/{novel_id}/narrative-context-shadow/drill",
                 "go_no_go": f"/api/novels/{novel_id}/narrative-go-no-go",
                 "go_no_go_export": f"/api/novels/{novel_id}/narrative-go-no-go/export?format=md",
+                "shadow_prompt_audit": f"/api/novels/{novel_id}/narrative-shadow-prompt-audit",
+                "shadow_prompt_audit_export": f"/api/novels/{novel_id}/narrative-shadow-prompt-audit/export?format=md",
             },
             "content_included": False,
         }

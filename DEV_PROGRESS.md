@@ -5,9 +5,18 @@
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
 - **最后更新**: 2026-05-22
-- **当前位置**: M162 ✅ detailed product features and advantages document completed
+- **当前位置**: M163 ✅ Phase D operations closure completed
 
 ## 里程碑
+### M163: Phase D operations closure completed ✅
+- **日期**: 2026-05-22
+- **摘要**: Surfaced Narrative OS Phase D shadow prompt audit status in the existing metadata-only operations summary and Product Workspace. The workspace now shows whether the latest shadow prompt audit evidence has been saved, while the backend summary exposes latest audit metadata, trend counts, export readiness, and safe routes without manuscript text, evidence text, prompt text, provider payloads, or LLM calls. Updated the deployment runbook with the Phase D operator sequence: save go/no-go evidence first, then run/export the shadow prompt audit for human review only.
+- **修改文件**: `web/api/services/task_snapshot.py`, `tests/test_task_snapshot.py`, `web/frontend/src/components/ProductWorkspace.vue`, `web/frontend/src/tests/product-workspace.test.js`, `WEB_DEPLOYMENT_RUNBOOK.md`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\api\services\task_snapshot.py tests\test_task_snapshot.py` passed；`pytest -q tests/test_task_snapshot.py::test_operations_summary_aggregates_task_readiness_and_semantic_metadata_only` passed；`npm test -- src/tests/product-workspace.test.js src/tests/narrative-diagnostics-panel.test.js --run` passed with 12 tests；`npm run build` passed；`git diff --check` passed with LF/CRLF notices only；changed-content sensitive scan found no API key/token/secret patterns.
+- **自审 / 密钥**: No real LLM or external provider call was made. No API keys, tokens, `.env.local`, `.tmp` artifacts, databases, logs, screenshots, build artifacts, manuscript text, full evidence text, prompt payloads, or provider payloads are intended for commit. `NARRATIVE_OS_USE_CONTEXT_PACK` remains disabled and generation behavior is unchanged.
+- **当前位置 / 下一步**: Phase D now has backend audit persistence/API/export, frontend run/export controls, real UI/API smoke coverage, operations workspace visibility, and a documented operator sequence. Remaining deployment-only work is production environment configuration validation and any explicitly approved live provider drills.
+- **提交**: 本轮提交
+
 ### M162: Detailed product features and advantages document completed ✅
 - **日期**: 2026-05-22
 - **摘要**: 按用户反馈将 `产品功能与优势说明.md` 从概要版扩展为详细产品说明书，补充目标用户、完整创作流程、模块级功能、产品优势、与普通 AI 写作工具对比、典型使用场景、工程与部署优势、当前成熟度、对外介绍口径和一句话总结。

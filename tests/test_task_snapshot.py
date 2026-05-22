@@ -592,6 +592,7 @@ async def test_operations_summary_aggregates_task_readiness_and_semantic_metadat
     from web.api.services import vector_search
     from web.api.services.narrative import go_no_go
     from web.api.services.narrative import prompt_preview
+    from web.api.services.narrative import shadow_prompt_audit
 
     novel_id = str(uuid.uuid4())
     manuscript_text = "operations summary must not leak manuscript content"
@@ -685,6 +686,33 @@ async def test_operations_summary_aggregates_task_readiness_and_semantic_metadat
         lambda novel_id, limit=20: [FakeSnapshot()],
     )
 
+    class FakeShadowAudit:
+        id = "nspa-test"
+        decision = "no_go"
+        ready = False
+        created_at = "2026-05-22T00:05:00Z"
+
+    class FakeShadowTrend:
+        audit_count = 2
+        chapter_count = 2
+        summary = {
+            "avg_token_ratio": 0.72,
+            "max_warning_count": 1,
+            "latest_decision": "no_go",
+            "latest_ready": False,
+        }
+
+    monkeypatch.setattr(
+        shadow_prompt_audit,
+        "get_latest_shadow_prompt_audit",
+        lambda novel_id: FakeShadowAudit(),
+    )
+    monkeypatch.setattr(
+        shadow_prompt_audit,
+        "build_shadow_prompt_audit_trend",
+        lambda novel_id, limit=50: FakeShadowTrend(),
+    )
+
     response = await generator.get_operations_summary(novel_id=novel_id, limit=10, event_limit=10)
     payload = json.dumps(response, ensure_ascii=False)
     data = response["data"]
@@ -703,8 +731,15 @@ async def test_operations_summary_aggregates_task_readiness_and_semantic_metadat
     assert data["narrative_context"]["go_no_go"]["snapshot_saved"] is True
     assert data["narrative_context"]["go_no_go"]["export_ready"] is True
     assert data["narrative_context"]["go_no_go"]["latest_snapshot_id"] == "ngng-test"
+    assert data["narrative_context"]["shadow_prompt_audit"]["audit_saved"] is True
+    assert data["narrative_context"]["shadow_prompt_audit"]["export_ready"] is True
+    assert data["narrative_context"]["shadow_prompt_audit"]["latest_audit_id"] == "nspa-test"
+    assert data["narrative_context"]["shadow_prompt_audit"]["audit_count"] == 2
+    assert data["narrative_context"]["shadow_prompt_audit"]["chapter_count"] == 2
+    assert data["narrative_context"]["shadow_prompt_audit"]["content_included"] is False
     assert data["summary"]["narrative_context_status"] == "blocked"
     assert data["summary"]["narrative_go_no_go_saved"] is True
+    assert data["summary"]["narrative_shadow_prompt_audit_saved"] is True
     assert data["summary"]["manual_action_count"] >= 4
     assert "inspect_background_tasks" in action_codes
     assert "review_publish_readiness" in action_codes
