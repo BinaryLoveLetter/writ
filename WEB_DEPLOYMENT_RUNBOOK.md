@@ -93,6 +93,21 @@ POST /api/novels/{novel_id}/narrative-go-no-go
 GET  /api/novels/{novel_id}/narrative-go-no-go/export?format=md
 ```
 
+Local browser smoke:
+
+```powershell
+$env:NARRATIVE_SMOKE_BASE_URL="http://127.0.0.1:3000"
+cd web\frontend
+npm run e2e:narrative-real
+```
+
+Run this against a locally started backend and frontend, with the same local
+access credential environment available to the smoke process. The script seeds
+an isolated smoke novel through the real API, opens the real Narrative OS
+diagnostics panel, saves the backend-computed go/no-go snapshot, downloads the
+Markdown and JSON exports, checks they are metadata-only, writes artifacts under
+`.tmp`, and deletes the smoke novel afterward.
+
 Do not proceed to any generation-chain experiment unless the exported snapshot
 is reviewed by a human and the code change remains behind an off-by-default
 feature flag. Snapshot exports must remain metadata-only: no manuscript text,

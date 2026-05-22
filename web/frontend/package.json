@@ -10,6 +10,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e:browser": "node scripts/browser-e2e-check.mjs",
+    "e2e:narrative-real": "node scripts/narrative-real-smoke.mjs",
     "lint": "eslint src",
     "lint:fix": "eslint src --fix"
   },

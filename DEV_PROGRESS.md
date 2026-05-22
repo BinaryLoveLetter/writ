@@ -1883,3 +1883,12 @@
 - Verification: `python -m py_compile tests\test_vector_search_diagnostics.py` passed; `pytest -q tests/test_vector_search_diagnostics.py` passed with 10 passed and 1 skipped; the broader backend core set passed with 157 passed and 1 skipped.
 - Current position: default local regression is stable for backend core APIs, Narrative OS Phase C metadata surfaces, publishing gates, task snapshots, and frontend build/tests. Remaining deployment work is the production-environment checklist and any explicitly live LLM/provider drills.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added and ran a real frontend/backend browser smoke for the Narrative OS release-review surface.
+- `web/frontend/scripts/narrative-real-smoke.mjs` seeds an isolated smoke novel through the real API, opens the real Vite UI on the novel detail Narrative OS diagnostics section, verifies the diagnostics panel renders, saves the backend-computed go/no-go snapshot, downloads Markdown and JSON exports, checks the exports are metadata-only, captures a screenshot, and deletes the smoke novel afterward.
+- Added `npm run e2e:narrative-real` and documented the local browser smoke in `WEB_DEPLOYMENT_RUNBOOK.md`.
+- Verification command used local isolated settings: backend on port 8765 with `DB_DIR=.tmp/narrative-smoke-db`, frontend on port 3173, local-only auth token, and empty LLM key environment variables. The smoke passed and wrote `.tmp\narrative-real-smoke.png`, `.tmp\narrative-smoke-go-no-go.md`, and `.tmp\narrative-smoke-go-no-go.json`.
+- Current position: Narrative OS Phase C now has API tests, frontend unit tests, production build, backend core regression, and a real UI/API smoke covering diagnostics, save evidence, and exports. Remaining deployment work is production environment configuration validation and any explicitly live provider drills.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded. The smoke token was local-only and not written to tracked files.
