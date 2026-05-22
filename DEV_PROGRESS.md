@@ -1691,3 +1691,15 @@
 - Verification: `python -m py_compile web\api\services\narrative\diagnostics.py web\api\routes\novels.py web\api\routes\chapters.py tests\test_api_smoke.py tests\test_narrative_phase_a.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 8 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 18 tests.
 - Current position: Phase B now has event storage, projections, replay, and metadata diagnostics. Next recommended step is Phase C query planning/context-pack design behind a feature flag, still without changing the default generation prompt.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Implemented Narrative OS Phase C read-only context preview.
+- Added typed contracts for `NarrativeQueryNeed`, `NarrativeQueryPlan`, `ContextEvidenceRef`, and `NarrativeContextPack`.
+- Added `query_planner.py` to deterministically plan retrieval needs from existing events/projections before a target chapter.
+- Added `context_pack.py` to assemble a bounded preview with latest projections, retrieval needs, evidence IDs, offsets, and short previews only.
+- Added `GET /api/novels/{novel_id}/narrative-context-preview`, with optional `chapter_number` and bounded `evidence_limit`.
+- The endpoint is preview-only: no LLM calls, no default generation prompt changes, no full chapter text, and no full evidence text.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\query_planner.py web\api\services\narrative\context_pack.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 9 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 19 tests.
+- Current position: Phase C preview is in place but not wired into generation. Next recommended step is a shadow comparison path that builds both legacy context and Narrative OS preview for the same chapter, records metadata-only size/coverage diagnostics, and still keeps `NARRATIVE_OS_USE_CONTEXT_PACK` off by default.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, database files, logs, or private values were recorded.

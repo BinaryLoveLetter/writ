@@ -77,3 +77,42 @@ class NarrativeProjection(BaseModel):
     chapter_number: int
     state_json: dict = Field(default_factory=dict)
     source_event_ids: list[str] = Field(default_factory=list)
+
+
+class NarrativeQueryNeed(BaseModel):
+    need_type: str
+    entity_id: str = ""
+    entity_name: str = ""
+    projection_type: str = ""
+    chapter_number: int = 0
+    reason: str = ""
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class NarrativeQueryPlan(BaseModel):
+    novel_id: str
+    target_chapter: int
+    content_included: bool = False
+    evidence_limit: int = 8
+    recent_window_start: int = 1
+    needs: list[NarrativeQueryNeed] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ContextEvidenceRef(BaseModel):
+    evidence_id: str
+    chapter_number: int
+    scene_id: str = ""
+    start_offset: int = 0
+    end_offset: int = 0
+    preview: str = ""
+
+
+class NarrativeContextPack(BaseModel):
+    novel_id: str
+    target_chapter: int
+    content_included: bool = False
+    query_plan: NarrativeQueryPlan
+    sections: dict = Field(default_factory=dict)
+    evidence_refs: list[ContextEvidenceRef] = Field(default_factory=list)
+    guards: dict = Field(default_factory=dict)

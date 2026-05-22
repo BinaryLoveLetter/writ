@@ -238,3 +238,29 @@ def test_narrative_diagnostics_returns_metadata_only(tmp_path, monkeypatch):
     assert "evidence_text" not in diagnostics["recent_evidence"][0]
     assert "preview" in diagnostics["recent_evidence"][0]
     _reset_db_connection(db)
+
+
+def test_narrative_context_preview_returns_plan_and_evidence_refs(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "Hero")
+
+    content = "Hero \u5f97\u5230 \u7389\u724c.\n\nThe \u7389\u724c \u4f3c\u4e4e \u6697\u85cf \u795e\u79d8 clue."
+    index_saved_chapter(novel_id, 1, content)
+
+    from web.api.services.narrative.context_pack import build_narrative_context_preview
+
+    preview = build_narrative_context_preview(novel_id, chapter_number=2, evidence_limit=3)
+
+    assert preview.content_included is False
+    assert preview.target_chapter == 2
+    assert preview.query_plan.content_included is False
+    assert preview.query_plan.needs
+    assert preview.evidence_refs
+    assert preview.guards["llm_calls"] is False
+    assert preview.guards["default_generation_prompt_changed"] is False
+    dumped = preview.model_dump()
+    assert "evidence_text" not in str(dumped)
+    assert "full_source_text_included" in dumped["guards"]
+    assert all(ref.preview for ref in preview.evidence_refs)
+    _reset_db_connection(db)

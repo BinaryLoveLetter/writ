@@ -170,6 +170,17 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert "event_counts" in narrative_diag
         assert all("evidence_text" not in item for item in narrative_diag["recent_evidence"])
 
+        context_preview_resp = client.get(
+            f"/api/novels/{novel_id}/narrative-context-preview?chapter_number=2&evidence_limit=2"
+        )
+        assert context_preview_resp.status_code == 200
+        context_preview = context_preview_resp.json()["data"]
+        assert context_preview["content_included"] is False
+        assert context_preview["guards"]["llm_calls"] is False
+        assert context_preview["guards"]["default_generation_prompt_changed"] is False
+        assert "query_plan" in context_preview
+        assert "evidence_text" not in json.dumps(context_preview, ensure_ascii=False)
+
         next_actions_resp = client.get(f"/api/novels/{novel_id}/next-actions")
         assert next_actions_resp.status_code == 200
         next_actions_data = next_actions_resp.json()["data"]
