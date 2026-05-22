@@ -34,9 +34,25 @@
 
       <div class="go-no-go-panel" :class="goNoGoReady ? 'ready' : 'blocked'" data-testid="narrative-go-no-go">
         <div class="go-no-go-head">
-          <strong>{{ goNoGoTitle }}</strong>
-          <span>{{ goNoGoReady ? "GO" : "NO-GO" }}</span>
+          <div>
+            <strong>{{ goNoGoTitle }}</strong>
+            <small v-if="latestSnapshot">最近留痕: {{ latestSnapshot.decision }}</small>
+          </div>
+          <div class="go-no-go-actions">
+            <span>{{ goNoGoReady ? "GO" : "NO-GO" }}</span>
+            <button
+              class="btn-gothic btn-small"
+              :disabled="snapshotSaving"
+              data-testid="narrative-save-go-no-go"
+              @click="saveGoNoGoSnapshot"
+            >
+              {{ snapshotSaving ? "保存中..." : "保存留痕" }}
+            </button>
+          </div>
         </div>
+        <p v-if="snapshotMessage" class="snapshot-message" data-testid="narrative-snapshot-message">
+          {{ snapshotMessage }}
+        </p>
         <div class="go-no-go-list">
           <div
             v-for="item in goNoGoItems"
@@ -188,12 +204,16 @@ const props = defineProps({
 const loading = ref(false);
 const loaded = ref(false);
 const drillRunning = ref(false);
+const snapshotSaving = ref(false);
 const errorMessage = ref("");
 const drillErrorMessage = ref("");
+const snapshotMessage = ref("");
 const diagnostics = ref({});
 const readiness = ref({});
 const trend = ref({});
 const promptPreview = ref({});
+const goNoGoSnapshot = ref({});
+const snapshots = ref([]);
 const drillResult = ref(null);
 const drillStartChapter = ref(1);
 const drillEndChapter = ref(3);
@@ -219,64 +239,12 @@ const hasContent = computed(
     promptPreview.value.content_included,
 );
 const hasLlmCalls = computed(() => promptPreview.value.llm_calls);
-const goNoGoItems = computed(() => {
-  const minAudits = thresholdValue("min_audits", 3);
-  const minChapters = thresholdValue("min_chapters", 3);
-  const minAvgCoverage = thresholdValue("min_avg_coverage", 0.5);
-  const promptSections = Number(promptPreview.value.summary?.section_count || 0);
-  const auditCount = Number(trend.value.audit_count || 0);
-  const chapterCount = Number(trend.value.chapter_count || 0);
-  const avgCoverage = Number(trend.value.summary?.avg_evidence_coverage || 0);
-  return [
-    {
-      code: "readiness",
-      label: "上下文包门槛",
-      passed: readiness.value.ready === true && blockerItems.value.length === 0,
-      detail: readiness.value.decision || "等待 readiness 判定",
-    },
-    {
-      code: "audit_count",
-      label: "审计样本数量",
-      passed: auditCount >= minAudits,
-      detail: `${auditCount}/${minAudits} audit`,
-    },
-    {
-      code: "chapter_count",
-      label: "覆盖章节数量",
-      passed: chapterCount >= minChapters,
-      detail: `${chapterCount}/${minChapters} 章`,
-    },
-    {
-      code: "coverage",
-      label: "平均证据覆盖率",
-      passed: avgCoverage >= minAvgCoverage,
-      detail: `${percent(avgCoverage)} / ${percent(minAvgCoverage)}`,
-    },
-    {
-      code: "prompt_preview",
-      label: "Prompt 预览元数据",
-      passed:
-        promptPreview.value.summary?.status === "preview_only" &&
-        promptSections > 0 &&
-        promptPreview.value.enabled_for_generation !== true,
-      detail: `${promptSections} sections / ${promptPreview.value.summary?.estimated_total_tokens || 0} tokens`,
-    },
-    {
-      code: "guards",
-      label: "安全边界",
-      passed:
-        !hasContent.value &&
-        !hasLlmCalls.value &&
-        promptPreview.value.default_generation_prompt_changed !== true &&
-        promptPreview.value.enabled_for_generation !== true,
-      detail: "无正文、无 LLM、未改默认 prompt、未接入生成",
-    },
-  ];
-});
-const goNoGoReady = computed(() => goNoGoItems.value.every((item) => item.passed));
+const goNoGoItems = computed(() => goNoGoSnapshot.value.checklist || []);
+const goNoGoReady = computed(() => goNoGoSnapshot.value.ready === true);
 const goNoGoTitle = computed(() =>
   goNoGoReady.value ? "可进入旁路 shadow prompt 人工复核" : "暂不建议进入旁路 shadow prompt",
 );
+const latestSnapshot = computed(() => snapshots.value[0] || null);
 const drillRangeSize = computed(() => {
   const start = Number(drillStartChapter.value);
   const end = Number(drillEndChapter.value);
@@ -311,19 +279,12 @@ function itemKey(item) {
   return `${item.code || item.type || "item"}-${item.message || item.reason || item.detail || ""}`;
 }
 
-function thresholdValue(key, fallback) {
-  const raw = readiness.value.thresholds?.[key];
-  if (raw == null) return fallback;
-  const numeric = Number(raw);
-  return Number.isFinite(numeric) ? numeric : fallback;
-}
-
 async function loadDiagnostics() {
   if (!props.novelId) return;
   loading.value = true;
   errorMessage.value = "";
   try {
-    const [diagnosticsResp, readinessResp, trendResp, promptResp] = await Promise.all([
+    const [diagnosticsResp, readinessResp, trendResp, promptResp, goNoGoResp, snapshotsResp] = await Promise.all([
       axios.get(`/novels/${props.novelId}/narrative-diagnostics`, {
         params: { recent_limit: 3 },
         silent: true,
@@ -338,17 +299,47 @@ async function loadDiagnostics() {
       axios.get(`/novels/${props.novelId}/narrative-prompt-assembly-preview`, {
         silent: true,
       }),
+      axios.get(`/novels/${props.novelId}/narrative-go-no-go`, {
+        silent: true,
+      }),
+      axios.get(`/novels/${props.novelId}/narrative-go-no-go/snapshots`, {
+        params: { limit: 5 },
+        silent: true,
+      }),
     ]);
     diagnostics.value = diagnosticsResp.data?.data || {};
     readiness.value = readinessResp.data?.data || {};
     trend.value = trendResp.data?.data || {};
     promptPreview.value = promptResp.data?.data || {};
+    goNoGoSnapshot.value = goNoGoResp.data?.data || {};
+    snapshots.value = snapshotsResp.data?.data?.snapshots || [];
     loaded.value = true;
   } catch (error) {
     errorMessage.value =
       "加载叙事诊断失败: " + (error.response?.data?.detail || error.message || "未知错误");
   } finally {
     loading.value = false;
+  }
+}
+
+async function saveGoNoGoSnapshot() {
+  if (!props.novelId || snapshotSaving.value) return;
+  snapshotSaving.value = true;
+  snapshotMessage.value = "";
+  try {
+    const { data } = await axios.post(
+      `/novels/${props.novelId}/narrative-go-no-go`,
+      null,
+      { silent: true },
+    );
+    goNoGoSnapshot.value = data?.data || {};
+    snapshotMessage.value = `已保存 ${goNoGoSnapshot.value.decision || "snapshot"}`;
+    await loadDiagnostics();
+  } catch (error) {
+    snapshotMessage.value =
+      "保存失败: " + (error.response?.data?.detail || error.message || "未知错误");
+  } finally {
+    snapshotSaving.value = false;
   }
 }
 
@@ -386,8 +377,11 @@ watch(
     readiness.value = {};
     trend.value = {};
     promptPreview.value = {};
+    goNoGoSnapshot.value = {};
+    snapshots.value = [];
     drillResult.value = null;
     drillErrorMessage.value = "";
+    snapshotMessage.value = "";
     loadDiagnostics();
   },
 );
@@ -479,10 +473,32 @@ onMounted(loadDiagnostics);
   align-items: center;
 }
 
-.go-no-go-head span {
+.go-no-go-head div {
+  display: grid;
+  gap: 2px;
+}
+
+.go-no-go-head small {
+  color: var(--ink-light);
+  font-size: 12px;
+}
+
+.go-no-go-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.go-no-go-actions span {
   color: var(--gold-light);
   font-weight: 700;
   letter-spacing: 0;
+}
+
+.snapshot-message {
+  margin: 0;
+  color: var(--jade-light);
+  font-size: 12px;
 }
 
 .go-no-go-list {

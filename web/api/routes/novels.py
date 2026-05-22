@@ -398,6 +398,59 @@ def get_novel_narrative_prompt_assembly_preview(
     return {"success": True, "data": preview.model_dump()}
 
 
+@router.get("/{novel_id}/narrative-go-no-go")
+def get_novel_narrative_go_no_go(
+    novel_id: str,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    """Return a metadata-only Narrative OS go/no-go snapshot without persisting it."""
+    from web.api.services.narrative.go_no_go import build_go_no_go_snapshot
+
+    try:
+        snapshot = build_go_no_go_snapshot(novel_id, persist=False, limit=limit)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Novel not found") from exc
+    return {"success": True, "data": snapshot.model_dump()}
+
+
+@router.post("/{novel_id}/narrative-go-no-go")
+def save_novel_narrative_go_no_go(
+    novel_id: str,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    """Persist a metadata-only Narrative OS go/no-go snapshot for release review."""
+    from web.api.services.narrative.go_no_go import build_go_no_go_snapshot
+
+    try:
+        snapshot = build_go_no_go_snapshot(novel_id, persist=True, limit=limit)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Novel not found") from exc
+    return {"success": True, "data": snapshot.model_dump()}
+
+
+@router.get("/{novel_id}/narrative-go-no-go/snapshots")
+def list_novel_narrative_go_no_go_snapshots(
+    novel_id: str,
+    limit: int = 20,
+) -> Dict[str, Any]:
+    """List persisted metadata-only Narrative OS go/no-go snapshots."""
+    novel = fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="Novel not found")
+
+    from web.api.services.narrative.go_no_go import list_go_no_go_snapshots
+
+    snapshots = list_go_no_go_snapshots(novel_id, limit=limit)
+    return {
+        "success": True,
+        "data": {
+            "novel_id": novel_id,
+            "content_included": False,
+            "snapshots": [snapshot.model_dump() for snapshot in snapshots],
+        },
+    }
+
+
 @router.get("/{novel_id}/next-actions")
 def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
     """Return deterministic next best actions for the Web writing workflow."""

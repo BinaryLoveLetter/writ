@@ -195,3 +195,18 @@ class NarrativePromptAssemblyPreview(BaseModel):
     summary: dict = Field(default_factory=dict)
     blockers: list[dict] = Field(default_factory=list)
     warnings: list[dict] = Field(default_factory=list)
+
+
+class NarrativeGoNoGoSnapshot(BaseModel):
+    id: str
+    novel_id: str
+    content_included: bool = False
+    llm_calls: bool = False
+    default_generation_prompt_changed: bool = False
+    enabled_for_generation: bool = False
+    ready: bool = False
+    decision: str = "no_go"
+    checklist: list[dict] = Field(default_factory=list)
+    summary: dict = Field(default_factory=dict)
+    thresholds: dict = Field(default_factory=dict)
+    created_at: str = ""

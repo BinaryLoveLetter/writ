@@ -1821,3 +1821,14 @@
 - Verification: `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 8 tests; `npm run build` passed.
 - Current position: Phase C now has API diagnostics, workspace status, read-only detail diagnostics, explicit drill execution, and a consolidated operator go/no-go checklist. Next recommended step is backend persistence or export of the go/no-go decision as metadata-only audit evidence for release review.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added metadata-only Narrative OS go/no-go snapshot persistence.
+- Added migration v20 and `narrative_go_no_go_snapshots`, plus backend `go_no_go.py` that recomputes the decision from readiness, persisted shadow trend, and prompt preview metadata instead of trusting frontend state.
+- Added `GET /api/novels/{novel_id}/narrative-go-no-go`, `POST /api/novels/{novel_id}/narrative-go-no-go`, and `GET /api/novels/{novel_id}/narrative-go-no-go/snapshots`.
+- `NarrativeDiagnosticsPanel` now reads the backend go/no-go snapshot, lists recent saved snapshots, and has a "save evidence" action that persists the current backend-computed decision.
+- Snapshots store only checklist metadata, summary metrics, thresholds, decision, and safety flags. They do not store manuscript text, full evidence text, prompt text, provider payloads, logs, databases, or secrets, and do not enable `NARRATIVE_OS_USE_CONTEXT_PACK`.
+- Verification: `python -m py_compile web\database.py web\api\services\narrative\contracts.py web\api\services\narrative\go_no_go.py web\api\routes\novels.py tests\test_narrative_phase_a.py` passed; `pytest -q tests/test_narrative_phase_a.py::test_go_no_go_snapshot_persists_metadata_only tests/test_api_smoke.py` passed with 3 tests; `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 9 tests; `npm run build` passed.
+- Current position: Phase C now has release-review evidence for Narrative OS go/no-go decisions. Next recommended step is adding a concise export/download route for the latest snapshot so deployment reviews can attach the metadata report without database access.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.

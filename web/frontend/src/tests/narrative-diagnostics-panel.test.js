@@ -5,6 +5,7 @@ import NarrativeDiagnosticsPanel from "../components/NarrativeDiagnosticsPanel.v
 vi.mock("../utils/axios", () => ({
   default: {
     get: vi.fn(),
+    post: vi.fn(),
   },
 }));
 
@@ -82,6 +83,37 @@ describe("NarrativeDiagnosticsPanel", () => {
           },
         },
       });
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          content_included: false,
+          ready: true,
+          decision: "go_for_shadow_prompt_review",
+          checklist: [
+            {
+              code: "audit_count",
+              label: "Audit sample count",
+              passed: true,
+              detail: "4/3 audit",
+            },
+            {
+              code: "guards",
+              label: "Safety guards",
+              passed: true,
+              detail: "no content",
+            },
+          ],
+        },
+      },
+    });
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          content_included: false,
+          snapshots: [],
+        },
+      },
+    });
   }
 
   function mockDrillResult() {
@@ -131,6 +163,17 @@ describe("NarrativeDiagnosticsPanel", () => {
     expect(axios.get).toHaveBeenCalledWith(
       "/novels/novel-1/narrative-prompt-assembly-preview",
       { silent: true },
+    );
+    expect(axios.get).toHaveBeenCalledWith(
+      "/novels/novel-1/narrative-go-no-go",
+      { silent: true },
+    );
+    expect(axios.get).toHaveBeenCalledWith(
+      "/novels/novel-1/narrative-go-no-go/snapshots",
+      {
+        params: { limit: 5 },
+        silent: true,
+      },
     );
     expect(wrapper.get('[data-testid="narrative-readiness"]').text()).toContain(
       "ready_for_shadow_prompt_experiment",
@@ -201,7 +244,7 @@ describe("NarrativeDiagnosticsPanel", () => {
       "20",
     );
     expect(wrapper.get('[data-testid="narrative-run-drill"]').attributes("disabled")).toBeDefined();
-    expect(axios.get).toHaveBeenCalledTimes(4);
+    expect(axios.get).toHaveBeenCalledTimes(6);
   });
 
   it("shows no-go when readiness and audit thresholds are not met", async () => {
@@ -263,6 +306,31 @@ describe("NarrativeDiagnosticsPanel", () => {
             warnings: [],
           },
         },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            content_included: false,
+            ready: false,
+            decision: "no_go",
+            checklist: [
+              {
+                code: "audit_count",
+                label: "Audit sample count",
+                passed: false,
+                detail: "1/3 audit",
+              },
+            ],
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            content_included: false,
+            snapshots: [],
+          },
+        },
       });
 
     const wrapper = mount(NarrativeDiagnosticsPanel, {
@@ -278,6 +346,38 @@ describe("NarrativeDiagnosticsPanel", () => {
     );
     expect(wrapper.get('[data-testid="narrative-blockers"]').text()).toContain(
       "audit_count",
+    );
+  });
+
+  it("persists the backend go/no-go snapshot on demand", async () => {
+    mockNarrativeDiagnostics();
+    axios.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          content_included: false,
+          ready: true,
+          decision: "go_for_shadow_prompt_review",
+          checklist: [],
+        },
+      },
+    });
+    mockNarrativeDiagnostics();
+
+    const wrapper = mount(NarrativeDiagnosticsPanel, {
+      props: { novelId: "novel-1" },
+    });
+    await flushPromises();
+
+    await wrapper.get('[data-testid="narrative-save-go-no-go"]').trigger("click");
+    await flushPromises();
+
+    expect(axios.post).toHaveBeenCalledWith(
+      "/novels/novel-1/narrative-go-no-go",
+      null,
+      { silent: true },
+    );
+    expect(wrapper.get('[data-testid="narrative-snapshot-message"]').text()).toContain(
+      "已保存",
     );
   });
 });

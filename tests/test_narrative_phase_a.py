@@ -442,3 +442,49 @@ def test_prompt_assembly_preview_is_metadata_only(tmp_path, monkeypatch):
     assert "evidence_text" not in str(dumped)
     assert content not in str(dumped)
     _reset_db_connection(db)
+
+
+def test_go_no_go_snapshot_persists_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "Hero")
+
+    content = "Hero \u5f97\u5230 \u7389\u724c.\n\nThe \u7389\u724c \u4f3c\u4e4e \u6697\u85cf clue."
+    index_saved_chapter(novel_id, 1, content)
+
+    from web.api.services.narrative.go_no_go import (
+        build_go_no_go_snapshot,
+        list_go_no_go_snapshots,
+    )
+    from web.api.services.narrative.shadow_drill import run_context_shadow_drill
+
+    blocked = build_go_no_go_snapshot(
+        novel_id,
+        min_audits=1,
+        min_chapters=1,
+    )
+    assert blocked.content_included is False
+    assert blocked.ready is False
+    assert blocked.decision == "no_go"
+    assert any(item["code"] == "audit_count" for item in blocked.checklist)
+
+    asyncio.run(run_context_shadow_drill(novel_id, start_chapter=1, end_chapter=1, evidence_limit=2))
+    saved = build_go_no_go_snapshot(
+        novel_id,
+        persist=True,
+        min_audits=1,
+        min_chapters=1,
+        min_avg_coverage=0,
+        min_min_coverage=0,
+        max_total_warnings=10,
+    )
+    snapshots = list_go_no_go_snapshots(novel_id, limit=5)
+    dumped = saved.model_dump()
+    assert saved.ready is True
+    assert saved.decision == "go_for_shadow_prompt_review"
+    assert snapshots[0].id == saved.id
+    assert snapshots[0].content_included is False
+    assert snapshots[0].llm_calls is False
+    assert "evidence_text" not in str(dumped)
+    assert content not in str(dumped)
+    _reset_db_connection(db)

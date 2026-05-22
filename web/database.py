@@ -455,6 +455,20 @@ def init_db():
     """)
 
     cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_go_no_go_snapshots (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            ready INTEGER DEFAULT 0,
+            checklist_json TEXT DEFAULT '[]',
+            summary_json TEXT DEFAULT '{}',
+            thresholds_json TEXT DEFAULT '{}',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+        )
+    """)
+
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS publish_calibrations (
             id TEXT PRIMARY KEY,
             novel_id TEXT NOT NULL,
@@ -611,6 +625,7 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_projections_entity ON narrative_projections(novel_id, entity_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_shadow_audits_novel ON narrative_context_shadow_audits(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_shadow_audits_chapter ON narrative_context_shadow_audits(novel_id, target_chapter)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_go_no_go_novel ON narrative_go_no_go_snapshots(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_publish_calibrations_novel ON publish_calibrations(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_novel ON chapter_revision_snapshots(novel_id, applied_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_chapter ON chapter_revision_snapshots(chapter_id, applied_at)')
@@ -976,6 +991,20 @@ def _migrate_db():
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
                 )""",
+            ]),
+            (20, "narrative_go_no_go_snapshots", [
+                """CREATE TABLE IF NOT EXISTS narrative_go_no_go_snapshots (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    decision TEXT NOT NULL,
+                    ready INTEGER DEFAULT 0,
+                    checklist_json TEXT DEFAULT '[]',
+                    summary_json TEXT DEFAULT '{}',
+                    thresholds_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
+                "CREATE INDEX IF NOT EXISTS idx_narrative_go_no_go_novel ON narrative_go_no_go_snapshots(novel_id, created_at)",
             ]),
         ]
 
