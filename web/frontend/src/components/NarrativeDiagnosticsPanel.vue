@@ -48,6 +48,22 @@
             >
               {{ snapshotSaving ? "保存中..." : "保存留痕" }}
             </button>
+            <button
+              class="btn-gothic btn-small"
+              :disabled="exportingSnapshot || !latestSnapshot"
+              data-testid="narrative-export-md"
+              @click="exportSnapshot('md')"
+            >
+              MD
+            </button>
+            <button
+              class="btn-gothic btn-small"
+              :disabled="exportingSnapshot || !latestSnapshot"
+              data-testid="narrative-export-json"
+              @click="exportSnapshot('json')"
+            >
+              JSON
+            </button>
           </div>
         </div>
         <p v-if="snapshotMessage" class="snapshot-message" data-testid="narrative-snapshot-message">
@@ -205,6 +221,7 @@ const loading = ref(false);
 const loaded = ref(false);
 const drillRunning = ref(false);
 const snapshotSaving = ref(false);
+const exportingSnapshot = ref(false);
 const errorMessage = ref("");
 const drillErrorMessage = ref("");
 const snapshotMessage = ref("");
@@ -341,6 +358,48 @@ async function saveGoNoGoSnapshot() {
   } finally {
     snapshotSaving.value = false;
   }
+}
+
+async function exportSnapshot(format) {
+  if (!props.novelId || exportingSnapshot.value || !latestSnapshot.value) return;
+  exportingSnapshot.value = true;
+  snapshotMessage.value = "";
+  try {
+    const { data } = await axios.get(
+      `/novels/${props.novelId}/narrative-go-no-go/export`,
+      {
+        params: { format },
+        silent: true,
+      },
+    );
+    const payload = data?.data || {};
+    const downloaded = downloadText(payload.content || "", payload.filename || `narrative-go-no-go.${format}`, payload.content_type || "text/plain");
+    snapshotMessage.value = `已导出 ${payload.format || format}${downloaded ? "" : "，请从响应内容复制"}`;
+  } catch (error) {
+    snapshotMessage.value =
+      "导出失败: " + (error.response?.data?.detail || error.message || "未知错误");
+  } finally {
+    exportingSnapshot.value = false;
+  }
+}
+
+function downloadText(content, filename, contentType) {
+  if (
+    typeof window === "undefined" ||
+    typeof Blob === "undefined" ||
+    typeof URL === "undefined" ||
+    typeof URL.createObjectURL !== "function"
+  ) {
+    return false;
+  }
+  const blob = new Blob([content], { type: contentType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+  return true;
 }
 
 async function runDrill() {

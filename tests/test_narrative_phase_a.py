@@ -488,3 +488,44 @@ def test_go_no_go_snapshot_persists_metadata_only(tmp_path, monkeypatch):
     assert "evidence_text" not in str(dumped)
     assert content not in str(dumped)
     _reset_db_connection(db)
+
+
+def test_go_no_go_snapshot_export_is_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "Hero")
+
+    content = "Hero \u5f97\u5230 \u7389\u724c.\n\nThe \u7389\u724c \u4f3c\u4e4e \u6697\u85cf clue."
+    index_saved_chapter(novel_id, 1, content)
+
+    from web.api.services.narrative.go_no_go import (
+        build_go_no_go_snapshot,
+        export_go_no_go_snapshot,
+        get_latest_go_no_go_snapshot,
+    )
+    from web.api.services.narrative.shadow_drill import run_context_shadow_drill
+
+    asyncio.run(run_context_shadow_drill(novel_id, start_chapter=1, end_chapter=1, evidence_limit=2))
+    saved = build_go_no_go_snapshot(
+        novel_id,
+        persist=True,
+        min_audits=1,
+        min_chapters=1,
+        min_avg_coverage=0,
+        min_min_coverage=0,
+        max_total_warnings=10,
+    )
+    latest = get_latest_go_no_go_snapshot(novel_id)
+    assert latest is not None
+    assert latest.id == saved.id
+
+    json_export = export_go_no_go_snapshot(latest, format="json")
+    md_export = export_go_no_go_snapshot(latest, format="md")
+    assert json_export["content_type"].startswith("application/json")
+    assert md_export["content_type"].startswith("text/markdown")
+    assert saved.id in md_export["content"]
+    combined = json_export["content"] + md_export["content"]
+    assert "evidence_text" not in combined
+    assert "provider payload" in md_export["content"]
+    assert content not in combined
+    _reset_db_connection(db)

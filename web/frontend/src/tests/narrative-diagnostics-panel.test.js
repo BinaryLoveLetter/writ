@@ -14,9 +14,18 @@ import axios from "../utils/axios";
 describe("NarrativeDiagnosticsPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    Object.defineProperty(globalThis.URL, "createObjectURL", {
+      value: vi.fn(() => "blob:narrative-go-no-go"),
+      configurable: true,
+    });
+    Object.defineProperty(globalThis.URL, "revokeObjectURL", {
+      value: vi.fn(),
+      configurable: true,
+    });
   });
 
-  function mockNarrativeDiagnostics() {
+  function mockNarrativeDiagnostics(options = {}) {
+    const snapshots = options.snapshots || [];
     axios.get
       .mockResolvedValueOnce({
         data: {
@@ -110,7 +119,7 @@ describe("NarrativeDiagnosticsPanel", () => {
       data: {
         data: {
           content_included: false,
-          snapshots: [],
+          snapshots,
         },
       },
     });
@@ -378,6 +387,43 @@ describe("NarrativeDiagnosticsPanel", () => {
     );
     expect(wrapper.get('[data-testid="narrative-snapshot-message"]').text()).toContain(
       "已保存",
+    );
+  });
+
+  it("exports the latest saved go/no-go snapshot as markdown", async () => {
+    mockNarrativeDiagnostics({
+      snapshots: [{ id: "ngng-1", decision: "go_for_shadow_prompt_review" }],
+    });
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          format: "markdown",
+          filename: "narrative-go-no-go.md",
+          content_type: "text/markdown; charset=utf-8",
+          content: "# Narrative OS Go/No-Go Snapshot",
+          content_included: false,
+        },
+      },
+    });
+
+    const wrapper = mount(NarrativeDiagnosticsPanel, {
+      props: { novelId: "novel-1" },
+    });
+    await flushPromises();
+
+    await wrapper.get('[data-testid="narrative-export-md"]').trigger("click");
+    await flushPromises();
+
+    expect(axios.get).toHaveBeenCalledWith(
+      "/novels/novel-1/narrative-go-no-go/export",
+      {
+        params: { format: "md" },
+        silent: true,
+      },
+    );
+    expect(globalThis.URL.createObjectURL).toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="narrative-snapshot-message"]').text()).toContain(
+      "markdown",
     );
   });
 });

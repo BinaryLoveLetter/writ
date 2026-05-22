@@ -1832,3 +1832,14 @@
 - Verification: `python -m py_compile web\database.py web\api\services\narrative\contracts.py web\api\services\narrative\go_no_go.py web\api\routes\novels.py tests\test_narrative_phase_a.py` passed; `pytest -q tests/test_narrative_phase_a.py::test_go_no_go_snapshot_persists_metadata_only tests/test_api_smoke.py` passed with 3 tests; `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 9 tests; `npm run build` passed.
 - Current position: Phase C now has release-review evidence for Narrative OS go/no-go decisions. Next recommended step is adding a concise export/download route for the latest snapshot so deployment reviews can attach the metadata report without database access.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added metadata-only export for the latest persisted Narrative OS go/no-go snapshot.
+- Added backend export support in `go_no_go.py` and `GET /api/novels/{novel_id}/narrative-go-no-go/export?format=json|md`.
+- JSON export returns the snapshot envelope; Markdown export returns a concise release-review report with decision, summary, checklist, thresholds, and safety guard statements.
+- `NarrativeDiagnosticsPanel` now exposes Markdown and JSON download buttons after a snapshot has been saved.
+- Exports do not include manuscript text, full evidence text, prompt text, provider payloads, API keys, tokens, secrets, database files, or logs.
+- Verification: `python -m py_compile web\api\services\narrative\go_no_go.py web\api\routes\novels.py tests\test_narrative_phase_a.py` passed; `pytest -q tests/test_narrative_phase_a.py::test_go_no_go_snapshot_export_is_metadata_only tests/test_api_smoke.py` passed with 3 tests; `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 10 tests; `npm run build` passed.
+- Current position: Phase C now has diagnostics, explicit drill, go/no-go decisioning, persistence, and metadata-only export. Next recommended step is a final release readiness runbook section describing the exact operator sequence before any future shadow prompt experiment.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.

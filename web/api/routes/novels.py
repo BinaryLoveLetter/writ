@@ -451,6 +451,31 @@ def list_novel_narrative_go_no_go_snapshots(
     }
 
 
+@router.get("/{novel_id}/narrative-go-no-go/export")
+def export_novel_narrative_go_no_go(
+    novel_id: str,
+    format: str = "json",
+) -> Dict[str, Any]:
+    """Export the latest persisted metadata-only Narrative OS go/no-go snapshot."""
+    novel = fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="Novel not found")
+
+    from web.api.services.narrative.go_no_go import (
+        export_go_no_go_snapshot,
+        get_latest_go_no_go_snapshot,
+    )
+
+    snapshot = get_latest_go_no_go_snapshot(novel_id)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="No go/no-go snapshot found")
+    try:
+        export = export_go_no_go_snapshot(snapshot, format=format)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Unsupported export format") from exc
+    return {"success": True, "data": export}
+
+
 @router.get("/{novel_id}/next-actions")
 def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
     """Return deterministic next best actions for the Web writing workflow."""

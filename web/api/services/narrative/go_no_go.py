@@ -206,6 +206,48 @@ def list_go_no_go_snapshots(novel_id: str, *, limit: int = 20) -> list[Narrative
     return [_row_to_snapshot(row) for row in rows]
 
 
+def get_latest_go_no_go_snapshot(novel_id: str) -> NarrativeGoNoGoSnapshot | None:
+    rows = fetch_all(
+        """SELECT *
+           FROM narrative_go_no_go_snapshots
+           WHERE novel_id = ?
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1""",
+        (novel_id,),
+    )
+    if not rows:
+        return None
+    return _row_to_snapshot(rows[0])
+
+
+def export_go_no_go_snapshot(snapshot: NarrativeGoNoGoSnapshot, *, format: str = "json") -> dict:
+    fmt = (format or "json").lower()
+    payload = {
+        "snapshot": snapshot.model_dump(),
+        "content_included": False,
+        "llm_calls": False,
+        "default_generation_prompt_changed": False,
+        "enabled_for_generation": False,
+    }
+    if fmt == "json":
+        return {
+            "format": "json",
+            "filename": f"narrative-go-no-go-{snapshot.novel_id}-{snapshot.id}.json",
+            "content_type": "application/json; charset=utf-8",
+            "content": _json_dump(payload),
+            "content_included": False,
+        }
+    if fmt == "md" or fmt == "markdown":
+        return {
+            "format": "markdown",
+            "filename": f"narrative-go-no-go-{snapshot.novel_id}-{snapshot.id}.md",
+            "content_type": "text/markdown; charset=utf-8",
+            "content": _snapshot_markdown(snapshot),
+            "content_included": False,
+        }
+    raise ValueError("unsupported export format")
+
+
 def _snapshot_id(
     novel_id: str,
     decision: str,
@@ -223,6 +265,41 @@ def _snapshot_id(
         }
     ).encode("utf-8")
     return f"ngng_{hashlib.sha1(raw).hexdigest()[:24]}"
+
+
+def _snapshot_markdown(snapshot: NarrativeGoNoGoSnapshot) -> str:
+    lines = [
+        "# Narrative OS Go/No-Go Snapshot",
+        "",
+        f"- Snapshot ID: `{snapshot.id}`",
+        f"- Novel ID: `{snapshot.novel_id}`",
+        f"- Decision: `{snapshot.decision}`",
+        f"- Ready: `{str(snapshot.ready).lower()}`",
+        f"- Created at: `{snapshot.created_at or 'not persisted'}`",
+        "- Content included: `false`",
+        "- LLM calls: `false`",
+        "- Default generation prompt changed: `false`",
+        "- Enabled for generation: `false`",
+        "",
+        "## Summary",
+        "",
+    ]
+    for key, value in sorted(snapshot.summary.items()):
+        lines.append(f"- {key}: `{value}`")
+    lines.extend(["", "## Checklist", ""])
+    for item in snapshot.checklist:
+        status = "PASS" if item.get("passed") else "FAIL"
+        label = item.get("label") or item.get("code") or "item"
+        detail = item.get("detail") or ""
+        lines.append(f"- `{status}` {label}: {detail}")
+    lines.extend(["", "## Thresholds", ""])
+    for key, value in sorted(snapshot.thresholds.items()):
+        lines.append(f"- {key}: `{value}`")
+    lines.extend([
+        "",
+        "This report is metadata-only. It does not include manuscript text, full evidence text, prompt text, provider payloads, API keys, tokens, secrets, database files, or logs.",
+    ])
+    return "\n".join(lines)
 
 
 def _row_to_snapshot(row: dict) -> NarrativeGoNoGoSnapshot:
