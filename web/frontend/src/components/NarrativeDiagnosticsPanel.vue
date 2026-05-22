@@ -32,6 +32,27 @@
         <span>{{ readiness.decision || "unknown" }}</span>
       </div>
 
+      <div class="go-no-go-panel" :class="goNoGoReady ? 'ready' : 'blocked'" data-testid="narrative-go-no-go">
+        <div class="go-no-go-head">
+          <strong>{{ goNoGoTitle }}</strong>
+          <span>{{ goNoGoReady ? "GO" : "NO-GO" }}</span>
+        </div>
+        <div class="go-no-go-list">
+          <div
+            v-for="item in goNoGoItems"
+            :key="item.code"
+            class="go-no-go-item"
+            :class="item.passed ? 'passed' : 'failed'"
+          >
+            <span>{{ item.passed ? "通过" : "待处理" }}</span>
+            <div>
+              <strong>{{ item.label }}</strong>
+              <small>{{ item.detail }}</small>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="stats-grid" data-testid="narrative-stats">
         <div class="stat-item">
           <span>场景</span>
@@ -198,6 +219,64 @@ const hasContent = computed(
     promptPreview.value.content_included,
 );
 const hasLlmCalls = computed(() => promptPreview.value.llm_calls);
+const goNoGoItems = computed(() => {
+  const minAudits = thresholdValue("min_audits", 3);
+  const minChapters = thresholdValue("min_chapters", 3);
+  const minAvgCoverage = thresholdValue("min_avg_coverage", 0.5);
+  const promptSections = Number(promptPreview.value.summary?.section_count || 0);
+  const auditCount = Number(trend.value.audit_count || 0);
+  const chapterCount = Number(trend.value.chapter_count || 0);
+  const avgCoverage = Number(trend.value.summary?.avg_evidence_coverage || 0);
+  return [
+    {
+      code: "readiness",
+      label: "上下文包门槛",
+      passed: readiness.value.ready === true && blockerItems.value.length === 0,
+      detail: readiness.value.decision || "等待 readiness 判定",
+    },
+    {
+      code: "audit_count",
+      label: "审计样本数量",
+      passed: auditCount >= minAudits,
+      detail: `${auditCount}/${minAudits} audit`,
+    },
+    {
+      code: "chapter_count",
+      label: "覆盖章节数量",
+      passed: chapterCount >= minChapters,
+      detail: `${chapterCount}/${minChapters} 章`,
+    },
+    {
+      code: "coverage",
+      label: "平均证据覆盖率",
+      passed: avgCoverage >= minAvgCoverage,
+      detail: `${percent(avgCoverage)} / ${percent(minAvgCoverage)}`,
+    },
+    {
+      code: "prompt_preview",
+      label: "Prompt 预览元数据",
+      passed:
+        promptPreview.value.summary?.status === "preview_only" &&
+        promptSections > 0 &&
+        promptPreview.value.enabled_for_generation !== true,
+      detail: `${promptSections} sections / ${promptPreview.value.summary?.estimated_total_tokens || 0} tokens`,
+    },
+    {
+      code: "guards",
+      label: "安全边界",
+      passed:
+        !hasContent.value &&
+        !hasLlmCalls.value &&
+        promptPreview.value.default_generation_prompt_changed !== true &&
+        promptPreview.value.enabled_for_generation !== true,
+      detail: "无正文、无 LLM、未改默认 prompt、未接入生成",
+    },
+  ];
+});
+const goNoGoReady = computed(() => goNoGoItems.value.every((item) => item.passed));
+const goNoGoTitle = computed(() =>
+  goNoGoReady.value ? "可进入旁路 shadow prompt 人工复核" : "暂不建议进入旁路 shadow prompt",
+);
 const drillRangeSize = computed(() => {
   const start = Number(drillStartChapter.value);
   const end = Number(drillEndChapter.value);
@@ -230,6 +309,13 @@ function percent(value) {
 
 function itemKey(item) {
   return `${item.code || item.type || "item"}-${item.message || item.reason || item.detail || ""}`;
+}
+
+function thresholdValue(key, fallback) {
+  const raw = readiness.value.thresholds?.[key];
+  if (raw == null) return fallback;
+  const numeric = Number(raw);
+  return Number.isFinite(numeric) ? numeric : fallback;
 }
 
 async function loadDiagnostics() {
@@ -367,6 +453,78 @@ onMounted(loadDiagnostics);
   color: var(--gold-accent);
   background: rgba(212, 168, 67, 0.12);
   border: 1px solid var(--gold-accent);
+}
+
+.go-no-go-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.go-no-go-panel.ready {
+  border: 1px solid rgba(71, 161, 111, 0.45);
+}
+
+.go-no-go-panel.blocked {
+  border: 1px solid rgba(212, 168, 67, 0.35);
+}
+
+.go-no-go-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+
+.go-no-go-head span {
+  color: var(--gold-light);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.go-no-go-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.go-no-go-item {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.go-no-go-item > span {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.go-no-go-item.passed > span {
+  color: var(--jade-light);
+  background: rgba(71, 161, 111, 0.12);
+}
+
+.go-no-go-item.failed > span {
+  color: var(--gold-accent);
+  background: rgba(212, 168, 67, 0.12);
+}
+
+.go-no-go-item div {
+  display: grid;
+  gap: 2px;
+}
+
+.go-no-go-item small {
+  color: var(--ink-light);
+  font-size: 12px;
 }
 
 .stats-grid {
@@ -540,6 +698,10 @@ onMounted(loadDiagnostics);
 
   .stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .go-no-go-list {
+    grid-template-columns: 1fr;
   }
 
   .drill-inputs {

@@ -34,6 +34,11 @@ describe("NarrativeDiagnosticsPanel", () => {
             content_included: false,
             ready: true,
             decision: "ready_for_shadow_prompt_experiment",
+            thresholds: {
+              min_audits: 3,
+              min_chapters: 3,
+              min_avg_coverage: 0.5,
+            },
             blockers: [],
             warnings: [],
           },
@@ -44,6 +49,7 @@ describe("NarrativeDiagnosticsPanel", () => {
           data: {
             content_included: false,
             audit_count: 4,
+            chapter_count: 4,
             summary: {
               avg_evidence_coverage: 0.75,
             },
@@ -59,6 +65,7 @@ describe("NarrativeDiagnosticsPanel", () => {
             default_generation_prompt_changed: false,
             enabled_for_generation: false,
             summary: {
+              status: "preview_only",
               estimated_total_tokens: 320,
               section_count: 3,
             },
@@ -128,6 +135,12 @@ describe("NarrativeDiagnosticsPanel", () => {
     expect(wrapper.get('[data-testid="narrative-readiness"]').text()).toContain(
       "ready_for_shadow_prompt_experiment",
     );
+    expect(wrapper.get('[data-testid="narrative-go-no-go"]').text()).toContain(
+      "GO",
+    );
+    expect(wrapper.get('[data-testid="narrative-go-no-go"]').text()).toContain(
+      "4/3 audit",
+    );
     expect(wrapper.get('[data-testid="narrative-stats"]').text()).toContain("21");
     expect(wrapper.get('[data-testid="narrative-stats"]').text()).toContain("75%");
     expect(wrapper.get('[data-testid="narrative-guards"]').text()).toContain(
@@ -189,5 +202,82 @@ describe("NarrativeDiagnosticsPanel", () => {
     );
     expect(wrapper.get('[data-testid="narrative-run-drill"]').attributes("disabled")).toBeDefined();
     expect(axios.get).toHaveBeenCalledTimes(4);
+  });
+
+  it("shows no-go when readiness and audit thresholds are not met", async () => {
+    axios.get
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            content_included: false,
+            summary: {
+              scenes: 2,
+              events: 4,
+            },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            content_included: false,
+            ready: false,
+            decision: "blocked",
+            thresholds: {
+              min_audits: 3,
+              min_chapters: 3,
+              min_avg_coverage: 0.5,
+            },
+            blockers: [{ code: "audit_count", message: "Need more audits." }],
+            warnings: [],
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            content_included: false,
+            audit_count: 1,
+            chapter_count: 1,
+            summary: {
+              avg_evidence_coverage: 0.25,
+            },
+            warnings: [],
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            content_included: false,
+            llm_calls: false,
+            default_generation_prompt_changed: false,
+            enabled_for_generation: false,
+            summary: {
+              status: "blocked",
+              estimated_total_tokens: 0,
+              section_count: 0,
+            },
+            sections: [],
+            blockers: [{ code: "readiness.blocked" }],
+            warnings: [],
+          },
+        },
+      });
+
+    const wrapper = mount(NarrativeDiagnosticsPanel, {
+      props: { novelId: "novel-1" },
+    });
+    await flushPromises();
+
+    expect(wrapper.get('[data-testid="narrative-go-no-go"]').text()).toContain(
+      "NO-GO",
+    );
+    expect(wrapper.get('[data-testid="narrative-go-no-go"]').text()).toContain(
+      "1/3 audit",
+    );
+    expect(wrapper.get('[data-testid="narrative-blockers"]').text()).toContain(
+      "audit_count",
+    );
   });
 });

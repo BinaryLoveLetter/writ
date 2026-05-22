@@ -1811,3 +1811,13 @@
 - Verification: `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 7 tests; `npm run build` passed.
 - Current position: Phase C now supports safe UI review plus explicit bounded drill execution. Next recommended step is a backend/frontend go/no-go summary card that converts readiness + latest drill/trend metrics into a single operator checklist before any shadow prompt experiment.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added a Narrative OS go/no-go operator checklist to `NarrativeDiagnosticsPanel`.
+- The checklist derives its decision from existing metadata: context-pack readiness, blocker count, audit count, chapter coverage, average evidence coverage, prompt-preview section metadata, and safety guards.
+- The UI reports a clear GO/NO-GO status for whether the project is ready for human review of a future shadow prompt experiment; it does not enable or run generation.
+- Added tests for both GO and NO-GO checklist states.
+- Verification: `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 8 tests; `npm run build` passed.
+- Current position: Phase C now has API diagnostics, workspace status, read-only detail diagnostics, explicit drill execution, and a consolidated operator go/no-go checklist. Next recommended step is backend persistence or export of the go/no-go decision as metadata-only audit evidence for release review.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
