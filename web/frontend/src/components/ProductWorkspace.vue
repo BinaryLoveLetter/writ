@@ -146,6 +146,10 @@
             <span>叙事</span>
           </div>
           <div>
+            <strong>{{ operationsGoNoGoLabel }}</strong>
+            <span>留痕</span>
+          </div>
+          <div>
             <strong>{{
               operationsSummary.summary?.manual_action_count || 0
             }}</strong>
@@ -292,6 +296,9 @@ const operationsSemanticLabel = computed(() =>
 );
 const operationsNarrativeLabel = computed(() =>
   narrativeStatusLabel(operationsSummary.value?.summary?.narrative_context_status),
+);
+const operationsGoNoGoLabel = computed(() =>
+  operationsSummary.value?.summary?.narrative_go_no_go_saved ? "已存" : "未存",
 );
 const operationActions = computed(() =>
   (operationsSummary.value?.manual_actions || []).slice(0, 4),
@@ -643,7 +650,7 @@ watch(selectedNovelId, (novelId, previousNovelId) => {
 }
 .operations-metrics {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
 }
 .operations-metrics div {

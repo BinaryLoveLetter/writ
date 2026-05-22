@@ -245,6 +245,7 @@ async def build_operations_summary(
             "readiness_status": publish_readiness.get("status"),
             "semantic_status": semantic_health.get("status"),
             "narrative_context_status": narrative_context.get("status"),
+            "narrative_go_no_go_saved": (narrative_context.get("go_no_go") or {}).get("snapshot_saved"),
             "content_included": False,
         },
         "filters": {
@@ -730,9 +731,12 @@ def _operations_narrative_context(novel_id: str | None) -> dict[str, Any]:
         }
     try:
         from web.api.services.narrative.prompt_preview import build_prompt_assembly_preview
+        from web.api.services.narrative.go_no_go import list_go_no_go_snapshots
 
         preview = build_prompt_assembly_preview(novel_id)
         readiness = preview.readiness
+        snapshots = list_go_no_go_snapshots(novel_id, limit=1)
+        latest_snapshot = snapshots[0] if snapshots else None
         status = "ready" if readiness.ready else "blocked"
         if preview.summary.get("status") == "preview_only" and not preview.enabled_for_generation:
             status = "preview_ready"
@@ -754,6 +758,15 @@ def _operations_narrative_context(novel_id: str | None) -> dict[str, Any]:
                 "estimated_total_tokens": preview.summary.get("estimated_total_tokens", 0),
                 "enabled_for_generation": preview.enabled_for_generation,
             },
+            "go_no_go": {
+                "snapshot_saved": latest_snapshot is not None,
+                "latest_snapshot_id": latest_snapshot.id if latest_snapshot else "",
+                "latest_decision": latest_snapshot.decision if latest_snapshot else "",
+                "latest_ready": latest_snapshot.ready if latest_snapshot else None,
+                "latest_created_at": latest_snapshot.created_at if latest_snapshot else "",
+                "export_ready": latest_snapshot is not None,
+                "content_included": False,
+            },
             "blocker_count": len(readiness.blockers),
             "warning_count": len(readiness.warnings),
             "routes": {
@@ -761,6 +774,8 @@ def _operations_narrative_context(novel_id: str | None) -> dict[str, Any]:
                 "prompt_preview": f"/api/novels/{novel_id}/narrative-prompt-assembly-preview",
                 "trend": f"/api/novels/{novel_id}/narrative-context-shadow/trend",
                 "drill": f"/api/novels/{novel_id}/narrative-context-shadow/drill",
+                "go_no_go": f"/api/novels/{novel_id}/narrative-go-no-go",
+                "go_no_go_export": f"/api/novels/{novel_id}/narrative-go-no-go/export?format=md",
             },
             "content_included": False,
         }

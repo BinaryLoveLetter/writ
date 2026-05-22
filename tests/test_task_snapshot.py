@@ -590,6 +590,7 @@ async def test_operations_summary_aggregates_task_readiness_and_semantic_metadat
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.routes import generator
     from web.api.services import vector_search
+    from web.api.services.narrative import go_no_go
     from web.api.services.narrative import prompt_preview
 
     novel_id = str(uuid.uuid4())
@@ -672,6 +673,18 @@ async def test_operations_summary_aggregates_task_readiness_and_semantic_metadat
         lambda novel_id: FakePromptPreview(),
     )
 
+    class FakeSnapshot:
+        id = "ngng-test"
+        decision = "no_go"
+        ready = False
+        created_at = "2026-05-22T00:00:00Z"
+
+    monkeypatch.setattr(
+        go_no_go,
+        "list_go_no_go_snapshots",
+        lambda novel_id, limit=20: [FakeSnapshot()],
+    )
+
     response = await generator.get_operations_summary(novel_id=novel_id, limit=10, event_limit=10)
     payload = json.dumps(response, ensure_ascii=False)
     data = response["data"]
@@ -687,7 +700,11 @@ async def test_operations_summary_aggregates_task_readiness_and_semantic_metadat
     assert data["semantic_dependency_health"]["total_vectors"] == 38120
     assert data["narrative_context"]["status"] == "blocked"
     assert data["narrative_context"]["content_included"] is False
+    assert data["narrative_context"]["go_no_go"]["snapshot_saved"] is True
+    assert data["narrative_context"]["go_no_go"]["export_ready"] is True
+    assert data["narrative_context"]["go_no_go"]["latest_snapshot_id"] == "ngng-test"
     assert data["summary"]["narrative_context_status"] == "blocked"
+    assert data["summary"]["narrative_go_no_go_saved"] is True
     assert data["summary"]["manual_action_count"] >= 4
     assert "inspect_background_tasks" in action_codes
     assert "review_publish_readiness" in action_codes

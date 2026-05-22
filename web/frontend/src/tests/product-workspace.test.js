@@ -68,6 +68,7 @@ describe("ProductWorkspace", () => {
               readiness_status: "blocked",
               semantic_status: "degraded",
               narrative_context_status: "blocked",
+              narrative_go_no_go_saved: true,
               manual_action_count: 4,
             },
             manual_actions: [
@@ -152,6 +153,9 @@ describe("ProductWorkspace", () => {
     expect(
       wrapper.get('[data-testid="workspace-operations-summary"]').text(),
     ).toContain("阻断");
+    expect(
+      wrapper.get('[data-testid="workspace-operations-summary"]').text(),
+    ).toContain("已存");
     expect(
       wrapper.get('[data-testid="workspace-operations-summary"]').text(),
     ).toContain("4");

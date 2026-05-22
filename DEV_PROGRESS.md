@@ -1853,3 +1853,13 @@
 - Verification: documentation-only update; `git diff --check` and staged sensitive-pattern scan passed.
 - Current position: Phase C now has implementation plus a documented release-review procedure. Next recommended step is a small backend status endpoint or operations-summary field indicating whether the latest go/no-go snapshot has been saved/exported for the selected novel.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Exposed Narrative OS go/no-go release-review status in the existing operations summary.
+- `build_operations_summary()` now includes `narrative_context.go_no_go` with latest saved snapshot metadata and export readiness, plus `summary.narrative_go_no_go_saved`.
+- `ProductWorkspace` now shows a compact "trace saved" metric beside task, publish, semantic, narrative, and manual-action counts.
+- The new status is metadata-only and does not return manuscript text, evidence text, prompt text, provider payloads, database files, logs, or secrets.
+- Verification: `python -m py_compile web\api\services\task_snapshot.py tests\test_task_snapshot.py` passed; `pytest -q tests/test_task_snapshot.py::test_operations_summary_aggregates_task_readiness_and_semantic_metadata_only` passed; `npm test -- src/tests/product-workspace.test.js src/tests/narrative-diagnostics-panel.test.js --run` passed with 10 tests; `npm run build` passed. `pytest -q tests/test_api_smoke.py::test_non_llm_api_crud_smoke -vv -s` timed out in this run without an assertion failure, so it remains a follow-up verification item rather than a known regression.
+- Current position: Phase C release-review closure is visible on the workspace surface. Next recommended step is investigating the API smoke timeout separately or running the broader backend suite with a longer CI-style timeout.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
