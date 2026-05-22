@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from pathlib import Path
 from unittest.mock import patch, MagicMock, PropertyMock
@@ -77,6 +79,10 @@ class TestGetSemanticRuntimeStatus:
         assert result['model_checked'] is False
 
     @pytest.mark.slow
+    @pytest.mark.skipif(
+        os.environ.get("RUN_OPTIONAL_SEMANTIC_MODEL_CHECK") != "1",
+        reason="optional embedding model runtime loads native dependencies; enable explicitly with RUN_OPTIONAL_SEMANTIC_MODEL_CHECK=1",
+    )
     def test_full_check_attempts_model_load(self):
         from web.api.services.vector_search import get_semantic_runtime_status
         result = get_semantic_runtime_status(check_model=True)

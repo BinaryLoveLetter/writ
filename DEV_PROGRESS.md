@@ -1873,3 +1873,13 @@
 - Verification: `python -m py_compile web\api\services\memory_system.py web\api\services\narrative_memory\facade.py web\api\services\narrative\shadow_compare.py tests\test_narrative_phase_a.py` passed; `pytest -q tests/test_narrative_phase_a.py::test_context_shadow_report_is_metadata_only tests/test_chapter_memory_extractors.py::test_memory_context_uses_semantic_search_for_vector_recall` passed; `pytest -q tests/test_api_smoke.py::test_non_llm_api_crud_smoke -vv -s` passed in 5.18s.
 - Current position: Phase C release-review closure remains metadata-only, and the non-LLM smoke path no longer pulls optional embedding models. Next recommended step is a broader backend regression pass or the next Narrative OS Phase C hardening item.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Ran a broader non-live release-readiness regression pass after the Narrative OS smoke fix.
+- Backend core set passed: `pytest -q tests/test_api_smoke.py tests/test_task_snapshot.py tests/test_narrative_phase_a.py tests/test_chapter_self_check_plan.py tests/test_generation_batch_store.py tests/test_generation_batch_api.py tests/test_publish_readiness.py tests/test_publishing.py tests/test_production_config_check.py tests/test_vector_search_diagnostics.py` completed with 157 passed and 1 skipped.
+- Frontend verification passed: `npm test -- --run` completed with 16 files and 114 tests passed; `npm run build` completed successfully.
+- Registered the pytest `slow` marker and made the real optional semantic embedding runtime load test opt-in via `RUN_OPTIONAL_SEMANTIC_MODEL_CHECK=1`. The default regression now verifies metadata-only diagnostics and degraded behavior without importing the unstable Windows native dependency chain (`FlagEmbedding`/`datasets`/`pyarrow`).
+- Verification: `python -m py_compile tests\test_vector_search_diagnostics.py` passed; `pytest -q tests/test_vector_search_diagnostics.py` passed with 10 passed and 1 skipped; the broader backend core set passed with 157 passed and 1 skipped.
+- Current position: default local regression is stable for backend core APIs, Narrative OS Phase C metadata surfaces, publishing gates, task snapshots, and frontend build/tests. Remaining deployment work is the production-environment checklist and any explicitly live LLM/provider drills.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
