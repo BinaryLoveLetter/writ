@@ -66,6 +66,66 @@
         <span>接入生成: {{ yesNo(promptPreview.enabled_for_generation) }}</span>
       </div>
 
+      <div class="drill-panel" data-testid="narrative-drill-panel">
+        <div class="drill-head">
+          <div>
+            <strong>章节范围审计</strong>
+            <p>显式运行 metadata-only drill；最多 20 章，会持久化 audit，不调用 LLM。</p>
+          </div>
+          <button
+            class="btn-gothic btn-small"
+            :disabled="drillRunning || !canRunDrill"
+            data-testid="narrative-run-drill"
+            @click="runDrill"
+          >
+            {{ drillRunning ? "运行中..." : "运行 drill" }}
+          </button>
+        </div>
+        <div class="drill-inputs">
+          <label>
+            起始章
+            <input
+              v-model.number="drillStartChapter"
+              data-testid="narrative-drill-start"
+              type="number"
+              min="1"
+            />
+          </label>
+          <label>
+            结束章
+            <input
+              v-model.number="drillEndChapter"
+              data-testid="narrative-drill-end"
+              type="number"
+              min="1"
+            />
+          </label>
+          <label>
+            证据上限
+            <input
+              v-model.number="drillEvidenceLimit"
+              data-testid="narrative-drill-evidence-limit"
+              type="number"
+              min="1"
+              max="20"
+            />
+          </label>
+        </div>
+        <p v-if="drillValidationMessage" class="drill-warning" data-testid="narrative-drill-validation">
+          {{ drillValidationMessage }}
+        </p>
+        <p v-if="drillErrorMessage" class="drill-error" data-testid="narrative-drill-error">
+          {{ drillErrorMessage }}
+        </p>
+        <div v-if="drillResult" class="drill-result" data-testid="narrative-drill-result">
+          <span>章节 {{ drillResult.start_chapter }}-{{ drillResult.end_chapter }}</span>
+          <span>{{ drillResult.chapter_count || 0 }} 章</span>
+          <span>audit {{ drillResult.summary?.audit_ids?.length || 0 }}</span>
+          <span>覆盖率 {{ percent(drillResult.summary?.avg_evidence_coverage) }}</span>
+          <span>LLM {{ yesNo(drillResult.llm_calls) }}</span>
+        </div>
+      </div>
+
       <div v-if="blockerItems.length" class="issue-list" data-testid="narrative-blockers">
         <div v-for="item in blockerItems" :key="itemKey(item)" class="issue-row blocker">
           <strong>{{ item.code || item.type || "blocker" }}</strong>
@@ -106,11 +166,17 @@ const props = defineProps({
 
 const loading = ref(false);
 const loaded = ref(false);
+const drillRunning = ref(false);
 const errorMessage = ref("");
+const drillErrorMessage = ref("");
 const diagnostics = ref({});
 const readiness = ref({});
 const trend = ref({});
 const promptPreview = ref({});
+const drillResult = ref(null);
+const drillStartChapter = ref(1);
+const drillEndChapter = ref(3);
+const drillEvidenceLimit = ref(8);
 
 const readinessLabel = computed(() =>
   readiness.value.ready ? "可进入旁路实验复核" : "暂不满足上下文包门槛",
@@ -132,6 +198,26 @@ const hasContent = computed(
     promptPreview.value.content_included,
 );
 const hasLlmCalls = computed(() => promptPreview.value.llm_calls);
+const drillRangeSize = computed(() => {
+  const start = Number(drillStartChapter.value);
+  const end = Number(drillEndChapter.value);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
+  return end - start + 1;
+});
+const drillValidationMessage = computed(() => {
+  const start = Number(drillStartChapter.value);
+  const end = Number(drillEndChapter.value);
+  const evidenceLimit = Number(drillEvidenceLimit.value);
+  if (!Number.isInteger(start) || start < 1) return "起始章必须大于等于 1。";
+  if (!Number.isInteger(end) || end < 1) return "结束章必须大于等于 1。";
+  if (end < start) return "结束章不能小于起始章。";
+  if (drillRangeSize.value > 20) return "单次 drill 最多 20 章。";
+  if (!Number.isInteger(evidenceLimit) || evidenceLimit < 1 || evidenceLimit > 20) {
+    return "证据上限必须在 1-20 之间。";
+  }
+  return "";
+});
+const canRunDrill = computed(() => !drillValidationMessage.value && props.novelId);
 
 function yesNo(value) {
   return value ? "是" : "否";
@@ -180,6 +266,32 @@ async function loadDiagnostics() {
   }
 }
 
+async function runDrill() {
+  if (!canRunDrill.value || drillRunning.value) return;
+  drillRunning.value = true;
+  drillErrorMessage.value = "";
+  try {
+    const { data } = await axios.get(
+      `/novels/${props.novelId}/narrative-context-shadow/drill`,
+      {
+        params: {
+          start_chapter: Number(drillStartChapter.value),
+          end_chapter: Number(drillEndChapter.value),
+          evidence_limit: Number(drillEvidenceLimit.value),
+        },
+        silent: true,
+      },
+    );
+    drillResult.value = data?.data || null;
+    await loadDiagnostics();
+  } catch (error) {
+    drillErrorMessage.value =
+      "运行 drill 失败: " + (error.response?.data?.detail || error.message || "未知错误");
+  } finally {
+    drillRunning.value = false;
+  }
+}
+
 watch(
   () => props.novelId,
   () => {
@@ -188,6 +300,8 @@ watch(
     readiness.value = {};
     trend.value = {};
     promptPreview.value = {};
+    drillResult.value = null;
+    drillErrorMessage.value = "";
     loadDiagnostics();
   },
 );
@@ -297,6 +411,79 @@ onMounted(loadDiagnostics);
   font-size: 12px;
 }
 
+.drill-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 1px solid rgba(212, 168, 67, 0.18);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.drill-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.drill-head p {
+  margin: 4px 0 0;
+  color: var(--ink-light);
+  font-size: 12px;
+}
+
+.drill-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.drill-inputs label {
+  display: grid;
+  gap: 4px;
+  color: var(--ink-light);
+  font-size: 12px;
+}
+
+.drill-inputs input {
+  width: 100%;
+  padding: 7px 8px;
+  color: var(--ink-primary);
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid rgba(212, 168, 67, 0.25);
+  border-radius: 4px;
+}
+
+.drill-warning,
+.drill-error {
+  margin: 0;
+  font-size: 12px;
+}
+
+.drill-warning {
+  color: var(--gold-accent);
+}
+
+.drill-error {
+  color: var(--cinnabar-light);
+}
+
+.drill-result {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.drill-result span {
+  padding: 4px 8px;
+  border-radius: 4px;
+  color: var(--jade-light);
+  background: rgba(71, 161, 111, 0.1);
+  font-size: 12px;
+}
+
 .issue-list,
 .section-list {
   display: grid;
@@ -346,12 +533,17 @@ onMounted(loadDiagnostics);
 @media (max-width: 760px) {
   .diagnostics-header,
   .readiness-banner,
+  .drill-head,
   .section-row {
     flex-direction: column;
   }
 
   .stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .drill-inputs {
+    grid-template-columns: 1fr;
   }
 }
 </style>

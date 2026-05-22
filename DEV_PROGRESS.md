@@ -1801,3 +1801,13 @@
 - Verification: `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 5 tests; `npm run build` passed.
 - Current position: Phase C has a safe UI review surface for Narrative OS readiness and prompt-preview metadata. Next recommended step is an explicit, guarded UI control for bounded chapter-range drill runs, with range limits and clear "metadata-only audit" copy.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added an explicit guarded chapter-range drill control to `NarrativeDiagnosticsPanel`.
+- The drill control requires a user click, validates start/end chapter numbers, enforces the existing 20-chapter maximum, bounds evidence limit to 1-20, and displays that the action persists metadata-only audit rows without calling LLM.
+- Successful drill runs show chapter range, chapter count, generated audit count, average evidence coverage, and LLM-call status, then refresh the surrounding diagnostics/readiness/trend/prompt-preview metadata.
+- The panel still does not return manuscript text, full evidence text, prompt text, provider payloads, or secrets, and it still does not enable `NARRATIVE_OS_USE_CONTEXT_PACK`.
+- Verification: `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 7 tests; `npm run build` passed.
+- Current position: Phase C now supports safe UI review plus explicit bounded drill execution. Next recommended step is a backend/frontend go/no-go summary card that converts readiness + latest drill/trend metrics into a single operator checklist before any shadow prompt experiment.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
