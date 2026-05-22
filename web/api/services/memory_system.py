@@ -1179,12 +1179,19 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
     # 上下文构建
     # ================================================================
 
-    async def build_context(self, chapter_number: int) -> dict:
+    async def build_context(self, chapter_number: int, *, include_vector_recall: bool = True) -> dict:
         compact = self.get_compact_memory()
         truth_files = self.get_all_truth_files()
         episodic = self.get_episodic_memory(chapter_number)
 
         vector_recall = ""
+        if not include_vector_recall:
+            return {
+                "compact": compact,
+                "truth_files": truth_files,
+                "episodic": episodic,
+                "vector_recall": vector_recall
+            }
         try:
             from web.api.services.vector_search import semantic_search
             novel = await async_fetch_one("SELECT genre, reference_ids FROM novels WHERE id = ?", (self.novel_id,))

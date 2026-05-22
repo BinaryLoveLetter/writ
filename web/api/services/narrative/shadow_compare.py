@@ -83,7 +83,10 @@ async def build_context_shadow_report(
 
     target_chapter = _target_chapter(novel_id, chapter_number)
     memory = create_longform_memory(novel_id)
-    legacy_context = await memory.build_generation_context(target_chapter)
+    legacy_context = await memory.build_generation_context(
+        target_chapter,
+        include_vector_recall=False,
+    )
     narrative_preview = build_narrative_context_preview(
         novel_id,
         chapter_number=target_chapter,

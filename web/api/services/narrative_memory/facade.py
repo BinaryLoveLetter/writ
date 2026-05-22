@@ -25,8 +25,16 @@ class LongformMemoryFacade:
         if not self._legacy.get_all_truth_files():
             await self._legacy.init_truth_files(novel_data, characters)
 
-    async def build_generation_context(self, chapter_number: int) -> dict[str, Any]:
-        return await self._legacy.build_context(chapter_number)
+    async def build_generation_context(
+        self,
+        chapter_number: int,
+        *,
+        include_vector_recall: bool = True,
+    ) -> dict[str, Any]:
+        return await self._legacy.build_context(
+            chapter_number,
+            include_vector_recall=include_vector_recall,
+        )
 
     async def post_chapter_update(self, chapter_number: int, chapter_content: str) -> None:
         await self._legacy.post_chapter_update(chapter_number, chapter_content)

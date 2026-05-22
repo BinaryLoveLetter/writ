@@ -1863,3 +1863,13 @@
 - Verification: `python -m py_compile web\api\services\task_snapshot.py tests\test_task_snapshot.py` passed; `pytest -q tests/test_task_snapshot.py::test_operations_summary_aggregates_task_readiness_and_semantic_metadata_only` passed; `npm test -- src/tests/product-workspace.test.js src/tests/narrative-diagnostics-panel.test.js --run` passed with 10 tests; `npm run build` passed. `pytest -q tests/test_api_smoke.py::test_non_llm_api_crud_smoke -vv -s` timed out in this run without an assertion failure, so it remains a follow-up verification item rather than a known regression.
 - Current position: Phase C release-review closure is visible on the workspace surface. Next recommended step is investigating the API smoke timeout separately or running the broader backend suite with a longer CI-style timeout.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Resolved the follow-up API smoke timeout found after the Narrative OS release-review status work.
+- Root cause: metadata-only Narrative OS shadow diagnostics called the legacy generation context builder, which attempted semantic vector recall and could load the BGE-M3/HuggingFace embedding runtime during a non-LLM CRUD smoke test.
+- Added an explicit `include_vector_recall` option to the legacy memory context boundary and facade. The default remains enabled for generation-facing context, while Narrative OS shadow diagnostics now pass `include_vector_recall=False`.
+- Added a regression guard so the shadow diagnostics test fails if semantic search is invoked.
+- Verification: `python -m py_compile web\api\services\memory_system.py web\api\services\narrative_memory\facade.py web\api\services\narrative\shadow_compare.py tests\test_narrative_phase_a.py` passed; `pytest -q tests/test_narrative_phase_a.py::test_context_shadow_report_is_metadata_only tests/test_chapter_memory_extractors.py::test_memory_context_uses_semantic_search_for_vector_recall` passed; `pytest -q tests/test_api_smoke.py::test_non_llm_api_crud_smoke -vv -s` passed in 5.18s.
+- Current position: Phase C release-review closure remains metadata-only, and the non-LLM smoke path no longer pulls optional embedding models. Next recommended step is a broader backend regression pass or the next Narrative OS Phase C hardening item.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.

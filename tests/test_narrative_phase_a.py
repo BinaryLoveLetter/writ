@@ -276,6 +276,12 @@ def test_context_shadow_report_is_metadata_only(tmp_path, monkeypatch):
     index_saved_chapter(novel_id, 1, content)
 
     from web.api.services.narrative.shadow_compare import build_context_shadow_report
+    from web.api.services import vector_search
+
+    def fail_semantic_search(*args, **kwargs):
+        raise AssertionError("shadow diagnostics must not load semantic vector recall")
+
+    monkeypatch.setattr(vector_search, "semantic_search", fail_semantic_search)
 
     report = asyncio.run(
         build_context_shadow_report(novel_id, chapter_number=2, evidence_limit=3)
