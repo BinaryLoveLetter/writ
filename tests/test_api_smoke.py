@@ -230,6 +230,20 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert "evidence_text" not in trend_text
         assert "林测试走进山门" not in trend_text
 
+        context_pack_readiness_resp = client.get(
+            f"/api/novels/{novel_id}/narrative-context-pack-readiness"
+            "?min_audits=1&min_chapters=1&min_avg_coverage=0&min_min_coverage=0&max_total_warnings=10"
+        )
+        assert context_pack_readiness_resp.status_code == 200
+        context_pack_readiness = context_pack_readiness_resp.json()["data"]
+        assert context_pack_readiness["content_included"] is False
+        assert context_pack_readiness["ready"] is True
+        assert context_pack_readiness["decision"] == "ready_for_shadow_prompt_experiment"
+        assert "narrative_to_legacy_token_ratio" in context_pack_readiness["summary"]
+        readiness_text = json.dumps(context_pack_readiness, ensure_ascii=False)
+        assert "evidence_text" not in readiness_text
+        assert "林测试走进山门" not in readiness_text
+
         next_actions_resp = client.get(f"/api/novels/{novel_id}/next-actions")
         assert next_actions_resp.status_code == 200
         next_actions_data = next_actions_resp.json()["data"]

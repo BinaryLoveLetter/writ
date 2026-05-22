@@ -1748,3 +1748,14 @@
 - Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\shadow_audit_store.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 12 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 22 tests.
 - Current position: Phase C now has preview, shadow comparison, persisted audit history, bounded drill, and trend summary. Next recommended step is defining explicit go/no-go thresholds for context-pack shadow prompt experiments while keeping `NARRATIVE_OS_USE_CONTEXT_PACK` disabled by default.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added metadata-only go/no-go readiness for Narrative OS context-pack shadow prompt experiments.
+- Added `NarrativeContextPackReadiness` contract and `evaluate_context_pack_readiness()` over persisted shadow audit trends.
+- Added `GET /api/novels/{novel_id}/narrative-context-pack-readiness`.
+- Default thresholds are conservative: minimum audit count, minimum chapter count, minimum average and per-chapter evidence coverage, maximum warning count, and maximum Narrative-to-legacy token ratio.
+- The readiness endpoint returns only decision metadata, thresholds, blockers, warnings, summary metrics, and next actions. It does not enable `NARRATIVE_OS_USE_CONTEXT_PACK`, call LLM, change prompts, or expose manuscript/evidence/prompt/provider payload content.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\shadow_audit_store.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 13 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 23 tests.
+- Current position: Phase C now has explicit metadata gates for any future context-pack shadow prompt experiment. Next recommended step is an off-by-default shadow prompt assembly preview that produces prompt size/section metadata only, still without invoking LLM or changing generation.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.

@@ -10,7 +10,12 @@ from statistics import mean
 
 from web.database import execute_query, fetch_all, fetch_one
 
-from .contracts import NarrativeContextShadowAudit, NarrativeContextShadowReport, NarrativeContextShadowTrend
+from .contracts import (
+    NarrativeContextPackReadiness,
+    NarrativeContextShadowAudit,
+    NarrativeContextShadowReport,
+    NarrativeContextShadowTrend,
+)
 
 
 def _audit_id(report: NarrativeContextShadowReport) -> str:
@@ -209,4 +214,106 @@ def build_shadow_audit_trend(novel_id: str, *, limit: int = 50) -> NarrativeCont
         chapters=chapter_rows,
         recent_audits=recent,
         warnings=warnings,
+    )
+
+
+def evaluate_context_pack_readiness(
+    novel_id: str,
+    *,
+    limit: int = 50,
+    min_audits: int = 3,
+    min_chapters: int = 3,
+    min_avg_coverage: float = 0.5,
+    min_min_coverage: float = 0.25,
+    max_total_warnings: int = 5,
+    max_token_ratio: float = 1.25,
+) -> NarrativeContextPackReadiness:
+    trend = build_shadow_audit_trend(novel_id, limit=limit)
+    thresholds = {
+        "min_audits": max(1, int(min_audits or 3)),
+        "min_chapters": max(1, int(min_chapters or 3)),
+        "min_avg_coverage": float(min_avg_coverage),
+        "min_min_coverage": float(min_min_coverage),
+        "max_total_warnings": max(0, int(max_total_warnings)),
+        "max_token_ratio": float(max_token_ratio),
+    }
+    summary = dict(trend.summary)
+    legacy_tokens = float(summary.get("avg_legacy_estimated_tokens") or 0)
+    narrative_tokens = float(summary.get("avg_narrative_estimated_preview_tokens") or 0)
+    token_ratio = round(narrative_tokens / legacy_tokens, 3) if legacy_tokens else 0
+    summary["narrative_to_legacy_token_ratio"] = token_ratio
+
+    blockers: list[dict] = []
+    warnings: list[dict] = []
+    if trend.audit_count < thresholds["min_audits"]:
+        blockers.append({
+            "code": "audit_count.low",
+            "actual": trend.audit_count,
+            "required": thresholds["min_audits"],
+        })
+    if trend.chapter_count < thresholds["min_chapters"]:
+        blockers.append({
+            "code": "chapter_count.low",
+            "actual": trend.chapter_count,
+            "required": thresholds["min_chapters"],
+        })
+    if float(summary.get("avg_evidence_coverage") or 0) < thresholds["min_avg_coverage"]:
+        blockers.append({
+            "code": "coverage.avg_low",
+            "actual": summary.get("avg_evidence_coverage") or 0,
+            "required": thresholds["min_avg_coverage"],
+        })
+    if float(summary.get("min_evidence_coverage") or 0) < thresholds["min_min_coverage"]:
+        warnings.append({
+            "code": "coverage.min_low",
+            "actual": summary.get("min_evidence_coverage") or 0,
+            "required": thresholds["min_min_coverage"],
+        })
+    if int(summary.get("total_warnings") or 0) > thresholds["max_total_warnings"]:
+        blockers.append({
+            "code": "warnings.too_many",
+            "actual": summary.get("total_warnings") or 0,
+            "allowed": thresholds["max_total_warnings"],
+        })
+    if token_ratio and token_ratio > thresholds["max_token_ratio"]:
+        warnings.append({
+            "code": "token_ratio.high",
+            "actual": token_ratio,
+            "allowed": thresholds["max_token_ratio"],
+        })
+
+    if trend.warnings:
+        warnings.extend({"code": "trend.warning", "message": message} for message in trend.warnings)
+
+    ready = not blockers
+    next_actions = []
+    if blockers:
+        next_actions.append({
+            "code": "run_shadow_drill",
+            "message": "Run more bounded shadow drills or improve Narrative OS evidence coverage before prompt experiments.",
+            "target": f"/api/novels/{novel_id}/narrative-context-shadow/drill",
+        })
+    if warnings:
+        next_actions.append({
+            "code": "review_shadow_trend",
+            "message": "Review low-coverage chapters and warning trends before enabling context-pack shadow prompt tests.",
+            "target": f"/api/novels/{novel_id}/narrative-context-shadow/trend",
+        })
+    if ready and not warnings:
+        next_actions.append({
+            "code": "prepare_shadow_prompt_experiment",
+            "message": "Prepare a disabled-by-default context-pack shadow prompt experiment.",
+            "target": f"/api/novels/{novel_id}/narrative-context-shadow/trend",
+        })
+
+    return NarrativeContextPackReadiness(
+        novel_id=novel_id,
+        content_included=False,
+        ready=ready,
+        decision="ready_for_shadow_prompt_experiment" if ready else "blocked",
+        thresholds=thresholds,
+        summary=summary,
+        blockers=blockers,
+        warnings=warnings,
+        next_actions=next_actions,
     )

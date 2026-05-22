@@ -334,6 +334,36 @@ def get_novel_narrative_context_shadow_trend(
     return {"success": True, "data": trend.model_dump()}
 
 
+@router.get("/{novel_id}/narrative-context-pack-readiness")
+def get_novel_narrative_context_pack_readiness(
+    novel_id: str,
+    limit: int = 50,
+    min_audits: int = 3,
+    min_chapters: int = 3,
+    min_avg_coverage: float = 0.5,
+    min_min_coverage: float = 0.25,
+    max_total_warnings: int = 5,
+    max_token_ratio: float = 1.25,
+) -> Dict[str, Any]:
+    """Return go/no-go metadata for context-pack shadow prompt experiments."""
+    from web.api.services.narrative.shadow_audit_store import evaluate_context_pack_readiness
+
+    try:
+        readiness = evaluate_context_pack_readiness(
+            novel_id,
+            limit=limit,
+            min_audits=min_audits,
+            min_chapters=min_chapters,
+            min_avg_coverage=min_avg_coverage,
+            min_min_coverage=min_min_coverage,
+            max_total_warnings=max_total_warnings,
+            max_token_ratio=max_token_ratio,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Novel not found") from exc
+    return {"success": True, "data": readiness.model_dump()}
+
+
 @router.get("/{novel_id}/next-actions")
 def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
     """Return deterministic next best actions for the Web writing workflow."""

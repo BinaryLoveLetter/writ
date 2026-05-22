@@ -365,3 +365,38 @@ def test_context_shadow_trend_summarizes_persisted_audits(tmp_path, monkeypatch)
     assert first not in str(dumped)
     assert second not in str(dumped)
     _reset_db_connection(db)
+
+
+def test_context_pack_readiness_blocks_until_thresholds_are_met(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "Hero")
+
+    content = "Hero \u5f97\u5230 \u7389\u724c.\n\nThe \u7389\u724c \u4f3c\u4e4e \u6697\u85cf clue."
+    index_saved_chapter(novel_id, 1, content)
+
+    from web.api.services.narrative.shadow_audit_store import evaluate_context_pack_readiness
+    from web.api.services.narrative.shadow_drill import run_context_shadow_drill
+
+    blocked = evaluate_context_pack_readiness(novel_id, min_audits=1, min_chapters=1)
+    assert blocked.content_included is False
+    assert blocked.ready is False
+    assert any(item["code"] == "audit_count.low" for item in blocked.blockers)
+
+    asyncio.run(run_context_shadow_drill(novel_id, start_chapter=1, end_chapter=1, evidence_limit=2))
+    ready = evaluate_context_pack_readiness(
+        novel_id,
+        min_audits=1,
+        min_chapters=1,
+        min_avg_coverage=0,
+        min_min_coverage=0,
+        max_total_warnings=10,
+    )
+    dumped = ready.model_dump()
+    assert ready.ready is True
+    assert ready.decision == "ready_for_shadow_prompt_experiment"
+    assert ready.thresholds["min_audits"] == 1
+    assert "narrative_to_legacy_token_ratio" in ready.summary
+    assert "evidence_text" not in str(dumped)
+    assert content not in str(dumped)
+    _reset_db_connection(db)

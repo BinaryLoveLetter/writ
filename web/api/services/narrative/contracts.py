@@ -169,3 +169,15 @@ class NarrativeContextShadowTrend(BaseModel):
     chapters: list[dict] = Field(default_factory=list)
     recent_audits: list[NarrativeContextShadowAudit] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+
+
+class NarrativeContextPackReadiness(BaseModel):
+    novel_id: str
+    content_included: bool = False
+    ready: bool = False
+    decision: str = "blocked"
+    thresholds: dict = Field(default_factory=dict)
+    summary: dict = Field(default_factory=dict)
+    blockers: list[dict] = Field(default_factory=list)
+    warnings: list[dict] = Field(default_factory=list)
+    next_actions: list[dict] = Field(default_factory=list)
