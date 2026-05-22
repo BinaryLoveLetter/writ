@@ -145,3 +145,16 @@ class NarrativeContextShadowAudit(BaseModel):
     warning_count: int = 0
     report: dict = Field(default_factory=dict)
     created_at: str = ""
+
+
+class NarrativeContextShadowDrill(BaseModel):
+    novel_id: str
+    start_chapter: int
+    end_chapter: int
+    chapter_count: int = 0
+    content_included: bool = False
+    llm_calls: bool = False
+    default_generation_prompt_changed: bool = False
+    reports: list[NarrativeContextShadowReport] = Field(default_factory=list)
+    summary: dict = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)

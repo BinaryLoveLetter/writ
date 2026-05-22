@@ -300,3 +300,38 @@ def test_context_shadow_report_is_metadata_only(tmp_path, monkeypatch):
     assert "evidence_text" not in audits[0]["report_json"]
     assert content not in audits[0]["report_json"]
     _reset_db_connection(db)
+
+
+def test_context_shadow_drill_persists_range_metadata(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "Hero")
+
+    first = "Hero \u5f97\u5230 \u7389\u724c."
+    second = "Hero returns. The \u7389\u724c \u4f3c\u4e4e \u6697\u85cf clue."
+    index_saved_chapter(novel_id, 1, first)
+    index_saved_chapter(novel_id, 2, second)
+
+    from web.api.services.narrative.shadow_drill import run_context_shadow_drill
+
+    drill = asyncio.run(
+        run_context_shadow_drill(novel_id, start_chapter=1, end_chapter=2, evidence_limit=2)
+    )
+
+    dumped = drill.model_dump()
+    assert drill.content_included is False
+    assert drill.llm_calls is False
+    assert drill.default_generation_prompt_changed is False
+    assert drill.chapter_count == 2
+    assert len(drill.reports) == 2
+    assert len(drill.summary["audit_ids"]) == 2
+    assert "avg_evidence_coverage" in drill.summary
+    audits = db.fetch_all(
+        "SELECT id FROM narrative_context_shadow_audits WHERE novel_id = ?",
+        (novel_id,),
+    )
+    assert len(audits) == 2
+    assert "evidence_text" not in str(dumped)
+    assert first not in str(dumped)
+    assert second not in str(dumped)
+    _reset_db_connection(db)

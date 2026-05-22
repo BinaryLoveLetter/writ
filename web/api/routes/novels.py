@@ -297,6 +297,28 @@ def list_novel_narrative_context_shadow_audits(
     }
 
 
+@router.get("/{novel_id}/narrative-context-shadow/drill")
+async def run_novel_narrative_context_shadow_drill(
+    novel_id: str,
+    start_chapter: Optional[int] = None,
+    end_chapter: Optional[int] = None,
+    evidence_limit: int = 8,
+) -> Dict[str, Any]:
+    """Run a bounded metadata-only shadow audit drill across chapters."""
+    from web.api.services.narrative.shadow_drill import run_context_shadow_drill
+
+    try:
+        drill = await run_context_shadow_drill(
+            novel_id,
+            start_chapter=start_chapter,
+            end_chapter=end_chapter,
+            evidence_limit=evidence_limit,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Novel not found") from exc
+    return {"success": True, "data": drill.model_dump()}
+
+
 @router.get("/{novel_id}/next-actions")
 def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
     """Return deterministic next best actions for the Web writing workflow."""

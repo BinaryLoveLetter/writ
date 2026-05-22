@@ -1726,3 +1726,14 @@
 - Verification: `python -m py_compile web\database.py web\api\services\narrative\contracts.py web\api\services\narrative\shadow_audit_store.py web\api\services\narrative\shadow_compare.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 10 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 20 tests.
 - Current position: Phase C now has preview, shadow comparison, and persisted metadata audit history. Next recommended step is a bounded long-run audit drill that runs shadow audits across a chapter range and reports coverage/token trends without calling LLM.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added bounded Narrative OS chapter-range shadow drill.
+- Added `shadow_drill.py`, which runs metadata-only shadow audits across a bounded chapter range and persists each per-chapter audit.
+- Added `GET /api/novels/{novel_id}/narrative-context-shadow/drill` with `start_chapter`, `end_chapter`, and bounded `evidence_limit`.
+- Drill output summarizes average legacy estimated tokens, average Narrative OS preview tokens, average/min/max evidence coverage, total warnings, and generated audit IDs.
+- The drill caps ranges at 20 chapters, uses both saved `chapters` and sidecar `narrative_scenes` to detect available chapter range, calls no LLM, and does not alter generation prompts.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\shadow_drill.py web\api\services\narrative\shadow_compare.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 11 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 21 tests.
+- Current position: Phase C now supports preview, single-chapter shadow, persisted audits, and bounded range drills. Next recommended step is adding a lightweight UI/API-facing trend summary from persisted audits, then using that as the go/no-go criterion before any `NARRATIVE_OS_USE_CONTEXT_PACK` shadow prompt experiment.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.

@@ -205,6 +205,20 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert "evidence_text" not in audits_text
         assert "林测试走进山门" not in audits_text
 
+        shadow_drill_resp = client.get(
+            f"/api/novels/{novel_id}/narrative-context-shadow/drill?start_chapter=1&end_chapter=2&evidence_limit=2"
+        )
+        assert shadow_drill_resp.status_code == 200
+        shadow_drill = shadow_drill_resp.json()["data"]
+        assert shadow_drill["content_included"] is False
+        assert shadow_drill["llm_calls"] is False
+        assert shadow_drill["default_generation_prompt_changed"] is False
+        assert shadow_drill["chapter_count"] >= 1
+        assert "avg_evidence_coverage" in shadow_drill["summary"]
+        drill_text = json.dumps(shadow_drill, ensure_ascii=False)
+        assert "evidence_text" not in drill_text
+        assert "林测试走进山门" not in drill_text
+
         next_actions_resp = client.get(f"/api/novels/{novel_id}/next-actions")
         assert next_actions_resp.status_code == 200
         next_actions_data = next_actions_resp.json()["data"]
