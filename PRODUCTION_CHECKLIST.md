@@ -31,6 +31,24 @@ These commands are offline and do not call real LLM providers. The calibration
 and Phase 10 delivery reports are metadata-only and must not contain manuscript
 text or provider keys.
 
+## Narrative OS Go/No-Go Gate
+
+Run before any future Narrative OS shadow prompt or context-pack experiment:
+
+| Check | Route / UI | Live LLM | Expected |
+| --- | --- | --- | --- |
+| Diagnostics loaded | Novel detail -> Narrative OS diagnostics | No | Scene/event counts and safety guards render |
+| Shadow trend reviewed | `/api/novels/{novel_id}/narrative-context-shadow/trend` | No | Audit/chapter counts and coverage are visible |
+| Bounded drill, if needed | UI drill control or `/api/novels/{novel_id}/narrative-context-shadow/drill` | No | Range is 20 chapters or fewer; metadata-only audit rows persist |
+| Go/no-go checklist | `/api/novels/{novel_id}/narrative-go-no-go` | No | GO or NO-GO is explicit with checklist details |
+| Snapshot saved | `POST /api/novels/{novel_id}/narrative-go-no-go` | No | Backend-computed metadata snapshot is persisted |
+| Snapshot exported | `/api/novels/{novel_id}/narrative-go-no-go/export?format=md` | No | Markdown or JSON report attaches to release review |
+
+This gate does not permit enabling `NARRATIVE_OS_USE_CONTEXT_PACK`. It only
+creates release-review evidence for a later, disabled-by-default shadow prompt
+experiment. The exported report must not contain manuscript text, full evidence
+text, prompt text, provider payloads, API keys, tokens, database files, or logs.
+
 ## Optional Live LLM Checks
 
 Run only when provider quota usage is intentional:

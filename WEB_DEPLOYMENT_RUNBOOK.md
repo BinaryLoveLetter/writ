@@ -63,6 +63,42 @@ From the repository root:
 This validates `/health`, `/api`, and the built frontend without calling real
 LLM providers.
 
+## Narrative OS Release Review
+
+Use this review before any future Narrative OS context-pack or shadow-prompt
+experiment. This process is metadata-only and must not enable
+`NARRATIVE_OS_USE_CONTEXT_PACK`.
+
+1. Open the target novel detail page and go to the Narrative OS diagnostics
+   section.
+2. Confirm diagnostics load: scene/event counts, readiness, persisted shadow
+   trend, prompt-preview metadata, and safety guards.
+3. Run the bounded chapter-range drill only when audit evidence needs to be
+   refreshed. Keep the range at 20 chapters or fewer. The drill persists
+   metadata-only audit rows and does not call an LLM.
+4. Review the go/no-go checklist. GO means only that the work is ready for
+   human review of a future disabled-by-default shadow prompt experiment.
+5. Click save evidence to persist the backend-computed go/no-go snapshot.
+6. Export the latest snapshot as Markdown or JSON and attach it to the release
+   review notes.
+
+Required API equivalents:
+
+```text
+GET  /api/novels/{novel_id}/narrative-diagnostics
+GET  /api/novels/{novel_id}/narrative-context-shadow/trend
+GET  /api/novels/{novel_id}/narrative-prompt-assembly-preview
+GET  /api/novels/{novel_id}/narrative-go-no-go
+POST /api/novels/{novel_id}/narrative-go-no-go
+GET  /api/novels/{novel_id}/narrative-go-no-go/export?format=md
+```
+
+Do not proceed to any generation-chain experiment unless the exported snapshot
+is reviewed by a human and the code change remains behind an off-by-default
+feature flag. Snapshot exports must remain metadata-only: no manuscript text,
+full evidence text, prompt text, provider payloads, API keys, tokens, database
+files, or logs.
+
 ## One-Command Preflight
 
 ```powershell

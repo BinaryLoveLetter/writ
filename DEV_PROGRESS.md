@@ -1843,3 +1843,13 @@
 - Verification: `python -m py_compile web\api\services\narrative\go_no_go.py web\api\routes\novels.py tests\test_narrative_phase_a.py` passed; `pytest -q tests/test_narrative_phase_a.py::test_go_no_go_snapshot_export_is_metadata_only tests/test_api_smoke.py` passed with 3 tests; `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 10 tests; `npm run build` passed.
 - Current position: Phase C now has diagnostics, explicit drill, go/no-go decisioning, persistence, and metadata-only export. Next recommended step is a final release readiness runbook section describing the exact operator sequence before any future shadow prompt experiment.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Documented the Narrative OS release-review operator sequence.
+- `WEB_DEPLOYMENT_RUNBOOK.md` now includes a Narrative OS release review section covering diagnostics, optional bounded drill, go/no-go checklist, snapshot persistence, and Markdown/JSON export.
+- `PRODUCTION_CHECKLIST.md` now includes a Narrative OS go/no-go gate table for deployment review.
+- The documented process explicitly keeps `NARRATIVE_OS_USE_CONTEXT_PACK` disabled and treats GO as human-review readiness only, not permission to alter the generation chain.
+- Verification: documentation-only update; `git diff --check` and staged sensitive-pattern scan passed.
+- Current position: Phase C now has implementation plus a documented release-review procedure. Next recommended step is a small backend status endpoint or operations-summary field indicating whether the latest go/no-go snapshot has been saved/exported for the selected novel.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
