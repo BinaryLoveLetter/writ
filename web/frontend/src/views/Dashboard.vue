@@ -72,6 +72,7 @@
       @open-editor="openEditor"
       @start-generation="startGenerate"
       @open-readiness="openNovelReadiness"
+      @open-narrative="openNovelNarrative"
       @open-tasks="openNovelTasks"
       @open-export="openNovel"
       @open-references="openReferences"
@@ -480,6 +481,10 @@ function openNovelTasks(novelId) {
 
 function openNovelReadiness(novelId) {
   router.push({ path: `/novels/${novelId}`, hash: "#section-readiness" });
+}
+
+function openNovelNarrative(novelId) {
+  router.push({ path: `/novels/${novelId}`, hash: "#section-narrative" });
 }
 
 function openReferences() {

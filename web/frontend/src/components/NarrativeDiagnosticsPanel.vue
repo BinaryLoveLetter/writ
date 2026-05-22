@@ -1,0 +1,357 @@
+<template>
+  <section class="narrative-diagnostics gothic-card" aria-label="Narrative OS diagnostics">
+    <div class="diagnostics-header">
+      <div>
+        <h3 class="cinnabar-text">叙事上下文诊断</h3>
+        <p>只读汇总 Narrative OS 证据、审计趋势、上下文门槛和 prompt 预览元数据</p>
+      </div>
+      <button
+        class="btn-gothic btn-small"
+        :disabled="loading"
+        data-testid="narrative-refresh"
+        @click="loadDiagnostics"
+      >
+        {{ loading ? "加载中..." : "刷新" }}
+      </button>
+    </div>
+
+    <div v-if="loading && !loaded" class="diagnostics-empty">
+      正在加载叙事诊断...
+    </div>
+    <div v-else-if="errorMessage" class="diagnostics-error">
+      {{ errorMessage }}
+    </div>
+
+    <template v-if="loaded">
+      <div
+        class="readiness-banner"
+        :class="readiness.ready ? 'ready' : 'blocked'"
+        data-testid="narrative-readiness"
+      >
+        <strong>{{ readinessLabel }}</strong>
+        <span>{{ readiness.decision || "unknown" }}</span>
+      </div>
+
+      <div class="stats-grid" data-testid="narrative-stats">
+        <div class="stat-item">
+          <span>场景</span>
+          <strong>{{ diagnostics.summary?.scenes || 0 }}</strong>
+        </div>
+        <div class="stat-item">
+          <span>事件</span>
+          <strong>{{ diagnostics.summary?.events || 0 }}</strong>
+        </div>
+        <div class="stat-item">
+          <span>审计</span>
+          <strong>{{ trend.audit_count || 0 }}</strong>
+        </div>
+        <div class="stat-item">
+          <span>覆盖率</span>
+          <strong>{{ percent(trend.summary?.avg_evidence_coverage) }}</strong>
+        </div>
+        <div class="stat-item">
+          <span>Prompt tokens</span>
+          <strong>{{ promptPreview.summary?.estimated_total_tokens || 0 }}</strong>
+        </div>
+        <div class="stat-item">
+          <span>Prompt sections</span>
+          <strong>{{ promptPreview.summary?.section_count || 0 }}</strong>
+        </div>
+      </div>
+
+      <div class="guard-strip" data-testid="narrative-guards">
+        <span>正文: {{ yesNo(hasContent) }}</span>
+        <span>LLM 调用: {{ yesNo(hasLlmCalls) }}</span>
+        <span>改写生成 prompt: {{ yesNo(promptPreview.default_generation_prompt_changed) }}</span>
+        <span>接入生成: {{ yesNo(promptPreview.enabled_for_generation) }}</span>
+      </div>
+
+      <div v-if="blockerItems.length" class="issue-list" data-testid="narrative-blockers">
+        <div v-for="item in blockerItems" :key="itemKey(item)" class="issue-row blocker">
+          <strong>{{ item.code || item.type || "blocker" }}</strong>
+          <p>{{ item.message || item.reason || item.detail || "需要复核叙事上下文门槛" }}</p>
+        </div>
+      </div>
+
+      <div v-if="warningItems.length" class="issue-list" data-testid="narrative-warnings">
+        <div v-for="item in warningItems" :key="itemKey(item)" class="issue-row warning">
+          <strong>{{ item.code || item.type || "warning" }}</strong>
+          <p>{{ item.message || item.reason || item.detail || "存在叙事上下文警告" }}</p>
+        </div>
+      </div>
+
+      <div v-if="promptPreview.sections?.length" class="section-list" data-testid="narrative-prompt-sections">
+        <div v-for="section in promptPreview.sections" :key="section.name" class="section-row">
+          <div>
+            <strong>{{ section.name }}</strong>
+            <small>{{ section.source }}</small>
+          </div>
+          <span>{{ section.item_count || 0 }} 项 / {{ section.estimated_tokens || 0 }} tokens</span>
+        </div>
+      </div>
+    </template>
+  </section>
+</template>
+
+<script setup>
+import { computed, onMounted, ref, watch } from "vue";
+import axios from "../utils/axios";
+
+const props = defineProps({
+  novelId: {
+    type: String,
+    required: true,
+  },
+});
+
+const loading = ref(false);
+const loaded = ref(false);
+const errorMessage = ref("");
+const diagnostics = ref({});
+const readiness = ref({});
+const trend = ref({});
+const promptPreview = ref({});
+
+const readinessLabel = computed(() =>
+  readiness.value.ready ? "可进入旁路实验复核" : "暂不满足上下文包门槛",
+);
+const blockerItems = computed(() => [
+  ...(readiness.value.blockers || []),
+  ...(promptPreview.value.blockers || []),
+]);
+const warningItems = computed(() => [
+  ...(readiness.value.warnings || []),
+  ...(trend.value.warnings || []),
+  ...(promptPreview.value.warnings || []),
+]);
+const hasContent = computed(
+  () =>
+    diagnostics.value.content_included ||
+    readiness.value.content_included ||
+    trend.value.content_included ||
+    promptPreview.value.content_included,
+);
+const hasLlmCalls = computed(() => promptPreview.value.llm_calls);
+
+function yesNo(value) {
+  return value ? "是" : "否";
+}
+
+function percent(value) {
+  if (value == null) return "0%";
+  return `${Math.round(Number(value) * 100)}%`;
+}
+
+function itemKey(item) {
+  return `${item.code || item.type || "item"}-${item.message || item.reason || item.detail || ""}`;
+}
+
+async function loadDiagnostics() {
+  if (!props.novelId) return;
+  loading.value = true;
+  errorMessage.value = "";
+  try {
+    const [diagnosticsResp, readinessResp, trendResp, promptResp] = await Promise.all([
+      axios.get(`/novels/${props.novelId}/narrative-diagnostics`, {
+        params: { recent_limit: 3 },
+        silent: true,
+      }),
+      axios.get(`/novels/${props.novelId}/narrative-context-pack-readiness`, {
+        silent: true,
+      }),
+      axios.get(`/novels/${props.novelId}/narrative-context-shadow/trend`, {
+        params: { limit: 20 },
+        silent: true,
+      }),
+      axios.get(`/novels/${props.novelId}/narrative-prompt-assembly-preview`, {
+        silent: true,
+      }),
+    ]);
+    diagnostics.value = diagnosticsResp.data?.data || {};
+    readiness.value = readinessResp.data?.data || {};
+    trend.value = trendResp.data?.data || {};
+    promptPreview.value = promptResp.data?.data || {};
+    loaded.value = true;
+  } catch (error) {
+    errorMessage.value =
+      "加载叙事诊断失败: " + (error.response?.data?.detail || error.message || "未知错误");
+  } finally {
+    loading.value = false;
+  }
+}
+
+watch(
+  () => props.novelId,
+  () => {
+    loaded.value = false;
+    diagnostics.value = {};
+    readiness.value = {};
+    trend.value = {};
+    promptPreview.value = {};
+    loadDiagnostics();
+  },
+);
+
+onMounted(loadDiagnostics);
+</script>
+
+<style scoped>
+.narrative-diagnostics {
+  margin-bottom: 20px;
+}
+
+.diagnostics-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.diagnostics-header h3,
+.diagnostics-header p {
+  margin: 0;
+}
+
+.diagnostics-header p,
+.diagnostics-empty {
+  color: var(--ink-light);
+  font-size: 13px;
+}
+
+.diagnostics-empty {
+  padding: 24px;
+  text-align: center;
+}
+
+.diagnostics-error {
+  padding: 12px;
+  color: var(--cinnabar-light);
+  background: rgba(201, 64, 50, 0.1);
+  border: 1px solid var(--cinnabar-light);
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.readiness-banner {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 4px;
+  margin-bottom: 14px;
+  font-size: 14px;
+}
+
+.readiness-banner.ready {
+  color: var(--jade-light);
+  background: rgba(71, 161, 111, 0.12);
+  border: 1px solid var(--jade-light);
+}
+
+.readiness-banner.blocked {
+  color: var(--gold-accent);
+  background: rgba(212, 168, 67, 0.12);
+  border: 1px solid var(--gold-accent);
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.stat-item {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  background: rgba(0, 0, 0, 0.12);
+  border: 1px solid rgba(212, 168, 67, 0.18);
+  border-radius: 4px;
+}
+
+.stat-item span,
+.section-row small {
+  color: var(--ink-light);
+  font-size: 12px;
+}
+
+.stat-item strong {
+  color: var(--gold-light);
+  font-size: 16px;
+}
+
+.guard-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.guard-strip span {
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(71, 161, 111, 0.1);
+  color: var(--jade-light);
+  font-size: 12px;
+}
+
+.issue-list,
+.section-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.issue-row,
+.section-row {
+  padding: 10px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.issue-row.blocker {
+  border-left: 3px solid var(--cinnabar-light);
+}
+
+.issue-row.warning {
+  border-left: 3px solid var(--gold-accent);
+}
+
+.issue-row p {
+  margin: 4px 0 0;
+  color: var(--ink-light);
+  font-size: 13px;
+}
+
+.section-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+
+.section-row div {
+  display: grid;
+  gap: 2px;
+}
+
+.section-row span {
+  color: var(--gold-light);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .diagnostics-header,
+  .readiness-banner,
+  .section-row {
+    flex-direction: column;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>

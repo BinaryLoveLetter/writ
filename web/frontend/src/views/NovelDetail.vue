@@ -236,6 +236,9 @@
         @open-chapter-number="openChapterByNumber"
       />
 
+      <div id="section-narrative"></div>
+      <NarrativeDiagnosticsPanel :novel-id="novelId" />
+
       <ChapterInterventionPanel
         :novel-id="novelId"
         @open-chapter="openChapterByNumber"
@@ -611,6 +614,7 @@ import { useConfirm } from "../composables/useConfirm";
 import FullNovelGenerator from "../components/FullNovelGenerator.vue";
 import GenerationTaskCenter from "../components/GenerationTaskCenter.vue";
 import PublishReadinessPanel from "../components/PublishReadinessPanel.vue";
+import NarrativeDiagnosticsPanel from "../components/NarrativeDiagnosticsPanel.vue";
 import ChapterInterventionPanel from "../components/ChapterInterventionPanel.vue";
 import LlmControlPanel from "../components/LlmControlPanel.vue";
 import NextBestActionPanel from "../components/NextBestActionPanel.vue";
@@ -1068,6 +1072,8 @@ onMounted(async () => {
     scrollToSection("tasks");
   } else if (route.hash === "#section-readiness") {
     scrollToSection("readiness");
+  } else if (route.hash === "#section-narrative") {
+    scrollToSection("narrative");
   }
 });
 </script>

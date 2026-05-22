@@ -1790,3 +1790,14 @@
 - Verification: `npm test -- src/tests/product-workspace.test.js --run` passed with 4 tests; `npm run build` passed.
 - Current position: Phase C readiness/prompt-preview state is visible through both the operations API and the workspace UI, still metadata-only and still not wired into generation. Next recommended step is a dedicated read-only Narrative OS diagnostics panel that can display readiness, trend, drill, and prompt-preview metadata together before any context-pack shadow prompt experiment.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added a dedicated frontend Narrative OS diagnostics panel on the novel detail page.
+- `NarrativeDiagnosticsPanel` loads metadata-only diagnostics, context-pack readiness, persisted shadow trend summary, and prompt assembly preview.
+- The panel shows scene/event counts, audit count, evidence coverage, prompt preview token/section counts, readiness decision, blockers, warnings, prompt sections, and safety guards.
+- ProductWorkspace now emits a dedicated `open-narrative` action for `review_narrative_context_readiness`, and Dashboard routes that action to `#section-narrative` without changing normal novel navigation.
+- The panel intentionally does not auto-run the chapter-range drill because that endpoint persists audit rows; drill execution remains a future explicit action.
+- Verification: `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 5 tests; `npm run build` passed.
+- Current position: Phase C has a safe UI review surface for Narrative OS readiness and prompt-preview metadata. Next recommended step is an explicit, guarded UI control for bounded chapter-range drill runs, with range limits and clear "metadata-only audit" copy.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.

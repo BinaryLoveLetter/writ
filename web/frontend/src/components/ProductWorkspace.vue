@@ -199,6 +199,7 @@ const emit = defineEmits([
   "open-editor",
   "start-generation",
   "open-readiness",
+  "open-narrative",
   "open-tasks",
   "open-export",
   "open-references",
@@ -437,7 +438,7 @@ function runOperationAction(action) {
     return;
   }
   if (code === "review_narrative_context_readiness") {
-    emit("open-novel", selectedNovelId.value);
+    emit("open-narrative", selectedNovelId.value);
     return;
   }
   if (

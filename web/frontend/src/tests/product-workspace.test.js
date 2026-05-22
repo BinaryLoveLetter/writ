@@ -213,7 +213,7 @@ describe("ProductWorkspace", () => {
     expect(wrapper.emitted("open-tasks")).toEqual([["novel-1"]]);
     expect(wrapper.emitted("open-readiness")).toEqual([["novel-1"]]);
     expect(wrapper.emitted("open-references")).toEqual([["novel-1"]]);
-    expect(wrapper.emitted("open-novel")).toEqual([["novel-1"]]);
+    expect(wrapper.emitted("open-narrative")).toEqual([["novel-1"]]);
   });
 
   it("refreshes operations actions when the selected novel changes", async () => {
