@@ -244,6 +244,23 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert "evidence_text" not in readiness_text
         assert "林测试走进山门" not in readiness_text
 
+        prompt_preview_resp = client.get(
+            f"/api/novels/{novel_id}/narrative-prompt-assembly-preview"
+            "?chapter_number=2&evidence_limit=2&min_audits=1&min_chapters=1"
+            "&min_avg_coverage=0&min_min_coverage=0&max_total_warnings=10"
+        )
+        assert prompt_preview_resp.status_code == 200
+        prompt_preview = prompt_preview_resp.json()["data"]
+        assert prompt_preview["content_included"] is False
+        assert prompt_preview["llm_calls"] is False
+        assert prompt_preview["default_generation_prompt_changed"] is False
+        assert prompt_preview["enabled_for_generation"] is False
+        assert prompt_preview["summary"]["status"] == "preview_only"
+        assert prompt_preview["summary"]["estimated_total_tokens"] > 0
+        prompt_preview_text = json.dumps(prompt_preview, ensure_ascii=False)
+        assert "evidence_text" not in prompt_preview_text
+        assert "林测试走进山门" not in prompt_preview_text
+
         next_actions_resp = client.get(f"/api/novels/{novel_id}/next-actions")
         assert next_actions_resp.status_code == 200
         next_actions_data = next_actions_resp.json()["data"]

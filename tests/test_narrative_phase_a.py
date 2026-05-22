@@ -400,3 +400,45 @@ def test_context_pack_readiness_blocks_until_thresholds_are_met(tmp_path, monkey
     assert "evidence_text" not in str(dumped)
     assert content not in str(dumped)
     _reset_db_connection(db)
+
+
+def test_prompt_assembly_preview_is_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "Hero")
+
+    content = "Hero \u5f97\u5230 \u7389\u724c.\n\nThe \u7389\u724c \u4f3c\u4e4e \u6697\u85cf clue."
+    index_saved_chapter(novel_id, 1, content)
+
+    from web.api.services.narrative.prompt_preview import build_prompt_assembly_preview
+    from web.api.services.narrative.shadow_drill import run_context_shadow_drill
+
+    blocked = build_prompt_assembly_preview(novel_id, chapter_number=2)
+    assert blocked.summary["status"] == "blocked"
+    assert blocked.sections == []
+    assert blocked.llm_calls is False
+
+    asyncio.run(run_context_shadow_drill(novel_id, start_chapter=1, end_chapter=1, evidence_limit=2))
+    preview = build_prompt_assembly_preview(
+        novel_id,
+        chapter_number=2,
+        evidence_limit=2,
+        min_audits=1,
+        min_chapters=1,
+        min_avg_coverage=0,
+        min_min_coverage=0,
+        max_total_warnings=10,
+    )
+
+    dumped = preview.model_dump()
+    assert preview.content_included is False
+    assert preview.llm_calls is False
+    assert preview.default_generation_prompt_changed is False
+    assert preview.enabled_for_generation is False
+    assert preview.summary["status"] == "preview_only"
+    assert preview.summary["section_count"] >= 1
+    assert preview.summary["estimated_total_tokens"] > 0
+    assert all(section["content_included"] is False for section in preview.sections)
+    assert "evidence_text" not in str(dumped)
+    assert content not in str(dumped)
+    _reset_db_connection(db)

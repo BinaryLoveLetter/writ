@@ -1759,3 +1759,14 @@
 - Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\shadow_audit_store.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 13 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 23 tests.
 - Current position: Phase C now has explicit metadata gates for any future context-pack shadow prompt experiment. Next recommended step is an off-by-default shadow prompt assembly preview that produces prompt size/section metadata only, still without invoking LLM or changing generation.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added off-by-default Narrative OS prompt assembly preview.
+- Added `NarrativePromptAssemblyPreview` contract and `prompt_preview.py`.
+- Added `GET /api/novels/{novel_id}/narrative-prompt-assembly-preview`.
+- The preview first checks context-pack readiness; if blocked, it returns blockers and no sections. If ready, it returns section names, sources, item counts, estimated chars/tokens, evidence ref count, retrieval need count, projection count, and guard flags.
+- The preview does not build or return actual prompt text, does not call LLM, does not enable generation, does not change the default generation prompt, and does not expose manuscript/evidence/prompt/provider payload content.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\prompt_preview.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 14 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 24 tests.
+- Current position: Phase C now supports metadata-only prompt assembly preview without touching generation. Next recommended step is integrating this readiness/preview status into an existing diagnostics surface or task operations summary, still without switching `NARRATIVE_OS_USE_CONTEXT_PACK`.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.

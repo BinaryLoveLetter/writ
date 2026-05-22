@@ -181,3 +181,17 @@ class NarrativeContextPackReadiness(BaseModel):
     blockers: list[dict] = Field(default_factory=list)
     warnings: list[dict] = Field(default_factory=list)
     next_actions: list[dict] = Field(default_factory=list)
+
+
+class NarrativePromptAssemblyPreview(BaseModel):
+    novel_id: str
+    target_chapter: int
+    content_included: bool = False
+    llm_calls: bool = False
+    default_generation_prompt_changed: bool = False
+    enabled_for_generation: bool = False
+    readiness: NarrativeContextPackReadiness
+    sections: list[dict] = Field(default_factory=list)
+    summary: dict = Field(default_factory=dict)
+    blockers: list[dict] = Field(default_factory=list)
+    warnings: list[dict] = Field(default_factory=list)

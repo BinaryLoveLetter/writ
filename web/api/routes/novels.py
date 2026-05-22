@@ -364,6 +364,40 @@ def get_novel_narrative_context_pack_readiness(
     return {"success": True, "data": readiness.model_dump()}
 
 
+@router.get("/{novel_id}/narrative-prompt-assembly-preview")
+def get_novel_narrative_prompt_assembly_preview(
+    novel_id: str,
+    chapter_number: Optional[int] = None,
+    evidence_limit: int = 8,
+    readiness_limit: int = 50,
+    min_audits: int = 3,
+    min_chapters: int = 3,
+    min_avg_coverage: float = 0.5,
+    min_min_coverage: float = 0.25,
+    max_total_warnings: int = 5,
+    max_token_ratio: float = 1.25,
+) -> Dict[str, Any]:
+    """Return metadata-only prompt assembly preview for Narrative OS context packs."""
+    from web.api.services.narrative.prompt_preview import build_prompt_assembly_preview
+
+    try:
+        preview = build_prompt_assembly_preview(
+            novel_id,
+            chapter_number=chapter_number,
+            evidence_limit=evidence_limit,
+            readiness_limit=readiness_limit,
+            min_audits=min_audits,
+            min_chapters=min_chapters,
+            min_avg_coverage=min_avg_coverage,
+            min_min_coverage=min_min_coverage,
+            max_total_warnings=max_total_warnings,
+            max_token_ratio=max_token_ratio,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Novel not found") from exc
+    return {"success": True, "data": preview.model_dump()}
+
+
 @router.get("/{novel_id}/next-actions")
 def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
     """Return deterministic next best actions for the Web writing workflow."""
