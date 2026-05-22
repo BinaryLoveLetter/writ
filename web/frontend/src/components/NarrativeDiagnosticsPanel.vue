@@ -119,6 +119,69 @@
         <span>接入生成: {{ yesNo(promptPreview.enabled_for_generation) }}</span>
       </div>
 
+      <div
+        class="shadow-prompt-panel"
+        :class="shadowPromptLatest?.ready ? 'ready' : 'blocked'"
+        data-testid="narrative-shadow-prompt-panel"
+      >
+        <div class="shadow-prompt-head">
+          <div>
+            <strong>Shadow prompt audit</strong>
+            <p>metadata-only; no LLM calls; generation remains disabled</p>
+          </div>
+          <div class="shadow-prompt-actions">
+            <span>{{ shadowPromptLatest?.decision || "not_run" }}</span>
+            <button
+              class="btn-gothic btn-small"
+              :disabled="shadowPromptRunning"
+              data-testid="narrative-run-shadow-prompt"
+              @click="runShadowPromptAudit"
+            >
+              {{ shadowPromptRunning ? "running..." : "run audit" }}
+            </button>
+            <button
+              class="btn-gothic btn-small"
+              :disabled="shadowPromptExporting || !shadowPromptLatest"
+              data-testid="narrative-shadow-prompt-export-md"
+              @click="exportShadowPromptAudit('md')"
+            >
+              MD
+            </button>
+            <button
+              class="btn-gothic btn-small"
+              :disabled="shadowPromptExporting || !shadowPromptLatest"
+              data-testid="narrative-shadow-prompt-export-json"
+              @click="exportShadowPromptAudit('json')"
+            >
+              JSON
+            </button>
+          </div>
+        </div>
+        <p v-if="shadowPromptMessage" class="snapshot-message" data-testid="narrative-shadow-prompt-message">
+          {{ shadowPromptMessage }}
+        </p>
+        <div class="shadow-prompt-stats">
+          <span>audits {{ shadowPromptTrend.audit_count || 0 }}</span>
+          <span>chapters {{ shadowPromptTrend.chapter_count || 0 }}</span>
+          <span>ratio {{ shadowPromptRatio }}</span>
+          <span>warnings {{ shadowPromptLatest?.summary?.warning_count || 0 }}</span>
+        </div>
+        <div v-if="shadowPromptChecklist.length" class="go-no-go-list">
+          <div
+            v-for="item in shadowPromptChecklist"
+            :key="item.code"
+            class="go-no-go-item"
+            :class="item.passed ? 'passed' : 'failed'"
+          >
+            <span>{{ item.passed ? "pass" : "check" }}</span>
+            <div>
+              <strong>{{ item.label }}</strong>
+              <small>{{ item.detail }}</small>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="drill-panel" data-testid="narrative-drill-panel">
         <div class="drill-head">
           <div>
@@ -220,17 +283,22 @@ const props = defineProps({
 const loading = ref(false);
 const loaded = ref(false);
 const drillRunning = ref(false);
+const shadowPromptRunning = ref(false);
 const snapshotSaving = ref(false);
 const exportingSnapshot = ref(false);
+const shadowPromptExporting = ref(false);
 const errorMessage = ref("");
 const drillErrorMessage = ref("");
 const snapshotMessage = ref("");
+const shadowPromptMessage = ref("");
 const diagnostics = ref({});
 const readiness = ref({});
 const trend = ref({});
 const promptPreview = ref({});
 const goNoGoSnapshot = ref({});
 const snapshots = ref([]);
+const shadowPromptLatest = ref(null);
+const shadowPromptTrend = ref({});
 const drillResult = ref(null);
 const drillStartChapter = ref(1);
 const drillEndChapter = ref(3);
@@ -262,6 +330,13 @@ const goNoGoTitle = computed(() =>
   goNoGoReady.value ? "可进入旁路 shadow prompt 人工复核" : "暂不建议进入旁路 shadow prompt",
 );
 const latestSnapshot = computed(() => snapshots.value[0] || null);
+const shadowPromptChecklist = computed(() => shadowPromptLatest.value?.checklist || []);
+const shadowPromptRatio = computed(() => {
+  const value =
+    shadowPromptLatest.value?.summary?.token_ratio ??
+    shadowPromptTrend.value?.summary?.avg_token_ratio;
+  return value == null ? "0" : String(value);
+});
 const drillRangeSize = computed(() => {
   const start = Number(drillStartChapter.value);
   const end = Number(drillEndChapter.value);
@@ -301,7 +376,16 @@ async function loadDiagnostics() {
   loading.value = true;
   errorMessage.value = "";
   try {
-    const [diagnosticsResp, readinessResp, trendResp, promptResp, goNoGoResp, snapshotsResp] = await Promise.all([
+    const [
+      diagnosticsResp,
+      readinessResp,
+      trendResp,
+      promptResp,
+      goNoGoResp,
+      snapshotsResp,
+      shadowPromptLatestResp,
+      shadowPromptTrendResp,
+    ] = await Promise.all([
       axios.get(`/novels/${props.novelId}/narrative-diagnostics`, {
         params: { recent_limit: 3 },
         silent: true,
@@ -323,6 +407,33 @@ async function loadDiagnostics() {
         params: { limit: 5 },
         silent: true,
       }),
+      axios
+        .get(`/novels/${props.novelId}/narrative-shadow-prompt-audit`, {
+          silent: true,
+        })
+        .catch((error) => {
+          if (error.response?.status === 404) return { data: { data: null } };
+          throw error;
+        }),
+      axios.get(`/novels/${props.novelId}/narrative-shadow-prompt-audit/trend`, {
+        params: { limit: 20 },
+        silent: true,
+      }).catch((error) => {
+        if (error.response?.status === 404) {
+          return {
+            data: {
+              data: {
+                content_included: false,
+                audit_count: 0,
+                chapter_count: 0,
+                summary: {},
+                recent_audits: [],
+              },
+            },
+          };
+        }
+        throw error;
+      }),
     ]);
     diagnostics.value = diagnosticsResp.data?.data || {};
     readiness.value = readinessResp.data?.data || {};
@@ -330,6 +441,8 @@ async function loadDiagnostics() {
     promptPreview.value = promptResp.data?.data || {};
     goNoGoSnapshot.value = goNoGoResp.data?.data || {};
     snapshots.value = snapshotsResp.data?.data?.snapshots || [];
+    shadowPromptLatest.value = shadowPromptLatestResp.data?.data || null;
+    shadowPromptTrend.value = shadowPromptTrendResp.data?.data || {};
     loaded.value = true;
   } catch (error) {
     errorMessage.value =
@@ -357,6 +470,59 @@ async function saveGoNoGoSnapshot() {
       "保存失败: " + (error.response?.data?.detail || error.message || "未知错误");
   } finally {
     snapshotSaving.value = false;
+  }
+}
+
+async function runShadowPromptAudit() {
+  if (!props.novelId || shadowPromptRunning.value) return;
+  shadowPromptRunning.value = true;
+  shadowPromptMessage.value = "";
+  try {
+    const { data } = await axios.post(
+      `/novels/${props.novelId}/narrative-shadow-prompt-audit`,
+      null,
+      {
+        params: {
+          evidence_limit: Number(drillEvidenceLimit.value),
+        },
+        silent: true,
+      },
+    );
+    shadowPromptLatest.value = data?.data || null;
+    shadowPromptMessage.value = `saved ${shadowPromptLatest.value?.decision || "audit"}`;
+    await loadDiagnostics();
+  } catch (error) {
+    shadowPromptMessage.value =
+      "audit failed: " + (error.response?.data?.detail || error.message || "unknown error");
+  } finally {
+    shadowPromptRunning.value = false;
+  }
+}
+
+async function exportShadowPromptAudit(format) {
+  if (!props.novelId || shadowPromptExporting.value || !shadowPromptLatest.value) return;
+  shadowPromptExporting.value = true;
+  shadowPromptMessage.value = "";
+  try {
+    const { data } = await axios.get(
+      `/novels/${props.novelId}/narrative-shadow-prompt-audit/export`,
+      {
+        params: { format },
+        silent: true,
+      },
+    );
+    const payload = data?.data || {};
+    const downloaded = downloadText(
+      payload.content || "",
+      payload.filename || `narrative-shadow-prompt-audit.${format}`,
+      payload.content_type || "text/plain",
+    );
+    shadowPromptMessage.value = `exported ${payload.format || format}${downloaded ? "" : "; copy from response"}`;
+  } catch (error) {
+    shadowPromptMessage.value =
+      "export failed: " + (error.response?.data?.detail || error.message || "unknown error");
+  } finally {
+    shadowPromptExporting.value = false;
   }
 }
 
@@ -438,9 +604,12 @@ watch(
     promptPreview.value = {};
     goNoGoSnapshot.value = {};
     snapshots.value = [];
+    shadowPromptLatest.value = null;
+    shadowPromptTrend.value = {};
     drillResult.value = null;
     drillErrorMessage.value = "";
     snapshotMessage.value = "";
+    shadowPromptMessage.value = "";
     loadDiagnostics();
   },
 );
@@ -654,6 +823,53 @@ onMounted(loadDiagnostics);
   background: rgba(0, 0, 0, 0.12);
 }
 
+.shadow-prompt-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.shadow-prompt-panel.ready {
+  border: 1px solid rgba(71, 161, 111, 0.45);
+}
+
+.shadow-prompt-panel.blocked {
+  border: 1px solid rgba(212, 168, 67, 0.35);
+}
+
+.shadow-prompt-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.shadow-prompt-head p {
+  margin: 4px 0 0;
+  color: var(--ink-light);
+  font-size: 12px;
+}
+
+.shadow-prompt-actions,
+.shadow-prompt-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.shadow-prompt-actions > span,
+.shadow-prompt-stats span {
+  padding: 4px 8px;
+  border-radius: 4px;
+  color: var(--jade-light);
+  background: rgba(71, 161, 111, 0.1);
+  font-size: 12px;
+}
+
 .drill-head {
   display: flex;
   align-items: flex-start;
@@ -766,6 +982,7 @@ onMounted(loadDiagnostics);
 @media (max-width: 760px) {
   .diagnostics-header,
   .readiness-banner,
+  .shadow-prompt-head,
   .drill-head,
   .section-row {
     flex-direction: column;

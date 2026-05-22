@@ -1905,3 +1905,12 @@
 - Verification: `python -m py_compile web\database.py web\api\services\narrative\contracts.py web\api\services\narrative\shadow_prompt_audit.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py::test_shadow_prompt_audit_persists_and_exports_metadata_only tests/test_api_smoke.py::test_non_llm_api_crud_smoke -vv -s` passed.
 - Current position: Phase D backend minimum viable audit loop is in place and metadata-only. Next recommended step is adding the frontend Narrative diagnostics panel controls for running/exporting shadow prompt audits and extending the real browser smoke.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, full evidence text, prompt text, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added Phase D shadow prompt audit controls to the existing Narrative OS diagnostics panel.
+- The panel now loads latest shadow prompt audit metadata and trend metadata as optional data, shows a dedicated Shadow prompt audit card, runs the backend audit via explicit user action, and downloads Markdown/JSON exports for the latest audit.
+- Extended the real frontend/backend browser smoke to run the shadow prompt audit and verify both shadow prompt Markdown and JSON exports remain metadata-only.
+- Verification: `npm test -- src/tests/narrative-diagnostics-panel.test.js --run` passed with 8 tests; `node --check web/frontend/scripts/narrative-real-smoke.mjs` passed; `npm run build` passed; a manual local browser smoke passed with backend on port 8782 and frontend on port 3181, writing `.tmp\narrative-smoke-shadow-prompt-audit.md` and `.tmp\narrative-smoke-shadow-prompt-audit.json`.
+- Current position: Phase D now has backend audit persistence/API/export plus frontend run/export controls and a real UI/API smoke. Remaining work is surfacing Phase D status in the operations workspace and documenting the Phase D operator sequence before any future shadow prompt experiment review.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, full evidence text, prompt text, database files, logs, or private values were recorded. The smoke token remained local-only and was not written to tracked files.

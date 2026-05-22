@@ -133,6 +133,7 @@ async function run() {
   page.setDefaultTimeout(UI_TIMEOUT)
   page.on('console', msg => {
     if (msg.type() === 'error') {
+      if (msg.text().includes('Failed to load resource')) return
       console.error(`[browser console] ${msg.text()}`)
     }
   })
@@ -150,6 +151,7 @@ async function run() {
     await page.locator('[data-testid="narrative-go-no-go"]').waitFor({ state: 'visible' })
     await page.locator('[data-testid="narrative-stats"]').waitFor({ state: 'visible' })
     await page.locator('[data-testid="narrative-guards"]').waitFor({ state: 'visible' })
+    await page.locator('[data-testid="narrative-shadow-prompt-panel"]').waitFor({ state: 'visible' })
 
     const saveButton = page.locator('[data-testid="narrative-save-go-no-go"]')
     await saveButton.waitFor({ state: 'visible' })
@@ -184,6 +186,39 @@ async function run() {
     assert(!jsonContent.includes('evidence_text'), 'JSON export included evidence_text')
     assertNoSensitiveText(jsonContent, 'JSON export')
 
+    const runShadowPromptButton = page.locator('[data-testid="narrative-run-shadow-prompt"]')
+    await runShadowPromptButton.waitFor({ state: 'visible' })
+    await runShadowPromptButton.click()
+    await page.locator('[data-testid="narrative-shadow-prompt-message"]').waitFor({ state: 'visible' })
+
+    const shadowPromptMdButton = page.locator('[data-testid="narrative-shadow-prompt-export-md"]')
+    const shadowPromptJsonButton = page.locator('[data-testid="narrative-shadow-prompt-export-json"]')
+    await assertButtonEnabled(shadowPromptMdButton, 'Shadow prompt Markdown export button')
+    await assertButtonEnabled(shadowPromptJsonButton, 'Shadow prompt JSON export button')
+
+    const [shadowMdDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      shadowPromptMdButton.click(),
+    ])
+    const shadowMdPath = path.join(OUT_DIR, 'narrative-smoke-shadow-prompt-audit.md')
+    await shadowMdDownload.saveAs(shadowMdPath)
+    const shadowMdContent = fs.readFileSync(shadowMdPath, 'utf8')
+    assert(shadowMdContent.includes('Narrative OS Shadow Prompt Audit'), 'Shadow prompt Markdown export missing report title')
+    assert(!shadowMdContent.includes('evidence_text'), 'Shadow prompt Markdown export included evidence_text')
+    assertNoSensitiveText(shadowMdContent, 'Shadow prompt Markdown export')
+
+    const [shadowJsonDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      shadowPromptJsonButton.click(),
+    ])
+    const shadowJsonPath = path.join(OUT_DIR, 'narrative-smoke-shadow-prompt-audit.json')
+    await shadowJsonDownload.saveAs(shadowJsonPath)
+    const shadowJsonContent = fs.readFileSync(shadowJsonPath, 'utf8')
+    const shadowJsonPayload = JSON.parse(shadowJsonContent)
+    assert(shadowJsonPayload.content_included === false, 'Shadow prompt JSON export should be metadata-only')
+    assert(!shadowJsonContent.includes('evidence_text'), 'Shadow prompt JSON export included evidence_text')
+    assertNoSensitiveText(shadowJsonContent, 'Shadow prompt JSON export')
+
     const screenshotPath = path.join(OUT_DIR, 'narrative-real-smoke.png')
     await page.screenshot({ path: screenshotPath, fullPage: true })
     assert(fs.existsSync(screenshotPath) && fs.statSync(screenshotPath).size > 0, 'missing smoke screenshot')
@@ -196,6 +231,8 @@ async function run() {
       screenshotPath,
       mdPath,
       jsonPath,
+      shadowMdPath,
+      shadowJsonPath,
     }, null, 2))
   } finally {
     await browser.close()
@@ -211,8 +248,11 @@ async function run() {
 
 async function assertButtonEnabled(locator, label) {
   await locator.waitFor({ state: 'visible' })
-  const disabled = await locator.isDisabled()
-  assert(!disabled, `${label} is disabled`)
+  await locator.page().waitForFunction(
+    element => element && !element.disabled,
+    await locator.elementHandle(),
+    { timeout: UI_TIMEOUT },
+  )
 }
 
 run().catch(error => {

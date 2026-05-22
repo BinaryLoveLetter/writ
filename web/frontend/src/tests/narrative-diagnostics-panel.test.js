@@ -26,6 +26,16 @@ describe("NarrativeDiagnosticsPanel", () => {
 
   function mockNarrativeDiagnostics(options = {}) {
     const snapshots = options.snapshots || [];
+    const shadowPromptLatest = options.shadowPromptLatest ?? null;
+    const shadowPromptTrend = options.shadowPromptTrend || {
+      content_included: false,
+      audit_count: shadowPromptLatest ? 1 : 0,
+      chapter_count: shadowPromptLatest ? 1 : 0,
+      summary: {
+        avg_token_ratio: shadowPromptLatest?.summary?.token_ratio || 0,
+      },
+      recent_audits: shadowPromptLatest ? [shadowPromptLatest] : [],
+    };
     axios.get
       .mockResolvedValueOnce({
         data: {
@@ -123,6 +133,16 @@ describe("NarrativeDiagnosticsPanel", () => {
         },
       },
     });
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: shadowPromptLatest,
+      },
+    });
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: shadowPromptTrend,
+      },
+    });
   }
 
   function mockDrillResult() {
@@ -184,6 +204,17 @@ describe("NarrativeDiagnosticsPanel", () => {
         silent: true,
       },
     );
+    expect(axios.get).toHaveBeenCalledWith(
+      "/novels/novel-1/narrative-shadow-prompt-audit",
+      { silent: true },
+    );
+    expect(axios.get).toHaveBeenCalledWith(
+      "/novels/novel-1/narrative-shadow-prompt-audit/trend",
+      {
+        params: { limit: 20 },
+        silent: true,
+      },
+    );
     expect(wrapper.get('[data-testid="narrative-readiness"]').text()).toContain(
       "ready_for_shadow_prompt_experiment",
     );
@@ -201,6 +232,9 @@ describe("NarrativeDiagnosticsPanel", () => {
     expect(
       wrapper.get('[data-testid="narrative-prompt-sections"]').text(),
     ).toContain("state_projections");
+    expect(wrapper.get('[data-testid="narrative-shadow-prompt-panel"]').text()).toContain(
+      "not_run",
+    );
   });
 
   it("runs an explicit bounded drill and refreshes diagnostics", async () => {
@@ -253,7 +287,7 @@ describe("NarrativeDiagnosticsPanel", () => {
       "20",
     );
     expect(wrapper.get('[data-testid="narrative-run-drill"]').attributes("disabled")).toBeDefined();
-    expect(axios.get).toHaveBeenCalledTimes(6);
+    expect(axios.get).toHaveBeenCalledTimes(8);
   });
 
   it("shows no-go when readiness and audit thresholds are not met", async () => {
@@ -340,6 +374,22 @@ describe("NarrativeDiagnosticsPanel", () => {
             snapshots: [],
           },
         },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: null,
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: {
+            content_included: false,
+            audit_count: 0,
+            chapter_count: 0,
+            summary: {},
+            recent_audits: [],
+          },
+        },
       });
 
     const wrapper = mount(NarrativeDiagnosticsPanel, {
@@ -423,6 +473,117 @@ describe("NarrativeDiagnosticsPanel", () => {
     );
     expect(globalThis.URL.createObjectURL).toHaveBeenCalled();
     expect(wrapper.get('[data-testid="narrative-snapshot-message"]').text()).toContain(
+      "markdown",
+    );
+  });
+
+  it("runs and displays a shadow prompt audit on demand", async () => {
+    mockNarrativeDiagnostics();
+    axios.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          id: "nspa-1",
+          content_included: false,
+          llm_calls: false,
+          default_generation_prompt_changed: false,
+          enabled_for_generation: false,
+          ready: true,
+          decision: "ready_for_human_shadow_prompt_review",
+          summary: {
+            token_ratio: 0.42,
+            warning_count: 0,
+          },
+          checklist: [
+            {
+              code: "guards",
+              label: "Safety guards",
+              passed: true,
+              detail: "no content",
+            },
+          ],
+        },
+      },
+    });
+    mockNarrativeDiagnostics({
+      shadowPromptLatest: {
+        id: "nspa-1",
+        ready: true,
+        decision: "ready_for_human_shadow_prompt_review",
+        summary: { token_ratio: 0.42, warning_count: 0 },
+        checklist: [
+          {
+            code: "guards",
+            label: "Safety guards",
+            passed: true,
+            detail: "no content",
+          },
+        ],
+      },
+    });
+
+    const wrapper = mount(NarrativeDiagnosticsPanel, {
+      props: { novelId: "novel-1" },
+    });
+    await flushPromises();
+
+    await wrapper.get('[data-testid="narrative-run-shadow-prompt"]').trigger("click");
+    await flushPromises();
+
+    expect(axios.post).toHaveBeenCalledWith(
+      "/novels/novel-1/narrative-shadow-prompt-audit",
+      null,
+      {
+        params: { evidence_limit: 8 },
+        silent: true,
+      },
+    );
+    expect(wrapper.get('[data-testid="narrative-shadow-prompt-panel"]').text()).toContain(
+      "ready_for_human_shadow_prompt_review",
+    );
+    expect(wrapper.get('[data-testid="narrative-shadow-prompt-panel"]').text()).toContain(
+      "0.42",
+    );
+  });
+
+  it("exports the latest shadow prompt audit", async () => {
+    mockNarrativeDiagnostics({
+      shadowPromptLatest: {
+        id: "nspa-1",
+        ready: true,
+        decision: "ready_for_human_shadow_prompt_review",
+        summary: { token_ratio: 0.42, warning_count: 0 },
+        checklist: [],
+      },
+    });
+    axios.get.mockResolvedValueOnce({
+      data: {
+        data: {
+          format: "markdown",
+          filename: "narrative-shadow-prompt-audit.md",
+          content_type: "text/markdown; charset=utf-8",
+          content: "# Narrative OS Shadow Prompt Audit",
+          content_included: false,
+        },
+      },
+    });
+
+    const wrapper = mount(NarrativeDiagnosticsPanel, {
+      props: { novelId: "novel-1" },
+    });
+    await flushPromises();
+
+    await wrapper.get('[data-testid="narrative-shadow-prompt-export-md"]').trigger("click");
+    await flushPromises();
+
+    expect(axios.get).toHaveBeenCalledWith(
+      "/novels/novel-1/narrative-shadow-prompt-audit/export",
+      {
+        params: { format: "md" },
+        silent: true,
+      },
+    );
+    expect(globalThis.URL.createObjectURL).toHaveBeenCalled();
+    expect(wrapper.get('[data-testid="narrative-shadow-prompt-message"]').text()).toContain(
       "markdown",
     );
   });
