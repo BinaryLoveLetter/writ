@@ -1780,3 +1780,13 @@
 - Verification: `python -m py_compile web\api\services\task_snapshot.py tests\test_task_snapshot.py` passed; `pytest -q tests/test_task_snapshot.py::test_operations_summary_aggregates_task_readiness_and_semantic_metadata_only` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 14 tests; `pytest -q tests/test_task_snapshot.py tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 31 tests.
 - Current position: Phase C status is now visible through the product operations API. Next recommended step is optional frontend rendering in `ProductWorkspace` for `narrative_context_status`, keeping it compact and metadata-only.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added compact frontend rendering for Narrative OS context status in `ProductWorkspace`.
+- The product operations summary now shows a `narrative_context_status` metric beside task, publish-readiness, semantic, and manual-action counts.
+- Added frontend handling for the `review_narrative_context_readiness` manual action; it opens the selected novel detail view as the current safe review surface.
+- Updated the ProductWorkspace test fixture to include blocked Narrative OS readiness and the fourth manual action, and covered the new status label/action event.
+- Verification: `npm test -- src/tests/product-workspace.test.js --run` passed with 4 tests; `npm run build` passed.
+- Current position: Phase C readiness/prompt-preview state is visible through both the operations API and the workspace UI, still metadata-only and still not wired into generation. Next recommended step is a dedicated read-only Narrative OS diagnostics panel that can display readiness, trend, drill, and prompt-preview metadata together before any context-pack shadow prompt experiment.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.

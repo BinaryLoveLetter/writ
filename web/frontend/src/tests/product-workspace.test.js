@@ -67,13 +67,18 @@ describe("ProductWorkspace", () => {
               task_health_level: "error",
               readiness_status: "blocked",
               semantic_status: "degraded",
-              manual_action_count: 3,
+              narrative_context_status: "blocked",
+              manual_action_count: 4,
             },
             manual_actions: [
               { code: "inspect_background_tasks", severity: "error" },
               { code: "review_publish_readiness", severity: "warning" },
               {
                 code: "repair_semantic_retrieval_dependencies",
+                severity: "warning",
+              },
+              {
+                code: "review_narrative_context_readiness",
                 severity: "warning",
               },
             ],
@@ -146,7 +151,13 @@ describe("ProductWorkspace", () => {
     ).toContain("降级");
     expect(
       wrapper.get('[data-testid="workspace-operations-summary"]').text(),
-    ).toContain("3");
+    ).toContain("阻断");
+    expect(
+      wrapper.get('[data-testid="workspace-operations-summary"]').text(),
+    ).toContain("4");
+    expect(
+      wrapper.get('[data-testid="workspace-operation-actions"]').text(),
+    ).toContain("叙事上下文");
     expect(
       wrapper.get('[data-testid="workspace-operation-actions"]').text(),
     ).toContain("处理任务");
@@ -193,14 +204,16 @@ describe("ProductWorkspace", () => {
     await flushPromises();
 
     const buttons = wrapper.findAll(".operation-action");
-    expect(buttons).toHaveLength(3);
+    expect(buttons).toHaveLength(4);
     await buttons[0].trigger("click");
     await buttons[1].trigger("click");
     await buttons[2].trigger("click");
+    await buttons[3].trigger("click");
 
     expect(wrapper.emitted("open-tasks")).toEqual([["novel-1"]]);
     expect(wrapper.emitted("open-readiness")).toEqual([["novel-1"]]);
     expect(wrapper.emitted("open-references")).toEqual([["novel-1"]]);
+    expect(wrapper.emitted("open-novel")).toEqual([["novel-1"]]);
   });
 
   it("refreshes operations actions when the selected novel changes", async () => {

@@ -142,6 +142,10 @@
             <span>语义</span>
           </div>
           <div>
+            <strong>{{ operationsNarrativeLabel }}</strong>
+            <span>叙事</span>
+          </div>
+          <div>
             <strong>{{
               operationsSummary.summary?.manual_action_count || 0
             }}</strong>
@@ -209,6 +213,10 @@ const OPERATION_ACTION_COPY = {
     hint: "打开参考资料诊断",
   },
   inspect_live_run_failure: { label: "查看失败", hint: "打开任务中心" },
+  review_narrative_context_readiness: {
+    label: "叙事上下文",
+    hint: "查看作品诊断",
+  },
 };
 
 const selectedNovelId = ref("");
@@ -280,6 +288,9 @@ const operationsReadinessLabel = computed(() =>
 );
 const operationsSemanticLabel = computed(() =>
   semanticStatusLabel(operationsSummary.value?.summary?.semantic_status),
+);
+const operationsNarrativeLabel = computed(() =>
+  narrativeStatusLabel(operationsSummary.value?.summary?.narrative_context_status),
 );
 const operationActions = computed(() =>
   (operationsSummary.value?.manual_actions || []).slice(0, 4),
@@ -398,6 +409,15 @@ function semanticStatusLabel(status) {
   return "未知";
 }
 
+function narrativeStatusLabel(status) {
+  if (status === "preview_ready") return "预览";
+  if (status === "ready") return "就绪";
+  if (status === "blocked") return "阻断";
+  if (status === "unavailable") return "异常";
+  if (status === "not_selected") return "未选";
+  return "未知";
+}
+
 function operationActionTitle(action) {
   return OPERATION_ACTION_COPY[action?.code]?.label || "查看详情";
 }
@@ -414,6 +434,10 @@ function runOperationAction(action) {
   }
   if (code === "review_publish_readiness") {
     emit("open-readiness", selectedNovelId.value);
+    return;
+  }
+  if (code === "review_narrative_context_readiness") {
+    emit("open-novel", selectedNovelId.value);
     return;
   }
   if (
@@ -618,7 +642,7 @@ watch(selectedNovelId, (novelId, previousNovelId) => {
 }
 .operations-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
 }
 .operations-metrics div {
