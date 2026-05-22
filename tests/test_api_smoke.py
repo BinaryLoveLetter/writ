@@ -219,6 +219,17 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert "evidence_text" not in drill_text
         assert "林测试走进山门" not in drill_text
 
+        shadow_trend_resp = client.get(f"/api/novels/{novel_id}/narrative-context-shadow/trend?limit=10")
+        assert shadow_trend_resp.status_code == 200
+        shadow_trend = shadow_trend_resp.json()["data"]
+        assert shadow_trend["content_included"] is False
+        assert shadow_trend["audit_count"] >= 1
+        assert "avg_evidence_coverage" in shadow_trend["summary"]
+        assert shadow_trend["summary"]["coverage_trend"] in {"up", "down", "flat"}
+        trend_text = json.dumps(shadow_trend, ensure_ascii=False)
+        assert "evidence_text" not in trend_text
+        assert "林测试走进山门" not in trend_text
+
         next_actions_resp = client.get(f"/api/novels/{novel_id}/next-actions")
         assert next_actions_resp.status_code == 200
         next_actions_data = next_actions_resp.json()["data"]

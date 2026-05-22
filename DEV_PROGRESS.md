@@ -1737,3 +1737,14 @@
 - Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\shadow_drill.py web\api\services\narrative\shadow_compare.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 11 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 21 tests.
 - Current position: Phase C now supports preview, single-chapter shadow, persisted audits, and bounded range drills. Next recommended step is adding a lightweight UI/API-facing trend summary from persisted audits, then using that as the go/no-go criterion before any `NARRATIVE_OS_USE_CONTEXT_PACK` shadow prompt experiment.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added metadata-only Narrative OS shadow audit trend summary.
+- Added `NarrativeContextShadowTrend` contract and `build_shadow_audit_trend()` aggregation over persisted `narrative_context_shadow_audits`.
+- Added `GET /api/novels/{novel_id}/narrative-context-shadow/trend`.
+- Trend output includes audit count, chapter count, per-chapter coverage/token summaries, recent audit metadata, average/min/max evidence coverage, token trends, coverage trend, and warning totals.
+- The trend endpoint reads persisted audits only; it does not rebuild legacy context, call LLM, change prompts, or return manuscript/evidence/prompt/provider payload content.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\shadow_audit_store.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 12 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 22 tests.
+- Current position: Phase C now has preview, shadow comparison, persisted audit history, bounded drill, and trend summary. Next recommended step is defining explicit go/no-go thresholds for context-pack shadow prompt experiments while keeping `NARRATIVE_OS_USE_CONTEXT_PACK` disabled by default.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.

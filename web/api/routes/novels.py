@@ -319,6 +319,21 @@ async def run_novel_narrative_context_shadow_drill(
     return {"success": True, "data": drill.model_dump()}
 
 
+@router.get("/{novel_id}/narrative-context-shadow/trend")
+def get_novel_narrative_context_shadow_trend(
+    novel_id: str,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    """Return metadata-only trends from persisted shadow audit history."""
+    from web.api.services.narrative.shadow_audit_store import build_shadow_audit_trend
+
+    try:
+        trend = build_shadow_audit_trend(novel_id, limit=limit)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Novel not found") from exc
+    return {"success": True, "data": trend.model_dump()}
+
+
 @router.get("/{novel_id}/next-actions")
 def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
     """Return deterministic next best actions for the Web writing workflow."""

@@ -335,3 +335,33 @@ def test_context_shadow_drill_persists_range_metadata(tmp_path, monkeypatch):
     assert first not in str(dumped)
     assert second not in str(dumped)
     _reset_db_connection(db)
+
+
+def test_context_shadow_trend_summarizes_persisted_audits(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "Hero")
+
+    first = "Hero \u5f97\u5230 \u7389\u724c."
+    second = "Hero returns. The \u7389\u724c \u4f3c\u4e4e \u6697\u85cf clue."
+    index_saved_chapter(novel_id, 1, first)
+    index_saved_chapter(novel_id, 2, second)
+
+    from web.api.services.narrative.shadow_audit_store import build_shadow_audit_trend
+    from web.api.services.narrative.shadow_drill import run_context_shadow_drill
+
+    asyncio.run(run_context_shadow_drill(novel_id, start_chapter=1, end_chapter=2, evidence_limit=2))
+    trend = build_shadow_audit_trend(novel_id, limit=10)
+
+    dumped = trend.model_dump()
+    assert trend.content_included is False
+    assert trend.audit_count == 2
+    assert trend.chapter_count == 2
+    assert len(trend.chapters) == 2
+    assert "avg_evidence_coverage" in trend.summary
+    assert trend.summary["coverage_trend"] in {"up", "down", "flat"}
+    assert len(trend.recent_audits) == 2
+    assert "evidence_text" not in str(dumped)
+    assert first not in str(dumped)
+    assert second not in str(dumped)
+    _reset_db_connection(db)
