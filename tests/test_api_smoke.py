@@ -261,6 +261,47 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert "evidence_text" not in prompt_preview_text
         assert "林测试走进山门" not in prompt_preview_text
 
+        shadow_prompt_missing = client.get(f"/api/novels/{novel_id}/narrative-shadow-prompt-audit")
+        assert shadow_prompt_missing.status_code == 404
+
+        shadow_prompt_audit_resp = client.post(
+            f"/api/novels/{novel_id}/narrative-shadow-prompt-audit"
+            "?chapter_number=2&evidence_limit=2&min_audits=1&min_chapters=1"
+            "&min_avg_coverage=0&min_min_coverage=0&max_total_warnings=10"
+        )
+        assert shadow_prompt_audit_resp.status_code == 200
+        shadow_prompt_audit = shadow_prompt_audit_resp.json()["data"]
+        assert shadow_prompt_audit["content_included"] is False
+        assert shadow_prompt_audit["llm_calls"] is False
+        assert shadow_prompt_audit["default_generation_prompt_changed"] is False
+        assert shadow_prompt_audit["enabled_for_generation"] is False
+        assert shadow_prompt_audit["summary"]["prompt_estimated_total_tokens"] > 0
+        assert shadow_prompt_audit["summary"]["section_count"] >= 1
+        shadow_prompt_text = json.dumps(shadow_prompt_audit, ensure_ascii=False)
+        assert "evidence_text" not in shadow_prompt_text
+        assert "林测试走进山门" not in shadow_prompt_text
+
+        shadow_prompt_latest = client.get(f"/api/novels/{novel_id}/narrative-shadow-prompt-audit")
+        assert shadow_prompt_latest.status_code == 200
+        assert shadow_prompt_latest.json()["data"]["id"] == shadow_prompt_audit["id"]
+
+        shadow_prompt_trend_resp = client.get(f"/api/novels/{novel_id}/narrative-shadow-prompt-audit/trend?limit=5")
+        assert shadow_prompt_trend_resp.status_code == 200
+        shadow_prompt_trend = shadow_prompt_trend_resp.json()["data"]
+        assert shadow_prompt_trend["content_included"] is False
+        assert shadow_prompt_trend["audit_count"] >= 1
+
+        shadow_prompt_export_resp = client.get(
+            f"/api/novels/{novel_id}/narrative-shadow-prompt-audit/export?format=md"
+        )
+        assert shadow_prompt_export_resp.status_code == 200
+        shadow_prompt_export = shadow_prompt_export_resp.json()["data"]
+        assert shadow_prompt_export["content_included"] is False
+        assert shadow_prompt_export["content_type"].startswith("text/markdown")
+        assert "Narrative OS Shadow Prompt Audit" in shadow_prompt_export["content"]
+        assert "evidence_text" not in shadow_prompt_export["content"]
+        assert "林测试走进山门" not in shadow_prompt_export["content"]
+
         next_actions_resp = client.get(f"/api/novels/{novel_id}/next-actions")
         assert next_actions_resp.status_code == 200
         next_actions_data = next_actions_resp.json()["data"]

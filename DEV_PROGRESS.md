@@ -1892,3 +1892,16 @@
 - Verification command used local isolated settings: backend on port 8765 with `DB_DIR=.tmp/narrative-smoke-db`, frontend on port 3173, local-only auth token, and empty LLM key environment variables. The smoke passed and wrote `.tmp\narrative-real-smoke.png`, `.tmp\narrative-smoke-go-no-go.md`, and `.tmp\narrative-smoke-go-no-go.json`.
 - Current position: Narrative OS Phase C now has API tests, frontend unit tests, production build, backend core regression, and a real UI/API smoke covering diagnostics, save evidence, and exports. Remaining deployment work is production environment configuration validation and any explicitly live provider drills.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded. The smoke token was local-only and not written to tracked files.
+
+## 2026-05-22
+
+- Started Narrative OS Phase D with a backend-only metadata shadow prompt audit loop.
+- Added migration v21 and `narrative_shadow_prompt_audits` for persisted shadow prompt audit evidence.
+- Added `shadow_prompt_audit.py`, which orchestrates existing context shadow comparison, prompt assembly preview, and go/no-go metadata into a single audit decision without assembling full prompt text, calling LLM, changing the default generation prompt, or enabling generation.
+- Added API endpoints for the latest audit, running/persisting an audit, trend metadata, and Markdown/JSON export:
+  `GET/POST /api/novels/{novel_id}/narrative-shadow-prompt-audit`,
+  `GET /api/novels/{novel_id}/narrative-shadow-prompt-audit/trend`,
+  and `GET /api/novels/{novel_id}/narrative-shadow-prompt-audit/export?format=md|json`.
+- Verification: `python -m py_compile web\database.py web\api\services\narrative\contracts.py web\api\services\narrative\shadow_prompt_audit.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py::test_shadow_prompt_audit_persists_and_exports_metadata_only tests/test_api_smoke.py::test_non_llm_api_crud_smoke -vv -s` passed.
+- Current position: Phase D backend minimum viable audit loop is in place and metadata-only. Next recommended step is adding the frontend Narrative diagnostics panel controls for running/exporting shadow prompt audits and extending the real browser smoke.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, full evidence text, prompt text, database files, logs, or private values were recorded.

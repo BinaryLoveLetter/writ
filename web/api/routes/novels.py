@@ -476,6 +476,96 @@ def export_novel_narrative_go_no_go(
     return {"success": True, "data": export}
 
 
+@router.get("/{novel_id}/narrative-shadow-prompt-audit")
+def get_novel_narrative_shadow_prompt_audit(novel_id: str) -> Dict[str, Any]:
+    """Return the latest persisted metadata-only shadow prompt audit."""
+    novel = fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="Novel not found")
+
+    from web.api.services.narrative.shadow_prompt_audit import get_latest_shadow_prompt_audit
+
+    audit = get_latest_shadow_prompt_audit(novel_id)
+    if audit is None:
+        raise HTTPException(status_code=404, detail="No shadow prompt audit found")
+    return {"success": True, "data": audit.model_dump()}
+
+
+@router.post("/{novel_id}/narrative-shadow-prompt-audit")
+async def run_novel_narrative_shadow_prompt_audit(
+    novel_id: str,
+    chapter_number: Optional[int] = None,
+    evidence_limit: int = 8,
+    readiness_limit: int = 50,
+    min_audits: int = 3,
+    min_chapters: int = 3,
+    min_avg_coverage: float = 0.5,
+    min_min_coverage: float = 0.25,
+    max_total_warnings: int = 5,
+    max_token_ratio: float = 1.25,
+) -> Dict[str, Any]:
+    """Run and persist a metadata-only shadow prompt audit."""
+    from web.api.services.narrative.shadow_prompt_audit import build_shadow_prompt_audit
+
+    try:
+        audit = await build_shadow_prompt_audit(
+            novel_id,
+            chapter_number=chapter_number,
+            evidence_limit=evidence_limit,
+            readiness_limit=readiness_limit,
+            min_audits=min_audits,
+            min_chapters=min_chapters,
+            min_avg_coverage=min_avg_coverage,
+            min_min_coverage=min_min_coverage,
+            max_total_warnings=max_total_warnings,
+            max_token_ratio=max_token_ratio,
+            persist=True,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Novel not found") from exc
+    return {"success": True, "data": audit.model_dump()}
+
+
+@router.get("/{novel_id}/narrative-shadow-prompt-audit/trend")
+def get_novel_narrative_shadow_prompt_audit_trend(
+    novel_id: str,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    """Return metadata-only trends from persisted shadow prompt audits."""
+    from web.api.services.narrative.shadow_prompt_audit import build_shadow_prompt_audit_trend
+
+    try:
+        trend = build_shadow_prompt_audit_trend(novel_id, limit=limit)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Novel not found") from exc
+    return {"success": True, "data": trend.model_dump()}
+
+
+@router.get("/{novel_id}/narrative-shadow-prompt-audit/export")
+def export_novel_narrative_shadow_prompt_audit(
+    novel_id: str,
+    format: str = "json",
+) -> Dict[str, Any]:
+    """Export the latest persisted metadata-only shadow prompt audit."""
+    novel = fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="Novel not found")
+
+    from web.api.services.narrative.shadow_prompt_audit import (
+        export_shadow_prompt_audit,
+        get_latest_shadow_prompt_audit,
+    )
+
+    audit = get_latest_shadow_prompt_audit(novel_id)
+    if audit is None:
+        raise HTTPException(status_code=404, detail="No shadow prompt audit found")
+    try:
+        export = export_shadow_prompt_audit(audit, format=format)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Unsupported export format") from exc
+    return {"success": True, "data": export}
+
+
 @router.get("/{novel_id}/next-actions")
 def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
     """Return deterministic next best actions for the Web writing workflow."""

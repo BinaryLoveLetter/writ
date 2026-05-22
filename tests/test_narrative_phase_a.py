@@ -535,3 +535,58 @@ def test_go_no_go_snapshot_export_is_metadata_only(tmp_path, monkeypatch):
     assert "provider payload" in md_export["content"]
     assert content not in combined
     _reset_db_connection(db)
+
+
+def test_shadow_prompt_audit_persists_and_exports_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "Hero")
+
+    content = "Hero \u5f97\u5230 \u7389\u724c.\n\nThe \u7389\u724c \u4f3c\u4e4e \u6697\u85cf clue."
+    index_saved_chapter(novel_id, 1, content)
+
+    from web.api.services.narrative.shadow_drill import run_context_shadow_drill
+    from web.api.services.narrative.shadow_prompt_audit import (
+        build_shadow_prompt_audit,
+        build_shadow_prompt_audit_trend,
+        export_shadow_prompt_audit,
+        get_latest_shadow_prompt_audit,
+    )
+
+    asyncio.run(run_context_shadow_drill(novel_id, start_chapter=1, end_chapter=1, evidence_limit=2))
+    audit = asyncio.run(
+        build_shadow_prompt_audit(
+            novel_id,
+            chapter_number=2,
+            evidence_limit=2,
+            min_audits=1,
+            min_chapters=1,
+            min_avg_coverage=0,
+            min_min_coverage=0,
+            max_total_warnings=10,
+            persist=True,
+        )
+    )
+    latest = get_latest_shadow_prompt_audit(novel_id)
+    trend = build_shadow_prompt_audit_trend(novel_id, limit=5)
+    json_export = export_shadow_prompt_audit(audit, format="json")
+    md_export = export_shadow_prompt_audit(audit, format="md")
+    combined = str(audit.model_dump()) + json_export["content"] + md_export["content"]
+
+    assert latest is not None
+    assert latest.id == audit.id
+    assert audit.content_included is False
+    assert audit.llm_calls is False
+    assert audit.default_generation_prompt_changed is False
+    assert audit.enabled_for_generation is False
+    assert audit.summary["prompt_estimated_total_tokens"] > 0
+    assert audit.summary["section_count"] >= 1
+    assert trend.audit_count >= 1
+    assert trend.content_included is False
+    assert json_export["content_type"].startswith("application/json")
+    assert md_export["content_type"].startswith("text/markdown")
+    assert "Narrative OS Shadow Prompt Audit" in md_export["content"]
+    assert "evidence_text" not in combined
+    assert "prompt text" in md_export["content"]
+    assert content not in combined
+    _reset_db_connection(db)

@@ -1006,6 +1006,29 @@ def _migrate_db():
                 )""",
                 "CREATE INDEX IF NOT EXISTS idx_narrative_go_no_go_novel ON narrative_go_no_go_snapshots(novel_id, created_at)",
             ]),
+            (21, "narrative_shadow_prompt_audits", [
+                """CREATE TABLE IF NOT EXISTS narrative_shadow_prompt_audits (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    target_chapter INTEGER NOT NULL,
+                    decision TEXT NOT NULL,
+                    ready INTEGER DEFAULT 0,
+                    legacy_estimated_tokens INTEGER DEFAULT 0,
+                    prompt_estimated_total_tokens INTEGER DEFAULT 0,
+                    token_ratio REAL DEFAULT 0,
+                    section_count INTEGER DEFAULT 0,
+                    evidence_ref_count INTEGER DEFAULT 0,
+                    warning_count INTEGER DEFAULT 0,
+                    blocker_count INTEGER DEFAULT 0,
+                    checklist_json TEXT DEFAULT '[]',
+                    summary_json TEXT DEFAULT '{}',
+                    thresholds_json TEXT DEFAULT '{}',
+                    report_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
+                "CREATE INDEX IF NOT EXISTS idx_narrative_shadow_prompt_audits_novel ON narrative_shadow_prompt_audits(novel_id, created_at)",
+            ]),
         ]
 
         for version, name, sqls in migrations:

@@ -210,3 +210,30 @@ class NarrativeGoNoGoSnapshot(BaseModel):
     summary: dict = Field(default_factory=dict)
     thresholds: dict = Field(default_factory=dict)
     created_at: str = ""
+
+
+class NarrativeShadowPromptAudit(BaseModel):
+    id: str
+    novel_id: str
+    target_chapter: int
+    content_included: bool = False
+    llm_calls: bool = False
+    default_generation_prompt_changed: bool = False
+    enabled_for_generation: bool = False
+    ready: bool = False
+    decision: str = "no_go"
+    checklist: list[dict] = Field(default_factory=list)
+    summary: dict = Field(default_factory=dict)
+    thresholds: dict = Field(default_factory=dict)
+    warnings: list[dict] = Field(default_factory=list)
+    blockers: list[dict] = Field(default_factory=list)
+    created_at: str = ""
+
+
+class NarrativeShadowPromptAuditTrend(BaseModel):
+    novel_id: str
+    content_included: bool = False
+    audit_count: int = 0
+    chapter_count: int = 0
+    summary: dict = Field(default_factory=dict)
+    recent_audits: list[NarrativeShadowPromptAudit] = Field(default_factory=list)
