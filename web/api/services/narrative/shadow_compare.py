@@ -10,6 +10,7 @@ from web.database import fetch_one
 
 from .context_pack import build_narrative_context_preview
 from .contracts import NarrativeContextShadowReport
+from .shadow_audit_store import save_shadow_audit
 
 
 def _measure_value(value: Any) -> dict:
@@ -102,7 +103,7 @@ async def build_context_shadow_report(
         "narrative_has_projection_state": narrative["projection_count"] > 0,
         "legacy_section_count": legacy["section_count"],
     }
-    return NarrativeContextShadowReport(
+    report = NarrativeContextShadowReport(
         novel_id=novel_id,
         target_chapter=target_chapter,
         content_included=False,
@@ -113,3 +114,5 @@ async def build_context_shadow_report(
         comparison=comparison,
         warnings=warnings,
     )
+    report.audit_id = save_shadow_audit(report)
+    return report

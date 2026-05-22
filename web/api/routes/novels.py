@@ -274,6 +274,29 @@ async def get_novel_narrative_context_shadow(
     return {"success": True, "data": report.model_dump()}
 
 
+@router.get("/{novel_id}/narrative-context-shadow/audits")
+def list_novel_narrative_context_shadow_audits(
+    novel_id: str,
+    limit: int = 20,
+) -> Dict[str, Any]:
+    """Return persisted metadata-only Narrative OS shadow audit history."""
+    novel = fetch_one("SELECT id FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise HTTPException(status_code=404, detail="Novel not found")
+
+    from web.api.services.narrative.shadow_audit_store import list_shadow_audits
+
+    audits = list_shadow_audits(novel_id, limit=limit)
+    return {
+        "success": True,
+        "data": {
+            "novel_id": novel_id,
+            "content_included": False,
+            "audits": [audit.model_dump() for audit in audits],
+        },
+    }
+
+
 @router.get("/{novel_id}/next-actions")
 def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
     """Return deterministic next best actions for the Web writing workflow."""

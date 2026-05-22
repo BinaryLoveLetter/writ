@@ -436,6 +436,25 @@ def init_db():
     """)
 
     cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_context_shadow_audits (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            target_chapter INTEGER NOT NULL,
+            legacy_estimated_tokens INTEGER DEFAULT 0,
+            legacy_section_count INTEGER DEFAULT 0,
+            narrative_estimated_preview_tokens INTEGER DEFAULT 0,
+            narrative_projection_count INTEGER DEFAULT 0,
+            narrative_retrieval_need_count INTEGER DEFAULT 0,
+            narrative_evidence_ref_count INTEGER DEFAULT 0,
+            narrative_evidence_coverage REAL DEFAULT 0,
+            warning_count INTEGER DEFAULT 0,
+            report_json TEXT DEFAULT '{}',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+        )
+    """)
+
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS publish_calibrations (
             id TEXT PRIMARY KEY,
             novel_id TEXT NOT NULL,
@@ -590,6 +609,8 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_events_subject ON narrative_events(novel_id, subject_entity_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_projections_type ON narrative_projections(novel_id, projection_type)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_projections_entity ON narrative_projections(novel_id, entity_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_shadow_audits_novel ON narrative_context_shadow_audits(novel_id, created_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_shadow_audits_chapter ON narrative_context_shadow_audits(novel_id, target_chapter)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_publish_calibrations_novel ON publish_calibrations(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_novel ON chapter_revision_snapshots(novel_id, applied_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_chapter ON chapter_revision_snapshots(chapter_id, applied_at)')
@@ -936,6 +957,24 @@ def _migrate_db():
                     built_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
                     UNIQUE(novel_id, projection_type, entity_id)
+                )""",
+            ]),
+            (19, "narrative_context_shadow_audits", [
+                """CREATE TABLE IF NOT EXISTS narrative_context_shadow_audits (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    target_chapter INTEGER NOT NULL,
+                    legacy_estimated_tokens INTEGER DEFAULT 0,
+                    legacy_section_count INTEGER DEFAULT 0,
+                    narrative_estimated_preview_tokens INTEGER DEFAULT 0,
+                    narrative_projection_count INTEGER DEFAULT 0,
+                    narrative_retrieval_need_count INTEGER DEFAULT 0,
+                    narrative_evidence_ref_count INTEGER DEFAULT 0,
+                    narrative_evidence_coverage REAL DEFAULT 0,
+                    warning_count INTEGER DEFAULT 0,
+                    report_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
                 )""",
             ]),
         ]

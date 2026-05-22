@@ -121,6 +121,7 @@ class NarrativeContextPack(BaseModel):
 class NarrativeContextShadowReport(BaseModel):
     novel_id: str
     target_chapter: int
+    audit_id: str = ""
     content_included: bool = False
     llm_calls: bool = False
     default_generation_prompt_changed: bool = False
@@ -128,3 +129,19 @@ class NarrativeContextShadowReport(BaseModel):
     narrative: dict = Field(default_factory=dict)
     comparison: dict = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
+
+
+class NarrativeContextShadowAudit(BaseModel):
+    id: str
+    novel_id: str
+    target_chapter: int
+    legacy_estimated_tokens: int = 0
+    legacy_section_count: int = 0
+    narrative_estimated_preview_tokens: int = 0
+    narrative_projection_count: int = 0
+    narrative_retrieval_need_count: int = 0
+    narrative_evidence_ref_count: int = 0
+    narrative_evidence_coverage: float = 0.0
+    warning_count: int = 0
+    report: dict = Field(default_factory=dict)
+    created_at: str = ""

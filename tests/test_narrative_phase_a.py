@@ -283,6 +283,7 @@ def test_context_shadow_report_is_metadata_only(tmp_path, monkeypatch):
 
     dumped = report.model_dump()
     assert report.content_included is False
+    assert report.audit_id
     assert report.llm_calls is False
     assert report.default_generation_prompt_changed is False
     assert report.legacy["section_count"] >= 1
@@ -290,4 +291,12 @@ def test_context_shadow_report_is_metadata_only(tmp_path, monkeypatch):
     assert "legacy_estimated_tokens" in report.comparison
     assert "evidence_text" not in str(dumped)
     assert content not in str(dumped)
+    audits = db.fetch_all(
+        "SELECT * FROM narrative_context_shadow_audits WHERE novel_id = ?",
+        (novel_id,),
+    )
+    assert len(audits) == 1
+    assert audits[0]["id"] == report.audit_id
+    assert "evidence_text" not in audits[0]["report_json"]
+    assert content not in audits[0]["report_json"]
     _reset_db_connection(db)

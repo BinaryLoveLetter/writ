@@ -186,6 +186,7 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         )
         assert context_shadow_resp.status_code == 200
         context_shadow = context_shadow_resp.json()["data"]
+        assert context_shadow["audit_id"]
         assert context_shadow["content_included"] is False
         assert context_shadow["llm_calls"] is False
         assert context_shadow["default_generation_prompt_changed"] is False
@@ -193,6 +194,16 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         shadow_text = json.dumps(context_shadow, ensure_ascii=False)
         assert "evidence_text" not in shadow_text
         assert "林测试走进山门" not in shadow_text
+
+        shadow_audits_resp = client.get(f"/api/novels/{novel_id}/narrative-context-shadow/audits?limit=5")
+        assert shadow_audits_resp.status_code == 200
+        shadow_audits = shadow_audits_resp.json()["data"]
+        assert shadow_audits["content_included"] is False
+        assert len(shadow_audits["audits"]) == 1
+        assert shadow_audits["audits"][0]["id"] == context_shadow["audit_id"]
+        audits_text = json.dumps(shadow_audits, ensure_ascii=False)
+        assert "evidence_text" not in audits_text
+        assert "林测试走进山门" not in audits_text
 
         next_actions_resp = client.get(f"/api/novels/{novel_id}/next-actions")
         assert next_actions_resp.status_code == 200

@@ -1714,3 +1714,15 @@
 - Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\shadow_compare.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 10 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 20 tests.
 - Current position: Phase C has preview plus shadow diagnostics. Next recommended step is adding a persisted metadata-only shadow audit row/table or task event, so long generation drills can compare context health over many chapters without exposing manuscript content.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added persisted metadata-only Narrative OS context shadow audits.
+- Added `narrative_context_shadow_audits` plus indexes and migration v19.
+- Added `shadow_audit_store.py` to save and list shadow comparison audit rows.
+- `GET /api/novels/{novel_id}/narrative-context-shadow` now persists each report and returns an `audit_id`.
+- Added `GET /api/novels/{novel_id}/narrative-context-shadow/audits` to review recent audit history for long-run context health tracking.
+- Audit rows store only aggregate metrics and a metadata-only report JSON: estimated tokens, section counts, projection counts, retrieval need counts, evidence ref counts, evidence coverage, warning counts, and guard flags.
+- Verification: `python -m py_compile web\database.py web\api\services\narrative\contracts.py web\api\services\narrative\shadow_audit_store.py web\api\services\narrative\shadow_compare.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 10 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 20 tests.
+- Current position: Phase C now has preview, shadow comparison, and persisted metadata audit history. Next recommended step is a bounded long-run audit drill that runs shadow audits across a chapter range and reports coverage/token trends without calling LLM.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
