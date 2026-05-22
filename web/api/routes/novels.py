@@ -254,6 +254,26 @@ def get_novel_narrative_context_preview(
     return {"success": True, "data": preview.model_dump()}
 
 
+@router.get("/{novel_id}/narrative-context-shadow")
+async def get_novel_narrative_context_shadow(
+    novel_id: str,
+    chapter_number: Optional[int] = None,
+    evidence_limit: int = 8,
+) -> Dict[str, Any]:
+    """Return metadata-only legacy-vs-Narrative context comparison."""
+    from web.api.services.narrative.shadow_compare import build_context_shadow_report
+
+    try:
+        report = await build_context_shadow_report(
+            novel_id,
+            chapter_number=chapter_number,
+            evidence_limit=evidence_limit,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Novel not found") from exc
+    return {"success": True, "data": report.model_dump()}
+
+
 @router.get("/{novel_id}/next-actions")
 def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
     """Return deterministic next best actions for the Web writing workflow."""

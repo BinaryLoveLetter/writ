@@ -116,3 +116,15 @@ class NarrativeContextPack(BaseModel):
     sections: dict = Field(default_factory=dict)
     evidence_refs: list[ContextEvidenceRef] = Field(default_factory=list)
     guards: dict = Field(default_factory=dict)
+
+
+class NarrativeContextShadowReport(BaseModel):
+    novel_id: str
+    target_chapter: int
+    content_included: bool = False
+    llm_calls: bool = False
+    default_generation_prompt_changed: bool = False
+    legacy: dict = Field(default_factory=dict)
+    narrative: dict = Field(default_factory=dict)
+    comparison: dict = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)

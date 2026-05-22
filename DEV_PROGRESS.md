@@ -1703,3 +1703,14 @@
 - Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\query_planner.py web\api\services\narrative\context_pack.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 9 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 19 tests.
 - Current position: Phase C preview is in place but not wired into generation. Next recommended step is a shadow comparison path that builds both legacy context and Narrative OS preview for the same chapter, records metadata-only size/coverage diagnostics, and still keeps `NARRATIVE_OS_USE_CONTEXT_PACK` off by default.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added Narrative OS context shadow comparison.
+- Added `shadow_compare.py`, which builds the legacy longform memory context and Narrative OS context preview for the same target chapter, then returns metadata-only size and coverage diagnostics.
+- Added `GET /api/novels/{novel_id}/narrative-context-shadow`, with optional `chapter_number` and bounded `evidence_limit`.
+- The shadow report includes legacy section counts, estimated legacy tokens, Narrative OS projection count, retrieval need count, evidence ref count, evidence coverage, and guard flags.
+- The report does not return legacy context bodies, full chapter text, full evidence text, prompt content, provider payloads, or secrets; it also does not call an LLM and does not change the default generation prompt.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\shadow_compare.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 10 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 20 tests.
+- Current position: Phase C has preview plus shadow diagnostics. Next recommended step is adding a persisted metadata-only shadow audit row/table or task event, so long generation drills can compare context health over many chapters without exposing manuscript content.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, database files, logs, or private values were recorded.

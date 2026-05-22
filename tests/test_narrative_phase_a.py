@@ -1,5 +1,6 @@
 import uuid
 
+import asyncio
 import pytest
 
 from web.api.services.chapter_engine import ChapterGenerationEngine
@@ -263,4 +264,30 @@ def test_narrative_context_preview_returns_plan_and_evidence_refs(tmp_path, monk
     assert "evidence_text" not in str(dumped)
     assert "full_source_text_included" in dumped["guards"]
     assert all(ref.preview for ref in preview.evidence_refs)
+    _reset_db_connection(db)
+
+
+def test_context_shadow_report_is_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+    _insert_character(db, novel_id, "Hero")
+
+    content = "Hero \u5f97\u5230 \u7389\u724c.\n\nThe \u7389\u724c \u4f3c\u4e4e \u6697\u85cf \u795e\u79d8 clue."
+    index_saved_chapter(novel_id, 1, content)
+
+    from web.api.services.narrative.shadow_compare import build_context_shadow_report
+
+    report = asyncio.run(
+        build_context_shadow_report(novel_id, chapter_number=2, evidence_limit=3)
+    )
+
+    dumped = report.model_dump()
+    assert report.content_included is False
+    assert report.llm_calls is False
+    assert report.default_generation_prompt_changed is False
+    assert report.legacy["section_count"] >= 1
+    assert report.narrative["evidence_ref_count"] >= 1
+    assert "legacy_estimated_tokens" in report.comparison
+    assert "evidence_text" not in str(dumped)
+    assert content not in str(dumped)
     _reset_db_connection(db)

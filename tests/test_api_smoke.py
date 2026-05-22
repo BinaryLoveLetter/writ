@@ -181,6 +181,19 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         assert "query_plan" in context_preview
         assert "evidence_text" not in json.dumps(context_preview, ensure_ascii=False)
 
+        context_shadow_resp = client.get(
+            f"/api/novels/{novel_id}/narrative-context-shadow?chapter_number=2&evidence_limit=2"
+        )
+        assert context_shadow_resp.status_code == 200
+        context_shadow = context_shadow_resp.json()["data"]
+        assert context_shadow["content_included"] is False
+        assert context_shadow["llm_calls"] is False
+        assert context_shadow["default_generation_prompt_changed"] is False
+        assert "legacy_estimated_tokens" in context_shadow["comparison"]
+        shadow_text = json.dumps(context_shadow, ensure_ascii=False)
+        assert "evidence_text" not in shadow_text
+        assert "林测试走进山门" not in shadow_text
+
         next_actions_resp = client.get(f"/api/novels/{novel_id}/next-actions")
         assert next_actions_resp.status_code == 200
         next_actions_data = next_actions_resp.json()["data"]
