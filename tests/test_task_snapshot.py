@@ -590,9 +590,11 @@ async def test_operations_summary_aggregates_task_readiness_and_semantic_metadat
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.routes import generator
     from web.api.services import vector_search
+    from web.api.services.narrative import prompt_preview
 
     novel_id = str(uuid.uuid4())
     manuscript_text = "operations summary must not leak manuscript content"
+    narrative_secret_text = "narrative context must not leak prompt text"
     db.execute_query(
         """INSERT INTO novels (id, title, target_chapters, chapter_length)
            VALUES (?, ?, ?, ?)""",
@@ -642,6 +644,34 @@ async def test_operations_summary_aggregates_task_readiness_and_semantic_metadat
         },
     )
 
+    class FakeReadiness:
+        ready = False
+        decision = "blocked"
+        summary = {
+            "audit_count": 0,
+            "chapter_count": 0,
+            "avg_evidence_coverage": 0,
+            "narrative_to_legacy_token_ratio": 0,
+            "total_warnings": 0,
+        }
+        blockers = [{"code": "audit_count.low", "message": narrative_secret_text}]
+        warnings = []
+
+    class FakePromptPreview:
+        readiness = FakeReadiness()
+        enabled_for_generation = False
+        summary = {
+            "status": "blocked",
+            "section_count": 0,
+            "estimated_total_tokens": 0,
+        }
+
+    monkeypatch.setattr(
+        prompt_preview,
+        "build_prompt_assembly_preview",
+        lambda novel_id: FakePromptPreview(),
+    )
+
     response = await generator.get_operations_summary(novel_id=novel_id, limit=10, event_limit=10)
     payload = json.dumps(response, ensure_ascii=False)
     data = response["data"]
@@ -655,12 +685,17 @@ async def test_operations_summary_aggregates_task_readiness_and_semantic_metadat
     assert data["publish_readiness"]["content_included"] is False
     assert data["semantic_dependency_health"]["status"] == "degraded"
     assert data["semantic_dependency_health"]["total_vectors"] == 38120
-    assert data["summary"]["manual_action_count"] >= 3
+    assert data["narrative_context"]["status"] == "blocked"
+    assert data["narrative_context"]["content_included"] is False
+    assert data["summary"]["narrative_context_status"] == "blocked"
+    assert data["summary"]["manual_action_count"] >= 4
     assert "inspect_background_tasks" in action_codes
     assert "review_publish_readiness" in action_codes
     assert "repair_semantic_retrieval_dependencies" in action_codes
+    assert "review_narrative_context_readiness" in action_codes
     assert data["safeguards"]["metadata_only"] is True
     assert manuscript_text not in payload
+    assert narrative_secret_text not in payload
     assert "operations-token" not in payload
     assert "should not be returned" not in payload
 

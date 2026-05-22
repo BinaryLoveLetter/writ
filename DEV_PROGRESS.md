@@ -1770,3 +1770,13 @@
 - Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\prompt_preview.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 14 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 24 tests.
 - Current position: Phase C now supports metadata-only prompt assembly preview without touching generation. Next recommended step is integrating this readiness/preview status into an existing diagnostics surface or task operations summary, still without switching `NARRATIVE_OS_USE_CONTEXT_PACK`.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Integrated Narrative OS context readiness into the existing metadata-only operations summary.
+- `build_operations_summary()` now includes a `narrative_context` block with readiness status, audit summary, prompt preview metadata, blocker/warning counts, and safe routes.
+- Operations manual actions now include `review_narrative_context_readiness` when Narrative OS context-pack readiness is blocked or unavailable.
+- The operations summary remains metadata-only and does not build/return prompt text, manuscript content, evidence text, provider payloads, or secrets; it still does not enable `NARRATIVE_OS_USE_CONTEXT_PACK`.
+- Verification: `python -m py_compile web\api\services\task_snapshot.py tests\test_task_snapshot.py` passed; `pytest -q tests/test_task_snapshot.py::test_operations_summary_aggregates_task_readiness_and_semantic_metadata_only` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 14 tests; `pytest -q tests/test_task_snapshot.py tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 31 tests.
+- Current position: Phase C status is now visible through the product operations API. Next recommended step is optional frontend rendering in `ProductWorkspace` for `narrative_context_status`, keeping it compact and metadata-only.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.

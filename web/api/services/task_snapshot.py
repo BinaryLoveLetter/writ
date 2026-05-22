@@ -222,14 +222,21 @@ async def build_operations_summary(
     )
     publish_readiness = _operations_publish_readiness(novel_id)
     semantic_health = _operations_semantic_health()
-    manual_actions = _operations_manual_actions(task_monitor, publish_readiness, semantic_health)
-    health = _operations_health(task_monitor, publish_readiness, semantic_health, manual_actions)
+    narrative_context = _operations_narrative_context(novel_id)
+    manual_actions = _operations_manual_actions(
+        task_monitor,
+        publish_readiness,
+        semantic_health,
+        narrative_context,
+    )
+    health = _operations_health(task_monitor, publish_readiness, semantic_health, narrative_context, manual_actions)
 
     return {
         "health": health,
         "task_monitor": task_monitor,
         "publish_readiness": publish_readiness,
         "semantic_dependency_health": semantic_health,
+        "narrative_context": narrative_context,
         "manual_actions": manual_actions,
         "summary": {
             "health_level": health["level"],
@@ -237,6 +244,7 @@ async def build_operations_summary(
             "task_health_level": (task_monitor.get("health") or {}).get("level", "unknown"),
             "readiness_status": publish_readiness.get("status"),
             "semantic_status": semantic_health.get("status"),
+            "narrative_context_status": narrative_context.get("status"),
             "content_included": False,
         },
         "filters": {
@@ -710,10 +718,72 @@ def _operations_semantic_health() -> dict[str, Any]:
         }
 
 
+def _operations_narrative_context(novel_id: str | None) -> dict[str, Any]:
+    if not novel_id:
+        return {
+            "checked": False,
+            "status": "not_selected",
+            "ready": None,
+            "decision": "",
+            "routes": {},
+            "content_included": False,
+        }
+    try:
+        from web.api.services.narrative.prompt_preview import build_prompt_assembly_preview
+
+        preview = build_prompt_assembly_preview(novel_id)
+        readiness = preview.readiness
+        status = "ready" if readiness.ready else "blocked"
+        if preview.summary.get("status") == "preview_only" and not preview.enabled_for_generation:
+            status = "preview_ready"
+        return {
+            "checked": True,
+            "status": status,
+            "ready": bool(readiness.ready),
+            "decision": readiness.decision,
+            "audit_summary": {
+                "audit_count": readiness.summary.get("audit_count"),
+                "chapter_count": readiness.summary.get("chapter_count"),
+                "avg_evidence_coverage": readiness.summary.get("avg_evidence_coverage"),
+                "narrative_to_legacy_token_ratio": readiness.summary.get("narrative_to_legacy_token_ratio"),
+                "total_warnings": readiness.summary.get("total_warnings"),
+            },
+            "prompt_preview": {
+                "status": preview.summary.get("status"),
+                "section_count": preview.summary.get("section_count", 0),
+                "estimated_total_tokens": preview.summary.get("estimated_total_tokens", 0),
+                "enabled_for_generation": preview.enabled_for_generation,
+            },
+            "blocker_count": len(readiness.blockers),
+            "warning_count": len(readiness.warnings),
+            "routes": {
+                "readiness": f"/api/novels/{novel_id}/narrative-context-pack-readiness",
+                "prompt_preview": f"/api/novels/{novel_id}/narrative-prompt-assembly-preview",
+                "trend": f"/api/novels/{novel_id}/narrative-context-shadow/trend",
+                "drill": f"/api/novels/{novel_id}/narrative-context-shadow/drill",
+            },
+            "content_included": False,
+        }
+    except Exception as exc:
+        return {
+            "checked": False,
+            "status": "unavailable",
+            "ready": None,
+            "decision": "",
+            "error_type": type(exc).__name__,
+            "error_message": _safe_text(exc),
+            "routes": {
+                "readiness": f"/api/novels/{novel_id}/narrative-context-pack-readiness",
+            },
+            "content_included": False,
+        }
+
+
 def _operations_manual_actions(
     task_monitor: dict[str, Any],
     publish_readiness: dict[str, Any],
     semantic_health: dict[str, Any],
+    narrative_context: dict[str, Any],
 ) -> list[dict[str, Any]]:
     actions: list[dict[str, Any]] = []
     task_summary = task_monitor.get("summary") or {}
@@ -765,6 +835,20 @@ def _operations_manual_actions(
             }
         )
 
+    if narrative_context.get("status") in {"blocked", "unavailable"}:
+        actions.append(
+            {
+                "code": "review_narrative_context_readiness",
+                "severity": "warning",
+                "reason": narrative_context.get("decision") or narrative_context.get("status") or "",
+                "counts": {
+                    "blockers": _safe_int(narrative_context.get("blocker_count")),
+                    "warnings": _safe_int(narrative_context.get("warning_count")),
+                },
+                "route": (narrative_context.get("routes") or {}).get("readiness") or "",
+            }
+        )
+
     return actions[:8]
 
 
@@ -772,6 +856,7 @@ def _operations_health(
     task_monitor: dict[str, Any],
     publish_readiness: dict[str, Any],
     semantic_health: dict[str, Any],
+    narrative_context: dict[str, Any],
     manual_actions: list[dict[str, Any]],
 ) -> dict[str, str]:
     if any(action.get("severity") == "error" for action in manual_actions):
@@ -792,7 +877,11 @@ def _operations_health(
             "label": "运行中",
             "message": "后台任务正在运行，暂无阻断项",
         }
-    if publish_readiness.get("status") == "passed" and semantic_health.get("status") == "ready":
+    if (
+        publish_readiness.get("status") == "passed"
+        and semantic_health.get("status") == "ready"
+        and narrative_context.get("status") in {"preview_ready", "ready", "not_selected"}
+    ):
         return {
             "level": "ok",
             "label": "稳定",
