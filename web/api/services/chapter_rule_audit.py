@@ -130,52 +130,15 @@ def rule_based_audit(content: str, context: dict[str, Any]) -> list[dict[str, An
 
 
 def audit_dual_style_consistency(content: str, context: dict[str, Any]) -> list[dict[str, Any]]:
-    """纪实模式双文体一致性审计（正文白描 + 结尾拟人暗喻）
+    """传统文学书模式结尾文体一致性审计（保留接口，实质审计交给 LLM 自检）
 
-    仅当 novel.ending_style 非空（纪实模式）时进行实质审计，
-    网文模式 ending_style 为空直接返回空列表，零影响。
+    设计说明：
+    - ending_style 为空（网文模式）直接返回空列表，零影响。
+    - ending_style 非空（传统文学书模式）也返回空列表。
+      原因：用户自由描述文体（如"古典白话章回体""红楼梦式婉约"
+      "三国演义式宏大叙事"等），确定性规则无法判断 LLM 是否
+      执行了用户描述的文体——这类语义级判断应交给 AI 自检
+      （_ai_self_check）而非规则审计。
+    - 保留函数签名与调用链路，避免影响 rule_based_audit 的 try/except 调用。
     """
-    issues: list[dict[str, Any]] = []
-
-    novel = context.get("novel", {})
-    if not isinstance(novel, dict):
-        return issues
-    ending_style = novel.get("ending_style", "") or ""
-    if not ending_style:
-        return issues  # 网文模式不审计
-
-    # 检查1：结尾段落疑似人物描写（纪实模式结尾必须无一字写人，用万物拟人暗喻）
-    last_200 = content[-200:] if len(content) >= 200 else content
-    person_markers = ["他", "她", "我", "你", "他们", "她们", "说道", "心想", "走过", "看着", "笑了", "哭了"]
-    person_hits = [m for m in person_markers if m in last_200]
-    if person_hits:
-        issues.append({
-            "type": "ending_style_violation",
-            "severity": "warning",
-            "description": f"结尾段落疑似包含人物描写（{','.join(person_hits[:3])}），纪实模式结尾必须无一字写人，用万物拟人暗喻",
-            "evidence": last_200[:100],
-        })
-
-    # 检查2：正文疑似AI痕迹词（纪实模式禁止）
-    ai_traces = ["心中一紧", "嘴角微微上扬", "深吸一口气", "不由得", "喃喃自语", "眼眶微红", "心头一震"]
-    ai_hits = [w for w in ai_traces if w in content]
-    if ai_hits:
-        issues.append({
-            "type": "ending_style_violation",
-            "severity": "warning",
-            "description": f"正文疑似AI痕迹词（{','.join(ai_hits[:3])}），纪实模式禁止",
-            "evidence": ai_hits[0],
-        })
-
-    # 检查3：正文疑似文艺化修辞（纪实模式禁止抒情议论）
-    literary_markers = ["仿佛", "宛如", "犹如", "不禁", "油然而生", "百感交集", "感慨万千"]
-    literary_hits = [m for m in literary_markers if m in content]
-    if literary_hits:
-        issues.append({
-            "type": "ending_style_violation",
-            "severity": "warning",
-            "description": f"正文疑似文艺化修辞（{','.join(literary_hits[:3])}），纪实模式禁止抒情议论",
-            "evidence": literary_hits[0],
-        })
-
-    return issues
+    return []

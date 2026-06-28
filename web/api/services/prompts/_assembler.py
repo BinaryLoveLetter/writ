@@ -109,15 +109,22 @@ class PromptAssembler:
         if custom_rules:
             style_injection += f"\n## 用户自定义创作规则\n{custom_rules}\n"
 
-        # 纪实模式结尾文体锁死（ending_style 非空且在预设里才注入，网文模式 ending_style 为空不注入）
+        # 传统文学书模式结尾文体（ending_style 非空=传统文学书模式，空=网文模式走原逻辑）
+        # 用户自由描述文体，LLM 理解执行，系统不固定死具体文体规则
         ending_style_injection = ""
-        if ending_style and ending_style in WRITING_STYLE_PRESETS:
-            esp = WRITING_STYLE_PRESETS[ending_style]
-            ending_style_injection = f"\n## ⚠️ 结尾文体锁死指令（{esp['label']}）\n"
-            ending_style_injection += f"**文体描述**：{esp['description']}\n"
-            ending_style_injection += f"**文体特点**：{'、'.join(esp['features'])}\n"
-            ending_style_injection += f"**文体指导**：{esp['prompt_modifiers']}\n"
-            ending_style_injection += "⚠️ 本指令为纪实模式结尾文体，每章结尾必须严格执行，不可省略。\n"
+        if ending_style:
+            if ending_style in WRITING_STYLE_PRESETS:
+                # 命中预设：用预设完整描述（label/description/features/prompt_modifiers）
+                esp = WRITING_STYLE_PRESETS[ending_style]
+                ending_style_injection = f"\n## ⚠️ 结尾文体指令（{esp['label']}）\n"
+                ending_style_injection += f"**文体描述**：{esp['description']}\n"
+                ending_style_injection += f"**文体特点**：{'、'.join(esp['features'])}\n"
+                ending_style_injection += f"**文体指导**：{esp['prompt_modifiers']}\n"
+            else:
+                # 未命中预设：直接用用户输入作为文体描述，LLM 理解执行
+                ending_style_injection = f"\n## ⚠️ 结尾文体指令\n"
+                ending_style_injection += f"**文体描述**：{ending_style}\n"
+            ending_style_injection += "⚠️ 本指令为传统文学书模式结尾文体，每章结尾必须严格执行，不可省略。\n"
 
         style_anchor = ""
         style_reminder = ""

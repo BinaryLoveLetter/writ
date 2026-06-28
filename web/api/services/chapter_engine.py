@@ -792,24 +792,22 @@ class ChapterGenerationEngine:
         rhythm_type = context.get('rhythm_type', 'transition')
         last_500 = existing_content[-500:] if len(existing_content) > 500 else existing_content
 
-        # 纪实模式结尾文体（ending_style 非空=纪实模式，空=网文模式走原逻辑）
+        # 传统文学书模式结尾文体（ending_style 非空=传统文学书模式，空=网文模式走原逻辑）
         ending_style = ''
         novel_ctx = context.get('novel', {})
         if isinstance(novel_ctx, dict):
             ending_style = novel_ctx.get('ending_style', '') or ''
 
         if ending_style:
-            # 纪实模式：正文白描 + 结尾拟人暗喻
+            # 传统文学书模式：续写遵循用户描述的文体，LLM 理解执行，系统不固定死具体文体
             prompt = f"""请续写以下章节内容。当前章节字数不足，需要再写约{needed}字。
 
-**重要规则（纪实模式）**：
+**重要规则（传统文学书模式）**：
 1. 必须从上文最后一个场景自然延续，不能重复已写内容
 2. 续写部分必须推进剧情，不能只是情绪渲染
-3. 正文必须百分百生活化真实案例，无滤镜不文艺不讲理只记录，禁止抒情议论，禁止道德结论
-4. 上帝视角俯瞰，不评判任何人
+3. **严格遵循用户指定的结尾文体**：{ending_style}
+4. 节奏类型：{rhythm_type}，续写要符合该节奏的情绪曲线
 5. 禁止使用AI痕迹词（心中一紧、嘴角微微上扬、深吸一口气等）
-6. **若续写至章尾，必须用万物拟人暗喻收束**：无一字写人，用万物拟人暗喻，冷感留白，暗讽混沌无善恶，升维到生命哲学层面
-7. 节奏类型：{rhythm_type}，续写要符合该节奏的情绪曲线
 
 **上文末尾**：
 {last_500}

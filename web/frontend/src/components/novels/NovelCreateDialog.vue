@@ -47,16 +47,15 @@
     </div>
 
     <div class="form-group">
-      <label>结尾文体（纪实模式开关）</label>
-      <select
+      <label>结尾文体（传统文学书模式开关）</label>
+      <textarea
         :value="createForm.ending_style"
         class="input-gothic"
         data-testid="create-novel-ending-style"
-        @change="updateCreateField('ending_style', $event.target.value)"
-      >
-        <option value="">默认（网文模式）</option>
-        <option value="万物拟人暗喻">万物拟人暗喻（纪实模式）</option>
-      </select>
+        rows="3"
+        placeholder="留空=网文模式（走原逻辑）。非空=传统文学书模式，请用自然语言描述你想要的文体风格（如：古典白话章回体、红楼梦式婉约、三国演义式宏大叙事等），LLM 会理解并执行，每章结尾按此文体收束。"
+        @input="updateCreateField('ending_style', $event.target.value)"
+      ></textarea>
     </div>
 
     <NovelVariantSelector
