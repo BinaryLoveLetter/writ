@@ -125,12 +125,24 @@ async def get_quick_setup(genre: str):
     style_genre_map = {
         "玄幻": "热血爽文", "仙侠": "唯美文艺", "都市": "沉稳厚黑",
         "悬疑": "硬核写实", "言情": "唯美文艺", "末世": "暗黑压抑",
-        "科幻": "硬核写实", "无限流": "热血爽文"
+        "科幻": "硬核写实", "无限流": "热血爽文", "纪实": "纪实白描"
     }
     recommended_style = style_genre_map.get(detected, "热血爽文")
-    
+
+    structure_genre_map = {"纪实": "七卷编年"}
+    recommended_structure = structure_genre_map.get(detected, "三幕式")
+
+    thrill_genre_map = {"纪实": "纪实舒缓"}
+    recommended_thrill = thrill_genre_map.get(detected, "标准节奏")
+
+    quality_genre_map = {"纪实": "纪实严格"}
+    recommended_quality = quality_genre_map.get(detected, "标准模式")
+
+    volume_genre_map = {"纪实": "纪实七卷本"}
+    recommended_volume = volume_genre_map.get(detected, "中篇(50章)")
+
     ws = WORLD_SETTING_TEMPLATES.get(detected, {})
-    
+
     return {
         "success": True,
         "data": {
@@ -143,6 +155,6 @@ async def get_quick_setup(genre: str):
             "recommended_plot_structure": recommended_structure,
             "recommended_thrill_density": recommended_thrill,
             "recommended_quality_threshold": recommended_quality,
-            "recommended_volume_preset": "中篇(50章)"
+            "recommended_volume_preset": recommended_volume
         }
     }

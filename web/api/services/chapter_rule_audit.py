@@ -82,7 +82,32 @@ def rule_based_audit(content: str, context: dict[str, Any]) -> list[dict[str, An
             "severity": "warning",
             "description": f"章节字数过少：{len(content)}字",
             "evidence": f"{len(content)}字",
-        })
+            })
+
+    try:
+        from web.api.services.story_scale_quality_audit import audit_story_scale_quality
+        issues.extend(audit_story_scale_quality(content, context))
+    except Exception as e:
+        logger = __import__("logging").getLogger(__name__)
+        logger.warning(f"篇幅分型质量审稿跳过: {e}")
+
+    try:
+        from web.api.services.qidian_publish_audit import audit_qidian_publish_risk
+        chapter_number = context.get("chapter_number")
+        title = context.get("chapter_title", "")
+        if not title and isinstance(context.get("outline"), dict):
+            title = context["outline"].get("title", "")
+        issues.extend(
+            audit_qidian_publish_risk(
+                content,
+                context,
+                chapter_number=chapter_number if isinstance(chapter_number, int) else None,
+                title=title,
+            )
+        )
+    except Exception as e:
+        logger = __import__("logging").getLogger(__name__)
+        logger.warning(f"起点发布风险审计跳过: {e}")
 
     meta_leak_patterns = ["```", "```json", "作为AI", "作为人工智能", "以上是", "以下是生成"]
     for p in meta_leak_patterns:
@@ -93,5 +118,64 @@ def rule_based_audit(content: str, context: dict[str, Any]) -> list[dict[str, An
                 "description": f"元信息泄露：内容中包含'{p}'",
                 "evidence": p,
             })
+
+    # 纪实模式双文体审计（ending_style 非空才调用，网文模式跳过）
+    try:
+        issues.extend(audit_dual_style_consistency(content, context))
+    except Exception as e:
+        logger = __import__("logging").getLogger(__name__)
+        logger.warning(f"双文体审计跳过: {e}")
+
+    return issues
+
+
+def audit_dual_style_consistency(content: str, context: dict[str, Any]) -> list[dict[str, Any]]:
+    """纪实模式双文体一致性审计（正文白描 + 结尾拟人暗喻）
+
+    仅当 novel.ending_style 非空（纪实模式）时进行实质审计，
+    网文模式 ending_style 为空直接返回空列表，零影响。
+    """
+    issues: list[dict[str, Any]] = []
+
+    novel = context.get("novel", {})
+    if not isinstance(novel, dict):
+        return issues
+    ending_style = novel.get("ending_style", "") or ""
+    if not ending_style:
+        return issues  # 网文模式不审计
+
+    # 检查1：结尾段落疑似人物描写（纪实模式结尾必须无一字写人，用万物拟人暗喻）
+    last_200 = content[-200:] if len(content) >= 200 else content
+    person_markers = ["他", "她", "我", "你", "他们", "她们", "说道", "心想", "走过", "看着", "笑了", "哭了"]
+    person_hits = [m for m in person_markers if m in last_200]
+    if person_hits:
+        issues.append({
+            "type": "ending_style_violation",
+            "severity": "warning",
+            "description": f"结尾段落疑似包含人物描写（{','.join(person_hits[:3])}），纪实模式结尾必须无一字写人，用万物拟人暗喻",
+            "evidence": last_200[:100],
+        })
+
+    # 检查2：正文疑似AI痕迹词（纪实模式禁止）
+    ai_traces = ["心中一紧", "嘴角微微上扬", "深吸一口气", "不由得", "喃喃自语", "眼眶微红", "心头一震"]
+    ai_hits = [w for w in ai_traces if w in content]
+    if ai_hits:
+        issues.append({
+            "type": "ending_style_violation",
+            "severity": "warning",
+            "description": f"正文疑似AI痕迹词（{','.join(ai_hits[:3])}），纪实模式禁止",
+            "evidence": ai_hits[0],
+        })
+
+    # 检查3：正文疑似文艺化修辞（纪实模式禁止抒情议论）
+    literary_markers = ["仿佛", "宛如", "犹如", "不禁", "油然而生", "百感交集", "感慨万千"]
+    literary_hits = [m for m in literary_markers if m in content]
+    if literary_hits:
+        issues.append({
+            "type": "ending_style_violation",
+            "severity": "warning",
+            "description": f"正文疑似文艺化修辞（{','.join(literary_hits[:3])}），纪实模式禁止抒情议论",
+            "evidence": literary_hits[0],
+        })
 
     return issues

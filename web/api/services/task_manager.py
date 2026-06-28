@@ -335,6 +335,7 @@ class BackgroundTaskManager:
                         "chapter_completed",
                         chapter_number=chapter_num,
                         message=f"第{chapter_num}章生成完成。",
+                        payload=self._chapter_completed_payload(result),
                     )
                 else:
                     total_failed += 1
@@ -429,6 +430,7 @@ class BackgroundTaskManager:
                     "chapter_completed",
                     chapter_number=chapter_num,
                     message=f"第{chapter_num}章生成完成。",
+                    payload=self._chapter_completed_payload(result),
                 )
             else:
                 total_failed += 1
@@ -515,6 +517,7 @@ class BackgroundTaskManager:
                         "chapter_completed",
                         chapter_number=chapter_num,
                         message=f"第{chapter_num}章生成完成。",
+                        payload=self._chapter_completed_payload(result),
                     )
                 else:
                     await progress_tracker.update_progress(
@@ -639,10 +642,15 @@ class BackgroundTaskManager:
                 cursor = conn.cursor()
                 for vol in volumes:
                     vol_id = str(uuid.uuid4())
+                    # 纪实七卷本支撑：core_positioning/story_types/volume_theme 用 getattr 兜底，
+                    # 老调用方传 dict 或无此字段的 VolumeConfig 时回退空字符串，网文卷不受影响
+                    core_positioning = getattr(vol, 'core_positioning', '') or ''
+                    story_types = getattr(vol, 'story_types', '') or ''
+                    volume_theme = getattr(vol, 'volume_theme', '') or ''
                     cursor.execute("""
-                        INSERT OR REPLACE INTO volumes (id, novel_id, volume_number, title, outline, start_chapter, end_chapter)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """, (vol_id, novel_id, vol.volume_number, vol.title, vol.outline, vol.start_chapter, vol.end_chapter))
+                        INSERT OR REPLACE INTO volumes (id, novel_id, volume_number, title, outline, start_chapter, end_chapter, core_positioning, story_types, volume_theme)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (vol_id, novel_id, vol.volume_number, vol.title, vol.outline, vol.start_chapter, vol.end_chapter, core_positioning, story_types, volume_theme))
         except Exception as e:
             logger.error(f"保存卷信息失败: {e}")
 
@@ -765,6 +773,17 @@ class BackgroundTaskManager:
             logger.warning(f"记录生成任务事件失败: {task_id} {event_type} {exc}")
 
     @staticmethod
+    def _chapter_completed_payload(result: Dict) -> Dict:
+        payload: Dict = {}
+        story_scale_quality = result.get("story_scale_quality") if result else None
+        if story_scale_quality:
+            payload["story_scale_quality"] = story_scale_quality
+        publish_compliance = result.get("publish_compliance") if result else None
+        if publish_compliance:
+            payload["publish_compliance"] = publish_compliance
+        return payload
+
+    @staticmethod
     def _classify_error(error: BaseException) -> str:
         text = str(error).lower()
         if isinstance(error, asyncio.TimeoutError) or "timeout" in text or "超时" in text:
@@ -871,6 +890,17 @@ class BackgroundTaskManager:
         current_chapter = progress.current_chapter or 0
         total_chapters = progress.total_chapters or 0
         status = progress.status.value if hasattr(progress.status, 'value') else str(progress.status)
+        story_scale_health_check = None
+        try:
+            from web.api.services.story_scale_health_schedule import build_story_scale_health_schedule
+            story_scale_health_check = build_story_scale_health_schedule(
+                current_chapter=current_chapter or 1,
+                total_chapters=total_chapters or 1,
+                long_serial_mode=bool(getattr(config, "long_serial_mode", False)),
+                volumes=list(getattr(config, "volumes", []) or []),
+            )
+        except Exception as exc:
+            logger.warning(f"生成阶段体检调度建议失败: {task_id} {exc}")
 
         phase_label_map = {
             "prepare_context": "准备上下文",
@@ -885,6 +915,7 @@ class BackgroundTaskManager:
         error_summary = None
         retry_count = 0
         quality_score = None
+        phase_review_gate = None
 
         if novel_id:
             from web.api.services.chapter_task_registry import ChapterTaskRegistry
@@ -972,6 +1003,137 @@ class BackgroundTaskManager:
             if not lifecycle:
                 phases = [{"phase": ph, "label": phase_label_map[ph], "status": "pending"} for ph in phase_order]
 
+        recent_events = []
+        try:
+            recent_events = self._task_store.list_events(task_id, limit=20)
+        except Exception as exc:
+            logger.warning(f"读取生成任务事件失败: {task_id} {exc}")
+
+        try:
+            phase_review_completed = None
+            task_started = None
+            for event in recent_events:
+                event_type = event.get("event_type")
+                if event_type == "phase_review_completed" and not phase_review_completed:
+                    phase_review_completed = event
+                elif event_type == "task_started" and not task_started:
+                    task_started = event
+
+            if phase_review_completed:
+                payload = phase_review_completed.get("payload") or {}
+                completed_ids = payload.get("completed_item_ids") or []
+                phase_review_gate = {
+                    "status": "released",
+                    "label": "阶段复核已完成，已放行下一批",
+                    "message": "阶段闸门已通过，后端已允许继续扩大下一批。",
+                    "start_chapter": int(payload.get("start_chapter") or 0),
+                    "end_chapter": int(payload.get("end_chapter") or 0),
+                    "completed": True,
+                    "released": True,
+                    "required": False,
+                    "completed_count": len(completed_ids) if isinstance(completed_ids, list) else 0,
+                    "required_count": int(payload.get("required_count") or 5),
+                    "completed_item_ids": completed_ids if isinstance(completed_ids, list) else [],
+                    "event_created_at": phase_review_completed.get("created_at") or "",
+                    "content_included": False,
+                    "llm_calls": False,
+                }
+            elif task_started:
+                payload = task_started.get("payload") or {}
+                try:
+                    start_chapter = int(payload.get("start_chapter") or 1)
+                except (TypeError, ValueError):
+                    start_chapter = 1
+                try:
+                    end_chapter = int(payload.get("total_chapters") or total_chapters or current_chapter or 0)
+                except (TypeError, ValueError):
+                    end_chapter = int(total_chapters or current_chapter or 0)
+                try:
+                    chapter_length = int(
+                        payload.get("chapter_length")
+                        or getattr(config, "chapter_length", 3000)
+                        or 3000
+                    )
+                except (TypeError, ValueError):
+                    chapter_length = 3000
+                try:
+                    target_total_chapters = max(
+                        end_chapter,
+                        int(getattr(config, "total_chapters", None) or total_chapters or end_chapter or 1),
+                    )
+                except (TypeError, ValueError):
+                    target_total_chapters = max(end_chapter, int(total_chapters or end_chapter or 1))
+                long_serial_mode = bool(
+                    payload.get("long_serial_mode", getattr(config, "long_serial_mode", False))
+                )
+                from web.api.services.generation_run_strategy import build_generation_run_strategy
+
+                strategy = build_generation_run_strategy(
+                    total_chapters=target_total_chapters,
+                    written_chapters=min(max(end_chapter, 0), max(target_total_chapters, 1)),
+                    chapter_length=chapter_length,
+                    long_serial_mode=long_serial_mode,
+                )
+                manual_review_every = int(strategy.get("manual_review_every_chapters") or 0)
+                terminal = status in {"completed", "completed_with_issues", "failed", "cancelled"}
+                phase_gate_due = (
+                    terminal
+                    and strategy.get("mode") in {"long_form", "mega_serial"}
+                    and manual_review_every > 0
+                    and end_chapter > 0
+                    and end_chapter < target_total_chapters
+                    and end_chapter % manual_review_every == 0
+                )
+                if phase_gate_due:
+                    phase_review_gate = {
+                        "status": "pending",
+                        "label": "待阶段复核",
+                        "message": "已到达阶段闸门，需完成人物状态、伏笔债务、主线漂移、失败恢复和发布合规复核。",
+                        "start_chapter": start_chapter,
+                        "end_chapter": end_chapter,
+                        "completed": False,
+                        "released": False,
+                        "required": True,
+                        "completed_count": 0,
+                        "required_count": 5,
+                        "completed_item_ids": [],
+                        "event_created_at": "",
+                        "content_included": False,
+                        "llm_calls": False,
+                    }
+        except Exception as exc:
+            logger.warning(f"读取阶段复核闸门状态失败: {task_id} {exc}")
+
+        story_scale_quality_events = []
+        try:
+            for event in recent_events:
+                payload = event.get("payload") or {}
+                story_scale_quality = payload.get("story_scale_quality") or {}
+                warning_count = int(story_scale_quality.get("warning_count") or 0)
+                if warning_count <= 0:
+                    continue
+                story_scale_quality_events.append({
+                    "chapter_number": event.get("chapter_number"),
+                    "mode": story_scale_quality.get("mode", ""),
+                    "label": story_scale_quality.get("label", ""),
+                    "stage": story_scale_quality.get("stage", ""),
+                    "warning_count": warning_count,
+                    "issues": [
+                        {
+                            "type": issue.get("type", ""),
+                            "severity": issue.get("severity", "warning"),
+                            "description": issue.get("description", ""),
+                            "suggestion": issue.get("suggestion", ""),
+                        }
+                        for issue in list(story_scale_quality.get("issues") or [])[:3]
+                        if isinstance(issue, dict)
+                    ],
+                })
+                if len(story_scale_quality_events) >= 5:
+                    break
+        except Exception as exc:
+            logger.warning(f"读取分型质量事件失败: {task_id} {exc}")
+
         return {
             "task_id": task_id,
             "status": status,
@@ -983,6 +1145,9 @@ class BackgroundTaskManager:
             "quality_score": quality_score,
             "error_summary": error_summary,
             "phases": phases,
+            "story_scale_quality_events": story_scale_quality_events,
+            "story_scale_health_check": story_scale_health_check,
+            "phase_review_gate": phase_review_gate,
         }
 
     def _task_reliability_fields(self, task_id: str, progress: Optional[TaskProgress], status: str) -> Dict:

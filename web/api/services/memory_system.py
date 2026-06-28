@@ -261,6 +261,7 @@ class NovelMemorySystem:
             character_matrix["characters"].append({
                 "name": c.get('name', ''),
                 "role": c.get('role', c.get('type', '')),
+                "gender": c.get('gender', ''),  # 纪实模式男女对半采样支撑，网文角色为空不影响
                 "current_power": c.get('power_level', ''),
                 "location": "",
                 "key_relationships": {},

@@ -47,6 +47,10 @@ from web.api.services.chapter_lifecycle_tracker import ChapterLifecycleTracker
 logger = logging.getLogger(__name__)
 
 
+class PublishGateBlockedError(RuntimeError):
+    """起点发布严格闸门阻断。"""
+
+
 class ChapterGenerationEngine:
     """章节生成引擎"""
     
@@ -310,6 +314,31 @@ class ChapterGenerationEngine:
             except Exception as e:
                 logger.warning(f"桥段复读检测异常: {e}")
 
+        from web.api.services.chapter_context_pack import build_story_scale_context_pack
+        context_pack = build_story_scale_context_pack(
+            context,
+            chapter_number=chapter_number,
+            chapter_length=self.config.chapter_length,
+            strict_publish_gate=getattr(self.config, "strict_publish_gate", False),
+            long_serial_mode=getattr(self.config, "long_serial_mode", False),
+        )
+        context["story_scale_context_pack"] = context_pack["pack_text"]
+        context["story_scale_context_pack_meta"] = {
+            "mode": context_pack["mode"],
+            "label": context_pack["label"],
+            "stage": context_pack["stage"],
+            "char_count": context_pack["char_count"],
+            "total_chapters": context_pack["total_chapters"],
+        }
+        if getattr(self.config, "long_serial_mode", False):
+            context["long_serial_context_pack"] = context_pack["pack_text"]
+            context["long_serial_context_pack_meta"] = context["story_scale_context_pack_meta"]
+        logger.info(
+            f"[Lifecycle:{task_id}] 篇幅感知上下文包已构建: "
+            f"mode={context_pack['mode']}, stage={context_pack['stage']}, "
+            f"chars={context_pack['char_count']}"
+        )
+
         return context, rhythm_type
 
     async def _phase_generate(
@@ -352,7 +381,49 @@ class ChapterGenerationEngine:
         if not content:
             return None
 
-        rule_issues = self._rule_based_audit(content, context)
+        audit_context = dict(context)
+        audit_context["chapter_number"] = chapter_data.get("chapter_number")
+        audit_context["chapter_title"] = chapter_data.get("title", "")
+        rule_issues = self._rule_based_audit(content, audit_context)
+        story_scale_issues = [
+            i for i in rule_issues
+            if i.get("category") == "story_scale_quality"
+        ]
+        story_scale_meta = (
+            audit_context.get("story_scale_context_pack_meta")
+            or audit_context.get("long_serial_context_pack_meta")
+            or {}
+        )
+        chapter_data["story_scale_quality"] = {
+            "mode": story_scale_meta.get("mode", ""),
+            "label": story_scale_meta.get("label", ""),
+            "stage": story_scale_meta.get("stage", ""),
+            "warning_count": len(story_scale_issues),
+            "issues": [
+                {
+                    "type": issue.get("type", ""),
+                    "severity": issue.get("severity", "warning"),
+                    "description": issue.get("description", ""),
+                    "suggestion": issue.get("suggestion", ""),
+                }
+                for issue in story_scale_issues[:5]
+            ],
+        }
+        qidian_issues = [
+            i for i in rule_issues
+            if str(i.get("type", "")).startswith("qidian_")
+        ]
+        try:
+            from web.api.services.qidian_publish_audit import summarize_qidian_publish_risk
+            publish_compliance = summarize_qidian_publish_risk(qidian_issues)
+            chapter_data["publish_compliance"] = publish_compliance
+        except Exception as e:
+            logger.warning(f"[Lifecycle:{task_id}] 起点发布风险汇总跳过: {e}")
+            publish_compliance = {"status": "REVIEW"}
+        publish_gate_blocked = (
+            getattr(self.config, "strict_publish_gate", False)
+            and publish_compliance.get("status") == "BLOCKED"
+        )
         critical_rule_issues = [i for i in rule_issues if i.get('severity') == 'critical']
         if critical_rule_issues and self.config.auto_retry and retry < self.config.max_retries:
             feedback = "【章末规则审查发现严重问题】\n"
@@ -364,6 +435,8 @@ class ChapterGenerationEngine:
                 f"[Lifecycle:{task_id}] 规则审查发现{len(critical_rule_issues)}个严重问题，触发retry: {issue_types}"
             )
             return feedback
+        if publish_gate_blocked:
+            raise PublishGateBlockedError("起点发布闸门阻断：高危发布风险未通过")
         elif critical_rule_issues:
             issue_types = ", ".join(str(i.get("type", "")) for i in critical_rule_issues if i.get("type"))
             logger.warning(
@@ -504,6 +577,12 @@ class ChapterGenerationEngine:
 
         if self_check_result:
             result["self_check"] = self_check_result
+
+        if chapter_data.get("publish_compliance"):
+            result["publish_compliance"] = chapter_data["publish_compliance"]
+
+        if chapter_data.get("story_scale_quality"):
+            result["story_scale_quality"] = chapter_data["story_scale_quality"]
 
         return result
     
@@ -713,7 +792,32 @@ class ChapterGenerationEngine:
         rhythm_type = context.get('rhythm_type', 'transition')
         last_500 = existing_content[-500:] if len(existing_content) > 500 else existing_content
 
-        prompt = f"""请续写以下章节内容。当前章节字数不足，需要再写约{needed}字。
+        # 纪实模式结尾文体（ending_style 非空=纪实模式，空=网文模式走原逻辑）
+        ending_style = ''
+        novel_ctx = context.get('novel', {})
+        if isinstance(novel_ctx, dict):
+            ending_style = novel_ctx.get('ending_style', '') or ''
+
+        if ending_style:
+            # 纪实模式：正文白描 + 结尾拟人暗喻
+            prompt = f"""请续写以下章节内容。当前章节字数不足，需要再写约{needed}字。
+
+**重要规则（纪实模式）**：
+1. 必须从上文最后一个场景自然延续，不能重复已写内容
+2. 续写部分必须推进剧情，不能只是情绪渲染
+3. 正文必须百分百生活化真实案例，无滤镜不文艺不讲理只记录，禁止抒情议论，禁止道德结论
+4. 上帝视角俯瞰，不评判任何人
+5. 禁止使用AI痕迹词（心中一紧、嘴角微微上扬、深吸一口气等）
+6. **若续写至章尾，必须用万物拟人暗喻收束**：无一字写人，用万物拟人暗喻，冷感留白，暗讽混沌无善恶，升维到生命哲学层面
+7. 节奏类型：{rhythm_type}，续写要符合该节奏的情绪曲线
+
+**上文末尾**：
+{last_500}
+
+请直接续写正文，不要加标题或分隔符："""
+        else:
+            # 网文模式（原逻辑，保持不变）
+            prompt = f"""请续写以下章节内容。当前章节字数不足，需要再写约{needed}字。
 
 **重要规则**：
 1. 必须从上文最后一个场景自然延续，不能重复已写内容
@@ -761,6 +865,18 @@ class ChapterGenerationEngine:
             if context.get('volume_info'):
                 vol = context['volume_info']
                 volume_context = f"\n【当前卷信息】\n卷名：{vol.get('title', '')}\n卷大纲：{vol.get('outline', '')}\n"
+                # 纪实模式：卷级结构化设定（3字段非空才拼，网文卷为空字符串走原逻辑）
+                core_pos = vol.get('core_positioning', '') or ''
+                story_types = vol.get('story_types', '') or ''
+                vol_theme = vol.get('volume_theme', '') or ''
+                if core_pos or story_types or vol_theme:
+                    volume_context += "\n【卷级结构化设定（纪实模式专用）】\n"
+                    if core_pos:
+                        volume_context += f"卷定位：{core_pos}\n"
+                    if story_types:
+                        volume_context += f"案例类型：{story_types}\n"
+                    if vol_theme:
+                        volume_context += f"卷主旨：{vol_theme}\n"
             
             if context.get('volume_summary'):
                 volume_context += f"\n【上一卷摘要】\n{context['volume_summary']}\n"
@@ -802,11 +918,23 @@ class ChapterGenerationEngine:
             
             foreshadowing_reminder = context.get('foreshadowing_reminder', '')
             character_states = context.get('character_states_text', '')
+            main_promise_check = context.get('main_promise_check', '')
+            story_scale_context_pack = (
+                context.get('story_scale_context_pack', '')
+                or context.get('long_serial_context_pack', '')
+            )
+            if story_scale_context_pack:
+                main_promise_check = (
+                    story_scale_context_pack
+                    + ("\n\n" + main_promise_check if main_promise_check else "")
+                )
             
             writing_style = context['novel'].get('writing_style', '')
             custom_rules = context['novel'].get('custom_rules', '')
             thrill_density = context['novel'].get('thrill_density', '')
-            
+            # 纪实模式结尾文体（ending_style 非空=纪实模式隐式开关，空=网文模式走原逻辑）
+            ending_style = context['novel'].get('ending_style', '') or ''
+
             assembled = PromptAssembler.assemble_chapter_prompt(
                 chapter_num=chapter_number,
                 chapter_title=chapter_title,
@@ -830,10 +958,11 @@ class ChapterGenerationEngine:
                 compact_memory=context.get('compact_memory', ''),
                 resource_constraints=context.get('resource_constraints', ''),
                 emotional_direction=context.get('author_intent_injection', '') + context.get('emotional_direction', ''),
-                main_promise_check=context.get('main_promise_check', ''),
+                main_promise_check=main_promise_check,
                 world_setting_enhanced=context.get('world_setting_enhanced', ''),
                 plot_repetition_warning=context.get('plot_repetition_warning', ''),
-                style_anchor_from_prev=style_anchor_from_prev
+                style_anchor_from_prev=style_anchor_from_prev,
+                ending_style=ending_style
             )
             
             prompt = assembled['full_prompt']
@@ -879,7 +1008,8 @@ class ChapterGenerationEngine:
                 "title": title,
                 "content": content,
                 "word_count": word_count,
-                "tokens_used": tokens_used
+                "tokens_used": tokens_used,
+                "chapter_number": chapter_number
             }
         
         except Exception as e:
@@ -1538,13 +1668,28 @@ class ChapterGenerationEngine:
             for ch in chapters:
                 content_preview = ch['content'][:500] if ch['content'] else ''
                 chapter_summaries.append(f"第{ch['chapter_number']}章《{ch['title']}》：{content_preview}...")
-            
+
+            # 纪实模式：卷级结构化设定（3字段非空才拼，网文卷为空字符串走原逻辑）
+            vol_dict = dict(volume)
+            core_pos = vol_dict.get('core_positioning', '') or ''
+            story_types = vol_dict.get('story_types', '') or ''
+            vol_theme = vol_dict.get('volume_theme', '') or ''
+            structured_block = ""
+            if core_pos or story_types or vol_theme:
+                structured_block = "\n卷级结构化设定：\n"
+                if core_pos:
+                    structured_block += f"卷定位：{core_pos}\n"
+                if story_types:
+                    structured_block += f"案例类型：{story_types}\n"
+                if vol_theme:
+                    structured_block += f"卷主旨：{vol_theme}\n"
+
             llm_client = self.llm_router.get_client("context_hygiene")
-            
+
             summary = await llm_client.async_generate_text(
                 prompt=f"""请为以下卷的所有章节生成一份简洁的卷级摘要（不超过800字），概括主要剧情发展、角色变化和关键事件：
 
-卷名：{volume['title']}
+卷名：{volume['title']}{structured_block}
 章节内容：
 {chr(10).join(chapter_summaries)}
 

@@ -8,6 +8,10 @@ from typing import Any
 def format_character_info(character: dict[str, Any]) -> str:
     parts = [f"- {character.get('name', '未知')}"]
 
+    # 纪实模式性别（男女对半采样支撑，gender 非空才输出，网文角色为空不影响）
+    if character.get("gender"):
+        parts.append(f"  性别：{character['gender']}")
+
     if character.get("personality"):
         parts.append(f"  性格：{character['personality']}")
     if character.get("description"):

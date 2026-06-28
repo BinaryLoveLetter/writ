@@ -55,7 +55,8 @@ class PromptAssembler:
         main_promise_check: str = "",
         world_setting_enhanced: str = "",
         plot_repetition_warning: str = "",
-        style_anchor_from_prev: str = ""
+        style_anchor_from_prev: str = "",
+        ending_style: str = ""
     ) -> dict:
         """
         组装章节生成Prompt
@@ -107,6 +108,16 @@ class PromptAssembler:
         
         if custom_rules:
             style_injection += f"\n## 用户自定义创作规则\n{custom_rules}\n"
+
+        # 纪实模式结尾文体锁死（ending_style 非空且在预设里才注入，网文模式 ending_style 为空不注入）
+        ending_style_injection = ""
+        if ending_style and ending_style in WRITING_STYLE_PRESETS:
+            esp = WRITING_STYLE_PRESETS[ending_style]
+            ending_style_injection = f"\n## ⚠️ 结尾文体锁死指令（{esp['label']}）\n"
+            ending_style_injection += f"**文体描述**：{esp['description']}\n"
+            ending_style_injection += f"**文体特点**：{'、'.join(esp['features'])}\n"
+            ending_style_injection += f"**文体指导**：{esp['prompt_modifiers']}\n"
+            ending_style_injection += "⚠️ 本指令为纪实模式结尾文体，每章结尾必须严格执行，不可省略。\n"
 
         style_anchor = ""
         style_reminder = ""
@@ -162,7 +173,8 @@ class PromptAssembler:
             rhythm_template=rhythm_template,
             self_check_rules=self_check_rules,
             word_count=word_count,
-            compact_memory=compact_memory
+            compact_memory=compact_memory,
+            ending_style_injection=ending_style_injection
         )
 
         full_prompt = CHAPTER_STATIC_PREFIX + CACHE_BOUNDARY + dynamic_zone

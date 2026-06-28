@@ -137,16 +137,22 @@ class VolumeConfig(BaseModel):
     outline: str = ""
     start_chapter: int = 0
     end_chapter: int = 0
+    # 纪实七卷本支撑：卷级结构化设定（网文卷默认空，不影响原逻辑）
+    core_positioning: str = ""
+    story_types: str = ""
+    volume_theme: str = ""
 
 
 class GenerationConfig(BaseModel):
     """生成配置"""
     novel_id: str
-    total_chapters: int = Field(ge=1, le=1000, description="总章节数")
+    total_chapters: int = Field(ge=1, le=5000, description="总章节数")
     chapter_length: int = Field(ge=1000, le=10000, default=3000, description="每章字数")
     creativity: float = Field(ge=0, le=1, default=0.7, description="创意度")
     max_concurrent: int = Field(ge=1, le=10, default=3, description="最大并发数")
     enable_quality_check: bool = Field(default=True, description="启用质量检查")
+    strict_publish_gate: bool = Field(default=False, description="启用发布前严格闸门")
+    long_serial_mode: bool = Field(default=False, description="启用千万字长篇生产模式")
     auto_retry: bool = Field(default=True, description="自动重试失败章节")
     max_retries: int = Field(ge=0, le=5, default=2, description="最大重试次数")
     api_rate_limit: int = Field(ge=1, le=100, default=10, description="API调用频率限制（每分钟）")

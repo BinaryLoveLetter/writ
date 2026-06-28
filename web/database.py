@@ -15,7 +15,17 @@ logger = logging.getLogger(__name__)
 
 import os
 _PROJECT_ROOT = Path(__file__).parent.parent.resolve()
-DB_DIR = Path(os.getenv('DB_DIR', str(_PROJECT_ROOT / 'data')))
+
+
+def _env_value(key: str, default: str) -> str:
+    raw_value = os.getenv(key, default)
+    if raw_value is None:
+        return default
+    value = str(raw_value).strip()
+    return value or default
+
+
+DB_DIR = Path(_env_value("DB_DIR", str(_PROJECT_ROOT / "data")))
 if not DB_DIR.is_absolute():
     DB_DIR = _PROJECT_ROOT / DB_DIR
 DB_PATH = DB_DIR / "novel_writer.db"
@@ -1028,6 +1038,16 @@ def _migrate_db():
                     FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
                 )""",
                 "CREATE INDEX IF NOT EXISTS idx_narrative_shadow_prompt_audits_novel ON narrative_shadow_prompt_audits(novel_id, created_at)",
+            ]),
+            # 迁移 22：volumes 表加卷级结构化设定字段（纪实七卷本支撑，网文卷字段为空不影响）
+            (22, "volumes_structured", [
+                "ALTER TABLE volumes ADD COLUMN core_positioning TEXT DEFAULT ''",
+                "ALTER TABLE volumes ADD COLUMN story_types TEXT DEFAULT ''",
+                "ALTER TABLE volumes ADD COLUMN volume_theme TEXT DEFAULT ''",
+            ]),
+            # 迁移 23：novels 表加 ending_style 字段（结尾文体，与 writing_style 对称；非空时作为纪实模式隐式开关）
+            (23, "novels_ending_style", [
+                "ALTER TABLE novels ADD COLUMN ending_style TEXT DEFAULT ''",
             ]),
         ]
 

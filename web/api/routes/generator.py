@@ -85,6 +85,10 @@ class VolumeRequest(BaseModel):
     outline: str = ""
     start_chapter: int = 0
     end_chapter: int = 0
+    # 纪实七卷本支撑：卷级结构化设定（网文卷默认空，不影响原逻辑）
+    core_positioning: str = ""
+    story_types: str = ""
+    volume_theme: str = ""
 
 
 class SaveOutlineRequest(BaseModel):
@@ -94,11 +98,14 @@ class SaveOutlineRequest(BaseModel):
 
 class StartGenerationRequest(BaseModel):
     novel_id: str
+    start_chapter: int = 1
     total_chapters: int = 50
     chapter_length: int = 3000
     creativity: float = 0.7
     max_concurrent: int = 3
     enable_quality_check: bool = True
+    strict_publish_gate: bool = False
+    long_serial_mode: bool = False
     auto_retry: bool = True
     max_retries: int = 2
     api_rate_limit: int = 10
@@ -109,6 +116,10 @@ class StartGenerationRequest(BaseModel):
     enable_volume_summary: bool = True
     checkpoint_interval: int = 5
     chapter_timeout_seconds: int = 600
+
+
+class PhaseReviewCompletionRequest(BaseModel):
+    completed_item_ids: Optional[List[str]] = None
 
 
 @router.get("/presets")
@@ -127,14 +138,20 @@ async def start_full_novel_generation(request: StartGenerationRequest):
     
     - **novel_id**: 小说ID
     - **scale**: 规模预设（short_story/novella/novel/long_novel/epic）
-    - **total_chapters**: 总章节数（1-1000）
+    - **start_chapter**: 起始章节（默认 1，用于分段试跑）
+    - **total_chapters**: 终止章节/总章节边界（普通模式 1-1000，长篇模式 1-5000）
     - **chapter_length**: 每章字数（1000-10000）
     - **sequential_generation**: 是否顺序生成（长篇推荐）
     - **volumes**: 卷/篇结构（可选）
     """
     try:
-        if request.total_chapters < 1 or request.total_chapters > 1000:
-            raise HTTPException(status_code=400, detail="章节数必须在1-1000之间")
+        from web.api.services.chapter_context_pack import max_total_chapters
+
+        max_chapters = max_total_chapters(long_serial_mode=request.long_serial_mode)
+        if request.total_chapters < 1 or request.total_chapters > max_chapters:
+            raise HTTPException(status_code=400, detail=f"章节数必须在1-{max_chapters}之间")
+        if request.start_chapter < 1 or request.start_chapter > request.total_chapters:
+            raise HTTPException(status_code=400, detail="起始章节必须在1到总章节数之间")
         
         if request.chapter_length < 1000 or request.chapter_length > 10000:
             raise HTTPException(status_code=400, detail="每章字数必须在1000-10000之间")
@@ -157,7 +174,10 @@ async def start_full_novel_generation(request: StartGenerationRequest):
                     title=v.title,
                     outline=v.outline,
                     start_chapter=v.start_chapter,
-                    end_chapter=v.end_chapter
+                    end_chapter=v.end_chapter,
+                    core_positioning=v.core_positioning,
+                    story_types=v.story_types,
+                    volume_theme=v.volume_theme
                 )
                 for v in request.volumes
             ]
@@ -165,6 +185,8 @@ async def start_full_novel_generation(request: StartGenerationRequest):
         sequential = request.sequential_generation
         if sequential is None:
             sequential = request.total_chapters > 50 or (scale is not None and scale in [NovelScale.LONG_NOVEL, NovelScale.EPIC])
+        if request.long_serial_mode:
+            sequential = True
         
         config = GenerationConfig(
             novel_id=request.novel_id,
@@ -173,6 +195,8 @@ async def start_full_novel_generation(request: StartGenerationRequest):
             creativity=request.creativity,
             max_concurrent=request.max_concurrent,
             enable_quality_check=request.enable_quality_check,
+            strict_publish_gate=request.strict_publish_gate,
+            long_serial_mode=request.long_serial_mode,
             auto_retry=request.auto_retry,
             max_retries=request.max_retries,
             api_rate_limit=request.api_rate_limit,
@@ -182,10 +206,13 @@ async def start_full_novel_generation(request: StartGenerationRequest):
             context_window=request.context_window,
             enable_volume_summary=request.enable_volume_summary,
             checkpoint_interval=request.checkpoint_interval,
-            chapter_timeout_seconds=request.chapter_timeout_seconds
+            chapter_timeout_seconds=request.chapter_timeout_seconds,
         )
         
-        task_id = await task_manager.start_full_novel_generation(config)
+        task_id = await task_manager.start_full_novel_generation(
+            config,
+            start_chapter=request.start_chapter,
+        )
         
         scale_label = SCALE_PRESETS.get(scale, {}).get('label', '自定义')
         estimated_hours = request.total_chapters * 3 / 60
@@ -196,6 +223,8 @@ async def start_full_novel_generation(request: StartGenerationRequest):
             "task_id": task_id,
             "message": f"已启动生成任务：{scale_label}，共{request.total_chapters}章",
             "scale": request.scale,
+            "start_chapter": request.start_chapter,
+            "end_chapter": request.total_chapters,
             "estimated_time": f"{estimated_hours:.1f}小时",
             "generation_mode": "分卷顺序" if volumes else ("顺序" if sequential else "并发")
         }
@@ -217,6 +246,79 @@ async def get_task_status(task_id: str):
         raise HTTPException(status_code=404, detail="任务不存在")
     
     return {"success": True, "data": status}
+
+
+@router.get("/batch-review/{task_id}")
+async def get_generation_batch_review(task_id: str):
+    """获取单个生成批次的 metadata-only 复盘摘要。"""
+    from web.api.services.generation_batch_review import build_generation_batch_review
+
+    status = await task_manager.get_task_status(task_id)
+    if not status:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    review = build_generation_batch_review(
+        task_id,
+        task_status=status,
+        task_store=task_manager._task_store,
+    )
+    return {"success": True, "data": review}
+
+
+@router.post("/batch-review/{task_id}/phase-review-complete")
+async def complete_generation_phase_review(task_id: str, request: PhaseReviewCompletionRequest):
+    """记录阶段复核清单完成结果，并返回刷新后的 metadata-only 复盘摘要。"""
+    from web.api.services.generation_batch_review import build_generation_batch_review
+
+    status = await task_manager.get_task_status(task_id)
+    if not status:
+        raise HTTPException(status_code=404, detail="任务不存在")
+
+    review = build_generation_batch_review(
+        task_id,
+        task_status=status,
+        task_store=task_manager._task_store,
+    )
+    checklist = review.get("phase_review_checklist") or {}
+    if not checklist.get("required"):
+        raise HTTPException(status_code=400, detail="当前批次不需要阶段复核")
+    if checklist.get("status") == "completed":
+        return {"success": True, "data": review}
+
+    required_ids = [
+        str(item.get("id"))
+        for item in checklist.get("items", [])
+        if item.get("required") is not False and item.get("id")
+    ]
+    completed_ids = sorted(set(request.completed_item_ids or []))
+    missing_ids = [item_id for item_id in required_ids if item_id not in completed_ids]
+    if missing_ids:
+        raise HTTPException(
+            status_code=400,
+            detail=f"阶段复核清单未完成：{', '.join(missing_ids)}",
+        )
+
+    task_manager._task_store.record_event(
+        task_id,
+        "phase_review_completed",
+        novel_id=review.get("novel_id") or status.get("novel_id"),
+        severity="info",
+        payload={
+            "start_chapter": review.get("range", {}).get("start_chapter"),
+            "end_chapter": review.get("range", {}).get("end_chapter"),
+            "completed_item_ids": completed_ids,
+            "completed_count": len(completed_ids),
+            "required_count": len(required_ids),
+            "content_included": False,
+            "llm_calls": False,
+            "secret_values_exposed": False,
+        },
+    )
+    refreshed = build_generation_batch_review(
+        task_id,
+        task_status=status,
+        task_store=task_manager._task_store,
+    )
+    return {"success": True, "data": refreshed}
 
 
 @router.post("/cancel/{task_id}")
@@ -1056,7 +1158,7 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
             style_genre_map = {
                 "玄幻": "热血爽文", "仙侠": "唯美文艺", "都市": "沉稳厚黑",
                 "悬疑": "硬核写实", "言情": "唯美文艺", "末世": "暗黑压抑",
-                "科幻": "硬核写实", "无限流": "热血爽文"
+                "科幻": "硬核写实", "无限流": "热血爽文", "纪实": "纪实白描"
             }
             writing_style = style_genre_map.get(detected_genre, "热血爽文")
 
