@@ -51,6 +51,7 @@ class NovelCreate(BaseModel):
     thrill_density: Optional[str] = ""
     quality_threshold: Optional[str] = ""
     custom_rules: Optional[str] = ""
+    ending_style: Optional[str] = ""
 
 
 class NovelUpdate(BaseModel):
@@ -68,6 +69,7 @@ class NovelUpdate(BaseModel):
     thrill_density: Optional[str] = None
     quality_threshold: Optional[str] = None
     custom_rules: Optional[str] = None
+    ending_style: Optional[str] = None
 
 
 class PublishReadinessOptions(BaseModel):
@@ -221,6 +223,28 @@ def get_novel_llm_control_report(novel_id: str) -> Dict[str, Any]:
             "warnings": warnings,
         },
     }
+
+
+@router.get("/{novel_id}/generation-readiness")
+def get_generation_readiness(
+    novel_id: str,
+    target_chapters: Optional[int] = None,
+    chapter_length: Optional[int] = None,
+    long_serial_mode: bool = False,
+) -> Dict[str, Any]:
+    """获取生成前一键预检的本地准备状态，不调用 LLM。"""
+    from web.api.services.generation_readiness import build_generation_readiness
+
+    try:
+        readiness = build_generation_readiness(
+            novel_id,
+            target_chapters=target_chapters,
+            chapter_length=chapter_length,
+            long_serial_mode=long_serial_mode,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="小说不存在") from exc
+    return {"success": True, "data": readiness}
 
 
 @router.get("/{novel_id}/narrative-diagnostics")
@@ -994,15 +1018,15 @@ async def create_novel(novel: NovelCreate):
     writing_style = novel.writing_style
     
     await async_execute_query(
-        """INSERT INTO novels 
+        """INSERT INTO novels
            (id, title, author, genre, description, target_chapters, chapter_length,
             writing_style, world_setting, plot_structure, thrill_density,
-            quality_threshold, custom_rules)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            quality_threshold, custom_rules, ending_style)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (novel_id, novel.title, novel.author, novel.genre, novel.description,
          novel.target_chapters, novel.chapter_length, writing_style, world_setting,
          novel.plot_structure, novel.thrill_density, novel.quality_threshold,
-         novel.custom_rules)
+         novel.custom_rules, novel.ending_style)
     )
     
     result = {"novel_id": novel_id, "title": novel.title, "genre": novel.genre}
@@ -1021,7 +1045,7 @@ async def update_novel(novel_id: str, novel: NovelUpdate):
         'title', 'author', 'genre', 'status', 'description',
         'target_chapters', 'chapter_length', 'writing_style',
         'world_setting', 'plot_structure', 'thrill_density',
-        'quality_threshold', 'custom_rules'
+        'quality_threshold', 'custom_rules', 'ending_style'
     ])
     updates = []
     params = []
