@@ -1,22 +1,43 @@
 @echo off
-REM 启动暗黑奢华GUI应用
+chcp 65001 >nul
 
 echo ========================================
-echo 自动化网文写作系统 - GUI版本
+echo Writ AI Novelist - GUI
 echo ========================================
 echo.
 
-REM 检查PyQt6是否安装
+if /i "%~1"=="--help" (
+  goto :HELP
+)
+if /i "%~1"=="-h" (
+  goto :HELP
+)
+if /i "%~1"=="/?" (
+  goto :HELP
+)
+goto :MAIN
+
+:HELP
+echo Usage:
+echo   start_gui.bat
+echo   start_gui.bat --help
+echo   start_gui.bat -h
+echo   start_gui.bat /?
+echo.
+echo Start the GUI client without requiring command-line arguments.
+exit /b 0
+
+:MAIN
+
 python -c "import PyQt6" >nul 2>&1
 if errorlevel 1 (
-    echo [提示] 检测到未安装GUI依赖，正在安装...
+    echo [INFO] GUI dependency not detected, installing dependencies...
     pip install -r requirements_gui.txt
     echo.
 )
 
-echo [启动] 正在启动GUI应用...
+echo [INFO] Starting GUI app...
 echo.
 
 python main_gui.py
-
 pause

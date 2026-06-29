@@ -130,6 +130,8 @@ class LiveE2E:
         profile: str = "custom",
         max_failures: int = 1,
         chapter_timeout_seconds: int = 600,
+        long_serial_mode: bool = False,
+        skip_health_check: bool = False,
     ):
         self.root_url = root_url.rstrip("/")
         self.api_url = f"{self.root_url}/api"
@@ -143,6 +145,8 @@ class LiveE2E:
         self.profile = profile
         self.max_failures = max_failures
         self.chapter_timeout_seconds = chapter_timeout_seconds
+        self.long_serial_mode = long_serial_mode
+        self.skip_health_check = skip_health_check
         self.session = requests.Session()
         self.session.trust_env = False
         self.novel_id = ""
@@ -199,7 +203,9 @@ class LiveE2E:
 
         try:
             self._check_provider()
-            self.call("GET", "/health", api=False)
+            if not self.skip_health_check:
+                self.call("GET", "/health", api=False)
+            self.call("GET", "", api=True)
             self._create_novel()
             self._create_characters()
             self._save_outlines()
@@ -317,6 +323,7 @@ class LiveE2E:
                 "enable_quality_check": False,
                 "auto_retry": False,
                 "max_retries": 0,
+                "long_serial_mode": self.long_serial_mode,
                 "api_rate_limit": 60,
                 "sequential_generation": True,
                 "context_window": 1,
@@ -482,6 +489,8 @@ class LiveE2E:
             "chapters": self.chapters,
             "chapter_length": self.chapter_length,
             "chapter_timeout_seconds": self.chapter_timeout_seconds,
+            "long_serial_mode": self.long_serial_mode,
+            "skip_health_check": self.skip_health_check,
             "token_budget": estimate_token_budget(self.chapters, self.chapter_length),
             "max_failures": self.max_failures,
             "wait_timeout_seconds": self._wait_budget_seconds(),
@@ -965,6 +974,8 @@ class LiveE2E:
             "chapters": self.chapters,
             "chapter_length": self.chapter_length,
             "chapter_timeout_seconds": self.chapter_timeout_seconds,
+            "long_serial_mode": self.long_serial_mode,
+            "skip_health_check": self.skip_health_check,
             "token_budget": estimate_token_budget(self.chapters, self.chapter_length),
             "max_failures": self.max_failures,
             "wait_timeout_seconds": self._wait_budget_seconds(),
@@ -1012,6 +1023,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Backend per-chapter generation timeout to request for this drill.",
     )
     parser.add_argument("--allow-large", action="store_true", help="Allow runs beyond the default chapter/token guardrails.")
+    parser.add_argument("--long-serial-mode", action="store_true", help="Enable long serial context-pack mode for the live drill.")
+    parser.add_argument("--skip-health-check", action="store_true", help="Skip root /health probe and rely on /api plus business endpoints.")
     parser.add_argument("--dry-run", action="store_true", help="Validate the drill plan without calling the backend or LLM.")
     parser.add_argument("--keep-data", action="store_true")
     args = parser.parse_args(argv)
@@ -1043,6 +1056,8 @@ def main(argv: list[str] | None = None) -> int:
         profile=args.profile,
         max_failures=args.max_failures,
         chapter_timeout_seconds=args.chapter_timeout_seconds,
+        long_serial_mode=args.long_serial_mode,
+        skip_health_check=args.skip_health_check,
     )
     try:
         result = runner.run()

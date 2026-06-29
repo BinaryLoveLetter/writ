@@ -40,6 +40,9 @@ def test_production_preflight_builds_expected_steps():
 
     steps = build_preflight_steps(
         port=8811,
+        host="127.0.0.1",
+        log_level="info",
+        forwarded_allow_ips="*",
         skip_frontend=True,
         skip_recovery=True,
         skip_tests=True,
@@ -50,6 +53,45 @@ def test_production_preflight_builds_expected_steps():
     assert names == ["production-config", "smoke"]
     assert "--port" in steps[-1].command
     assert "8811" in steps[-1].command
+
+
+def test_production_preflight_smoke_includes_env_parameters():
+    from scripts.production_preflight import build_preflight_steps
+
+    steps = build_preflight_steps(
+        port=8022,
+        host="0.0.0.0",
+        log_level="debug",
+        forwarded_allow_ips="127.0.0.1,10.0.0.1",
+        skip_frontend=True,
+        skip_recovery=True,
+        skip_tests=True,
+        skip_smoke=False,
+    )
+    command = steps[-1].command
+
+    assert "--host" in command
+    assert "0.0.0.0" in command
+    assert "--log-level" in command
+    assert "debug" in command
+    assert "--forwarded-allow-ips" in command
+    assert "127.0.0.1,10.0.0.1" in command
+
+
+def test_smoke_check_passes_forwarded_allow_ips_without_glob_expansion():
+    from scripts import smoke_check
+
+    command = smoke_check._build_uvicorn_command(
+        python="python",
+        host="127.0.0.1",
+        port=8795,
+        log_level="warning",
+        forwarded_allow_ips="*",
+    )
+
+    assert "--forwarded-allow-ips" not in command
+    assert "--forwarded-allow-ips=*" in command
+    assert "*" not in command
 
 
 def test_production_preflight_includes_failure_recovery_drill_by_default(monkeypatch):
@@ -85,3 +127,53 @@ def test_start_production_makes_repo_root_importable():
     from scripts import start_production
 
     assert str(start_production.ROOT) in sys.path
+
+
+def test_start_production_rejects_invalid_port(monkeypatch, capsys):
+    from scripts import start_production
+
+    monkeypatch.setenv("PORT", "70000")
+    monkeypatch.setattr(start_production.uvicorn, "run", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("should not run")))
+
+    code = start_production.main()
+    err = capsys.readouterr().err
+
+    assert code == 2
+    assert "Invalid start_production configuration" in err
+
+
+def test_start_production_normalizes_forwarded_allow_ips(monkeypatch):
+    from scripts import start_production
+
+    captured = {}
+
+    def fake_run(*args, **kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setenv("PORT", "9000")
+    monkeypatch.setenv("HOST", "127.0.0.1")
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", " 127.0.0.1, 10.0.0.1 ,, ")
+    monkeypatch.setattr(start_production.uvicorn, "run", fake_run)
+
+    code = start_production.main()
+
+    assert code == 0
+    assert captured["host"] == "127.0.0.1"
+    assert captured["port"] == 9000
+    assert captured["log_level"] == "debug"
+    assert captured["forwarded_allow_ips"] == "127.0.0.1,10.0.0.1"
+
+
+def test_start_production_rejects_invalid_log_level(monkeypatch, capsys):
+    from scripts import start_production
+
+    monkeypatch.setenv("LOG_LEVEL", "verbose")
+    monkeypatch.setenv("PORT", "9000")
+    monkeypatch.setattr(start_production.uvicorn, "run", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("should not run")))
+
+    code = start_production.main()
+    err = capsys.readouterr().err
+
+    assert code == 2
+    assert "unsupported log level" in err

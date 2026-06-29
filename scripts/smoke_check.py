@@ -9,9 +9,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import tempfile
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -21,6 +21,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
+KNOWN_LOG_LEVELS = {"critical", "error", "warning", "info", "debug", "trace", "notset"}
+
+
+def _env_value(key: str, default: str) -> str:
+    raw_value = os.environ.get(key, default)
+    if raw_value is None:
+        return default
+    value = str(raw_value).strip()
+    return value or default
 
 
 def _python_executable() -> str:
@@ -36,9 +45,68 @@ def _python_executable() -> str:
 
 def _get_json(url: str, timeout: float = 3.0) -> dict:
     request = urllib.request.Request(url, headers={"Accept": "application/json"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(request, timeout=timeout) as response:
         body = response.read().decode("utf-8")
         return json.loads(body)
+
+
+def _normalize_host(host: str) -> str:
+    if host is None:
+        raise ValueError("host is required")
+    value = str(host).strip()
+    if not value:
+        raise ValueError("host cannot be empty")
+    if any(char.isspace() for char in value):
+        raise ValueError(f"invalid host containing whitespace: {host!r}")
+    return value
+
+
+def _normalize_port(port: int) -> int:
+    if port is None:
+        raise ValueError("port is required")
+    try:
+        value = int(port)
+    except (TypeError, ValueError):
+        raise ValueError(f"invalid port: {port!r}")
+
+    if value < 1 or value > 65535:
+        raise ValueError(f"port out of range [1, 65535]: {value}")
+    return value
+
+
+def _normalize_wait_seconds(wait_seconds: int) -> int:
+    if wait_seconds is None:
+        raise ValueError("wait-seconds is required")
+    try:
+        value = int(wait_seconds)
+    except (TypeError, ValueError):
+        raise ValueError(f"invalid wait-seconds: {wait_seconds!r}")
+    if value < 1:
+        raise ValueError(f"wait-seconds must be >= 1, got {value}")
+    return value
+
+
+def _normalize_log_level(log_level: str) -> str:
+    value = str(log_level or "").strip().lower()
+    if not value:
+        return "info"
+    if value not in KNOWN_LOG_LEVELS:
+        raise ValueError(f"unsupported log level: {log_level!r}")
+    return value
+
+
+def _normalize_forwarded_allow_ips(value: str, default: str = "*") -> str:
+    cleaned = str(value or "").strip()
+    if not cleaned:
+        return default
+    if cleaned == "*":
+        return "*"
+    parts = [part.strip() for part in cleaned.split(",")]
+    parts = [part for part in parts if part]
+    if not parts:
+        return default
+    return ",".join(parts)
 
 
 def _wait_for_backend(base_url: str, seconds: int) -> tuple[bool, str]:
@@ -77,15 +145,36 @@ def _check_frontend_dist() -> None:
         raise RuntimeError("frontend build output missing: " + ", ".join(missing))
 
 
-def run_smoke(host: str, port: int, wait_seconds: int) -> int:
+def run_smoke(
+    host: str,
+    port: int,
+    wait_seconds: int,
+    log_level: str = "info",
+    forwarded_allow_ips: str = "*",
+) -> int:
+    host = _normalize_host(host)
+    port = _normalize_port(port)
+    wait_seconds = _normalize_wait_seconds(wait_seconds)
+    log_level = _normalize_log_level(log_level)
+    forwarded_allow_ips = _normalize_forwarded_allow_ips(forwarded_allow_ips)
+
     base_url = f"http://{host}:{port}"
     python = _python_executable()
     env = os.environ.copy()
-    env.setdefault("HOST", host)
-    env.setdefault("PORT", str(port))
+    env["HOST"] = host
+    env["PORT"] = str(port)
+    env["LOG_LEVEL"] = log_level
+    env["FORWARDED_ALLOW_IPS"] = forwarded_allow_ips
 
     log_dir = ROOT / ".tmp"
     log_dir.mkdir(parents=True, exist_ok=True)
+    uvicorn_command = _build_uvicorn_command(
+        python=python,
+        host=host,
+        port=port,
+        log_level=log_level,
+        forwarded_allow_ips=forwarded_allow_ips,
+    )
     with tempfile.NamedTemporaryFile(
         mode="w+",
         encoding="utf-8",
@@ -97,7 +186,7 @@ def run_smoke(host: str, port: int, wait_seconds: int) -> int:
     ) as log_file:
         log_path = Path(log_file.name)
         process = subprocess.Popen(
-            [python, "-m", "uvicorn", "web.main:app", "--host", host, "--port", str(port)],
+            uvicorn_command,
             cwd=str(ROOT),
             stdout=log_file,
             stderr=subprocess.STDOUT,
@@ -140,13 +229,57 @@ def run_smoke(host: str, port: int, wait_seconds: int) -> int:
             pass
 
 
+def _build_uvicorn_command(
+    *,
+    python: str,
+    host: str,
+    port: int,
+    log_level: str,
+    forwarded_allow_ips: str,
+) -> list[str]:
+    return [
+        python,
+        "-m",
+        "uvicorn",
+        "web.main:app",
+        "--host",
+        host,
+        "--port",
+        str(port),
+        "--log-level",
+        log_level,
+        "--proxy-headers",
+        f"--forwarded-allow-ips={forwarded_allow_ips}",
+    ]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run the local Writ smoke check.")
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--wait-seconds", type=int, default=60)
+    parser.add_argument(
+        "--log-level",
+        default=_env_value("LOG_LEVEL", "info"),
+        help="uvicorn log level (env: LOG_LEVEL)",
+    )
+    parser.add_argument(
+        "--forwarded-allow-ips",
+        default=_env_value("FORWARDED_ALLOW_IPS", "*"),
+        help="uvicorn --forwarded-allow-ips (env: FORWARDED_ALLOW_IPS)",
+    )
     args = parser.parse_args()
-    return run_smoke(args.host, args.port, args.wait_seconds)
+    try:
+        return run_smoke(
+            args.host,
+            args.port,
+            args.wait_seconds,
+            args.log_level,
+            args.forwarded_allow_ips,
+        )
+    except ValueError as exc:
+        print(f"Invalid argument: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

@@ -1,47 +1,63 @@
 @echo off
-REM 自动化网文写作系统 - Windows安装脚本
+setlocal
 
+if /i "%~1"=="--help" goto :HELP
+if /i "%~1"=="-h" goto :HELP
+if /i "%~1"=="/?" goto :HELP
+goto :MAIN
+
+:HELP
+echo Usage:
+echo   install.bat
+echo   install.bat --help
+echo   install.bat -h
+echo   install.bat /?
+echo.
+echo Install and prepare the Writ local environment.
+exit /b 0
+
+:MAIN
 echo ========================================
-echo 自动化网文写作系统安装程序
+echo Writ - Windows Installation
 echo ========================================
 echo.
 
-REM 检查Python是否安装
+REM Check Python installation
 python --version >nul 2>&1
 if errorlevel 1 (
-    echo [错误] 未检测到Python，请先安装Python 3.10+
+    echo [ERROR] Python not found. Please install Python 3.10+ first.
     pause
     exit /b 1
 )
 
-echo [1/4] 检查Python版本...
+echo [1/4] Check Python version...
 python --version
 
 echo.
-echo [2/4] 创建虚拟环境...
+echo [2/4] Create virtual environment...
 python -m venv venv
 
 echo.
-echo [3/4] 激活虚拟环境并安装依赖...
+echo [3/4] Activate virtual environment and install dependencies...
 call venv\Scripts\activate.bat
 pip install -r requirements.txt
 
 echo.
-echo [4/4] 创建配置文件...
+echo [4/4] Create config file...
 if not exist .env.local (
     copy .env.example .env.local
-    echo 已创建 .env.local，请编辑此文件填入API密钥
+    echo Created .env.local, please edit it and fill API keys.
 ) else (
-    echo .env.local 已存在，跳过创建
+    echo .env.local already exists, skipped.
 )
 
 echo.
 echo ========================================
-echo 安装完成！
+echo Installation complete.
 echo ========================================
 echo.
-echo 下一步：
-echo 1. 编辑 .env.local 文件，填入您的API密钥
-echo 2. 运行 python main.py --help 查看使用说明
+echo Next:
+echo 1. Edit .env.local and fill API keys.
+echo 2. Run python main.py --help for usage.
 echo.
 pause

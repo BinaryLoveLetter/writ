@@ -26,6 +26,9 @@ def build_preflight_steps(
     root: Path = ROOT,
     *,
     port: int = 8800,
+    host: str = "127.0.0.1",
+    log_level: str = "info",
+    forwarded_allow_ips: str = "*",
     skip_frontend: bool = False,
     skip_recovery: bool = False,
     skip_tests: bool = False,
@@ -74,7 +77,20 @@ def build_preflight_steps(
         steps.append(
             PreflightStep(
                 "smoke",
-                [python, "scripts/smoke_check.py", "--port", str(port), "--wait-seconds", "90"],
+                [
+                    python,
+                    "scripts/smoke_check.py",
+                    "--host",
+                    host,
+                    "--port",
+                    str(port),
+                    "--wait-seconds",
+                    "90",
+                    "--log-level",
+                    log_level,
+                    "--forwarded-allow-ips",
+                    forwarded_allow_ips,
+                ],
                 root,
             )
         )
@@ -101,6 +117,21 @@ def run_steps(steps: list[PreflightStep]) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run Writ production preflight checks.")
     parser.add_argument("--port", type=int, default=8800)
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("HOST", "127.0.0.1"),
+        help="Smoke host passed through to scripts/smoke_check.py (default: 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--log-level",
+        default=os.environ.get("LOG_LEVEL", "info"),
+        help="Smoke log level passed through to scripts/smoke_check.py",
+    )
+    parser.add_argument(
+        "--forwarded-allow-ips",
+        default=os.environ.get("FORWARDED_ALLOW_IPS", "*"),
+        help="Smoke forwarded allow ips passed through to scripts/smoke_check.py",
+    )
     parser.add_argument("--skip-frontend", action="store_true")
     parser.add_argument("--skip-recovery", action="store_true")
     parser.add_argument("--skip-tests", action="store_true")
@@ -110,6 +141,9 @@ def main(argv: list[str] | None = None) -> int:
         build_preflight_steps(
             ROOT,
             port=args.port,
+            host=args.host,
+            log_level=args.log_level,
+            forwarded_allow_ips=args.forwarded_allow_ips,
             skip_frontend=args.skip_frontend,
             skip_recovery=args.skip_recovery,
             skip_tests=args.skip_tests,
