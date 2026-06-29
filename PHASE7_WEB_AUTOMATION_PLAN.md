@@ -101,6 +101,6 @@
 - `pytest`
 - `npm test`
 - `npm run build`
-- `scripts/smoke_check.py`
+- `python scripts/smoke_check.py --port 8794 --wait-seconds 90 --host 127.0.0.1 --log-level info --forwarded-allow-ips "*"`
 - `npm run e2e:browser`
 - 浏览器截图复核：`.tmp\\browser-e2e-next-actions.png`

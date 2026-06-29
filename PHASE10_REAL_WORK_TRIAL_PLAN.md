@@ -49,7 +49,7 @@
 ## 4. 生产部署落地检查
 
 执行步骤：
-1. 使用模拟生产变量跑 `scripts/production_preflight.py`。
+1. 使用模拟生产变量跑 `python scripts/production_preflight.py --port 8000 --host 127.0.0.1 --log-level info --forwarded-allow-ips "*"`。
 2. 检查 `AUTH_TOKEN`、`ADMIN_TOKEN`、`ALLOWED_ORIGINS`、`DB_DIR`、HTTPS/反代、备份目录是否都在文档和手动事项中可追踪。
 3. 确认 `/health` 不暴露密钥值。
 

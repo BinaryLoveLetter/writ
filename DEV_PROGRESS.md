@@ -4,10 +4,42 @@
 
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
-- **最后更新**: 2026-05-22
-- **当前位置**: M163 ✅ Phase D operations closure completed
+- **最后更新**: 2026-06-24
+- **当前位置**: M167 ✅ 短中长与千万字分型生产流程接入
 
 ## 里程碑
+### M167: 短中长与千万字分型生产流程接入 ✅
+- **日期**: 2026-06-24
+- **摘要**: 将 M166 的“千万字长篇上下文包”升级为按篇幅自动分型的生产流程。`chapter_context_pack` 现在会根据 `total_chapters` 与 `long_serial_mode` 自动解析为 `短篇/短故事`、`中篇`、`长篇`、`千万字长篇` 四类生产画像，并分别注入不同的硬目标、禁忌和自检重点：短篇强调闭环与余味，中篇强调三幕推进与阶段兑现，长篇强调卷级主线与长期一致性，千万字强调硬连续性、伏笔台账、失败恢复和发布闸门。章节引擎从“仅长篇模式注入上下文包”改为所有篇幅均注入 `story_scale_context_pack`；前端总章节配置新增自动流程分型说明；生产协议文档从单一千万字协议升级为分型网文生产协议。
+- **修改文件**: `web/api/services/chapter_context_pack.py`, `web/api/services/chapter_engine.py`, `web/frontend/src/components/generator-config/ChapterStructureConfig.vue`, `LONGFORM_PRODUCTION_PROTOCOL.md`, `tests/test_chapter_context_pack.py`, `tests/test_chapter_task_registry.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m pytest tests/test_chapter_context_pack.py tests/test_chapter_task_registry.py tests/test_generation_resume.py -q`（38 passed）；`npm test -- src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js --run`（5 files / 6 tests passed）；`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`（PASS all gates）。
+- **自审 / 密钥**: 本轮只改本地流程分型、prompt 上下文组织、前端说明和离线测试；没有调用真实 LLM 或外部平台接口；未读取、写入或提交 API Key、`.env.local`、provider payload、数据库正文、日志或截图。
+- **提交**: 本轮提交
+
+### M166: 千万字长篇生产模式与上下文包接入 ✅
+- **日期**: 2026-06-24
+- **摘要**: 固化千万字长篇生产协议，新增 `long_serial_mode` 长篇生产模式：普通模式仍限制 `1000` 章，长篇模式允许最高 `5000` 章并强制顺序生成；新增 `chapter_context_pack` 纯本地结构化上下文包，把当前章节坐标、卷目标、主线承诺、人物状态、伏笔、资源、世界规则和重复风险注入章节生成 Prompt；前端新增“启用千万字长篇生产模式”开关并同步校验/透传；live 试写脚本新增 `--long-serial-mode` 与 `--skip-health-check`，用于在 `/health` 异常但 `/api` 可用时继续验证业务链路。顺手修复 `LongformMemoryFacade` 对旧生成链路缺失 `init_truth_files` / `build_context` 兼容方法的问题。
+- **修改文件**: `LONGFORM_PRODUCTION_PROTOCOL.md`, `web/api/services/chapter_context_pack.py`, `web/api/services/novel_generator.py`, `web/api/routes/generator.py`, `web/api/services/chapter_engine.py`, `web/api/services/narrative_memory/facade.py`, `web/frontend/src/utils/generatorConfig.js`, `web/frontend/src/utils/generatorActions.js`, `web/frontend/src/components/generator-config/GenerationBehaviorToggles.vue`, `web/frontend/src/components/generator-config/GenerationBehaviorConfig.vue`, `web/frontend/src/components/generator-config/ChapterStructureConfig.vue`, `web/frontend/src/composables/useGeneratorStartActions.js`, `scripts/live_minimax_e2e_check.py`, `scripts/self_use_live_trial.py`, `tests/test_chapter_context_pack.py`, `tests/test_chapter_task_registry.py`, `tests/test_generation_resume.py`, `tests/test_narrative_memory_facade.py`, `tests/test_live_minimax_e2e_check.py`, `tests/test_self_use_live_trial.py`, `web/frontend/src/tests/generator-action-utils.test.js`, `web/frontend/src/tests/generator-config-utils.test.js`, `web/frontend/src/tests/generator-view-config-utils.test.js`, `web/frontend/src/tests/generator-config-mount.js`, `web/frontend/src/tests/generator-config-validity-utils.test.js`, `DEV_PROGRESS.md`
+- **验证**: `python -m pytest tests/test_narrative_memory_facade.py tests/test_chapter_context_pack.py tests/test_chapter_task_registry.py tests/test_generation_resume.py tests/test_live_minimax_e2e_check.py tests/test_self_use_live_trial.py -q`（55 passed）；`npm test -- src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-config.test.js src/tests/generator.test.js --run`（6 files / 13 tests passed）；`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`（PASS all gates）。生产联调使用本机已有 LLM 配置与临时端口 `8798` 执行 `self_use_live_trial.py --long-serial-mode --skip-health-check --execute-live --confirm-live-cost`：链路成功创建测试小说、角色、大纲并启动生成，长篇上下文包成功构建并进入 Prompt，实际 LLM 生成被代理返回 `RateLimitError` 阻断，原因是 Token Plan 用量上限已达；未生成正文。三次测试小说均已确认 API 返回 `404`，对应 checkpoint、generation report 和 `.tmp` live trial 报告已删除。
+- **自审 / 密钥**: 本轮没有抄写、回显、写入或提交用户图片中的 API Key；生产联调仅读取本机既有环境配置并在日志中只输出 provider/model，不输出密钥；未提交 `.env.local`、provider payload、正文样本、数据库正文、日志或截图。
+- **提交**: 本轮提交
+
+### M165: 起点发布严格闸门接入 ✅
+- **日期**: 2026-06-24
+- **摘要**: 在既有起点发布前流程自检基础上新增 `strict_publish_gate` 开关。默认关闭以保持兼容；开启后，批量生成会在起点发布风险为 `BLOCKED` 且自动重试预算用尽时阻断该章保存并计入失败，单章生成接口在自动保存场景下跳过保存并返回明确提示。前端生成配置新增“启用起点发布严格闸门”开关，并把配置透传到后端启动参数。
+- **修改文件**: `web/api/services/novel_generator.py`, `web/api/routes/generator.py`, `web/api/services/chapter_engine.py`, `web/api/services/ai_generation.py`, `web/frontend/src/utils/generatorConfig.js`, `web/frontend/src/utils/generatorActions.js`, `web/frontend/src/components/generator-config/GenerationBehaviorToggles.vue`, `web/frontend/src/components/generator-config/GenerationBehaviorConfig.vue`, `web/frontend/src/tests/generator-action-utils.test.js`, `web/frontend/src/tests/generator-config-utils.test.js`, `web/frontend/src/tests/generator-view-config-utils.test.js`, `web/frontend/src/tests/generator-config-mount.js`, `tests/test_chapter_task_registry.py`, `tests/test_ai_generation_publish_compliance.py`, `tests/test_generation_resume.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m pytest tests/test_qidian_publish_audit.py tests/test_rule_audit.py tests/test_chapter_task_registry.py tests/test_ai_generation_publish_compliance.py tests/test_generation_resume.py -q`（44 passed）；`npm test -- src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config.test.js --run`（4 files / 5 tests passed）；`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`（PASS all gates）。
+- **自审 / 密钥**: 本轮只新增本地布尔配置、发布风险阻断分支、前端开关和离线测试；不调用真实 LLM 或外部平台接口；未读取、写入或提交 API Key、`.env.local`、数据库正文样本、日志或 provider payload。
+- **提交**: 本轮提交
+
+### M164: 起点发布前流程自检接入 ✅
+- **日期**: 2026-06-24
+- **摘要**: 将起点发布前风险检查加入生成流程：新增 `qidian_publish_audit` 纯本地检查器，覆盖首章字数、涉黄、赌博/毒品、犯罪教学、未成年人伤害、现实政治/宗教/真实人物事件与隐私号码等风险；接入 `chapter_rule_audit` 与 Web 全文生成生命周期，严重项可进入自动重试反馈；直接章节生成接口返回 `publish_compliance`，CLI 生成保存前输出风险提示。
+- **修改文件**: `web/api/services/qidian_publish_audit.py`, `web/api/services/chapter_rule_audit.py`, `web/api/services/chapter_engine.py`, `web/api/services/ai_generation.py`, `business.py`, `tests/test_qidian_publish_audit.py`, `tests/test_rule_audit.py`, `tests/test_chapter_task_registry.py`, `tests/test_ai_generation_publish_compliance.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m pytest tests/test_qidian_publish_audit.py tests/test_rule_audit.py tests/test_chapter_task_registry.py tests/test_ai_generation_publish_compliance.py -q`（22 passed）；`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`（PASS all gates）。
+- **自审 / 密钥**: 本轮只做本地规则扫描、流程接入与单测，不调用真实 LLM 或外部平台接口；未读取、写入或提交 API Key、`.env.local`、数据库正文样本、日志或 provider payload。
+- **提交**: 本轮提交
+
 ### M163: Phase D operations closure completed ✅
 - **日期**: 2026-05-22
 - **摘要**: Surfaced Narrative OS Phase D shadow prompt audit status in the existing metadata-only operations summary and Product Workspace. The workspace now shows whether the latest shadow prompt audit evidence has been saved, while the backend summary exposes latest audit metadata, trend counts, export readiness, and safe routes without manuscript text, evidence text, prompt text, provider payloads, or LLM calls. Updated the deployment runbook with the Phase D operator sequence: save go/no-go evidence first, then run/export the shadow prompt audit for human review only.
@@ -1923,3 +1955,326 @@
 - Verification: `npm test -- src/tests/narrative-diagnostics-panel.test.js --run` passed with 8 tests; `node --check web/frontend/scripts/narrative-real-smoke.mjs` passed; `npm run build` passed; a manual local browser smoke passed with backend on port 8782 and frontend on port 3181, writing `.tmp\narrative-smoke-shadow-prompt-audit.md` and `.tmp\narrative-smoke-shadow-prompt-audit.json`.
 - Current position: Phase D now has backend audit persistence/API/export plus frontend run/export controls and a real UI/API smoke. Remaining work is surfacing Phase D status in the operations workspace and documenting the Phase D operator sequence before any future shadow prompt experiment review.
 - Security note: no API keys, tokens, provider payloads, full manuscript text, full evidence text, prompt text, database files, logs, or private values were recorded. The smoke token remained local-only and was not written to tracked files.
+
+## 2026-06-24
+
+- M168：接入篇幅分型质量审稿器，把短篇/中篇/长篇/千万字的生产差异从提示词层推进到本地规则审稿层。
+- 新增 `web/api/services/story_scale_quality_audit.py`，复用现有 `resolve_story_scale_profile` 与 `story_scale_context_pack_meta`，按分型输出确定性质量风险。
+- 短篇检查重点：设定过度扩张、后段继续开坑但缺少闭环回收。
+- 中篇检查重点：中后段伏笔/线索负债过高、后段新增悬念挤压兑现空间。
+- 长篇检查重点：章节是否明显脱离当前活跃故事线，降低卷级主线漂移风险。
+- 千万字检查重点：人物状态连续性、章节尾部可追踪钩子、疑似无铺垫战力/资源变化。
+- 已接入 `web/api/services/chapter_rule_audit.py`，作为现有规则审稿的一部分返回 `category=story_scale_quality` 的 warning 级问题；默认不阻断、不破坏稳定生成路径。
+- 新增 `tests/test_story_scale_quality_audit.py`，并在 `tests/test_rule_audit.py` 增加规则审稿入口集成用例。
+- 验证：`python -m pytest tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_chapter_context_pack.py tests/test_chapter_task_registry.py -q` 通过，32 passed。
+- 验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure` 通过，PASS all gates。
+- 残留风险：验证过程中出现 `requests` 依赖版本警告，但测试与自用验证均通过，暂不判定为本次功能回归。
+- 当前推进位置：M168 已完成。下一步建议 M169：新增生成前 provider/API 可用性预检，提前识别鉴权、模型不存在、额度不足和最小 completion 失败。
+- 安全说明：未记录 API Key、token、provider payload、完整正文、提示词全文、数据库文件、日志或私有值。
+
+## 2026-06-24
+
+- M169：新增生成前 provider/API 可用性预检，避免真实生产开始后才暴露鉴权、模型、额度或网络问题。
+- 新增 `web/api/services/provider_preflight.py`，复用现有 `LLMRouter.async_generate_text()`，执行一次极小的 `OK` 连通性请求，不直接拼接 provider 接口。
+- 预检会把异常归类为 `auth_failed`、`quota_exceeded`、`model_not_found`、`rate_limited`、`timeout`、`network_error`、`unknown_provider_error` 或 `empty_response`。
+- 预检返回 `operator_message`、`retryable`、`model`、`client_type`、`has_base_url`、`parallel_enabled`、`latency_ms` 等元信息，错误提示会脱敏 API Key、Bearer token、长十六进制串等敏感片段。
+- 在 `web/api/routes/api_config.py` 新增受管理员令牌保护的 `POST /api/config/preflight`，显式调用时才消耗一次最小 provider 请求，默认不增加普通生成成本。
+- 新增 `tests/test_provider_preflight.py`，覆盖额度不足、鉴权失败脱敏、模型不存在、最小 router 调用参数和失败脱敏返回。
+- 验证：`python -m pytest tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q` 通过，6 passed。
+- 验证：`python -m pytest tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_chapter_context_pack.py tests/test_chapter_task_registry.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q` 通过，38 passed。
+- 验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure` 通过，PASS all gates。
+- 残留风险：验证过程中仍出现 `requests` 依赖版本警告，但测试和自用验证均通过，暂不判定为本次功能回归。
+- 当前推进位置：M169 已完成。下一步建议 M170：把分型质量审稿结果和 provider 预检状态展示到前端生成面板/任务详情，让用户在生成前后能直接看到风险分类。
+- 安全说明：未记录 API Key、token、provider payload、完整正文、提示词全文、数据库文件、日志或私有值。
+
+## 2026-06-24
+
+- M170：新增本地 provider/API 预检命令行入口，方便真实生成前在本机直接验证 provider 可用性。
+- 新增 `scripts/provider_preflight_check.py`，复用 `web/api/services/provider_preflight.py`，不自行读取、拼接或输出 API Key。
+- 支持 `--task-type`、`--timeout-seconds`、`--json-output`、`--allow-failure` 参数；JSON 输出只包含脱敏后的预检元信息。
+- 默认预检失败时退出码为 2，适合接入自动化流程；使用 `--allow-failure` 时可只采集报告不阻断脚本。
+- 验证：`python scripts/provider_preflight_check.py --help` 通过，仅打印帮助信息，未执行真实 provider 请求。
+- 验证：`python -m pytest tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q` 通过，6 passed。
+- 残留风险：验证过程中仍出现 `requests` 依赖版本警告，但测试通过，暂不判定为本次功能回归。
+- 当前推进位置：M170 已完成。下一步建议 M171：把分型质量审稿结果和 provider 预检状态展示到前端生成面板/任务详情。
+- 安全说明：未记录 API Key、token、provider payload、完整正文、提示词全文、数据库文件、日志或私有值。
+
+## 2026-06-24
+
+- M171：把分型质量审稿结果和 provider 预检状态接入前端可见链路。
+- 后端 `web/api/services/chapter_engine.py` 现在会在规则审稿后返回 `story_scale_quality` 摘要，包含分型 mode、label、stage、warning_count 和前 5 条脱敏问题摘要。
+- 后端 `web/api/services/task_manager.py` 现在会把 `story_scale_quality` 与 `publish_compliance` 放入 `chapter_completed` 任务事件 payload，复用现有事件表，不新增数据库结构。
+- 前端新增 `web/frontend/src/components/generator-config/ProviderPreflightPanel.vue`，在生成配置页展示“生成前 API 预检”按钮和预检结果。
+- `GeneratorConfig`、`FullNovelGeneratorSetupPanel`、`FullNovelGenerator` 与 `useGenerator` 已接通 provider 预检状态与显式触发动作；打开页面不会自动调用 provider，只有点击预检才消耗一次最小请求。
+- 新增/更新测试覆盖：分型审稿摘要挂载、provider 预检面板展示、预检事件 emit。
+- 验证：`python -m pytest tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_provider_preflight.py -q` 通过，22 passed。
+- 验证：`npm test -- src/tests/generator-config.test.js --run` 通过，1 file / 3 tests passed。
+- 验证：`python -m pytest tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q` 通过，34 passed。
+- 验证：`npm test -- src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js --run` 通过，5 files / 7 tests passed。
+- 验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure` 通过，PASS all gates。
+- 残留风险：验证过程中仍出现 `requests` 依赖版本警告，但测试和自用验证均通过，暂不判定为本次功能回归。
+- 当前推进位置：M171 已完成。下一步建议 M172：把章节完成事件中的 `story_scale_quality` 在生成进度时间线中做更清晰的风险摘要展示。
+- 安全说明：未记录 API Key、token、provider payload、完整正文、提示词全文、数据库文件、日志或私有值。
+
+## 2026-06-24
+
+- M172：把章节完成事件里的分型质量审稿结果展示到生成进度时间线。
+- 后端 `web/api/services/task_manager.py` 的 phase overview 现在会从最近任务事件中汇总最多 5 条有风险的 `story_scale_quality` 摘要，返回 `story_scale_quality_events`。
+- 前端 `web/frontend/src/utils/generationTimelineView.js` 现在会规范化 `story_scale_quality_events`。
+- 前端 `web/frontend/src/components/GenerationTimeline.vue` 新增“篇幅分型审稿摘要”区块，展示章节号、分型标签、风险数量和前 3 条问题描述。
+- 展示策略只使用事件 payload 中的脱敏摘要，不展示正文证据、完整章节内容、完整提示词或 provider payload。
+- 新增/更新测试覆盖：phase overview 汇总分型质量事件、时间线工具规范化、时间线展示风险摘要。
+- 验证：`python -m pytest tests/test_task_phase_overview.py -q` 通过，3 passed。
+- 验证：`npm test -- src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js --run` 通过，2 files / 5 tests passed。
+- 验证：`python -m pytest tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q` 通过，37 passed。
+- 验证：`npm test -- src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js --run` 通过，9 files / 15 tests passed。
+- 验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure` 通过，PASS all gates。
+- 残留风险：验证过程中仍出现 `requests` 依赖版本警告，但测试和自用验证均通过，暂不判定为本次功能回归。
+- 当前推进位置：M172 已完成。下一步建议 M173：实现按篇幅分型的阶段性体检调度建议，让短篇/中篇/长篇/千万字在不同章节节奏自动提示何时做阶段审查。
+- 安全说明：未记录 API Key、token、provider payload、完整正文、提示词全文、数据库文件、日志或私有值。
+
+## 2026-06-24
+
+- M173：实现按短篇/中篇/长篇/千万字分型的阶段性体检调度建议。
+- 新增 `web/api/services/story_scale_health_schedule.py`，复用现有篇幅分型规则，按当前章节、总章节、长篇模式和卷边界计算体检建议。
+- 体检建议包含 mode、label、cadence_label、due_now、next_check_chapter、risk_level、check_type 和 checklist。
+- 短篇：每 3 章轻体检，终局 25% 每章闭环体检。
+- 中篇：每 10 章阶段体检，三幕边界强制体检。
+- 长篇：每 25 章卷级体检，卷尾强制体检。
+- 千万字：每 50 章连续性体检，每 100 章伏笔债务体检。
+- 后端 `web/api/services/task_manager.py` 的 phase overview 现在返回 `story_scale_health_check`，前端时间线可直接展示。
+- 前端 `web/frontend/src/components/GenerationTimeline.vue` 新增“阶段体检建议”区块，展示是否当前建议体检、当前章节、下一次体检章节、检查类型和清单。
+- 前端 `web/frontend/src/utils/generationTimelineView.js` 已规范化 `story_scale_health_check`。
+- 新增 `tests/test_story_scale_health_schedule.py`，覆盖短篇终局、中篇周期、长篇卷尾、千万字高风险周期体检。
+- 验证：`python -m pytest tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py -q` 通过，8 passed。
+- 验证：`npm test -- src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js --run` 通过，2 files / 6 tests passed。
+- 验证：`python -m pytest tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q` 通过，42 passed。
+- 验证：`npm test -- src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js --run` 通过，9 files / 16 tests passed。
+- 验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure` 通过，PASS all gates。
+- 残留风险：验证过程中仍出现 `requests` 依赖版本警告，但测试和自用验证均通过，暂不判定为本次功能回归。
+- 当前推进位置：M173 已完成。下一步建议 M174：把“阶段体检建议”接入生成前计划/自检队列，让系统不仅提示体检，还能生成本地可执行的待办动作。
+- 安全说明：未记录 API Key、token、provider payload、完整正文、提示词全文、数据库文件、日志或私有值。
+
+## 2026-06-24
+
+- M174：把阶段体检建议接入生成前计划/自检队列，形成本地可执行待办动作。
+- `web/api/services/check/_planner.py` 的 `build_self_check_plan()` 现在返回 `story_scale_health` 与 `stage_health_actions`，summary 增加 `stage_health_action_count`，`needs_action` 会包含阶段体检动作。
+- `build_self_check_queue()` 支持 `action_type=run_story_scale_health_review`，返回 dry-run 的阶段体检动作；普通章节自检 items 可为空，且不触发 LLM。
+- `SelfCheckQueuePreview.vue` 展示“阶段体检待办”，包含分型标签、下一次体检章节和 checklist。
+- 后端聚焦验证：`python -m pytest tests/test_chapter_self_check_plan.py::test_self_check_plan_includes_story_scale_health_action_metadata_only tests/test_chapter_self_check_plan.py::test_self_check_queue_can_preview_stage_health_action_without_llm -q`，结果 2 passed。
+- 前端聚焦验证：`npm test -- src/tests/chapter-intervention-panel-self-check-preview.test.js --run`，结果 1 个测试文件通过。
+- 后端关联验证：`python -m pytest tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py -q`，结果 32 passed。
+- 前端关联验证：`npm test -- src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js --run`，结果 4 个测试文件、9 个测试通过。
+- M168-M174 核心回归：后端 70 passed；前端 11 个测试文件、19 个测试通过。
+- 本地自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，结果 PASS all gates。
+- 安全说明：本阶段未记录、未提交、未输出任何 API Key 字符；新增链路只传阶段体检元数据，不传正文、prompt 或 provider 敏感信息。
+- 残留风险：验证过程中仍有既有 `requests` 依赖版本提示，不影响本阶段功能结果。
+- 当前推进位置：M174 完成。下一步建议 M175：把阶段体检待办接入生成前“一键预检/准备面板”，把 provider 预检、分型体检、自检覆盖、起点审核合并成单个生产前检查视图。
+
+## 2026-06-24
+
+- M175：把 Provider/API 预检、自检覆盖、分型阶段体检、起点发布合规合并为生成前“一键预检/准备面板”。
+- 新增 `web/api/services/generation_readiness.py`，聚合生成前本地准备状态；只返回 metadata，不调用 LLM，不返回正文、prompt、provider payload 或密钥。
+- `web/api/routes/novels.py` 新增 `GET /api/novels/{novel_id}/generation-readiness`，用于前端生成配置页拉取本地准备状态。
+- 新增 `GenerationReadinessPanel.vue`，在一个面板展示 Provider/API、自检覆盖、分型阶段体检、起点发布合规和下一步动作。
+- `useGenerator.js` 新增 `runGenerationReadiness()`：先执行本地准备检查，再调用既有 `/config/preflight` 做实时 Provider/API 预检；只有用户点击按钮才会触发。
+- 替换旧的单独 Provider 预检展示为合并面板，同时保留 provider 失败分类、模型和延迟信息。
+- 后端聚焦验证：`python -m pytest tests/test_publish_readiness.py::test_generation_readiness_combines_local_gates_without_content -q`，结果 1 passed。
+- 前端聚焦验证：`npm test -- src/tests/generator-config.test.js --run`，结果 1 个测试文件、4 个测试通过。
+- 后端关联验证：`python -m pytest tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py -q`，结果 45 passed。
+- 前端关联验证：`npm test -- src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js --run`，结果 5 个测试文件、8 个测试通过。
+- M168-M175 核心回归：后端 83 passed；前端 11 个测试文件、20 个测试通过。
+- 本地自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，结果 PASS all gates。
+- 安全说明：本阶段未记录、未提交、未输出任何 API Key 字符；新接口和前端面板不返回正文证据，只展示合规风险摘要和动作元数据。
+- 残留风险：验证过程中仍有既有 `requests` 依赖版本提示，不影响本阶段功能结果。
+- 当前推进位置：M175 完成。下一步建议 M176：把“一键预检”结果与正式开始生成按钮联动，加入可配置软拦截策略：阻断项禁止直接开跑，警告项允许人工确认后继续。
+
+## 2026-06-24
+
+- M176：把生成前“一键预检”结果接入正式开始生成按钮，加入软拦截策略。
+- `useGeneratorStartActions.js` 新增可注入的 `ensureStartReadiness` 启动前守卫；实际 `/generator/start` 请求逻辑不变。
+- `useGenerator.js` 新增 `ensureGenerationReadinessBeforeStart()`：正式启动前如果未预检或 Provider/API 未通过，会自动执行一键预检。
+- 启动策略：Provider/API 预检失败直接阻止启动；本地准备状态为 `blocked` 直接阻止启动；`action_required` 或 `review` 作为警告项，需要用户确认后才允许继续。
+- 警告确认内容会汇总自检缺失/异常/低分、分型阶段体检到期、起点发布合规复核项，避免用户在千万字生产前盲开任务。
+- 前端测试补充：阻断项拦截、警告项确认后放行、警告项取消后停止、启动前自动预检调用顺序。
+- 前端聚焦验证：`npm test -- src/tests/generator.test.js --run`，结果 1 个测试文件、10 个测试通过。
+- 前端关联验证：`npm test -- src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，结果 12 个测试文件、30 个测试通过。
+- 后端关联验证：`python -m pytest tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，结果 50 passed。
+- M168-M176 核心后端回归：`python -m pytest tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，结果 83 passed。
+- 本地自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，结果 PASS all gates。
+- 安全说明：本阶段未记录、未提交、未输出任何 API Key 字符；启动前守卫只读取 readiness/provider 状态摘要，不读取或展示正文、prompt、provider payload。
+- 残留风险：验证过程中仍有既有 `requests` 依赖版本提示，不影响本阶段功能结果。
+- 当前推进位置：M176 完成。下一步建议 M177：为千万字级生产增加“长任务分段开跑策略”，按短篇/中篇/长篇/千万字分型自动建议试跑章数、批次规模、断点频率和失败停止阈值。
+
+## 2026-06-24
+
+- M177：为短篇/中篇/长篇/千万字生产增加“分段开跑策略”，并接入生成前准备面板。
+- 新增 `web/api/services/generation_run_strategy.py`，按 `short_form`、`medium_form`、`long_form`、`mega_serial` 生成本地策略建议；不调用 LLM，不读取或输出密钥。
+- 策略输出包含烟测章数、首轮试跑章数、稳定批次章数、断点间隔、人工复核间隔、失败停止阈值、预计批次数和阶段步骤。
+- `generation-readiness` 现在接收当前生成配置的 `target_chapters`、`chapter_length`、`long_serial_mode`，避免只按数据库旧目标给出过时建议。
+- 生成前准备面板新增“分段开跑策略”展示，明确首轮试跑、稳定批次、断点间隔、剩余章节、预计批次数和失败停止阈值。
+- 千万字模式策略：首轮试跑 10 章，稳定批次 30 章，断点间隔 5 章，连续失败阈值 1，并加入恢复演练步骤。
+- 后端聚焦验证：`python -m pytest tests/test_generation_run_strategy.py tests/test_publish_readiness.py::test_generation_readiness_api_returns_metadata_only_payload -q`，结果 3 passed。
+- 前端聚焦验证：`npm test -- src/tests/generator-config.test.js src/tests/generator.test.js --run`，结果 2 个测试文件、14 个测试通过。
+- 后端关联验证：`python -m pytest tests/test_generation_run_strategy.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，结果 52 passed。
+- 前端关联验证：`npm test -- src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，结果 12 个测试文件、30 个测试通过。
+- M168-M177 核心后端回归：`python -m pytest tests/test_generation_run_strategy.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，结果 85 passed。
+- 本地自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，结果 PASS all gates。
+- 安全说明：本阶段未记录、未提交、未输出任何 API Key 字符；策略和面板只处理章节数、字数、分型、批次、失败阈值等元数据。
+- 残留风险：验证过程中仍有既有 `requests` 依赖版本提示，不影响本阶段功能结果。
+- 当前推进位置：M177 完成。下一步建议 M178：把分段开跑策略从“建议”升级为“可执行启动配置”，支持一键按策略先跑 smoke/trial 批次，而不是直接启动全量章节。
+
+## 2026-06-24
+
+- M178：把分段开跑策略从“建议”升级为“可执行启动配置”，支持一键按策略启动 smoke/trial 批次。
+- `generation_run_strategy.py` 现在输出 `executable_runs`，包含 smoke 与 trial 两类可执行配置：起始章、终止章、批次章数、临时 `total_chapters`、断点间隔、顺序生成、是否千万字模式等元数据。
+- `/api/generator/start` 新增 `start_chapter` 参数，复用已有 `task_manager.start_full_novel_generation(..., start_chapter=...)` 能力；`total_chapters` 作为当前批次终止章节边界。
+- 生成启动 payload 新增 `start_chapter` 与 `checkpoint_interval`，保持原有全量启动兼容。
+- 生成前准备面板新增 smoke/trial 按钮，可从“分段开跑策略”直接发起对应分段试跑。
+- `useGenerator` 新增 `startSegmentedGeneration()`，分段启动仍复用 M176 的 readiness/provider 启动前守卫，不绕过预检。
+- 前端分段启动会清空卷配置并使用 `custom` scale，避免试跑批次误走全量分卷生成。
+- 后端聚焦验证：`python -m pytest tests/test_generation_run_strategy.py tests/test_generator_segment_start.py -q`，结果 3 passed。
+- 前端聚焦验证：`npm test -- src/tests/generator-config.test.js src/tests/generator.test.js src/tests/generator-action-utils.test.js --run`，结果 3 个测试文件、17 个测试通过。
+- 后端关联验证：`python -m pytest tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，结果 53 passed。
+- 前端关联验证：`npm test -- src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，结果 12 个测试文件、32 个测试通过。
+- M168-M178 核心后端回归：`python -m pytest tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，结果 86 passed。
+- 本地自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，结果 PASS all gates。
+- 安全说明：本阶段未记录、未提交、未输出任何 API Key 字符；新增分段配置只包含章节边界、批次、断点和模式元数据。
+- 残留风险：验证过程中仍有既有 `requests` 依赖版本提示，不影响本阶段功能结果。
+- 当前推进位置：M178 完成。下一步建议 M179：为分段试跑完成后增加“批次复盘面板”，自动汇总成功/失败章节、自检覆盖、分型质量、发布合规和是否建议扩大批次。
+
+## M179：分段试跑完成后的批次复盘面板
+- 时间：2026-06-24
+- 目标：为分段试跑完成后增加批次复盘能力，汇总成功/失败章节、自检覆盖、分型质量、发布合规，并给出是否建议扩大批次。
+- 后端：新增 `web/api/services/generation_batch_review.py`，仅聚合任务元数据、事件元数据、自检状态、分型质量摘要和发布合规摘要，不包含正文、提示词、供应商请求或密钥。
+- 接口：新增 `GET /generator/batch-review/{task_id}`，复用现有任务状态和任务事件存储，任务不存在时返回 404。
+- 前端：新增 `GenerationBatchReviewPanel.vue`，在生成结束后展示批次复盘、章节结果、自检覆盖、分型质量、发布合规和扩大批次建议；接入 `FullNovelGeneratorProgressPanel.vue`。
+- 测试：新增 `tests/test_generation_batch_review.py` 覆盖干净批次建议扩大、失败批次阻断；新增 `generation-batch-review-panel.test.js` 覆盖前端面板渲染和接口调用。
+- 验证：`python -m pytest tests/test_generation_batch_review.py -q`，2 passed。
+- 验证：`npm test -- src/tests/generation-batch-review-panel.test.js --run`，1 file passed，1 test passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，55 passed。
+- 关联验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，13 files passed，33 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，88 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M180：批次复盘一键扩大下一批
+- 时间：2026-06-24
+- 目标：将批次复盘建议升级为一键扩大下一批入口，自动带入下一段 `start_chapter` 和 `total_chapters`，保留阻断与确认机制。
+- 后端：`generation_batch_review.py` 在复盘结果中新增 `next_run`，基于目标总章数、当前批次范围和既有分段策略计算下一批配置；`total_chapters` 继续沿用现有分段启动语义，表示本次下一批的结束章节。
+- 后端：`next_run` 只返回任务元数据与启动参数，不包含正文、prompt、provider payload 或密钥；复盘未通过、目标已完成时返回不可启动原因。
+- 前端：`GenerationBatchReviewPanel.vue` 展示下一批章节范围，并新增“一键启动第 X-Y 章”按钮；按钮只在复盘允许扩大且下一批可用时启用，点击前要求人工确认。
+- 前端：`FullNovelGeneratorProgressPanel.vue` 和 `FullNovelGenerator.vue` 接通 `start-next-batch` 事件，复用现有 `startSegmentedGeneration`，不新增启动接口。
+- 生成链路：`useGenerator.js` 对分段任务启动前强制刷新 Provider/API 与本地准备检查，避免复用上一批缓存预检结论；阻断项继续阻止启动，警告项继续要求确认。
+- 测试：更新 `tests/test_generation_batch_review.py`，覆盖下一批配置计算和失败批次阻断。
+- 测试：更新 `generation-batch-review-panel.test.js`，覆盖下一批展示、确认弹窗和事件抛出。
+- 测试：更新 `generator.test.js`，覆盖分段扩大启动前刷新预检并在阻断状态下不调用 `/generator/start`。
+- 验证：`python -m pytest tests/test_generation_batch_review.py -q`，2 passed。
+- 验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js --run`，2 files passed，13 tests passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，55 passed。
+- 关联验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，13 files passed，34 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，88 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M181：批次流水线控制台
+- 时间：2026-06-24
+- 目标：增加批次流水线控制台，显示当前处于 `smoke`、`trial`、`stable_batch`、`phase_gate` 的阶段，并给出继续扩大、阶段复核或暂停修复的下一步动作。
+- 后端：`generation_batch_review.py` 在复盘结果中新增 `pipeline`，复用既有分段策略计算当前阶段、当前批次范围、阶段闸门规则和下一步动作。
+- 后端：下一步动作包含 `wait_for_completion`、`pause_for_repair`、`phase_review`、`continue_expand`、`target_complete`；失败、自检、质量和发布合规问题优先于目标完成。
+- 后端：长篇/千万字模式到达人工复核间隔时，流水线进入 `phase_gate`，复盘建议改为 `phase_gate_review`，并阻止 `next_run` 启动，避免越过阶段闸门。
+- 前端：`GenerationBatchReviewPanel.vue` 新增“批次流水线”卡片，展示当前阶段、下一步动作、动作说明和阶段复核间隔。
+- 前端：一键启动下一批现在同时要求复盘允许扩大、`next_run` 可用、且 `pipeline.next_action.start_next_batch_allowed` 未被阻断。
+- 测试：更新 `tests/test_generation_batch_review.py`，覆盖 `trial -> continue_expand`、失败批次 `pause_for_repair`、阶段闸门 `phase_gate -> phase_review`。
+- 测试：更新 `generation-batch-review-panel.test.js`，覆盖流水线展示、继续扩大事件抛出、阶段闸门禁用下一批启动。
+- 修正：聚焦验证发现失败批次覆盖目标章节时误判为 `target_complete`；已调整优先级为复盘未通过先 `pause_for_repair`。
+- 验证：`python -m pytest tests/test_generation_batch_review.py -q`，3 passed。
+- 验证：`npm test -- src/tests/generation-batch-review-panel.test.js --run`，1 file passed，2 tests passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，56 passed。
+- 关联验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，13 files passed，35 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，89 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M182：阶段闸门一键复核清单
+- 时间：2026-06-24
+- 目标：为 `phase_gate` 增加一键生成阶段复核清单，覆盖人物状态、伏笔债务、主线漂移、失败恢复、发布合规五类检查项，并要求清单完成后才允许继续扩大下一批。
+- 后端：`generation_batch_review.py` 新增 `phase_review_checklist`，仅在 `phase_gate` 阶段返回可用清单；非阶段闸门返回 `not_required`。
+- 后端：清单固定覆盖五类必检项：`character_state`、`foreshadowing_debt`、`mainline_drift`、`failure_recovery`、`publish_compliance`。
+- 后端：阶段闸门下普通 `next_run` 仍保持禁用；清单内单独返回 `next_run_after_completion`，表示人工完成清单后才能启动的下一批配置。
+- 前端：`GenerationBatchReviewPanel.vue` 在阶段闸门时显示“一键生成阶段复核清单”按钮；点击后展示五类复核项。
+- 前端：五项未全部勾选时，“完成清单并启动下一批”按钮保持禁用；全部勾选并确认后，才抛出带 `phase_review_completed: true` 的下一批启动配置。
+- 安全：阶段复核清单和下一批配置仍为本地元数据，不包含正文、prompt、provider payload 或密钥，不调用 LLM。
+- 测试：更新 `tests/test_generation_batch_review.py`，覆盖普通批次清单不需要、阶段闸门返回五类清单、清单完成后的下一批配置。
+- 测试：更新 `generation-batch-review-panel.test.js`，覆盖阶段闸门下普通启动禁用、一键生成清单、五项勾选后才允许启动。
+- 验证：`python -m pytest tests/test_generation_batch_review.py -q`，3 passed。
+- 验证：`npm test -- src/tests/generation-batch-review-panel.test.js --run`，1 file passed，2 tests passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，56 passed。
+- 关联验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，13 files passed，35 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，89 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M183：阶段复核完成事件持久化
+- 时间：2026-06-24
+- 目标：将阶段复核清单完成结果写入任务事件，刷新后仍能识别已完成阶段复核，并由后端正式放开 `next_run`。
+- 后端：`generation_batch_review.py` 新增 `phase_review_completed` 事件识别；事件匹配当前批次章节范围后，流水线 `phase_gate.completed` 置为 `true`，下一步动作切换为 `continue_expand`。
+- 后端：阶段复核完成后，`phase_review_checklist.status` 返回 `completed`，并标记已完成的五类必检项；普通 `next_run` 由后端正式放开。
+- 后端：`generator.py` 新增 `POST /generator/batch-review/{task_id}/phase-review-complete`，验证当前批次确实需要阶段复核且必检项全部完成后，写入 `phase_review_completed` 任务事件并返回刷新后的复盘。
+- 前端：`GenerationBatchReviewPanel.vue` 完成五类复核后不再只依赖本地勾选；点击启动前先提交完成接口，使用后端刷新后放开的 `next_run` 发起下一批。
+- 安全：完成事件只存章节范围、完成项 ID、完成数量和 metadata-only 标记，不存正文、prompt、provider payload 或密钥，不调用 LLM。
+- 修正：聚焦验证发现 `completion` 参数误传给 `_next_run_config`，已改为只传给阶段复核清单构建函数。
+- 测试：更新 `tests/test_generation_batch_review.py`，覆盖阶段复核完成事件写入后刷新复盘、清单已完成、流水线放行和 `next_run` 可用。
+- 测试：更新 `generation-batch-review-panel.test.js`，覆盖前端提交完成接口、提交五类 ID、后端刷新后发出下一批启动配置。
+- 验证：`python -m pytest tests/test_generation_batch_review.py -q`，3 passed。
+- 验证：`npm test -- src/tests/generation-batch-review-panel.test.js --run`，1 file passed，2 tests passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，56 passed。
+- 关联验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，13 files passed，35 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，89 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M184：阶段闸门状态接入时间线和事件摘要
+- 时间：2026-06-24
+- 目标：将批次流水线和阶段复核状态接入时间线/任务事件摘要，使用户不进入复盘面板也能看到阶段闸门待完成、已完成和已放行状态。
+- 后端：`task_manager.py` 的 `get_phase_overview` 新增 `phase_review_gate`，复用生成任务事件和分段策略判断阶段闸门状态。
+- 后端：当任务到达长篇/千万字阶段闸门且未完成阶段复核时，`phase_review_gate.status` 返回 `pending`，展示待阶段复核、章节范围和必检项数量。
+- 后端：当存在匹配当前批次范围的 `phase_review_completed` 事件时，`phase_review_gate.status` 返回 `released`，展示阶段复核已完成、已放行下一批、完成项数量和事件时间。
+- 后端：`generation_task_store.py` 的 `event_summary` 新增 `phase_review`，包含 `completed`、`completed_count`、`latest_event`、`content_included` 和 `llm_calls`。
+- 前端：`generationTimelineView.js` 归一化 `phaseReviewGate`。
+- 前端：`GenerationTimeline.vue` 在时间线中新增“阶段闸门”状态卡片，显示待复核或已放行，以及当前批次章节范围和复核项完成数。
+- 安全：时间线和事件摘要仍只返回元数据，不包含正文、prompt、provider payload 或密钥，不调用 LLM。
+- 测试：更新 `tests/test_task_phase_overview.py`，覆盖阶段闸门待复核和已放行两种状态。
+- 测试：更新 `tests/test_task_snapshot.py`，覆盖 `event_summary.phase_review` 聚合。
+- 测试：更新 `generation-timeline-utils.test.js` 和 `generation-timeline.test.js`，覆盖前端归一化、待阶段复核展示和已放行展示。
+- 验证：`python -m pytest tests/test_task_phase_overview.py tests/test_task_snapshot.py::test_generation_task_event_summary_reports_phase_review_completion -q`，6 passed。
+- 验证：`npm test -- src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js --run`，2 files passed，8 tests passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py::test_generation_task_event_summary_reports_phase_review_completion tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，62 passed。
+- 关联验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，13 files passed，37 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py::test_generation_task_event_summary_reports_phase_review_completion tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，91 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M185：生成器主操作区下一步操作中心
+- 时间：2026-06-24
+- 目标：在生成器主操作区增加下一步操作中心，汇总下一批可启动、阶段闸门待处理、失败需修复等状态，并提供对应主操作入口。
+- 前端：新增 `GenerationNextActionCenter.vue`，读取 `GET /generator/batch-review/{task_id}` 的 metadata-only 复盘结果，按优先级判断主操作。
+- 前端：主操作优先级为运行中等待、失败/阻断暂停修复、阶段闸门待处理、目标完成、下一批可启动、人工复核、等待判断。
+- 前端：当后端 `recommendation.expand_allowed`、`pipeline.next_action.start_next_batch_allowed` 和 `next_run.available` 均满足时，显示“一键启动第 X-Y 章”。
+- 前端：阶段闸门未完成时，主操作区提示进入下方批次复盘面板并点击“一键生成阶段复核清单”，不提供绕过启动。
+- 前端：`FullNovelGeneratorProgressPanel.vue` 将下一步操作中心放在时间线之后、详细复盘之前，并复用既有 `start-next-batch` 事件向上传递启动配置。
+- 安全：主操作中心只读取批次复盘元数据，不包含正文、prompt、provider payload 或密钥，不调用 LLM。
+- 测试：新增 `generation-next-action-center.test.js`，覆盖后端放行下一批时可启动、阶段闸门未完成时不可启动。
+- 验证：`npm test -- src/tests/generation-next-action-center.test.js src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js --run`，3 files passed，16 tests passed。
+- 验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py::test_generation_task_event_summary_reports_phase_review_completion -q`，9 passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py::test_generation_task_event_summary_reports_phase_review_completion tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，62 passed。
+- 关联验证：`npm test -- src/tests/generation-next-action-center.test.js src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，14 files passed，39 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py::test_generation_task_event_summary_reports_phase_review_completion tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，91 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M186：任务中心同步下一步操作状态
+
+- 目标：将生成器“下一步操作中心”的关键状态同步到任务中心列表与监控摘要，让用户不打开生成器弹窗也能看到当前任务应处理什么。
+- 后端：`task_snapshot.py` 为生成任务和低分修订批次补充 `next_action_summary`，覆盖生成中、暂停修复、阶段复核、阶段复核完成可扩批、批次复盘、修订重试、修订恢复等动作。
+- 后端：任务监控摘要复用 `next_action_summary`，新增待人工动作、可启动下一批、阶段复核计数，并把下一步动作写入关注项。
+- 前端：任务中心任务行展示“下一步”状态块，监控关注项展示相同动作标签和说明。
+- 前端：`taskCenter.js` 统一规范化任务和监控关注项的 `next_action_summary`，兼容旧响应缺字段。
+- 验证：`python -m pytest tests/test_task_snapshot.py -q`，9 passed。
+- 验证：`npm test -- src/tests/task-center-task-payload-utils.test.js --run`，2 passed。
+- 验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py -q`，17 passed。
+- 验证：`npm run build`，Vite production build passed。
+- 安全：所有新增接口字段均为元数据；未返回正文、prompt、provider payload 或 API Key。

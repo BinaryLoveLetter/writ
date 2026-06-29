@@ -46,6 +46,78 @@ python -m web.main
 .venv\Scripts\python.exe scripts\production_config_check.py
 ```
 
+本地自用的日常收口也可一键化执行（推荐）：
+
+```bash
+scripts\self_use_verification.bat
+# 或（Unix/Linux/Mac）
+scripts/self_use_verification.sh
+```
+
+日常冒烟可单独先跑一条轻量收口：
+
+```powershell
+scripts\self_use_smoke_check.bat
+# 或（Unix/Linux/Mac）
+./scripts/self_use_smoke_check.sh
+```
+
+等价于：
+
+```bash
+python scripts\smoke_check.py --host 127.0.0.1 --port 8000 --wait-seconds 60 --log-level info --forwarded-allow-ips "*"
+```
+
+等价于：
+
+```bash
+python scripts\self_use_verification.py
+```
+
+### 本地入口命令矩阵
+
+- `start_web.bat` / `start_web.bat --help` / `start_web.bat -h` / `start_web.bat /?`
+- `start_gui.bat` / `start_gui.bat --help` / `start_gui.bat -h` / `start_gui.bat /?`
+- `install.bat` / `./install.sh`（均支持 `--help`、`-h`、`/?`）
+- `build_exe.bat`（支持 `--help`、`-h`、`/?`）
+- `import_novels.bat`（可选传入目录：`import_novels.bat "D:\novel_folder"`；支持 `--help`、`-h`、`/?`）
+- `tmp_mini3.bat` / `tmp_mini3.bat --help` / `tmp_mini3.bat -h` / `tmp_mini3.bat /?`
+- `scripts\self_use_smoke_check.bat` / `./scripts/self_use_smoke_check.sh`（均支持 `--help`、`-h`、`/?`）
+- `scripts\self_use_verification.bat` / `./scripts/self_use_verification.sh`（均支持 `--help`、`-h`、`/?`）
+
+命令序列为：离线准备检查、回放复核、命令口径审计；默认包含 strict 门禁与 trial 报告模板检查。
+
+口径同步检查可执行：
+
+```bash
+python scripts/self_use_entry_matrix_check.py
+```
+
+也可以纳入一键验收链路：
+
+```bash
+python scripts/self_use_verification.py --include-entry-matrix-check
+```
+
+如果只做本次快速核验，可跳过较重步骤：
+
+```bash
+python scripts\self_use_verification.py --skip-strict --skip-audit-strict --skip-trial-report-check
+```
+
+统一收口建议（推荐执行模板）：
+
+```powershell
+# 默认：完整一键收口（建议作为常规闭环起点）
+python scripts\self_use_verification.py
+
+# 快速核验：仅保留轻量门禁
+python scripts\self_use_verification.py --skip-strict --skip-audit-strict --skip-trial-report-check
+
+# 复盘优先：含入口矩阵扫描且失败后继续执行，便于一次性补齐日志
+python scripts\self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure
+```
+
 ### Legacy：旧命令行版本（维护模式）
 
 旧 CLI 保留给本地开发、兼容和少量脚本化操作。新写作功能不再优先补齐 CLI；例如 `python main.py revise title` 仍是低优先级 legacy 缺口。

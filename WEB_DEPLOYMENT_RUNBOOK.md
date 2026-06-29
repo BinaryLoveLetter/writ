@@ -36,10 +36,16 @@ The built frontend should exist under `web\frontend\dist`.
 
 ## Preflight
 
-Run before exposing the service:
+For local self-use, run:
 
 ```powershell
-.venv\Scripts\python.exe scripts\production_config_check.py --strict
+.venv\Scripts\python.exe scripts\production_config_check.py --format json
+```
+
+For future public or shared deployment, run:
+
+```powershell
+.venv\Scripts\python.exe scripts\production_config_check.py --profile production --strict
 ```
 
 For deployment automation:
@@ -52,12 +58,16 @@ The preflight must not print secret values. Fix blockers before release.
 It also checks that `RELEASE_BASELINE.md` is present, so the deployed artifact
 keeps a reviewable snapshot of current release gates and verification results.
 
+2026-06-11 自用口径更新：默认 profile 是 `self-use`，缺少 `AUTH_TOKEN`、
+`ADMIN_TOKEN`、公网 `ALLOWED_ORIGINS`、仓库外 `DB_DIR` 不再阻断本地自用。
+这些要求只在 `--profile production --strict` 下作为发布或共享部署门槛。
+
 ## Smoke Check
 
 From the repository root:
 
 ```powershell
-.venv\Scripts\python.exe scripts\smoke_check.py --port 8795 --wait-seconds 90
+.venv\Scripts\python.exe scripts\smoke_check.py --port 8795 --wait-seconds 90 --host 127.0.0.1 --log-level info --forwarded-allow-ips "*"
 ```
 
 This validates `/health`, `/api`, and the built frontend without calling real
@@ -127,14 +137,18 @@ payloads, API keys, tokens, database files, or logs.
 ## One-Command Preflight
 
 ```powershell
-.venv\Scripts\python.exe scripts\production_preflight.py --port 8800
+.venv\Scripts\python.exe scripts\production_preflight.py --port 8800 --host 127.0.0.1 --log-level info --forwarded-allow-ips "*"
 ```
 
-This runs production config checks, backend tests, frontend build, and smoke
-check in sequence. It also runs the offline failure recovery drill and writes
-a stats-only report under `.tmp`. Use `--skip-tests`, `--skip-recovery`,
-`--skip-frontend`, or `--skip-smoke` only when that step is already covered by
-CI.
+可选参数会原样透传到 `scripts/smoke_check.py`：
+
+```powershell
+.venv\Scripts\python.exe scripts\production_preflight.py --port 8800 --host 0.0.0.0 --log-level debug --forwarded-allow-ips 127.0.0.1,10.0.0.1
+```
+
+该命令会按顺序执行生产配置检查、后端测试、前端构建与 smoke check，
+并额外运行离线故障恢复演练，报告写入 `.tmp` 的统计文件。`--skip-tests`、
+`--skip-recovery`、`--skip-frontend`、`--skip-smoke` 仅在对应步骤已被 CI 覆盖时使用。
 
 ## Runtime
 

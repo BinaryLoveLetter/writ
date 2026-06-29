@@ -3,6 +3,15 @@
 Use this before exposing the Web/API product outside a private local machine.
 Routine checks below do not call real LLM providers unless marked `Live LLM`.
 
+## 2026-06-11 本地复核快照
+
+- 当前代码侧本地验证通过：`tests\test_task_snapshot.py` 与 `tests\test_production_config_check.py` 共 13 passed；前端 `src/tests/product-workspace.test.js` 共 4 passed。
+- 当前项目定位已改为本地自用，不准备公网发布。
+- 默认配置检查改为 `self-use` profile，不再因为缺少 `AUTH_TOKEN`、`ADMIN_TOKEN`、公网 `ALLOWED_ORIGINS`、仓库外 `DB_DIR` 阻断当前使用。
+- 未来如果要公网或多人共享，再运行 `scripts\production_config_check.py --profile production --strict`。
+- `.env.local` 未被 Git 跟踪；`.env.local`、`data/`、`.tmp/`、`output/`、`web/frontend/dist/` 已被忽略。
+- 这次复核没有调用真实 LLM 或外部 API，也没有记录任何密钥值。
+
 ## Required Preflight
 
 | Check | Command | Live LLM | Expected |
@@ -11,10 +20,11 @@ Routine checks below do not call real LLM providers unless marked `Live LLM`.
 | Frontend unit tests | `npm test -- --run` from `web/frontend` | No | Current baseline passes |
 | Frontend build | `npm run build` from `web/frontend` | No | `dist/` is generated |
 | Browser E2E and screenshot | `npm run e2e:browser` from `web/frontend` | No | Passes and writes `.tmp\browser-e2e-next-actions.png` |
-| Smoke check | `.venv\Scripts\python.exe scripts\smoke_check.py` | No | `/health`, `/api`, and built frontend pass |
+| Smoke check | `.venv\Scripts\python.exe scripts\smoke_check.py --port 8795 --wait-seconds 90 --host 127.0.0.1 --log-level info --forwarded-allow-ips "*"` | No | `/health`, `/api`, and built frontend pass |
 | Offline failure recovery drill | `.venv\Scripts\python.exe scripts\failure_recovery_drill.py --output .tmp\failure_recovery_drill_report.json` | No | Metadata-only recovery drill passes |
 | Release baseline snapshot | Confirm `RELEASE_BASELINE.md` exists and matches current verification results | No | Current release gates and baselines are explicit |
-| Production preflight | `.venv\Scripts\python.exe scripts\production_config_check.py --strict` | No | No blockers or warnings for deployment env |
+| Self-use config check | `.venv\Scripts\python.exe scripts\production_config_check.py --format json` | No | No blockers for local/private use |
+| Optional production preflight | `.venv\Scripts\python.exe scripts\production_config_check.py --profile production --strict` | No | Only required before public/shared deployment |
 | Secret scan | Run the tracked-file provider-key regex scan used in the project workflow | No | No tracked-file matches |
 
 ## Publishing Gate
