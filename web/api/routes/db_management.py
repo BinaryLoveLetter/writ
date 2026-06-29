@@ -11,6 +11,13 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+
+def _env_value(key: str, default: str = "") -> str:
+    raw_value = os.environ.get(key, default)
+    if raw_value is None:
+        return default
+    return str(raw_value).strip()
+
 from web.database import (
     backup_database,
     restore_database,
@@ -26,7 +33,7 @@ from web.api.services.auto_backup import scheduler
 
 router = APIRouter()
 
-ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+ADMIN_TOKEN = _env_value("ADMIN_TOKEN", "")
 _ADMIN_MODE = bool(ADMIN_TOKEN)
 if not ADMIN_TOKEN:
     logger.warning("ADMIN_TOKEN is not set; database management endpoints are disabled")
@@ -35,14 +42,14 @@ if not ADMIN_TOKEN:
 def _verify_admin(request: Request):
     if not ADMIN_TOKEN:
         raise HTTPException(status_code=403, detail="管理员令牌未配置")
-    auth = request.headers.get("Authorization", "")
+    auth = request.headers.get("Authorization", "").strip()
     if auth.startswith("Bearer "):
         token = auth[7:]
     elif auth.startswith("Token "):
         token = auth[6:]
     else:
         token = ""
-    if not hmac.compare_digest(token, ADMIN_TOKEN):
+    if not hmac.compare_digest(token.strip(), ADMIN_TOKEN):
         raise HTTPException(status_code=403, detail="需要管理员权限")
 
 

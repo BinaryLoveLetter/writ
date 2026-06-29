@@ -14,7 +14,14 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["WebSocket"])
 
-AUTH_TOKEN = os.environ.get("AUTH_TOKEN", "")
+def _env_value(key: str, default: str = "") -> str:
+    raw_value = os.environ.get(key, default)
+    if raw_value is None:
+        return default
+    return str(raw_value).strip()
+
+
+AUTH_TOKEN = _env_value("AUTH_TOKEN", "")
 
 
 @router.websocket("/generator/{task_id}")
@@ -33,7 +40,7 @@ async def websocket_generator_progress(
         // 处理进度更新
     }
     """
-    if AUTH_TOKEN and not hmac.compare_digest(token, AUTH_TOKEN):
+    if AUTH_TOKEN and not hmac.compare_digest(token.strip(), AUTH_TOKEN):
         await websocket.close(code=4001, reason="认证失败")
         return
 

@@ -24,7 +24,10 @@ from ._reporter import get_latest_low_score_revision_batch
 def build_self_check_plan(novel_id: str) -> dict[str, Any]:
     """Return a safe plan for missing or weak chapter self-check records."""
 
-    novel = fetch_one("SELECT id, title, quality_threshold FROM novels WHERE id = ?", (novel_id,))
+    novel = fetch_one(
+        "SELECT id, title, quality_threshold, target_chapters FROM novels WHERE id = ?",
+        (novel_id,),
+    )
     if not novel:
         raise LookupError("novel not found")
 
@@ -60,6 +63,8 @@ def build_self_check_plan(novel_id: str) -> dict[str, Any]:
         "invalid": sum(1 for item in items if item["status"] == "invalid"),
         "low_score": sum(1 for item in items if item["status"] == "low_score"),
     }
+    story_scale_health = _story_scale_health_plan(novel_id, novel, chapters)
+    stage_health_actions = story_scale_health["actions"]
     checked_count = len(items) - status_counts["missing"]
     total = len(items)
     coverage_pct = round(checked_count / max(total, 1) * 100, 1) if total else 0.0
@@ -77,25 +82,31 @@ def build_self_check_plan(novel_id: str) -> dict[str, Any]:
             "low_score_count": status_counts["low_score"],
             "ok_count": status_counts["ok"],
             "min_required_score": min_score,
-            "needs_action": any(item["status"] != "ok" for item in items),
+            "stage_health_action_count": len(stage_health_actions),
+            "needs_action": any(item["status"] != "ok" for item in items) or bool(stage_health_actions),
         },
         "chapters": items,
-        "actions": _summary_actions(status_counts),
+        "actions": _summary_actions(status_counts, stage_health_actions),
+        "story_scale_health": story_scale_health["schedule"],
+        "stage_health_actions": stage_health_actions,
         "latest_revision_batch": get_latest_low_score_revision_batch(novel_id),
     }
 
 def build_self_check_queue(novel_id: str, action_type: str = "all", limit: int = 20) -> dict[str, Any]:
     """Return a dry-run execution queue for chapter self-check follow-up actions."""
 
-    action_type = action_type if action_type in ACTION_STATUS_MAP else "all"
+    stage_health_action_type = "run_story_scale_health_review"
+    is_stage_health_only = action_type == stage_health_action_type
+    action_type = action_type if action_type in ACTION_STATUS_MAP or is_stage_health_only else "all"
     limit = max(1, min(int(limit or 20), 50))
     plan = build_self_check_plan(novel_id)
-    target_statuses = ACTION_STATUS_MAP[action_type]
+    target_statuses = set() if is_stage_health_only else ACTION_STATUS_MAP[action_type]
     items = [
         _queue_item(item)
         for item in plan["chapters"]
         if item.get("status") in target_statuses
     ][:limit]
+    stage_health_actions = list(plan.get("stage_health_actions") or [])
     estimated_llm_calls = sum(1 for item in items if item["llm_required_for_next_step"])
     revision_count = sum(1 for item in items if item["requires_revision"])
     estimated_revision_llm_calls = revision_count * 2
@@ -112,11 +123,13 @@ def build_self_check_queue(novel_id: str, action_type: str = "all", limit: int =
             "estimated_revision_llm_calls": estimated_revision_llm_calls,
             "estimated_total_llm_calls": estimated_llm_calls + estimated_revision_llm_calls,
             "revision_count": revision_count,
+            "stage_health_action_count": len(stage_health_actions),
             "requires_user_confirmation": bool(estimated_llm_calls or estimated_revision_llm_calls),
             "first_chapter_number": first.get("chapter_number") if first else None,
             "first_status": first.get("status") if first else "",
         },
         "items": items,
+        "stage_health_actions": stage_health_actions,
         "safeguards": {
             "no_llm_calls": True,
             "no_content_returned": True,
@@ -260,7 +273,56 @@ def _validate_revision_batch_request(
 
     return items, estimated_llm_calls, limit, max_llm_calls
 
-def _summary_actions(status_counts: dict[str, int]) -> list[dict[str, Any]]:
+def _story_scale_health_plan(
+    novel_id: str,
+    novel: dict[str, Any],
+    chapters: list[dict[str, Any]],
+) -> dict[str, Any]:
+    chapter_numbers = [int(ch.get("chapter_number") or 0) for ch in chapters]
+    current_chapter = max(chapter_numbers) if chapter_numbers else 1
+    target_chapters = int(novel.get("target_chapters") or 0) or max(current_chapter, 1)
+    try:
+        from web.api.services.story_scale_health_schedule import build_story_scale_health_schedule
+        schedule = build_story_scale_health_schedule(
+            current_chapter=current_chapter,
+            total_chapters=target_chapters,
+        )
+    except Exception:
+        schedule = {
+            "enabled": False,
+            "mode": "",
+            "label": "",
+            "current_chapter": current_chapter,
+            "total_chapters": target_chapters,
+            "due_now": False,
+            "next_check_chapter": target_chapters,
+            "risk_level": "low",
+            "check_type": "不可用",
+            "checklist": [],
+        }
+
+    actions: list[dict[str, Any]] = []
+    if schedule.get("due_now"):
+        actions.append({
+            "type": "run_story_scale_health_review",
+            "label": f"执行{schedule.get('check_type') or '阶段体检'}",
+            "count": 1,
+            "requires_llm": False,
+            "target": f"/api/chapters/self-check-plan/{novel_id}",
+            "chapter_number": schedule.get("current_chapter"),
+            "mode": schedule.get("mode", ""),
+            "story_scale_label": schedule.get("label", ""),
+            "risk_level": schedule.get("risk_level", "low"),
+            "next_check_chapter": schedule.get("next_check_chapter"),
+            "checklist": list(schedule.get("checklist") or []),
+        })
+    return {"schedule": schedule, "actions": actions}
+
+
+def _summary_actions(
+    status_counts: dict[str, int],
+    stage_health_actions: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     actions: list[dict[str, Any]] = []
     if status_counts["missing"]:
         actions.append(
@@ -289,6 +351,7 @@ def _summary_actions(status_counts: dict[str, int]) -> list[dict[str, Any]]:
                 "requires_llm": False,
             }
         )
+    actions.extend(stage_health_actions or [])
     if not actions:
         actions.append(
             {

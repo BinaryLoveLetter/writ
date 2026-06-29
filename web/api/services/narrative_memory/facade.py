@@ -25,6 +25,14 @@ class LongformMemoryFacade:
         if not self._legacy.get_all_truth_files():
             await self._legacy.init_truth_files(novel_data, characters)
 
+    async def init_truth_files(
+        self,
+        novel_data: dict,
+        characters: list[dict],
+        outline: str = "",
+    ) -> None:
+        await self._legacy.init_truth_files(novel_data, characters, outline=outline)
+
     async def build_generation_context(
         self,
         chapter_number: int,
@@ -32,6 +40,17 @@ class LongformMemoryFacade:
         include_vector_recall: bool = True,
     ) -> dict[str, Any]:
         return await self._legacy.build_context(
+            chapter_number,
+            include_vector_recall=include_vector_recall,
+        )
+
+    async def build_context(
+        self,
+        chapter_number: int,
+        *,
+        include_vector_recall: bool = True,
+    ) -> dict[str, Any]:
+        return await self.build_generation_context(
             chapter_number,
             include_vector_recall=include_vector_recall,
         )

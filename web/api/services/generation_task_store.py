@@ -292,11 +292,35 @@ class GenerationTaskStore:
         )
         counts = {row["severity"]: int(row["count"] or 0) for row in rows}
         recent = self.list_events(task_id, limit=5)
+        phase_review_row = db.fetch_one(
+            """SELECT COUNT(*) AS count
+               FROM generation_task_events
+               WHERE task_id = ? AND event_type = 'phase_review_completed'""",
+            (task_id,),
+        )
+        phase_review_completed_count = int((phase_review_row or {}).get("count") or 0)
+        phase_review_latest = None
+        if phase_review_completed_count:
+            phase_review_latest = next(
+                (
+                    event
+                    for event in self.list_events(task_id, limit=20)
+                    if event.get("event_type") == "phase_review_completed"
+                ),
+                None,
+            )
         return {
             "event_count": sum(counts.values()),
             "error_count": counts.get("error", 0),
             "warning_count": counts.get("warning", 0),
             "recent_events": recent,
+            "phase_review": {
+                "completed": phase_review_completed_count > 0,
+                "completed_count": phase_review_completed_count,
+                "latest_event": phase_review_latest,
+                "content_included": False,
+                "llm_calls": False,
+            },
         }
 
     def acquire_task_lease(

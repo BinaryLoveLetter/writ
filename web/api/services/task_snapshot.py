@@ -13,6 +13,7 @@ from web.api.services.chapter_self_check_plan import (
     get_low_score_revision_batch,
     list_revision_batch_events,
 )
+from web.api.services.generation_run_strategy import build_generation_run_strategy
 from web.api.services.generation_task_store import GenerationTaskStore, redact_sensitive_text
 from web.database import fetch_all, fetch_one
 
@@ -381,6 +382,12 @@ def _generation_task_snapshot(task: dict[str, Any]) -> dict[str, Any]:
     error_message = _safe_text(task.get("error_message"))
     recovery_hint = _safe_text(task.get("recovery_hint"))
     lease = task.get("lease") if isinstance(task.get("lease"), dict) else {}
+    next_action_summary = _generation_next_action_summary(
+        task,
+        status=status,
+        is_terminal=is_terminal,
+        error_message=error_message,
+    )
     return {
         "id": f"generation:{task_id}",
         "task_id": task_id,
@@ -431,6 +438,7 @@ def _generation_task_snapshot(task: dict[str, Any]) -> dict[str, Any]:
         },
         "error_message": error_message,
         "recovery_hint": recovery_hint,
+        "next_action_summary": next_action_summary,
         "routes": {
             "status": f"/api/generator/status/{task_id}",
             "cancel": f"/api/generator/cancel/{task_id}",
@@ -455,6 +463,12 @@ def _revision_batch_snapshot(batch: dict[str, Any]) -> dict[str, Any]:
     is_terminal = status in REVISION_BATCH_TERMINAL_STATUSES
     recoverable = _revision_batch_recoverable(batch)
     lease = _revision_batch_lease(batch)
+    next_action_summary = _revision_batch_next_action_summary(
+        status=status,
+        failed_count=failed_count,
+        recoverable=recoverable,
+        is_terminal=is_terminal,
+    )
     return {
         "id": f"low_score_revision_batch:{batch_id}",
         "task_id": batch_id,
@@ -497,6 +511,7 @@ def _revision_batch_snapshot(batch: dict[str, Any]) -> dict[str, Any]:
             if recoverable
             else ""
         ),
+        "next_action_summary": next_action_summary,
         "routes": {
             "status": f"/api/chapters/revision-batches/{batch_id}",
             "cancel": f"/api/chapters/revision-batches/{batch_id}/cancel",
@@ -504,6 +519,231 @@ def _revision_batch_snapshot(batch: dict[str, Any]) -> dict[str, Any]:
             "resume": f"/api/chapters/revision-batches/{batch_id}/resume",
         },
         "content_included": False,
+    }
+
+
+def _generation_next_action_summary(
+    task: dict[str, Any],
+    *,
+    status: str,
+    is_terminal: bool,
+    error_message: str,
+) -> dict[str, Any]:
+    failed_count = _safe_int(task.get("failed_chapters"))
+    if status == "cancel_requested":
+        return _next_action_summary(
+            "cancel_requested",
+            "取消中",
+            "任务正在取消，等待后台收敛状态。",
+            "warning",
+        )
+    has_blocking_error = (
+        failed_count > 0
+        or status in {"failed", "completed_with_issues"}
+        or (is_terminal and bool(error_message))
+    )
+    if has_blocking_error:
+        return _next_action_summary(
+            "pause_for_repair",
+            "暂停修复",
+            "存在失败章节或异常事件，先修复或重跑失败章节。",
+            "error",
+            requires_operator_action=True,
+        )
+    if not is_terminal and status in {"pending", "running"}:
+        return _next_action_summary(
+            "wait_for_completion",
+            "生成中",
+            "批次仍在运行，完成后再判断复盘、修复或扩批。",
+            "active",
+        )
+    if not is_terminal and status == "paused":
+        return _next_action_summary(
+            "resume_checkpoint",
+            "恢复断点",
+            "任务已暂停，可从断点继续或先查看事件。",
+            "warning",
+            requires_operator_action=True,
+        )
+
+    phase_gate = _generation_phase_gate_state(task)
+    if phase_gate.get("due") and phase_gate.get("completed"):
+        return _next_action_summary(
+            "continue_expand",
+            "继续扩大",
+            "阶段复核已完成，可启动下一批生成。",
+            "success",
+            start_next_batch_allowed=True,
+        )
+    if phase_gate.get("due"):
+        return _next_action_summary(
+            "phase_review",
+            "阶段复核",
+            "已到达阶段闸门，先完成人物状态、伏笔债务、主线漂移、失败恢复和发布合规复核。",
+            "warning",
+            requires_operator_action=True,
+        )
+    if is_terminal and status == "completed":
+        return _next_action_summary(
+            "review_batch",
+            "批次复盘",
+            "批次已完成，下一步查看批次复盘后决定是否扩大。",
+            "info",
+            requires_operator_action=True,
+        )
+    if is_terminal and status == "cancelled":
+        return _next_action_summary(
+            "cancelled",
+            "已取消",
+            "任务已取消，如需继续请重新启动或恢复可用断点。",
+            "info",
+        )
+    return _next_action_summary(
+        "pending_review",
+        "待判断",
+        "任务状态已同步，等待更多事件后判断下一步。",
+        "info",
+    )
+
+
+def _revision_batch_next_action_summary(
+    *,
+    status: str,
+    failed_count: int,
+    recoverable: bool,
+    is_terminal: bool,
+) -> dict[str, Any]:
+    if recoverable:
+        return _next_action_summary(
+            "resume_revision_batch",
+            "恢复修订批次",
+            "修订批次心跳超时且可恢复，建议先恢复再继续。",
+            "warning",
+            requires_operator_action=True,
+        )
+    if failed_count > 0 or status in {"failed", "completed_with_issues"}:
+        return _next_action_summary(
+            "retry_failed_revision_items",
+            "重试失败项",
+            "修订批次存在失败项，建议重试失败项或查看明细。",
+            "warning",
+            requires_operator_action=True,
+        )
+    if not is_terminal and status in {"pending", "running"}:
+        return _next_action_summary(
+            "wait_for_revision_completion",
+            "修订运行中",
+            "低分章节修订批次正在执行，等待完成后再处理结果。",
+            "active",
+        )
+    if is_terminal and status == "completed":
+        return _next_action_summary(
+            "revision_completed",
+            "修订完成",
+            "低分章节修订已完成，可继续后续生产流程。",
+            "success",
+        )
+    return _next_action_summary(
+        "review_revision_batch",
+        "查看修订状态",
+        "修订批次状态已同步，必要时查看明细。",
+        "info",
+    )
+
+
+def _generation_phase_gate_state(task: dict[str, Any]) -> dict[str, Any]:
+    task_id = str(task.get("task_id") or "")
+    if not task_id:
+        return {"due": False, "completed": False}
+
+    store = GenerationTaskStore()
+    events = store.list_events(task_id, limit=200)
+    task_started = next((event for event in events if event.get("event_type") == "task_started"), {})
+    start_payload = task_started.get("payload") or {}
+    config = task.get("config") if isinstance(task.get("config"), dict) else {}
+    novel_id = str(task.get("novel_id") or config.get("novel_id") or "")
+    start_chapter = _positive_int(start_payload.get("start_chapter"), 1)
+    end_chapter = _positive_int(
+        start_payload.get("total_chapters"),
+        _positive_int(task.get("total_chapters"), start_chapter),
+    )
+    novel_defaults = _novel_generation_defaults(novel_id)
+    target_total_chapters = max(
+        end_chapter,
+        _positive_int(novel_defaults.get("target_chapters"), end_chapter),
+    )
+    chapter_length = _positive_int(
+        start_payload.get("chapter_length")
+        or config.get("chapter_length")
+        or novel_defaults.get("chapter_length"),
+        3000,
+    )
+    long_serial_mode = bool(start_payload.get("long_serial_mode", config.get("long_serial_mode", False)))
+    strategy = build_generation_run_strategy(
+        total_chapters=target_total_chapters,
+        written_chapters=min(end_chapter, target_total_chapters),
+        chapter_length=chapter_length,
+        long_serial_mode=long_serial_mode,
+    )
+    mode = str(strategy.get("mode") or "")
+    manual_review_every = _positive_int(strategy.get("manual_review_every_chapters"), 0)
+    due = (
+        mode in {"long_form", "mega_serial"}
+        and manual_review_every > 0
+        and end_chapter > 0
+        and end_chapter < target_total_chapters
+        and end_chapter % manual_review_every == 0
+    )
+    completed = any(
+        _phase_review_event_matches(event, start_chapter=start_chapter, end_chapter=end_chapter)
+        for event in events
+    )
+    return {
+        "due": due,
+        "completed": completed,
+        "start_chapter": start_chapter,
+        "end_chapter": end_chapter,
+        "manual_review_every_chapters": manual_review_every,
+    }
+
+
+def _phase_review_event_matches(event: dict[str, Any], *, start_chapter: int, end_chapter: int) -> bool:
+    if event.get("event_type") != "phase_review_completed":
+        return False
+    payload = event.get("payload") or {}
+    event_start = _positive_int(payload.get("start_chapter"), start_chapter)
+    event_end = _positive_int(payload.get("end_chapter"), end_chapter)
+    return event_start == start_chapter and event_end == end_chapter
+
+
+def _novel_generation_defaults(novel_id: str) -> dict[str, Any]:
+    if not novel_id:
+        return {}
+    row = fetch_one(
+        "SELECT target_chapters, chapter_length FROM novels WHERE id = ?",
+        (novel_id,),
+    )
+    return dict(row or {})
+
+
+def _next_action_summary(
+    action: str,
+    label: str,
+    message: str,
+    severity: str,
+    *,
+    requires_operator_action: bool = False,
+    start_next_batch_allowed: bool = False,
+) -> dict[str, Any]:
+    return {
+        "action": action,
+        "label": label,
+        "message": message,
+        "severity": severity,
+        "requires_operator_action": bool(requires_operator_action),
+        "start_next_batch_allowed": bool(start_next_batch_allowed),
+        "content_included": False,
+        "llm_calls": False,
     }
 
 
@@ -1097,6 +1337,11 @@ def _monitoring_summary(snapshots: list[dict[str, Any]], events: list[dict[str, 
     terminal_statuses = GENERATION_TERMINAL_STATUSES | REVISION_BATCH_TERMINAL_STATUSES
     error_events = [event for event in events if str(event.get("severity") or "info") == "error"]
     warning_events = [event for event in events if str(event.get("severity") or "info") == "warning"]
+    next_action_items = [
+        item.get("next_action_summary") or {}
+        for item in snapshots
+        if isinstance(item.get("next_action_summary"), dict)
+    ]
     return {
         "total_tasks": len(snapshots),
         "active_tasks": sum(1 for item in snapshots if str(item.get("status") or "") in active_statuses),
@@ -1108,6 +1353,15 @@ def _monitoring_summary(snapshots: list[dict[str, Any]], events: list[dict[str, 
         "recoverable_tasks": sum(1 for item in snapshots if _snapshot_is_recoverable(item)),
         "leased_tasks": sum(1 for item in snapshots if ((item.get("lease") or {}).get("leased"))),
         "actionable_tasks": sum(1 for item in snapshots if _snapshot_is_actionable(item)),
+        "operator_action_tasks": sum(
+            1 for item in next_action_items if item.get("requires_operator_action")
+        ),
+        "next_batch_ready_tasks": sum(
+            1 for item in next_action_items if item.get("action") == "continue_expand"
+        ),
+        "phase_review_tasks": sum(
+            1 for item in next_action_items if item.get("action") == "phase_review"
+        ),
         "error_events": len(error_events),
         "warning_events": len(warning_events),
         "recent_event_count": len(events),
@@ -1147,7 +1401,12 @@ def _monitor_attention_items(snapshots: list[dict[str, Any]]) -> list[dict[str, 
         reasons = _monitor_attention_reasons(snapshot)
         if not reasons:
             continue
-        severity = "error" if _snapshot_has_failure(snapshot) else "warning"
+        next_action = snapshot.get("next_action_summary") or {}
+        severity = (
+            "error"
+            if _snapshot_has_failure(snapshot)
+            else _safe_attention_severity(next_action.get("severity"))
+        )
         task_id = str(snapshot.get("task_id") or "")
         items.append(
             {
@@ -1158,6 +1417,7 @@ def _monitor_attention_items(snapshots: list[dict[str, Any]]) -> list[dict[str, 
                 "severity": severity,
                 "reasons": reasons,
                 "message": _safe_text(snapshot.get("error_message") or snapshot.get("recovery_hint") or "; ".join(reasons)),
+                "next_action_summary": next_action,
                 "updated_at": (snapshot.get("timestamps") or {}).get("updated_at") or "",
                 "routes": {
                     "detail": (snapshot.get("routes") or {}).get("status") or "",
@@ -1176,6 +1436,7 @@ def _monitor_attention_reasons(snapshot: dict[str, Any]) -> list[str]:
     status = str(snapshot.get("status") or "")
     summary = snapshot.get("summary") or {}
     controls = snapshot.get("controls") or {}
+    next_action = snapshot.get("next_action_summary") or {}
     if _snapshot_has_failure(snapshot):
         reasons.append("失败待处理")
     if summary.get("is_stale") or summary.get("recoverable"):
@@ -1186,7 +1447,18 @@ def _monitor_attention_reasons(snapshot: dict[str, Any]) -> list[str]:
         reasons.append("可重试")
     if status == "cancel_requested":
         reasons.append("取消中")
+    if next_action.get("requires_operator_action") or next_action.get("start_next_batch_allowed"):
+        label = _safe_text(next_action.get("label"))
+        if label and label not in reasons:
+            reasons.append(label)
     return reasons
+
+
+def _safe_attention_severity(value: Any) -> str:
+    severity = str(value or "warning")
+    if severity in {"error", "warning", "success", "active", "info"}:
+        return severity
+    return "warning"
 
 
 def _monitor_problem_event(event: dict[str, Any]) -> dict[str, Any]:
@@ -1273,6 +1545,11 @@ def _snapshot_summary(snapshots: list[dict[str, Any]]) -> dict[str, Any]:
         for item in snapshots
         if any(item["controls"].get(flag) for flag in ("can_cancel", "can_resume", "can_retry"))
     ]
+    next_action_items = [
+        item.get("next_action_summary") or {}
+        for item in snapshots
+        if isinstance(item.get("next_action_summary"), dict)
+    ]
     return {
         "total": len(snapshots),
         "generation_count": sum(1 for item in snapshots if item["task_type"] == "generation"),
@@ -1282,6 +1559,16 @@ def _snapshot_summary(snapshots: list[dict[str, Any]]) -> dict[str, Any]:
         "active_count": sum(1 for item in snapshots if item["status"] in active_statuses),
         "terminal_count": sum(1 for item in snapshots if item["is_terminal"]),
         "actionable_count": len(actionable),
+        "next_action_count": sum(1 for item in next_action_items if item.get("action")),
+        "operator_action_count": sum(
+            1 for item in next_action_items if item.get("requires_operator_action")
+        ),
+        "next_batch_ready_count": sum(
+            1 for item in next_action_items if item.get("action") == "continue_expand"
+        ),
+        "phase_review_count": sum(
+            1 for item in next_action_items if item.get("action") == "phase_review"
+        ),
         "content_included": False,
     }
 
@@ -1351,6 +1638,11 @@ def _safe_int(value: Any) -> int:
         return int(value or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def _positive_int(value: Any, default: int) -> int:
+    parsed = _safe_int(value)
+    return parsed if parsed > 0 else int(default)
 
 
 def _safe_float(value: Any) -> float:

@@ -100,6 +100,29 @@ def test_self_check_plan_reports_missing_invalid_and_low_score_without_content(t
     _reset_db_connection(db)
 
 
+def test_self_check_plan_includes_story_scale_health_action_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services.chapter_self_check_plan import build_self_check_plan
+
+    novel_id = _insert_novel(db)
+    manuscript_text = "阶段体检计划不应返回章节正文。"
+    for number in range(1, 5):
+        _insert_chapter(db, novel_id, number, manuscript_text)
+        _insert_self_check(db, novel_id, number, json.dumps({"overall_score": 95}, ensure_ascii=False), "good")
+
+    plan = build_self_check_plan(novel_id)
+    payload = json.dumps(plan, ensure_ascii=False)
+
+    assert plan["summary"]["stage_health_action_count"] == 1
+    assert plan["story_scale_health"]["mode"] == "short_form"
+    assert plan["stage_health_actions"][0]["type"] == "run_story_scale_health_review"
+    assert plan["stage_health_actions"][0]["requires_llm"] is False
+    assert plan["summary"]["needs_action"] is True
+    assert manuscript_text not in payload
+
+    _reset_db_connection(db)
+
+
 def test_self_check_plan_api_is_metadata_only(tmp_path, monkeypatch):
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.routes import chapters
@@ -248,6 +271,31 @@ def test_self_check_queue_is_dry_run_and_metadata_only(tmp_path, monkeypatch):
     assert by_number[2]["status"] == "low_score"
     assert by_number[2]["requires_revision"] is True
     assert by_number[3]["status"] == "missing"
+    assert manuscript_text not in payload
+
+    _reset_db_connection(db)
+
+
+def test_self_check_queue_can_preview_stage_health_action_without_llm(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services.chapter_self_check_plan import build_self_check_queue
+
+    novel_id = _insert_novel(db)
+    manuscript_text = "阶段体检队列不应返回章节正文。"
+    for number in range(1, 5):
+        _insert_chapter(db, novel_id, number, manuscript_text)
+        _insert_self_check(db, novel_id, number, json.dumps({"overall_score": 95}, ensure_ascii=False), "good")
+
+    queue = build_self_check_queue(novel_id, action_type="run_story_scale_health_review", limit=10)
+    payload = json.dumps(queue, ensure_ascii=False)
+
+    assert queue["action_type"] == "run_story_scale_health_review"
+    assert queue["summary"]["total_items"] == 0
+    assert queue["summary"]["stage_health_action_count"] == 1
+    assert queue["summary"]["estimated_total_llm_calls"] == 0
+    assert queue["summary"]["requires_user_confirmation"] is False
+    assert queue["items"] == []
+    assert queue["stage_health_actions"][0]["type"] == "run_story_scale_health_review"
     assert manuscript_text not in payload
 
     _reset_db_connection(db)

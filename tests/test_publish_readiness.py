@@ -219,6 +219,71 @@ def test_publish_readiness_api_returns_gate_result(tmp_path, monkeypatch):
     _reset_db_connection(db)
 
 
+def test_generation_readiness_combines_local_gates_without_content(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services.generation_readiness import build_generation_readiness
+
+    novel_id = _insert_novel(db, target_chapters=4, chapter_length=100)
+    _insert_character(db, novel_id)
+    manuscript_text = "真实姓名站在山门前，国家领导人四个字只用于触发发布复核。"
+    db.execute_query(
+        """INSERT INTO chapter_outlines
+           (id, novel_id, chapter_number, title, outline)
+           VALUES (?, ?, ?, ?, ?)""",
+        (str(uuid.uuid4()), novel_id, 1, "第1章", "推进主线"),
+    )
+    db.execute_query(
+        """INSERT INTO chapters
+           (id, novel_id, chapter_number, title, content, word_count)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (str(uuid.uuid4()), novel_id, 1, "第1章", manuscript_text, len(manuscript_text)),
+    )
+
+    result = build_generation_readiness(novel_id)
+    payload = json.dumps(result, ensure_ascii=False)
+
+    assert result["llm_calls"] is False
+    assert result["content_included"] is False
+    assert result["secret_values_exposed"] is False
+    assert result["provider_preflight"]["status"] == "not_run"
+    assert result["self_check"]["status"] == "action_required"
+    assert result["publish_compliance"]["status"] in {"blocked", "review"}
+    assert result["publish_compliance"]["qidian_issue_count"] >= 1
+    assert "run_provider_preflight" in {action["type"] for action in result["actions"]}
+    assert manuscript_text not in payload
+
+    _reset_db_connection(db)
+
+
+def test_generation_readiness_api_returns_metadata_only_payload(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.routes import novels
+
+    novel_id = _insert_novel(db, target_chapters=1, chapter_length=100)
+    _insert_character(db, novel_id)
+    content = "林测试站在山门前，夜风把衣角吹得猎猎作响。"
+    _insert_chapter(db, novel_id, 1, content)
+
+    response = novels.get_generation_readiness(
+        novel_id,
+        target_chapters=1200,
+        chapter_length=2000,
+        long_serial_mode=True,
+    )
+    payload = json.dumps(response, ensure_ascii=False)
+
+    assert response["success"] is True
+    assert response["data"]["provider_preflight"]["status"] == "not_run"
+    assert response["data"]["llm_calls"] is False
+    assert response["data"]["content_included"] is False
+    assert response["data"]["run_strategy"]["mode"] == "mega_serial"
+    assert response["data"]["run_strategy"]["first_run_chapters"] == 10
+    assert response["data"]["run_strategy"]["batch_chapters"] == 30
+    assert content not in payload
+
+    _reset_db_connection(db)
+
+
 def test_publish_calibration_record_and_report_omit_manuscript_content(tmp_path, monkeypatch, capsys):
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from scripts.publish_calibration_report import main as calibration_report_main

@@ -10,25 +10,42 @@ import threading
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+
+def _env_value(key: str, default: str = "") -> str:
+    raw_value = os.environ.get(key, default)
+    if raw_value is None:
+        return default
+    return str(raw_value).strip()
+
+
+def _env_int(value: Optional[str], default: int) -> int:
+    if value is None:
+        return default
+    normalized = str(value).strip()
+    try:
+        return int(normalized)
+    except (TypeError, ValueError):
+        return default
+
 _env_write_lock = threading.Lock()
 
 _project_root = Path(__file__).parent.parent.parent.parent
 CONFIG_FILE = _project_root / ".env.local"
 
-ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+ADMIN_TOKEN = _env_value("ADMIN_TOKEN", "")
 
 
 def _verify_admin(request: Request):
     if not ADMIN_TOKEN:
         raise HTTPException(status_code=403, detail="管理员令牌未配置")
-    auth = request.headers.get("Authorization", "")
+    auth = request.headers.get("Authorization", "").strip()
     if auth.startswith("Bearer "):
         token = auth[7:]
     elif auth.startswith("Token "):
         token = auth[6:]
     else:
         token = ""
-    if not hmac.compare_digest(token, ADMIN_TOKEN):
+    if not hmac.compare_digest(token.strip(), ADMIN_TOKEN):
         raise HTTPException(status_code=403, detail="需要管理员权限")
 
 
@@ -59,6 +76,11 @@ class SlotConfig(BaseModel):
 class CrossProviderRequest(BaseModel):
     slots: List[SlotConfig]
     default_rate_limit: int = 10
+
+
+class ProviderPreflightRequest(BaseModel):
+    task_type: Optional[str] = "generation"
+    timeout_seconds: Optional[float] = 20.0
 
 
 def _read_env():
@@ -111,7 +133,7 @@ def get_config():
 
         monitoring_model = env.get("MONITORING_LLM_MODEL", "")
         monitoring_base_url = env.get("MONITORING_LLM_BASE_URL", "")
-        rate_limit = env.get("API_RATE_LIMIT_PER_KEY", "10")
+        rate_limit = _env_int(env.get("API_RATE_LIMIT_PER_KEY", "10"), 10)
 
         has_cross_provider = False
         cross_provider_slots = 0
@@ -136,7 +158,7 @@ def get_config():
                 "api_key_count": key_count,
                 "monitoring_model": monitoring_model,
                 "monitoring_base_url": monitoring_base_url,
-                "rate_limit_per_key": int(rate_limit) if rate_limit.isdigit() else 10,
+                "rate_limit_per_key": rate_limit,
                 "has_cross_provider": has_cross_provider,
                 "cross_provider_slots": cross_provider_slots,
             }
@@ -324,6 +346,26 @@ def get_parallel_info():
     except Exception as e:
         logger.error(f"获取并行信息失败: {e}")
         raise HTTPException(status_code=500, detail="获取并行信息失败")
+
+
+@router.post("/preflight")
+async def run_provider_preflight(request: Request, req: ProviderPreflightRequest):
+    """执行生成前 provider/API 最小可用性预检。"""
+    _verify_admin(request)
+    timeout_seconds = req.timeout_seconds or 20.0
+    if timeout_seconds < 3 or timeout_seconds > 120:
+        raise HTTPException(status_code=400, detail="timeout_seconds 必须在 3 到 120 秒之间")
+    task_type = (req.task_type or "generation").strip() or "generation"
+    try:
+        from web.api.services.provider_preflight import run_provider_preflight as run_preflight
+        result = await run_preflight(
+            task_type=task_type,
+            timeout_seconds=timeout_seconds,
+        )
+        return {"success": result.get("success", False), "data": result}
+    except Exception as e:
+        logger.error(f"Provider 预检执行失败: {e}")
+        raise HTTPException(status_code=500, detail="Provider 预检执行失败")
 
 
 @router.get("/providers")

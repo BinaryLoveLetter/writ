@@ -22,19 +22,26 @@ logger = logging.getLogger(__name__)
 DEFAULT_CHUNK_SIZE = 40 * 1024 * 1024
 
 
+def _env_value(key: str, default: str = "") -> str:
+    raw_value = os.environ.get(key, default)
+    if raw_value is None:
+        return default
+    return str(raw_value).strip()
+
+
 def _truthy(value: str | None) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def sync_enabled() -> bool:
-    return _truthy(os.environ.get("SUPABASE_DB_SYNC_ENABLED"))
+    return _truthy(_env_value("SUPABASE_DB_SYNC_ENABLED"))
 
 
 def _required_env() -> tuple[str, str, str, str]:
-    url = (os.environ.get("SUPABASE_URL") or "").rstrip("/")
-    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or ""
-    bucket = os.environ.get("SUPABASE_DB_BUCKET") or "writ-data"
-    object_name = os.environ.get("SUPABASE_DB_OBJECT") or "novel_writer.db.gz"
+    url = _env_value("SUPABASE_URL", "").rstrip("/")
+    key = _env_value("SUPABASE_SERVICE_ROLE_KEY", "")
+    bucket = _env_value("SUPABASE_DB_BUCKET", "writ-data") or "writ-data"
+    object_name = _env_value("SUPABASE_DB_OBJECT", "novel_writer.db.gz") or "novel_writer.db.gz"
     missing = [
         name
         for name, value in (

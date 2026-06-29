@@ -706,6 +706,8 @@ class AIContinueRequest(BaseModel):
     style_hint: str = ""
     stream: bool = False
     outline: Optional[str] = ""
+    retry_count: int = Field(default=3, ge=1, le=3)
+    timeout_seconds: float = Field(default=120.0, ge=10.0, le=300.0)
 
 
 @router.post("/ai-continue")
@@ -829,7 +831,9 @@ async def ai_continue_writing(request: AIContinueRequest):
             prompt=prompt,
             system_prompt=system_prompt,
             temperature=0.75,
-            max_tokens=request.continue_length * 2
+            max_tokens=request.continue_length * 2,
+            retry_count=request.retry_count,
+            timeout=request.timeout_seconds,
         )
         
         if not continuation:

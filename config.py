@@ -7,9 +7,11 @@ from pathlib import Path
 from typing import Optional
 from pydantic import Field, ConfigDict
 from pydantic_settings import BaseSettings
+import logging
 
 _PROJECT_ROOT = Path(__file__).parent.resolve()
 _ENV_FILE = _PROJECT_ROOT / ".env.local"
+_logger = logging.getLogger(__name__)
 
 
 class Config(BaseSettings):
@@ -47,8 +49,16 @@ class Config(BaseSettings):
     
     def validate_config(self) -> bool:
         """验证配置是否有效"""
-        import logging
-        logger = logging.getLogger(__name__)
+        api_key = (self.llm_api_key or "").strip()
+        monitoring_api_key = (self.monitoring_llm_api_key or "").strip()
+        if api_key != self.llm_api_key:
+            self.llm_api_key = api_key
+        if monitoring_api_key != self.monitoring_llm_api_key:
+            self.monitoring_llm_api_key = monitoring_api_key
+        if self.llm_base_url:
+            self.llm_base_url = self.llm_base_url.strip()
+        if self.monitoring_llm_base_url:
+            self.monitoring_llm_base_url = self.monitoring_llm_base_url.strip()
 
         if not self.llm_api_key or self.llm_api_key == "your_api_key_here":
             raise ValueError(
@@ -64,14 +74,14 @@ class Config(BaseSettings):
         for prefix, provider in key_provider_hints:
             if self.llm_api_key.startswith(prefix) and self.llm_provider != provider:
                 if self.llm_base_url:
-                    logger.info(
+                    _logger.info(
                         f"API Key 前缀 '{prefix}' 通常对应 {provider}，"
                         f"当前 LLM_PROVIDER={self.llm_provider}，"
                         f"LLM_BASE_URL={self.llm_base_url}。"
                         f"将通过 OpenAI 兼容协议调用，如调用失败请检查 base_url 和 key 是否匹配。"
                     )
                 else:
-                    logger.warning(
+                    _logger.warning(
                         f"⚠️  API Key 前缀 '{prefix}' 通常对应 {provider}，"
                         f"但当前 LLM_PROVIDER={self.llm_provider} 且未设置 LLM_BASE_URL。"
                         f"LLM 调用可能失败！请确认 provider 和 key 是否匹配，或设置 LLM_BASE_URL。"
@@ -79,7 +89,7 @@ class Config(BaseSettings):
                 break
         
         litellm_model = self.get_litellm_model()
-        logger.info(
+        _logger.info(
             f"LLM 配置: provider={self.llm_provider}, model={self.llm_model}, "
             f"litellm_model={litellm_model}, "
             f"base_url={self.llm_base_url or '(默认)'}"
@@ -128,7 +138,7 @@ def init_config():
     try:
         config.validate_config()
     except ValueError as e:
-        print(f"⚠️  配置警告: {e}")
+        _logger.warning("配置警告: %s", e)
     
     return config
 

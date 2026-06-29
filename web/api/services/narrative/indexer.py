@@ -11,8 +11,15 @@ from .evidence_store import index_chapter_evidence
 logger = logging.getLogger(__name__)
 
 
+def _env_value(key: str, default: str = "") -> str:
+    raw_value = os.environ.get(key, default)
+    if raw_value is None:
+        return default
+    return str(raw_value).strip()
+
+
 def narrative_os_enabled() -> bool:
-    return os.environ.get("NARRATIVE_OS_ENABLED", "true").strip().lower() not in {"0", "false", "no", "off"}
+    return _env_value("NARRATIVE_OS_ENABLED", "true").lower() not in {"0", "false", "no", "off"}
 
 
 def index_saved_chapter(novel_id: str, chapter_number: int, content: str) -> ChapterEvidenceIndexResult | None:

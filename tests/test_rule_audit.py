@@ -93,3 +93,33 @@ class TestRuleBasedAudit:
 
         assert len(uniformity) == 1
         assert uniformity[0]["severity"] == "warning"
+
+    def test_qidian_publish_risk_is_in_rule_audit_flow(self):
+        context = self._make_context()
+        context["chapter_number"] = 1
+        context["chapter_title"] = "第一章 风起"
+        content = "林轩推开石门。"
+
+        issues = rule_based_audit(content, context)
+        qidian_issues = [i for i in issues if i["type"] == "qidian_first_chapter_too_short"]
+
+        assert len(qidian_issues) == 1
+        assert qidian_issues[0]["severity"] == "critical"
+
+    def test_story_scale_quality_audit_is_in_rule_audit_flow(self):
+        context = self._make_context(novel={"target_chapters": 12})
+        context["chapter_number"] = 11
+        context["story_scale_context_pack_meta"] = {
+            "mode": "short_form",
+            "total_chapters": 12,
+        }
+        content = "真正的秘密尚未揭开。无人知道更大的秘密，这只是开始。"
+
+        issues = rule_based_audit(content, context)
+        scale_issues = [
+            i for i in issues
+            if i["type"] == "story_scale_short_closure_risk"
+        ]
+
+        assert len(scale_issues) == 1
+        assert scale_issues[0]["category"] == "story_scale_quality"

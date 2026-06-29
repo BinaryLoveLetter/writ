@@ -62,6 +62,28 @@ def test_longform_memory_facade_initializes_truth_files(tmp_path, monkeypatch):
     _reset_db_connection(db)
 
 
+def test_longform_memory_facade_keeps_legacy_generation_method_names(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    novel_id = _insert_novel(db)
+
+    from web.api.services.narrative_memory import create_longform_memory
+
+    memory = create_longform_memory(novel_id)
+    import asyncio
+
+    asyncio.run(
+        memory.init_truth_files(
+            {"id": novel_id, "genre": "玄幻", "world_setting": "剑气世界"},
+            [{"name": "陈平安", "role": "主角"}],
+        )
+    )
+    context = asyncio.run(memory.build_context(1, include_vector_recall=False))
+
+    assert "truth_files" in context
+    assert context["vector_recall"] == ""
+    _reset_db_connection(db)
+
+
 def test_longform_memory_facade_formats_truth_files():
     from web.api.services.narrative_memory import TokenBudgetManager, create_longform_memory
 

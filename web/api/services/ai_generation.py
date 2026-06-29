@@ -38,6 +38,7 @@ class ChapterGenerateRequest(BaseModel):
     characters_info: Optional[str] = ""
     reference_ids: Optional[List[str]] = None
     auto_save: Optional[bool] = True
+    strict_publish_gate: bool = False
 
 
 class OutlineGenerateRequest(BaseModel):
@@ -228,9 +229,29 @@ async def generate_chapter(request: ChapterGenerateRequest):
                 content = content + "\n" + continuation
 
         word_count = len(content)
+        from web.api.services.qidian_publish_audit import (
+            audit_qidian_publish_risk,
+            summarize_qidian_publish_risk,
+        )
+        publish_issues = audit_qidian_publish_risk(
+            content,
+            {
+                "novel": {"id": request.novel_id, "genre": request.genre},
+                "chapter_number": request.chapter_number,
+                "chapter_title": request.chapter_title,
+            },
+            chapter_number=request.chapter_number,
+            title=request.chapter_title,
+        )
+        publish_compliance = summarize_qidian_publish_risk(publish_issues)
+        publish_blocked = (
+            request.strict_publish_gate
+            and publish_compliance.get("status") == "BLOCKED"
+        )
+        auto_save_blocked = bool(publish_blocked and request.auto_save and request.novel_id)
 
         saved = False
-        if request.auto_save and request.novel_id:
+        if request.auto_save and request.novel_id and not publish_blocked:
             try:
                 from web.database import execute_query, fetch_one
                 from uuid import uuid4
@@ -271,7 +292,12 @@ async def generate_chapter(request: ChapterGenerateRequest):
             "data": {
                 "content": content,
                 "word_count": word_count,
-                "message": f"章节生成成功{'并已保存' if saved else ''}"
+                "publish_compliance": publish_compliance,
+                "message": (
+                    "章节生成成功；因起点发布闸门阻断未自动保存"
+                    if auto_save_blocked
+                    else f"章节生成成功{'并已保存' if saved else ''}"
+                )
             }
         }
 

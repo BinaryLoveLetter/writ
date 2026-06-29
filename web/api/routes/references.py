@@ -26,20 +26,27 @@ from web.api.services.text_extractor import extract_text, SUPPORTED_EXTENSIONS
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+def _env_value(key: str, default: str = "") -> str:
+    raw_value = os.environ.get(key, default)
+    if raw_value is None:
+        return default
+    return str(raw_value).strip()
+
+
+ADMIN_TOKEN = _env_value("ADMIN_TOKEN", "")
 
 
 def require_reference_admin(request: Request):
     if not ADMIN_TOKEN:
         raise HTTPException(status_code=403, detail="管理员令牌未配置")
-    auth = request.headers.get("Authorization", "")
+    auth = request.headers.get("Authorization", "").strip()
     if auth.startswith("Bearer "):
         token = auth[7:]
     elif auth.startswith("Token "):
         token = auth[6:]
     else:
         token = ""
-    if not hmac.compare_digest(token, ADMIN_TOKEN):
+    if not hmac.compare_digest(token.strip(), ADMIN_TOKEN):
         raise HTTPException(status_code=403, detail="需要管理员权限")
 
 
@@ -461,10 +468,10 @@ def import_from_directory(request: DirectoryImportRequest):
         raise HTTPException(status_code=400, detail=f"路径不是目录: {request.directory}")
     
     allowed_roots = [PPath.cwd().resolve()]
-    data_dir = PPath(os.environ.get("DATA_DIR", "data")).resolve()
+    data_dir = PPath(_env_value("DATA_DIR", "data")).resolve()
     if data_dir.exists():
         allowed_roots.append(data_dir)
-    import_allowed_dir = PPath(os.environ.get("IMPORT_ALLOWED_DIR", "")).resolve()
+    import_allowed_dir = PPath(_env_value("IMPORT_ALLOWED_DIR", "")).resolve()
     if import_allowed_dir.exists() and import_allowed_dir.is_dir():
         allowed_roots.append(import_allowed_dir)
     
