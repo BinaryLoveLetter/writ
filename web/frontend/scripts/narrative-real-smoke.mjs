@@ -7,8 +7,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const FRONTEND_DIR = path.resolve(__dirname, '..')
 const ROOT_DIR = path.resolve(FRONTEND_DIR, '..', '..')
 const OUT_DIR = path.join(ROOT_DIR, '.tmp')
-const BASE_URL = process.env.NARRATIVE_SMOKE_BASE_URL || 'http://127.0.0.1:3000'
-const AUTH_TOKEN = process.env.AUTH_TOKEN || ''
+const readEnv = (value, defaultValue = '') => {
+  if (typeof value !== 'string') {
+    return defaultValue
+  }
+  const trimmed = value.trim()
+  return trimmed === '' ? defaultValue : trimmed
+}
+const BASE_URL = readEnv(process.env.NARRATIVE_SMOKE_BASE_URL, 'http://127.0.0.1:3000')
+const AUTH_TOKEN = readEnv(process.env.AUTH_TOKEN, '')
 const UI_TIMEOUT = 15000
 
 function assert(condition, message) {

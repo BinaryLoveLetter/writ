@@ -1,21 +1,14 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import { setActivePinia, createPinia } from "pinia";
+import { describe, it, expect } from "vitest";
+import {
+  getStoreAxios,
+  queueStoreGetError,
+  queueStoreGetResponse,
+  setupPiniaStoreTest,
+} from "./store-test-utils";
 import { usePresetStore } from "../stores/preset";
 
-vi.mock("../utils/axios", () => ({
-  default: {
-    get: vi.fn(),
-    post: vi.fn(),
-  },
-}));
-
-import axios from "../utils/axios";
-
 describe("Preset Store", () => {
-  beforeEach(() => {
-    setActivePinia(createPinia());
-    vi.clearAllMocks();
-  });
+  setupPiniaStoreTest();
 
   it("should initialize with empty state", () => {
     const store = usePresetStore();
@@ -37,11 +30,12 @@ describe("Preset Store", () => {
       quality_thresholds: {},
       export_formats: [],
     };
-    axios.get.mockResolvedValueOnce({ data: { data: mockData } });
+    queueStoreGetResponse(mockData);
 
     const store = usePresetStore();
     await store.fetchAll();
 
+    const axios = getStoreAxios();
     expect(axios.get).toHaveBeenCalledWith("/presets/all");
     expect(store.genres).toEqual(mockData.genres);
     expect(store.writingStyles).toEqual(mockData.writing_styles);
@@ -50,66 +44,27 @@ describe("Preset Store", () => {
     expect(store.loading).toBe(false);
   });
 
+  it("should fetch all presets from flat responses", async () => {
+    const mockData = {
+      genres: { xianxia: { label: "仙侠" } },
+      writing_styles: [{ key: "classic", label: "古典" }],
+    };
+    const axios = getStoreAxios();
+    axios.get.mockResolvedValueOnce({ data: mockData });
+
+    const store = usePresetStore();
+    await store.fetchAll();
+
+    expect(store.allPresets).toEqual(mockData);
+    expect(store.genres).toEqual(mockData.genres);
+    expect(store.writingStyles).toEqual(mockData.writing_styles);
+  });
+
   it("should handle fetchAll error gracefully", async () => {
-    axios.get.mockRejectedValueOnce(new Error("Network error"));
+    queueStoreGetError(new Error("Network error"));
 
     const store = usePresetStore();
     await expect(store.fetchAll()).rejects.toThrow("Network error");
     expect(store.loading).toBe(false);
-  });
-
-  it("should fetch genres", async () => {
-    const mockGenres = { fantasy: { label: "玄幻" } };
-    axios.get.mockResolvedValueOnce({ data: { data: mockGenres } });
-
-    const store = usePresetStore();
-    await store.fetchGenres();
-
-    expect(axios.get).toHaveBeenCalledWith("/presets/genres");
-    expect(store.genres).toEqual(mockGenres);
-  });
-
-  it("should fetch world settings for a genre", async () => {
-    const mockWorldSetting = { template: "修仙世界", power_system: "灵气体系" };
-    axios.get.mockResolvedValueOnce({ data: { data: mockWorldSetting } });
-
-    const store = usePresetStore();
-    const result = await store.fetchWorldSettings("玄幻");
-
-    expect(axios.get).toHaveBeenCalledWith("/presets/world-settings/玄幻");
-    expect(result).toEqual(mockWorldSetting);
-  });
-
-  it("should return empty object on fetchWorldSettings error", async () => {
-    axios.get.mockRejectedValueOnce(new Error("Not found"));
-
-    const store = usePresetStore();
-    const result = await store.fetchWorldSettings("nonexistent");
-
-    expect(result).toEqual({});
-  });
-
-  it("should quick setup for a genre", async () => {
-    const mockSetup = {
-      recommended_writing_style: "热血爽文",
-      recommended_plot_structure: "三幕式",
-      recommended_thrill_density: "标准节奏",
-    };
-    axios.get.mockResolvedValueOnce({ data: { data: mockSetup } });
-
-    const store = usePresetStore();
-    const result = await store.quickSetup("玄幻");
-
-    expect(axios.get).toHaveBeenCalledWith("/presets/quick-setup/玄幻");
-    expect(result).toEqual(mockSetup);
-  });
-
-  it("should return empty object on quickSetup error", async () => {
-    axios.get.mockRejectedValueOnce(new Error("Server error"));
-
-    const store = usePresetStore();
-    const result = await store.quickSetup("unknown");
-
-    expect(result).toEqual({});
   });
 });

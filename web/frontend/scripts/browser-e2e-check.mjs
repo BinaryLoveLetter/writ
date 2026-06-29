@@ -13,6 +13,14 @@ const ROOT_DIR = path.resolve(FRONTEND_DIR, '..', '..')
 const HOST = '127.0.0.1'
 const UI_TIMEOUT = 10000
 const NAVIGATION_TIMEOUT = 10000
+const readEnv = (value, fallback = '') => {
+  if (typeof value !== 'string') {
+    return fallback
+  }
+  const trimmed = value.trim()
+  return trimmed === '' ? fallback : trimmed
+}
+const BACKEND_API_URL = readEnv(process.env.BROWSER_E2E_API_URL, 'http://127.0.0.1:8000')
 
 const TEST_NOVEL_ID = 'browser-e2e-novel'
 const TEST_CHAPTER_ID = 'browser-e2e-chapter-1'
@@ -24,6 +32,11 @@ const TASK_CENTER_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-task-cen
 const CHARACTERS_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-characters.png')
 const CHARACTER_DRAFT_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-character-issue-draft.png')
 const GENERATION_TIMELINE_SCREENSHOT = path.join(ROOT_DIR, '.tmp', 'browser-e2e-generation-timeline.png')
+const envInt = (value, fallback = null) => {
+  const parsed = Number((typeof value === 'string' ? value.trim() : '').trim())
+  if (!Number.isFinite(parsed) || parsed <= 0 || !Number.isInteger(parsed)) return fallback
+  return parsed
+}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -55,6 +68,18 @@ async function screenshotAndAssert(target, screenshotPath, options = {}) {
 async function gotoAppPage(page, baseUrl, appPath, readySelector) {
   await page.goto(`${baseUrl}${appPath}`, { waitUntil: 'domcontentloaded', timeout: NAVIGATION_TIMEOUT })
   await page.locator(readySelector).waitFor({ state: 'visible', timeout: UI_TIMEOUT })
+}
+
+async function waitForAppLocation(page, expectedLocation) {
+  try {
+    await page.waitForFunction(
+      location => `${window.location.pathname}${window.location.search}` === location,
+      expectedLocation,
+      { timeout: NAVIGATION_TIMEOUT }
+    )
+  } catch (error) {
+    throw new Error(`Timed out waiting for app location ${expectedLocation}; current URL is ${page.url()}`)
+  }
 }
 
 async function expectCount(locator, expected, message) {
@@ -108,7 +133,8 @@ async function waitForHttp(url, timeoutMs = 30000) {
 }
 
 async function findOpenPort() {
-  if (process.env.BROWSER_E2E_PORT) return Number(process.env.BROWSER_E2E_PORT)
+  const configuredPort = envInt(process.env.BROWSER_E2E_PORT)
+  if (configuredPort && configuredPort > 0) return configuredPort
 
   return await new Promise((resolve, reject) => {
     const server = net.createServer()
@@ -130,7 +156,7 @@ function startViteServer(port) {
     [viteCli, '--host', HOST, '--port', String(port), '--strictPort'],
     {
       cwd: FRONTEND_DIR,
-      env: { ...process.env, VITE_API_URL: 'http://127.0.0.1:9' },
+      env: { ...process.env, VITE_API_URL: BACKEND_API_URL },
       stdio: ['ignore', 'pipe', 'pipe'],
     }
   )
@@ -1859,12 +1885,12 @@ async function runBrowserFlow(baseUrl) {
 
     await page.locator('[data-testid="novel-card"]').waitFor({ state: 'visible', timeout: 10000 })
     await page.locator('[data-testid="novel-card"]').first().click()
-    await page.waitForURL(`**/novels/${TEST_NOVEL_ID}`, { timeout: 10000 })
+    await waitForAppLocation(page, `/novels/${TEST_NOVEL_ID}`)
     await page.locator('[data-testid="novel-detail-title"]').waitFor({ state: 'visible', timeout: 10000 })
 
     await page.locator('[data-testid="create-chapter"]').click()
     assert(state.chapters.length === 1, 'chapter was not created through the UI')
-    await page.waitForURL('**/editor**', { timeout: 10000 })
+    await waitForAppLocation(page, `/editor?novel_id=${TEST_NOVEL_ID}`)
     try {
       await page.locator('[data-testid="chapter-editor"]').waitFor({ state: 'visible', timeout: 10000 })
     } catch (error) {
@@ -1960,7 +1986,7 @@ async function runBrowserFlow(baseUrl) {
     assert(state.revisionBatchCancelRequests[0]?.confirm_cancel === true, 'revision batch cancel did not include confirmation')
     await screenshotAndAssert(page, SELF_CHECK_PLAN_SCREENSHOT, { fullPage: true })
     await page.locator('[data-testid="self-check-queue-open-first"]').click()
-    await page.waitForURL(`**/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`, { timeout: 10000 })
+    await waitForAppLocation(page, `/editor?novel_id=${TEST_NOVEL_ID}&chapter_id=${TEST_CHAPTER_ID}`)
     await gotoAppPage(page, baseUrl, `/novels/${TEST_NOVEL_ID}`, '[data-testid="export-txt"]')
     await page.locator('[data-testid="self-check-revision-batch-result"]').waitFor({ state: 'visible', timeout: 10000 })
     const statusRequestsBeforeResume = state.revisionBatchStatusRequests.length

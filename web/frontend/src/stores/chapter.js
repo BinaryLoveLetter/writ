@@ -1,5 +1,9 @@
 import { defineStore } from "pinia";
 import axios from "../utils/axios";
+import {
+  chapterFromResponse,
+  chaptersFromResponse,
+} from "../utils/chapterStoreData";
 
 export const useChapterStore = defineStore("chapter", {
   state: () => ({
@@ -21,7 +25,7 @@ export const useChapterStore = defineStore("chapter", {
         const res = await axios.get("/chapters/", {
           params: { novel_id: novelId },
         });
-        this.chapters = res.data.data || res.data || [];
+        this.chapters = chaptersFromResponse(res.data);
         return this.chapters;
       } finally {
         this.loading = false;
@@ -32,7 +36,7 @@ export const useChapterStore = defineStore("chapter", {
       this.loading = true;
       try {
         const res = await axios.get(`/chapters/detail/${chapterId}`);
-        this.currentChapter = res.data.data || res.data;
+        this.currentChapter = chapterFromResponse(res.data);
         return this.currentChapter;
       } catch (error) {
         this.currentChapter = null;

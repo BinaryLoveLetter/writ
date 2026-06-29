@@ -1,0 +1,234 @@
+<template>
+  <div>
+    <div class="quality-scores">
+      <div class="score-item">
+        <span class="score-label">AI感</span>
+        <div class="score-bar">
+          <div
+            class="score-fill"
+            :style="{ width: qualityReport.ai_score + '%' }"
+          ></div>
+        </div>
+        <span class="score-value">{{ qualityReport.ai_score }}</span>
+      </div>
+      <div class="score-item">
+        <span class="score-label">连贯性</span>
+        <div class="score-bar">
+          <div
+            class="score-fill"
+            :style="{ width: qualityReport.coherence_score + '%' }"
+          ></div>
+        </div>
+        <span class="score-value">{{ qualityReport.coherence_score }}</span>
+      </div>
+      <div class="score-item">
+        <span class="score-label">一致性</span>
+        <div class="score-bar">
+          <div
+            class="score-fill"
+            :style="{ width: qualityReport.consistency_score + '%' }"
+          ></div>
+        </div>
+        <span class="score-value">{{ qualityReport.consistency_score }}</span>
+      </div>
+      <div class="score-item">
+        <span class="score-label">综合</span>
+        <div class="score-bar">
+          <div
+            class="score-fill overall"
+            :style="{ width: qualityReport.overall_score + '%' }"
+          ></div>
+        </div>
+        <span class="score-value">{{ qualityReport.overall_score }}</span>
+      </div>
+    </div>
+
+    <div v-if="qualityReport.readability" class="readability-section">
+      <h4>📊 追读力</h4>
+      <div class="readability-score">
+        {{ qualityReport.readability.readability_score || 0 }}/100
+      </div>
+      <div class="readability-details">
+        <span>
+          钩子:
+          {{ (qualityReport.readability.hook_density * 100).toFixed(0) }}%
+        </span>
+        <span>
+          爽点:
+          {{ (qualityReport.readability.cool_point_density * 100).toFixed(0) }}%
+        </span>
+        <span>微兑现: {{ qualityReport.readability.micro_payoff_count }}</span>
+        <span>债务: {{ qualityReport.readability.debt_count }}</span>
+      </div>
+    </div>
+
+    <div
+      v-if="qualityReport.issues && qualityReport.issues.length"
+      class="issues-section"
+    >
+      <h4>⚠️ 问题</h4>
+      <div
+        v-for="(issue, index) in qualityReport.issues"
+        :key="index"
+        class="issue-item"
+      >
+        {{ issue }}
+      </div>
+    </div>
+
+    <div
+      v-if="
+        qualityReport.detailed_issues && qualityReport.detailed_issues.length
+      "
+      class="detailed-issues-section"
+    >
+      <h4>🔍 详细问题</h4>
+      <div
+        v-for="(issue, index) in qualityReport.detailed_issues"
+        :key="index"
+        class="detailed-issue-item"
+        :class="'severity-' + issue.severity"
+      >
+        <span class="issue-badge">{{ issue.severity }}</span>
+        <span class="issue-desc">{{ issue.description }}</span>
+        <div v-if="issue.evidence" class="issue-evidence">
+          证据：{{ issue.evidence }}
+        </div>
+        <div v-if="issue.suggestion" class="issue-suggestion">
+          建议：{{ issue.suggestion }}
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+defineProps({
+  qualityReport: {
+    type: Object,
+    required: true,
+  },
+});
+</script>
+
+<style scoped>
+.quality-scores {
+  margin-bottom: 12px;
+}
+
+.score-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.score-label {
+  width: 50px;
+  color: var(--text-secondary, #aaa);
+}
+
+.score-bar {
+  flex: 1;
+  height: 8px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.score-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #dc3545, #ffc107, #28a745);
+  border-radius: 4px;
+  transition: width 0.3s;
+}
+
+.score-fill.overall {
+  background: linear-gradient(90deg, #8b5cf6, #d4a017);
+}
+
+.score-value {
+  width: 30px;
+  text-align: right;
+  font-weight: bold;
+  color: #d4a017;
+}
+
+.readability-section,
+.issues-section,
+.detailed-issues-section {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color, #333);
+}
+
+.readability-section h4,
+.issues-section h4,
+.detailed-issues-section h4 {
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+
+.readability-score {
+  font-size: 24px;
+  font-weight: bold;
+  color: #d4a017;
+  text-align: center;
+  margin: 8px 0;
+}
+
+.readability-details {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+}
+
+.issue-item {
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text-secondary, #aaa);
+  border-left: 2px solid #ffc107;
+  margin-bottom: 4px;
+}
+
+.detailed-issue-item {
+  padding: 8px;
+  margin-bottom: 6px;
+  border-radius: 4px;
+  background: var(--bg-tertiary, #1a1a1a);
+  border-left: 3px solid #ffc107;
+}
+
+.detailed-issue-item.severity-high,
+.detailed-issue-item.severity-critical {
+  border-left-color: #dc3545;
+}
+
+.detailed-issue-item.severity-low {
+  border-left-color: #28a745;
+}
+
+.issue-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(255, 193, 7, 0.15);
+  color: #ffc107;
+  margin-right: 6px;
+}
+
+.issue-desc {
+  font-size: 12px;
+  color: var(--text-primary, #ddd);
+}
+
+.issue-evidence,
+.issue-suggestion {
+  font-size: 11px;
+  color: var(--text-secondary, #aaa);
+  margin-top: 4px;
+}
+</style>

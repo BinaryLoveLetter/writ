@@ -1,0 +1,41 @@
+export const makeBatchItem = (overrides = {}) => ({
+  item_id: "item-1",
+  batch_id: "batch-1",
+  novel_id: "novel-1",
+  task_id: "",
+  status: "pending",
+  order_index: 0,
+  config: { total_chapters: 10, chapter_length: 3000 },
+  completed_chapters: [],
+  failed_chapters: [],
+  completed_chapter_count: 0,
+  failed_chapter_count: 0,
+  publish_readiness_score: null,
+  export_status: "",
+  error_summary: "",
+  ...overrides,
+});
+
+export const makeBatch = (overrides = {}) => ({
+  batch_id: "batch-1",
+  name: "测试批次",
+  status: "pending",
+  total_items: 2,
+  completed_items: 0,
+  failed_items: 0,
+  running_items: 0,
+  concurrency: 1,
+  created_at: "2026-05-14T10:00:00Z",
+  updated_at: "2026-05-14T10:00:00Z",
+  items: [
+    makeBatchItem(),
+    makeBatchItem({
+      item_id: "item-2",
+      novel_id: "novel-2",
+      order_index: 1,
+      config: { total_chapters: 5, chapter_length: 3000 },
+    }),
+  ],
+  events: [],
+  ...overrides,
+});

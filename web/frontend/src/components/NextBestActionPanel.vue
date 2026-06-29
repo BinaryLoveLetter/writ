@@ -53,6 +53,10 @@
 <script setup>
 import { onMounted, ref, watch } from "vue";
 import axios from "../utils/axios";
+import {
+  nextActionPriorityText as priorityText,
+  nextActionsFromResponse,
+} from "../utils/nextBestActionView";
 import { showToast } from "../utils/toast";
 
 const props = defineProps({
@@ -68,10 +72,6 @@ const emit = defineEmits([
 
 const loading = ref(false);
 const actions = ref([]);
-
-function priorityText(priority) {
-  return { high: "优先", medium: "建议", low: "可选" }[priority] || "建议";
-}
 
 function handleAction(action) {
   if (action.type === "chapter_intervention" && action.chapter_number) {
@@ -94,9 +94,8 @@ async function loadActions() {
   loading.value = true;
   try {
     const res = await axios.get(`/novels/${props.novelId}/next-actions`);
-    const data = res.data.data || res.data;
-    actions.value = data.actions || [];
-  } catch (error) {
+    actions.value = nextActionsFromResponse(res.data);
+  } catch {
     showToast("下一步动作加载失败", "warning");
   } finally {
     loading.value = false;

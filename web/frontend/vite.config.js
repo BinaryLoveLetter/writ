@@ -6,6 +6,14 @@ import { dirname, resolve } from 'path'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
+const readEnv = (value, fallback = "") => {
+  if (typeof value !== 'string') {
+    return fallback
+  }
+  const trimmed = value.trim()
+  return trimmed === '' ? fallback : trimmed
+}
+
 export default defineConfig({
   plugins: [
     vue(),
@@ -85,8 +93,8 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 3000,
     proxy: {
-      '/api': {
-        target: process.env.VITE_API_URL || 'http://127.0.0.1:8000',
+    '/api': {
+        target: readEnv(process.env.VITE_API_URL, 'http://127.0.0.1:8000'),
         changeOrigin: true,
         ws: true
       }

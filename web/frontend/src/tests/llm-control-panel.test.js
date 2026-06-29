@@ -1,64 +1,17 @@
-import { mount, flushPromises } from "@vue/test-utils";
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import LlmControlPanel from "../components/LlmControlPanel.vue";
-
-vi.mock("../utils/axios", () => ({
-  default: {
-    get: vi.fn(),
-  },
-}));
-
-vi.mock("../utils/toast", () => ({
-  showToast: vi.fn(),
-}));
-
-import axios from "../utils/axios";
+import { describe, it, expect, beforeEach } from "vitest";
+import {
+  axios,
+  mountLlmControlAfterLoad,
+  resetLlmControlMocks,
+} from "./llm-control-panel-test-utils";
 
 describe("LlmControlPanel", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    resetLlmControlMocks();
   });
 
   it("loads and renders safe LLM routing and budget data", async () => {
-    axios.get.mockResolvedValueOnce({
-      data: {
-        data: {
-          llm_calls: false,
-          secret_values_exposed: false,
-          routing: {
-            writing_model: "openai/MiniMax-M2.7",
-            monitoring_model: "openai/MiniMax-M2.7",
-            is_dual_model: false,
-            api_key_configured: true,
-            base_url_configured: true,
-          },
-          usage: {
-            writing_calls: 2,
-            monitoring_calls: 4,
-            total_calls: 6,
-          },
-          budget: {
-            remaining_chapters: 8,
-            estimated_remaining_words: 24000,
-            estimated_total_tokens: 62000,
-            estimated_total_calls: 24,
-            recommended_drill_profile: "medium",
-          },
-          drill: {
-            recommended_profile: "medium",
-            guards: {
-              max_chapters_without_allow_large: 30,
-            },
-          },
-          warnings: ["Run a short live drill before full generation."],
-        },
-      },
-    });
-
-    const wrapper = mount(LlmControlPanel, {
-      props: { novelId: "novel-1" },
-    });
-    await flushPromises();
+    const wrapper = await mountLlmControlAfterLoad();
 
     expect(axios.get).toHaveBeenCalledWith(
       "/novels/novel-1/llm-control-report",
