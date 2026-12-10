@@ -2278,3 +2278,20 @@
 - 验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py -q`，17 passed。
 - 验证：`npm run build`，Vite production build passed。
 - 安全：所有新增接口字段均为元数据；未返回正文、prompt、provider payload 或 API Key。
+
+## 2026-12-10：本地工作区收口与验证
+
+- 目标：把 2026-06-29 之后积累的本地工作按功能分组提交，降低丢失风险，并为后续推送和 Pull Request 做准备。
+- 完成：固化 Python、Node 与 Docker 依赖及 CI 配置，移除重复的 `temp_marker.txt` 临时启动脚本。
+- 完成：提交参考模式策略、参考设置控件，并将设置接入小说创建、编辑和章节编辑流程。
+- 完成：提交编辑器草稿保护、版本检查、旧稿快照和数据库安全恢复能力。
+- 完成：提交纪实长篇修复、观察模式、稿件完整性审计和相关前端面板。
+- 完成：提交后端生成批次、发布就绪、质量检查、任务状态链路，以及前端生成器和任务中心交互。
+- 文档：新增参考模式、数据库安全恢复、原稿保护与评分、数据库完整性审计说明。
+- 验证：`python -m pytest -q`，772 passed，1 skipped。
+- 验证：`npm test -- --run`，378 files passed，561 tests passed。
+- 验证：`npm run lint:ci`，通过。
+- 验证：`npm run build`，Vite production build 与 PWA 生成通过。
+- 限制：数据库审计发现的 385 条孤儿记录尚未修复；在人工确认归属前不得删除、合并或补造父小说。
+- 当前阶段：代码与测试已在本地收口，下一阶段是推送当前分支并建立 Pull Request。
+- 提交组：`62d9c76`、`9f98070`、`ffdce80`、`9238192`、`2ce0e6e`、`0ed5c52`、`c7950c7`。

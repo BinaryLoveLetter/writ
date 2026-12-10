@@ -171,7 +171,41 @@ docker build -t writ-web .
 docker run --rm -p 8000:8000 --env-file .env.local -v D:\writ-data:/data writ-web
 ```
 
-Reverse proxy / HTTPS example: `deploy/nginx-writ.example.conf`.
+容器以 UID/GID `10001` 的非 root 用户运行。`/data` 同时保存数据库、导出文件、
+向量索引、Hugging Face 缓存及 Web 端写入的运行配置；使用宿主机绑定目录时，
+请确保该目录允许 UID/GID `10001` 写入。
+
+Docker 默认不安装 PyTorch/FlagEmbedding 等大型语义检索依赖。启用时必须显式选择
+CPU 或 CUDA 13.0 后端；没有兼容 NVIDIA 驱动和容器运行时的机器应使用 CPU：
+
+```powershell
+docker build --build-arg INSTALL_SEMANTIC=true --build-arg SEMANTIC_BACKEND=cpu -t writ-web-semantic-cpu .
+# 仅用于已配置 NVIDIA 运行时的宿主机
+docker build --build-arg INSTALL_SEMANTIC=true --build-arg SEMANTIC_BACKEND=cu130 -t writ-web-semantic-cu130 .
+```
+
+CPU 与 CUDA 依赖分别由 `requirements-semantic-cpu.lock` 和
+`requirements-semantic-cu130.lock` 固定；两者都受 `requirements.lock` 约束，
+不会静默替换 FastAPI、LiteLLM 等核心依赖。
+
+使用 Compose 时，宿主机端口由 `HOST_PORT` 控制，容器内端口固定为 8000：
+
+```powershell
+Copy-Item .env.production.example .env.production
+# 编辑 .env.production，填入部署环境的真实配置；不要提交该文件。
+$env:HOST_PORT="8800"
+docker compose up --build
+```
+
+Compose 启用 CPU 语义能力：
+
+```powershell
+$env:INSTALL_SEMANTIC="true"
+$env:SEMANTIC_BACKEND="cpu"
+docker compose up --build
+```
+
+反向代理和 HTTPS 示例：`deploy/nginx-writ.example.conf`。
 
 ## Data And Backups
 

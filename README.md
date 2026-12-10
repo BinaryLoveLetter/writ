@@ -35,6 +35,33 @@ cd ../..
 python -m web.main
 ```
 
+如需启用本地 BGE-M3 语义检索，再安装可选的大模型依赖：
+
+```bash
+pip install --require-hashes \
+  --extra-index-url https://download.pytorch.org/whl/cpu \
+  -r requirements-semantic-cpu.lock
+```
+
+开发和测试环境使用 `requirements-dev.txt`。Linux/Docker 生产构建与 CI
+分别使用带哈希的 `requirements.lock`、`requirements-dev.lock`；可选语义检索镜像使用
+`requirements-semantic-cpu.lock` 或 `requirements-semantic-cu130.lock`，避免依赖随时间漂移。
+
+Docker 默认不安装语义依赖。需要语义检索时，CPU 构建是推荐默认值：
+
+```bash
+docker compose build --build-arg INSTALL_SEMANTIC=true --build-arg SEMANTIC_BACKEND=cpu
+```
+
+仅在宿主机具备兼容的 NVIDIA 驱动与容器运行时后，才使用 CUDA 13.0 构建：
+
+```bash
+docker compose build --build-arg INSTALL_SEMANTIC=true --build-arg SEMANTIC_BACKEND=cu130
+```
+
+`INSTALL_SEMANTIC` 只接受 `true` 或 `false`，`SEMANTIC_BACKEND` 只接受 `cpu`
+或 `cu130`；非法值会在镜像构建阶段直接失败，避免静默生成错误镜像。
+
 启动后访问：
 
 - Web 应用：`http://localhost:8000`
@@ -137,6 +164,10 @@ source venv/bin/activate
 # 安装依赖
 pip install -r requirements.txt
 ```
+
+本地 BGE-M3 语义检索属于可选能力。`requirements-semantic.txt` 是依赖声明源，
+实际安装应优先使用对应平台的带哈希锁文件；该能力会额外安装 FAISS、PyTorch 等大型包，
+不要混用 CPU 与 CUDA 锁。
 
 ### 2. 配置API密钥
 
