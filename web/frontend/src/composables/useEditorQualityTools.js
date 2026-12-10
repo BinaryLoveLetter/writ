@@ -2,26 +2,38 @@ import { ref } from "vue";
 import axios from "../utils/axios";
 import {
   aiProbabilityPercent,
-  findChapterByNumber,
   qualityNestedResult,
   qualityResponseData,
-  qualityResponseList,
 } from "../utils/editorQualityTools";
 import { showToast } from "../utils/toast";
+import { useEditorContextGuard } from "./useEditorContextGuard";
 
 export function useEditorQualityTools({
   novelId,
+  currentChapterId,
   currentChapter,
+  chapterTitle,
   content,
+  aiResult = ref(""),
+  aiResultMeta = ref(null),
   aiLoading,
   aiTab,
-  confirm,
+  editorContext: sharedEditorContext,
 }) {
   const antiSlopResult = ref(null);
   const ruleAuditResult = ref(null);
   const aiDetectResult = ref(null);
   const aiRewriting = ref(false);
   const aiRewriteResult = ref(null);
+  const editorContext =
+    sharedEditorContext ||
+    useEditorContextGuard({
+      novelId,
+      currentChapterId,
+      currentChapter,
+      chapterTitle,
+      content,
+    });
 
   function requireChapter() {
     if (!novelId.value || !currentChapter.value) {
@@ -32,13 +44,16 @@ export function useEditorQualityTools({
   }
 
   async function antiSlopCheck() {
+    if (aiLoading.value || aiRewriting.value) return;
     const chNum = requireChapter();
     if (!chNum) return;
+    const requestContext = editorContext.capture();
     aiLoading.value = true;
     try {
       const res = await axios.post(
-        `/novels/${novelId.value}/anti-slop/${chNum}`,
+        `/novels/${requestContext.novelId}/anti-slop/${chNum}`,
       );
+      if (!editorContext.isCurrent(requestContext)) return;
       antiSlopResult.value = qualityNestedResult(res.data);
       aiTab.value = "quality";
       showToast(
@@ -53,13 +68,16 @@ export function useEditorQualityTools({
   }
 
   async function ruleAuditCheck() {
+    if (aiLoading.value || aiRewriting.value) return;
     const chNum = requireChapter();
     if (!chNum) return;
+    const requestContext = editorContext.capture();
     aiLoading.value = true;
     try {
       const res = await axios.post(
-        `/novels/${novelId.value}/rule-audit/${chNum}`,
+        `/novels/${requestContext.novelId}/rule-audit/${chNum}`,
       );
+      if (!editorContext.isCurrent(requestContext)) return;
       ruleAuditResult.value = qualityNestedResult(res.data);
       aiTab.value = "quality";
       const critical = (ruleAuditResult.value?.issues || []).filter(
@@ -77,15 +95,18 @@ export function useEditorQualityTools({
   }
 
   async function aiDetectChapter() {
+    if (aiLoading.value || aiRewriting.value) return;
     const chNum = requireChapter();
     if (!chNum) return;
+    const requestContext = editorContext.capture();
     aiLoading.value = true;
     aiDetectResult.value = null;
     aiRewriteResult.value = null;
     try {
       const res = await axios.get(
-        `/detection/chapter/${novelId.value}/${chNum}`,
+        `/detection/chapter/${requestContext.novelId}/${chNum}`,
       );
+      if (!editorContext.isCurrent(requestContext)) return;
       const detectData = qualityResponseData(res.data);
       aiDetectResult.value = detectData;
       aiTab.value = "quality";
@@ -105,31 +126,39 @@ export function useEditorQualityTools({
   }
 
   async function aiRewriteChapter() {
+    if (aiLoading.value || aiRewriting.value) return;
     const chNum = requireChapter();
     if (!chNum) return;
-    const ok = await confirm("反检测改写将修改当前章节内容，确定继续吗？", {
-      title: "反检测改写",
-      type: "warning",
-    });
-    if (!ok) return;
+    if (!content.value.trim()) {
+      showToast("请先输入需要改写的正文", "warning");
+      return;
+    }
+    const requestContext = editorContext.capture();
+    aiLoading.value = true;
     aiRewriting.value = true;
     aiRewriteResult.value = null;
     try {
-      const res = await axios.post(
-        `/detection/chapter/${novelId.value}/${chNum}/rewrite?target_ai_prob=0.3`,
-      );
+      const res = await axios.post("/detection/rewrite", {
+        content: requestContext.content,
+        target_ai_prob: 0.3,
+        novel_id: requestContext.novelId,
+      });
+      if (!editorContext.isCurrent(requestContext)) return;
       const rewriteData = qualityResponseData(res.data);
       aiRewriteResult.value = rewriteData;
       if (rewriteData.was_rewritten) {
-        showToast("反检测改写完成，内容已更新", "success");
-        const chRes = await axios.get("/chapters/", {
-          params: { novel_id: novelId.value },
-        });
-        const chapters = qualityResponseList(chRes.data);
-        const updated = findChapterByNumber(chapters, chNum);
-        if (updated) {
-          content.value = updated.content || content.value;
+        if (!rewriteData.rewritten_content) {
+          showToast("未收到改写候选稿，原文未修改，请重试", "error");
+          return;
         }
+        editorContext.publishCandidate(
+          aiResult,
+          aiResultMeta,
+          rewriteData.rewritten_content,
+          requestContext,
+          "反检测改写",
+        );
+        showToast("改写候选稿已生成，尚未替换或保存正文", "success");
       } else {
         showToast("无需改写，当前文本AI概率已足够低", "info");
       }
@@ -140,6 +169,7 @@ export function useEditorQualityTools({
       );
     } finally {
       aiRewriting.value = false;
+      aiLoading.value = false;
     }
   }
 

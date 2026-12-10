@@ -33,6 +33,7 @@ export function useEditorPage() {
   const showAIPanel = ref(false);
   const aiTab = ref("actions");
   const aiResult = ref("");
+  const aiResultMeta = ref(null);
   const aiLoading = ref(false);
   const aiLoadingText = ref("AI思考中...");
   const streamProgress = ref(0);
@@ -45,7 +46,12 @@ export function useEditorPage() {
   const mobileTab = ref("editor");
 
   const editorReferences = useEditorReferences(novelStore);
-  const { selectedRefIds, loadAvailableRefs } = editorReferences;
+  const {
+    selectedRefIds,
+    referenceMode,
+    saveReferenceSettings,
+    loadAvailableRefs,
+  } = editorReferences;
   const editorSession = useEditorChapterSession({
     route,
     router,
@@ -68,6 +74,7 @@ export function useEditorPage() {
     saveContent,
     scheduleAutoSave,
     clearAutoSaveTimer,
+    editorContext,
   } = editorSession;
   const saveIndicatorStatus = computed(() => {
     if (saveStatus.value === "unsaved") return "unsaved";
@@ -77,11 +84,15 @@ export function useEditorPage() {
   const editorPublishing = useEditorPublishing(novelId);
   const qualityTools = useEditorQualityTools({
     novelId,
+    currentChapterId,
     currentChapter,
+    chapterTitle,
     content,
+    aiResult,
+    aiResultMeta,
     aiLoading,
     aiTab,
-    confirm,
+    editorContext,
   });
   const { antiSlopResult, ruleAuditResult, aiDetectResult, aiRewriteResult } =
     qualityTools;
@@ -112,7 +123,10 @@ export function useEditorPage() {
     content,
     outlineText,
     selectedRefIds,
+    referenceMode,
+    saveReferenceSettings,
     aiResult,
+    aiResultMeta,
     aiLoading,
     qualityReport,
     directorInput,
@@ -121,6 +135,8 @@ export function useEditorPage() {
     novelStore,
     presetStore,
     confirm,
+    saveContent,
+    editorContext,
   });
   const { suggestContinuation } = aiActions;
   const streaming = useEditorStreaming({
@@ -128,6 +144,11 @@ export function useEditorPage() {
     content,
     outlineText,
     aiResult,
+    aiResultMeta,
+    currentChapterId,
+    currentChapter,
+    chapterTitle,
+    editorContext,
     aiLoading,
     aiLoadingText,
     streamProgress,
@@ -188,6 +209,7 @@ export function useEditorPage() {
 
   function resetAIPanelState() {
     aiResult.value = "";
+    aiResultMeta.value = null;
     qualityReport.value = null;
     readerResult.value = null;
     antiSlopResult.value = null;

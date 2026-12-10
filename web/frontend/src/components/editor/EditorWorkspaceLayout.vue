@@ -69,7 +69,18 @@
       :available-refs="availableRefs"
       :selected-ref-ids="selectedRefIds"
       :ref-loading="refLoading"
+      :ref-load-error="refLoadError"
+      :reference-mode="referenceMode"
+      :reference-dirty="referenceDirty"
+      :reference-saving="referenceSaving"
+      :reference-save-error="referenceSaveError"
       :ai-result="aiResult"
+      :ai-result-source="aiResultSource"
+      :ai-result-stale="aiResultStale"
+      :ai-applying="aiApplying"
+      :save-error="saveError"
+      :save-message="saveMessage"
+      :save-warning="saveWarning"
       :ai-loading-text="aiLoadingText"
       :stream-progress="streamProgress"
       @update:ai-tab="$emit('update:ai-tab', $event)"
@@ -111,6 +122,9 @@
       @update:outline-text="$emit('update:outline-text', $event)"
       @toggle-ref-selector="$emit('toggle-ref-selector')"
       @toggle-ref="$emit('toggle-ref', $event)"
+      @update:reference-mode="$emit('update:reference-mode', $event)"
+      @save-reference-settings="$emit('save-reference-settings')"
+      @reload-references="$emit('reload-references')"
       @apply-ai-result="$emit('apply-ai-result')"
       @replace-ai-result="$emit('replace-ai-result')"
     />
@@ -127,6 +141,12 @@ defineProps({
   aiLoading: { type: Boolean, default: false },
   aiLoadingText: { type: String, default: "" },
   aiResult: { type: String, default: "" },
+  aiResultSource: { type: String, default: "" },
+  aiResultStale: { type: Boolean, default: false },
+  aiApplying: { type: Boolean, default: false },
+  saveError: { type: String, default: "" },
+  saveMessage: { type: String, default: "" },
+  saveWarning: { type: String, default: "" },
   aiRewriteResult: { type: Object, default: null },
   aiRewriting: { type: Boolean, default: false },
   aiTab: { type: String, default: "actions" },
@@ -157,7 +177,7 @@ defineProps({
   mobileTab: { type: String, default: "editor" },
   moodImageUrl: { type: String, default: "" },
   outlineText: { type: String, default: "" },
-  paragraphs: { type: Array, default: () => [] },
+  paragraphs: { type: Number, default: 0 },
   publishLoading: { type: Boolean, default: false },
   publishResult: { type: Object, default: null },
   qualityLoading: { type: Boolean, default: false },
@@ -165,6 +185,11 @@ defineProps({
   readerLoading: { type: Boolean, default: false },
   readerResult: { type: Object, default: null },
   refLoading: { type: Boolean, default: false },
+  refLoadError: { type: String, default: "" },
+  referenceMode: { type: String, default: "auto" },
+  referenceDirty: { type: Boolean, default: false },
+  referenceSaving: { type: Boolean, default: false },
+  referenceSaveError: { type: String, default: "" },
   ruleAuditResult: { type: Object, default: null },
   selectedRefIds: { type: Array, default: () => [] },
   showAIPanel: { type: Boolean, default: false },
@@ -222,6 +247,9 @@ defineEmits([
   "switch-chapter",
   "toggle-context-section",
   "toggle-ref",
+  "update:reference-mode",
+  "save-reference-settings",
+  "reload-references",
   "toggle-ref-selector",
   "toggle-speech",
   "update:ai-tab",

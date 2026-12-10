@@ -1,8 +1,20 @@
 <template>
   <div class="ai-quality-report">
     <div v-if="qualityLoading" class="ref-loading">⏳ 加载质量报告...</div>
-    <div v-else-if="qualityReport" class="quality-content">
-      <QualityReportOverview :quality-report="qualityReport" />
+    <div
+      v-else-if="
+        qualityReport ||
+        antiSlopResult ||
+        ruleAuditResult ||
+        aiDetectResult ||
+        aiRewriteResult
+      "
+      class="quality-content"
+    >
+      <QualityReportOverview
+        v-if="qualityReport"
+        :quality-report="qualityReport"
+      />
 
       <QualityDetectionPanel
         :anti-slop-result="antiSlopResult"

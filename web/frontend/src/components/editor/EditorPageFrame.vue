@@ -8,6 +8,15 @@
       @toggle-ai="$emit('toggle-ai')"
     />
     <SaveIndicator :status="saveIndicatorStatus" />
+    <p v-if="saveError" class="editor-save-message" role="alert">
+      {{ saveError }}
+    </p>
+    <p v-else-if="saveMessage" class="editor-save-message" role="status">
+      {{ saveMessage }}
+    </p>
+    <p v-if="saveWarning" class="editor-save-message" role="status">
+      {{ saveWarning }}
+    </p>
 
     <slot />
 
@@ -28,7 +37,10 @@ defineProps({
   contentLength: { type: Number, default: 0 },
   currentChapter: { type: Object, default: null },
   mobileTab: { type: String, default: "editor" },
-  saveIndicatorStatus: { type: String, default: "" },
+  saveIndicatorStatus: { type: String, default: "saved" },
+  saveError: { type: String, default: "" },
+  saveMessage: { type: String, default: "" },
+  saveWarning: { type: String, default: "" },
 });
 
 defineEmits(["back", "open-ai", "save", "toggle-ai", "update:mobile-tab"]);
@@ -37,5 +49,13 @@ defineEmits(["back", "open-ai", "save", "toggle-ai", "update:mobile-tab"]);
 <style scoped>
 .editor-page {
   animation: fadeIn 0.6s ease-in;
+}
+
+.editor-save-message {
+  margin: 8px 0 12px;
+  color: var(--paper-white);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 </style>

@@ -6,6 +6,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any
 from uuid import uuid4
+import asyncio
 import json
 import logging
 
@@ -13,6 +14,11 @@ from web.database import execute_query, fetch_one, fetch_all, async_execute_quer
 from llm_client import LLMClient
 from web.api.services.quality_prompts import STATIC_SYSTEM_PROMPT
 from web.api.services.revision_batch_worker import revision_batch_worker
+from web.api.services.chapter_edit_store import (
+    ChapterVersionConflictError,
+    chapter_content_version,
+    create_empty_editor_chapter,
+)
 
 EXPAND_SYSTEM_PROMPT = """你是一位专业的网文润色专家，擅长扩写和细节丰富。
 
@@ -28,6 +34,37 @@ EXPAND_SYSTEM_PROMPT = """你是一位专业的网文润色专家，擅长扩写
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _ai_continue_error_detail(exc: Exception) -> Dict[str, Any]:
+    message = str(exc).lower()
+    bucket = "llm_provider_unavailable"
+    if any(token in message for token in ("402", "quota", "billing", "payment", "rate limit", "ratelimit")) or any(
+        token in str(exc) for token in ("用量上限", "余额", "积分", "套餐")
+    ):
+        bucket = "llm_provider_quota_or_billing"
+    elif any(token in message for token in ("401", "403", "unauthor", "authentication", "permission")) or any(
+        token in str(exc) for token in ("鉴权", "认证", "权限")
+    ):
+        bucket = "llm_provider_auth"
+    elif any(token in message for token in ("timeout", "timed out")) or "超时" in str(exc):
+        bucket = "llm_provider_timeout"
+    elif any(token in message for token in ("network", "connection", "urlerror")):
+        bucket = "llm_provider_network"
+    elif any(token in message for token in ("invalid", "missing text", "empty")) or any(
+        token in str(exc) for token in ("返回为空", "响应格式")
+    ):
+        bucket = "llm_provider_response_shape"
+
+    return {
+        "reason": bucket,
+        "bucket": bucket,
+        "message": "AI续写服务已停止：智能模型供应商当前不可用，请检查模型额度、鉴权或网络后重试。",
+        "raw_error_saved": False,
+        "raw_response_saved": False,
+        "token_saved": False,
+        "base_url_saved": False,
+    }
 
 
 def _index_narrative_sidecar(novel_id: str, chapter_number: int, content: str) -> None:
@@ -102,7 +139,10 @@ async def list_chapters(novel_id: str):
         "SELECT * FROM chapters WHERE novel_id = ? ORDER BY chapter_number",
         (novel_id,)
     )
-    return {"success": True, "data": chapters}
+    return {
+        "success": True,
+        "data": [{**chapter, "content_version": chapter_content_version(chapter)} for chapter in chapters],
+    }
 
 
 @router.get("/interventions/{novel_id}")
@@ -408,6 +448,8 @@ def rollback_chapter_revision_route(
             revision_id,
             confirm_rollback=request.confirm_rollback,
         )
+    except ChapterVersionConflictError as exc:
+        raise HTTPException(status_code=409, detail=exc.detail) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="revision snapshot not found") from exc
     except ValueError as exc:
@@ -447,8 +489,8 @@ async def create_chapter(chapter: ChapterCreate) -> Dict[str, Any]:
             )
             results.append(f"大纲第{ch_num}章已创建")
 
-    if chapter.content:
-        chapter_id = str(uuid4())
+    has_content = "content" in chapter.model_fields_set and chapter.content is not None
+    if has_content:
         ch_num = chapter.chapter_number
         if ch_num is None:
             existing = await async_fetch_all(
@@ -456,27 +498,46 @@ async def create_chapter(chapter: ChapterCreate) -> Dict[str, Any]:
                 (chapter.novel_id,)
             )
             ch_num = ((existing[0]["chapter_number"] or 0) + 1) if existing else 1
-        word_count = len(chapter.content)
-        existing_ch = await async_fetch_one(
-            "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ?",
-            (chapter.novel_id, ch_num)
-        )
-        if existing_ch:
-            await async_execute_query(
-                "UPDATE chapters SET title = ?, content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP WHERE novel_id = ? AND chapter_number = ?",
-                (chapter.title, chapter.content, word_count, chapter.novel_id, ch_num)
+        try:
+            from web.api.services.chapter_write_service import (
+                ChapterContractBlockedError,
+                ChapterIntegrityBlockedError,
+                save_chapter_content_async,
             )
-            created_chapter_id = existing_ch["id"]
-            results.append(f"正文第{ch_num}章已更新")
-        else:
-            await async_execute_query(
-                "INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count) VALUES (?, ?, ?, ?, ?, ?)",
-                (chapter_id, chapter.novel_id, ch_num, chapter.title, chapter.content, word_count)
-            )
-            created_chapter_id = chapter_id
-            results.append(f"正文第{ch_num}章已创建")
 
-        _index_narrative_sidecar(chapter.novel_id, ch_num, chapter.content)
+            if chapter.content == "":
+                saved_chapter = await asyncio.to_thread(
+                    create_empty_editor_chapter, chapter.novel_id, chapter.title,
+                    chapter.chapter_number,
+                )
+                created = await async_fetch_one(
+                    "SELECT chapter_number FROM chapters WHERE id = ?", (saved_chapter["chapter_id"],),
+                )
+                ch_num = created["chapter_number"]
+            else:
+                saved_chapter = await save_chapter_content_async(
+                    novel_id=chapter.novel_id,
+                    chapter_number=ch_num,
+                    title=chapter.title,
+                    content=chapter.content,
+                    word_count=len(chapter.content),
+                )
+        except ChapterVersionConflictError as exc:
+            raise HTTPException(status_code=409, detail=exc.detail) from exc
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail="小说不存在") from exc
+        except ChapterIntegrityBlockedError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"message": str(exc), "manuscript_integrity": exc.report},
+            ) from exc
+        except ChapterContractBlockedError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"message": str(exc), "chapter_result_contract": exc.report},
+            ) from exc
+        created_chapter_id = saved_chapter["chapter_id"]
+        results.append(f"正文第{ch_num}章已{'创建' if saved_chapter.get('created') else '更新'}")
 
     if not results:
         ch_num = chapter.chapter_number or 1
@@ -490,6 +551,11 @@ async def create_chapter(chapter: ChapterCreate) -> Dict[str, Any]:
     result_data = {"message": "；".join(results)}
     if created_chapter_id:
         result_data["chapter_id"] = created_chapter_id
+        created_chapter = await async_fetch_one("SELECT * FROM chapters WHERE id = ?", (created_chapter_id,))
+        if created_chapter:
+            result_data["content_version"] = chapter_content_version(created_chapter)
+    if "saved_chapter" in locals() and saved_chapter.get("chapter_result_contract"):
+        result_data["chapter_result_contract"] = saved_chapter["chapter_result_contract"]
 
     return {"success": True, "data": result_data}
 
@@ -499,7 +565,7 @@ async def get_chapter(chapter_id: str):
     chapter = await async_fetch_one("SELECT * FROM chapters WHERE id = ?", (chapter_id,))
     if not chapter:
         raise HTTPException(status_code=404, detail="章节不存在")
-    return {"success": True, "data": chapter}
+    return {"success": True, "data": {**chapter, "content_version": chapter_content_version(chapter)}}
 
 
 class ChapterReorder(BaseModel):
@@ -526,6 +592,7 @@ class ChapterUpdate(BaseModel):
     title: Optional[str] = None
     content: Optional[str] = None
     word_count: Optional[int] = None
+    expected_content_version: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$", strict=True)
 
 
 @router.put("/detail/{chapter_id}")
@@ -533,6 +600,12 @@ async def update_chapter(chapter_id: str, data: ChapterUpdate):
     chapter = await async_fetch_one("SELECT * FROM chapters WHERE id = ?", (chapter_id,))
     if not chapter:
         raise HTTPException(status_code=404, detail="章节不存在")
+    if data.expected_content_version is not None:
+        current_version = chapter_content_version(chapter)
+        if data.expected_content_version != current_version:
+            raise HTTPException(
+                status_code=409, detail=ChapterVersionConflictError(current_version).detail,
+            )
     
     ALLOWED_UPDATE_FIELDS = frozenset(['title', 'content', 'word_count'])
     updates = []
@@ -548,16 +621,47 @@ async def update_chapter(chapter_id: str, data: ChapterUpdate):
         params.append(data.word_count)
     
     if updates:
-        updates.append("updated_at = CURRENT_TIMESTAMP")
-        params.append(chapter_id)
-        await async_execute_query(
-            f"UPDATE chapters SET {', '.join(updates)} WHERE id = ?",
-            tuple(params)
-        )
-        if data.content is not None:
-            _index_narrative_sidecar(chapter["novel_id"], chapter["chapter_number"], data.content)
+        try:
+            from web.api.services.chapter_write_service import (
+                ChapterContractBlockedError,
+                ChapterIntegrityBlockedError,
+                update_chapter_by_id_async,
+            )
+
+            saved_chapter = await update_chapter_by_id_async(
+                chapter_id,
+                title=data.title,
+                content=data.content,
+                word_count=data.word_count,
+                expected_content_version=data.expected_content_version,
+            )
+        except ChapterVersionConflictError as exc:
+            raise HTTPException(status_code=409, detail=exc.detail) from exc
+        except ChapterIntegrityBlockedError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"message": str(exc), "manuscript_integrity": exc.report},
+            ) from exc
+        except ChapterContractBlockedError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"message": str(exc), "chapter_result_contract": exc.report},
+            ) from exc
     
-    return {"success": True, "data": {"message": "章节已更新"}}
+    result_data = {
+        "message": "章节已更新",
+        "saved": True,
+        "snapshot_created": False,
+        "revision_id": None,
+        "content_version": chapter_content_version(chapter),
+    }
+    if "saved_chapter" in locals():
+        for field in ("saved", "snapshot_created", "revision_id", "content_version", "post_save_warning"):
+            if field in saved_chapter:
+                result_data[field] = saved_chapter[field]
+    if "saved_chapter" in locals() and saved_chapter.get("chapter_result_contract"):
+        result_data["chapter_result_contract"] = saved_chapter["chapter_result_contract"]
+    return {"success": True, "data": result_data}
 
 
 @router.get("/self-check/{novel_id}/{chapter_number}")
@@ -850,8 +954,9 @@ async def ai_continue_writing(request: AIContinueRequest):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"AI续写失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="操作失败，请查看服务端日志")
+        detail = _ai_continue_error_detail(e)
+        logger.error("AI续写失败: %s", detail["bucket"], exc_info=True)
+        raise HTTPException(status_code=503, detail=detail)
 
 
 @router.post("/ai-expand")

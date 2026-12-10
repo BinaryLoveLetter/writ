@@ -28,7 +28,6 @@ export const useDatabaseStore = defineStore("database", () => {
       const res = await axios.get("/database/backups");
       backups.value = databaseBackupsFromResponse(res.data);
     } catch (error) {
-      // eslint-disable-next-line no-console
       console.error("获取备份列表失败:", error);
       backups.value = [];
     }

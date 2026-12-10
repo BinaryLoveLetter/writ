@@ -158,6 +158,7 @@ def restore_from_backup(http_request: Request, request: RestoreRequest):
                     "backup_name": request.backup_name,
                     "pre_restore_backup": result.get("pre_restore_backup") if isinstance(result, dict) else None,
                     "restore_protection": True,
+                    "source_integrity": result.get("source_integrity") if isinstance(result, dict) else None,
                 }
             }
         else:

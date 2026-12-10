@@ -53,8 +53,23 @@ def rollback_chapter_revision(
     rolled_back_at = _utc_now()
     before_summary = _load_json_dict(snapshot.get("before_self_check"))
     self_check_restored = _rollback_revision_snapshot(snapshot, before_summary, rolled_back_at)
+    post_rollback_warning = None
+    try:
+        from web.api.services.chapter_result_contract import save_chapter_result_contract_sync
 
-    return {
+        save_chapter_result_contract_sync(
+            novel_id=snapshot.get("novel_id") or "",
+            chapter_id=snapshot.get("chapter_id") or "",
+            chapter_number=int(snapshot.get("chapter_number") or 0),
+            title=snapshot.get("title") or "",
+            content=snapshot.get("before_content") or "",
+            source="revision_rollback",
+        )
+    except Exception as exc:
+        logger.warning("章节正文已回滚，但成稿契约刷新失败: %s", exc, exc_info=True)
+        post_rollback_warning = "正文已恢复，但成稿契约未能刷新；请稍后重新检查。"
+
+    result = {
         "revision_id": revision_id,
         "novel_id": snapshot.get("novel_id") or "",
         "chapter_id": snapshot.get("chapter_id") or "",
@@ -77,6 +92,9 @@ def rollback_chapter_revision(
             "rollback_requires_confirmation": True,
         },
     }
+    if post_rollback_warning:
+        result["post_rollback_warning"] = post_rollback_warning
+    return result
 
 def cancel_low_score_revision_batch(
     batch_id: str,
@@ -203,10 +221,41 @@ def _rollback_revision_snapshot(
     before_summary: dict[str, Any],
     rolled_back_at: str,
 ) -> bool:
+    if snapshot.get("source") == "editor_save":
+        from web.api.services.chapter_edit_store import rollback_editor_snapshot
+
+        rollback_editor_snapshot(snapshot.get("id") or "", rolled_back_at)
+        return False
+    from web.api.services.chapter_edit_store import ChapterVersionConflictError, chapter_content_version
+
     conn = get_connection()
-    self_check_restored = bool(before_summary)
     try:
-        conn.execute("BEGIN")
+        conn.execute("BEGIN IMMEDIATE")
+        snapshot_row = conn.execute(
+            "SELECT * FROM chapter_revision_snapshots WHERE id = ?", (snapshot.get("id"),)
+        ).fetchone()
+        if snapshot_row is None:
+            raise LookupError("revision snapshot not found")
+        snapshot = dict(snapshot_row)
+        if snapshot.get("status") != "applied" or snapshot.get("source") == "editor_save":
+            raise ValueError("revision snapshot is not rollbackable")
+        chapter_row = conn.execute(
+            "SELECT * FROM chapters WHERE id = ?", (snapshot.get("chapter_id"),)
+        ).fetchone()
+        if chapter_row is None:
+            raise LookupError("chapter not found")
+        chapter = dict(chapter_row)
+        if (
+            chapter.get("novel_id") != snapshot.get("novel_id")
+            or int(chapter.get("chapter_number") or 0) != int(snapshot.get("chapter_number") or 0)
+            or (chapter.get("content") or "") != (snapshot.get("after_content") or "")
+            or int(chapter.get("word_count") or 0) != int(snapshot.get("after_word_count") or 0)
+        ):
+            raise ChapterVersionConflictError(chapter_content_version(chapter))
+
+        # 旧快照没有可靠的修订后标题；只恢复正文、字数与原有自检，不覆盖新标题。
+        before_summary = _load_json_dict(snapshot.get("before_self_check"))
+        self_check_restored = bool(before_summary)
         conn.execute(
             """UPDATE chapters
                SET content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP

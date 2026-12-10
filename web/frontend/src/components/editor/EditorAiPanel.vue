@@ -110,10 +110,25 @@
       :available-refs="availableRefs"
       :selected-ref-ids="selectedRefIds"
       :ref-loading="refLoading"
+      :ref-load-error="refLoadError"
+      :reference-mode="referenceMode"
+      :reference-dirty="referenceDirty"
+      :reference-saving="referenceSaving"
+      :reference-save-error="referenceSaveError"
       :ai-result="aiResult"
+      :ai-result-source="aiResultSource"
+      :ai-result-stale="aiResultStale"
+      :ai-applying="aiApplying"
+      :ai-loading="aiLoading"
+      :save-error="saveError"
+      :save-message="saveMessage"
+      :save-warning="saveWarning"
       @update:outline-text="$emit('update:outline-text', $event)"
       @toggle-ref-selector="$emit('toggle-ref-selector')"
       @toggle-ref="$emit('toggle-ref', $event)"
+      @update:reference-mode="$emit('update:reference-mode', $event)"
+      @save-reference-settings="$emit('save-reference-settings')"
+      @reload-references="$emit('reload-references')"
       @apply-ai-result="$emit('apply-ai-result')"
       @replace-ai-result="$emit('replace-ai-result')"
     />
@@ -180,7 +195,18 @@ defineProps({
   availableRefs: { type: Array, default: () => [] },
   selectedRefIds: { type: Array, default: () => [] },
   refLoading: { type: Boolean, default: false },
+  refLoadError: { type: String, default: "" },
+  referenceMode: { type: String, default: "auto" },
+  referenceDirty: { type: Boolean, default: false },
+  referenceSaving: { type: Boolean, default: false },
+  referenceSaveError: { type: String, default: "" },
   aiResult: { type: String, default: "" },
+  aiResultSource: { type: String, default: "" },
+  aiResultStale: { type: Boolean, default: false },
+  aiApplying: { type: Boolean, default: false },
+  saveError: { type: String, default: "" },
+  saveMessage: { type: String, default: "" },
+  saveWarning: { type: String, default: "" },
   aiLoadingText: { type: String, default: "" },
   streamProgress: { type: Number, default: 0 },
 });
@@ -225,6 +251,9 @@ const emit = defineEmits([
   "update:outline-text",
   "toggle-ref-selector",
   "toggle-ref",
+  "update:reference-mode",
+  "save-reference-settings",
+  "reload-references",
   "apply-ai-result",
   "replace-ai-result",
 ]);
@@ -273,6 +302,7 @@ function selectTab(tabKey) {
     left: 0;
     right: 0;
     bottom: 60px;
+    height: auto;
     z-index: 200;
     max-height: none;
     border-radius: 0;

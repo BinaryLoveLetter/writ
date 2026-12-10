@@ -1,18 +1,34 @@
+import { ref } from "vue";
 import axios from "../utils/axios";
 import { showToast } from "../utils/toast";
+import { useEditorContextGuard } from "./useEditorContextGuard";
 
-const API_BASE = axios.defaults.baseURL || "/api";
+const API_BASE = axios.defaults?.baseURL || "/api";
 
 export function useEditorStreaming({
   novelId,
+  currentChapterId,
+  currentChapter,
+  chapterTitle,
   content,
   outlineText,
   aiResult,
+  aiResultMeta = ref(null),
   aiLoading,
   aiLoadingText,
   streamProgress,
+  editorContext: sharedEditorContext,
 }) {
   let streamAbortController = null;
+  const editorContext =
+    sharedEditorContext ||
+    useEditorContextGuard({
+      novelId,
+      currentChapterId,
+      currentChapter,
+      chapterTitle,
+      content,
+    });
 
   function abortStream() {
     if (streamAbortController) {
@@ -22,6 +38,7 @@ export function useEditorStreaming({
   }
 
   async function aiContinueStream() {
+    if (aiLoading.value) return;
     if (!novelId.value) {
       showToast("未指定小说", "warning");
       return;
@@ -31,9 +48,11 @@ export function useEditorStreaming({
       return;
     }
 
+    const requestContext = editorContext.capture();
     aiLoading.value = true;
     aiLoadingText.value = "AI正在续写...";
     aiResult.value = "";
+    aiResultMeta.value = null;
     streamProgress.value = 0;
     abortStream();
     streamAbortController = new AbortController();
@@ -48,8 +67,8 @@ export function useEditorStreaming({
         method: "POST",
         headers,
         body: JSON.stringify({
-          novel_id: novelId.value,
-          current_content: content.value,
+          novel_id: requestContext.novelId,
+          current_content: requestContext.content,
           continue_length: 3000,
           style_hint: "",
           outline: outlineText.value,
@@ -57,6 +76,10 @@ export function useEditorStreaming({
         }),
         signal: streamAbortController.signal,
       });
+      if (!editorContext.isCurrent(requestContext)) {
+        abortStream();
+        return;
+      }
 
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
@@ -68,6 +91,10 @@ export function useEditorStreaming({
 
       while (true) {
         const { done, value } = await reader.read();
+        if (!editorContext.isCurrent(requestContext)) {
+          abortStream();
+          return;
+        }
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
@@ -91,7 +118,13 @@ export function useEditorStreaming({
             break;
           }
           if (data.content) {
-            aiResult.value += data.content;
+            editorContext.publishCandidate(
+              aiResult,
+              aiResultMeta,
+              aiResult.value + data.content,
+              requestContext,
+              "流式续写",
+            );
             streamProgress.value = data.length;
           }
         }
@@ -99,6 +132,7 @@ export function useEditorStreaming({
 
       showToast(`流式续写完成，共 ${streamProgress.value} 字`, "success");
     } catch (error) {
+      if (!editorContext.isCurrent(requestContext)) return;
       console.error("流式续写失败:", error);
       showToast("流式续写失败: " + error.message, "error");
     } finally {

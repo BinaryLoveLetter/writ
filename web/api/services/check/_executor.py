@@ -801,6 +801,25 @@ def _save_revision_snapshot_and_apply(
     before_summary: dict[str, Any],
     applied_at: str,
 ) -> None:
+    from web.api.services.chapter_result_contract import save_chapter_result_contract_sync
+    from web.api.services.chapter_write_service import (
+        ensure_chapter_contract_sync,
+        ensure_chapter_integrity_sync,
+    )
+
+    chapter_number = int(chapter.get("chapter_number") or 0)
+    ensure_chapter_integrity_sync(
+        novel_id,
+        chapter_number,
+        chapter.get("title") or "",
+        after_content,
+    )
+    ensure_chapter_contract_sync(
+        novel_id,
+        chapter_number,
+        chapter.get("title") or "",
+        after_content,
+    )
     conn = get_connection()
     source = before_summary.get("source", "low_score_revision_draft")
     try:
@@ -839,6 +858,14 @@ def _save_revision_snapshot_and_apply(
         logger.error("自检快照保存失败: %s", e)
         conn.rollback()
         raise
+    save_chapter_result_contract_sync(
+        novel_id=novel_id,
+        chapter_id=chapter.get("id") or "",
+        chapter_number=chapter_number,
+        title=chapter.get("title") or "",
+        content=after_content,
+        source="low_score_revision_apply",
+    )
 
 def _update_revision_after_self_check(revision_id: str, self_check_summary: dict[str, Any]) -> None:
     conn = get_connection()

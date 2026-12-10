@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 import { computed, onMounted, ref } from "vue";
 import { useDatabaseStore } from "../stores/database";
 import { formatDate } from "../utils/constants";

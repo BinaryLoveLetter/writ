@@ -6,6 +6,9 @@ export function useEditorPageBindings(context) {
     currentChapter: context.currentChapter.value,
     mobileTab: context.mobileTab.value,
     saveIndicatorStatus: context.saveIndicatorStatus.value,
+    saveError: context.saveError.value,
+    saveMessage: context.saveMessage.value,
+    saveWarning: context.saveWarning.value,
   }));
 
   const frameEvents = {
@@ -28,6 +31,12 @@ export function useEditorPageBindings(context) {
     aiLoading: context.aiLoading.value,
     aiLoadingText: context.aiLoadingText.value,
     aiResult: context.aiResult.value,
+    aiResultSource: context.aiResultSource.value,
+    aiResultStale: context.aiResultStale.value,
+    aiApplying: context.aiApplying.value,
+    saveError: context.saveError.value,
+    saveMessage: context.saveMessage.value,
+    saveWarning: context.saveWarning.value,
     aiRewriteResult: context.aiRewriteResult.value,
     aiRewriting: context.aiRewriting.value,
     aiTab: context.aiTab.value,
@@ -66,6 +75,11 @@ export function useEditorPageBindings(context) {
     readerLoading: context.readerLoading.value,
     readerResult: context.readerResult.value,
     refLoading: context.refLoading.value,
+    refLoadError: context.refLoadError.value,
+    referenceMode: context.referenceMode.value,
+    referenceDirty: context.referenceDirty.value,
+    referenceSaving: context.referenceSaving.value,
+    referenceSaveError: context.referenceSaveError.value,
     ruleAuditResult: context.ruleAuditResult.value,
     selectedRefIds: context.selectedRefIds.value,
     showAIPanel: context.showAIPanel.value,
@@ -125,6 +139,9 @@ export function useEditorPageBindings(context) {
     "switch-chapter": context.switchChapter,
     "toggle-context-section": context.toggleContextSection,
     "toggle-ref": context.toggleRef,
+    "update:reference-mode": context.updateReferenceMode,
+    "save-reference-settings": context.saveReferenceSettings,
+    "reload-references": context.loadAvailableRefs,
     "toggle-ref-selector": () => {
       context.showRefSelector.value = !context.showRefSelector.value;
     },
