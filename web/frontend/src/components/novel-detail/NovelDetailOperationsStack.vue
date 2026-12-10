@@ -21,6 +21,11 @@
       @open-chapter-number="$emit('open-chapter-number', $event)"
     />
 
+    <LongformRepairPlanPanel
+      :novel-id="novelId"
+      @open-chapter-number="$emit('open-chapter-number', $event)"
+    />
+
     <div id="section-narrative"></div>
     <NarrativeDiagnosticsPanel :novel-id="novelId" />
 
@@ -39,6 +44,7 @@
 import ChapterInterventionPanel from "../ChapterInterventionPanel.vue";
 import GenerationTaskCenter from "../GenerationTaskCenter.vue";
 import LlmControlPanel from "../LlmControlPanel.vue";
+import LongformRepairPlanPanel from "../LongformRepairPlanPanel.vue";
 import NarrativeDiagnosticsPanel from "../NarrativeDiagnosticsPanel.vue";
 import NextBestActionPanel from "../NextBestActionPanel.vue";
 import PublishReadinessPanel from "../PublishReadinessPanel.vue";

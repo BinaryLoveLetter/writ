@@ -12,6 +12,7 @@ import {
   variantsFromResponse,
 } from "../utils/novelDialogs";
 import { showToast } from "../utils/toast";
+import { referenceSettingsForNovel } from "../utils/editorReferences";
 
 export function useNovelDialogs({ novelStore, presetStore }) {
   const showCreateDialog = ref(false);
@@ -23,6 +24,7 @@ export function useNovelDialogs({ novelStore, presetStore }) {
   const variantLoading = ref(false);
   const variants = ref([]);
   const selectedVariant = ref(null);
+  const dialogSaveError = ref("");
 
   const createForm = ref(defaultCreateForm());
 
@@ -90,6 +92,7 @@ export function useNovelDialogs({ novelStore, presetStore }) {
   }
 
   async function createNovel() {
+    dialogSaveError.value = "";
     if (!createForm.value.title.trim()) {
       showToast("请输入标题", "warning");
       return;
@@ -112,10 +115,10 @@ export function useNovelDialogs({ novelStore, presetStore }) {
       resetCreateForm();
       showToast("小说创建成功！", "success");
     } catch (error) {
-      showToast(
-        "创建失败: " + (error.response?.data?.detail || "请重试"),
-        "error",
-      );
+      const detail = error.response?.data?.detail;
+      dialogSaveError.value =
+        "创建失败：" + (typeof detail === "string" ? detail : "请重试");
+      showToast(dialogSaveError.value, "error");
     }
   }
 
@@ -161,6 +164,7 @@ export function useNovelDialogs({ novelStore, presetStore }) {
   }
 
   function resetCreateForm() {
+    dialogSaveError.value = "";
     createForm.value = defaultCreateForm();
     customGenre.value = "";
     quickSetupData.value = null;
@@ -170,12 +174,14 @@ export function useNovelDialogs({ novelStore, presetStore }) {
   }
 
   function editNovel(novel) {
-    currentNovel.value = { ...novel };
+    dialogSaveError.value = "";
+    currentNovel.value = { ...novel, ...referenceSettingsForNovel(novel) };
     currentNovel.value.genres = normalizedGenres(novel.genre);
     showEditDialog.value = true;
   }
 
   async function updateNovel() {
+    dialogSaveError.value = "";
     if (!currentNovel.value.title.trim()) {
       showToast("请输入标题", "warning");
       return;
@@ -194,10 +200,10 @@ export function useNovelDialogs({ novelStore, presetStore }) {
       showEditDialog.value = false;
       showToast("小说更新成功！", "success");
     } catch (error) {
-      showToast(
-        "更新失败: " + (error.response?.data?.detail || "请重试"),
-        "error",
-      );
+      const detail = error.response?.data?.detail;
+      dialogSaveError.value =
+        "更新失败：" + (typeof detail === "string" ? detail : "请重试");
+      showToast(dialogSaveError.value, "error");
     }
   }
 
@@ -220,6 +226,7 @@ export function useNovelDialogs({ novelStore, presetStore }) {
   }
 
   function closeDialog() {
+    dialogSaveError.value = "";
     showCreateDialog.value = false;
     showEditDialog.value = false;
     showDeleteDialog.value = false;
@@ -239,6 +246,7 @@ export function useNovelDialogs({ novelStore, presetStore }) {
     variantLoading,
     variants,
     selectedVariant,
+    dialogSaveError,
     createForm,
     customGenre,
     customEditGenre,

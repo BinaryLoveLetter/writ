@@ -1,3 +1,32 @@
+export function normalizedReferenceIds(value) {
+  const items = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(",")
+      : [];
+  return [
+    ...new Set(
+      items
+        .filter((id) => typeof id === "string" || typeof id === "number")
+        .map((id) => String(id).trim())
+        .filter(Boolean),
+    ),
+  ].slice(0, 3);
+}
+
+export function referenceSettingsForNovel(novel = {}) {
+  const referenceIds = normalizedReferenceIds(novel?.reference_ids);
+  const mode = novel?.reference_mode;
+  return {
+    reference_mode: ["auto", "manual", "off"].includes(mode)
+      ? mode
+      : referenceIds.length > 0
+        ? "manual"
+        : "auto",
+    reference_ids: referenceIds,
+  };
+}
+
 export function referenceSmartSearchPayload(genre = "") {
   return {
     query: genre,

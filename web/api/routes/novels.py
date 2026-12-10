@@ -2,7 +2,7 @@
 小说管理API路由
 """
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, Dict, Any
 from uuid import uuid4
 import json
@@ -10,6 +10,11 @@ import logging
 import sqlite3
 
 from web.database import execute_query, fetch_one, fetch_all, transaction, async_execute_query, async_fetch_one, async_fetch_all
+from web.api.services.reference_policy import (
+    ReferenceMode,
+    normalize_reference_ids,
+    resolve_reference_mode,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -37,7 +42,24 @@ CONFLICT_RATE_THRESHOLD = 40
 MIN_ACTIVE_CHARS = 2
 
 
-class NovelCreate(BaseModel):
+class _NovelReferenceSettings(BaseModel):
+    reference_mode: Optional[ReferenceMode] = None
+    reference_ids: Optional[list[str] | str] = None
+
+    @field_validator("reference_ids")
+    @classmethod
+    def normalize_reference_selection(cls, value: list[str] | str | None) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, list) and any("," in item for item in value):
+            raise ValueError("列表中的单个参考作品 ID 不能包含逗号")
+        values = value.split(",") if isinstance(value, str) else value
+        if len({item.strip() for item in values if item.strip()}) > 3:
+            raise ValueError("最多选择 3 本参考作品")
+        return ",".join(normalize_reference_ids(value))
+
+
+class NovelCreate(_NovelReferenceSettings):
     """创建小说请求"""
     title: str
     author: Optional[str] = ""
@@ -54,7 +76,7 @@ class NovelCreate(BaseModel):
     ending_style: Optional[str] = ""
 
 
-class NovelUpdate(BaseModel):
+class NovelUpdate(_NovelReferenceSettings):
     """更新小说请求"""
     title: Optional[str] = None
     author: Optional[str] = None
@@ -88,13 +110,58 @@ class PublishCalibrationCreate(BaseModel):
     reviewer: Optional[str] = ""
 
 
+class LongformRepairExecutionRequest(BaseModel):
+    target_chapters: Optional[int] = None
+    chapter_length: Optional[int] = None
+    long_serial_mode: bool = True
+    limit: int = Field(default=20, ge=1, le=50)
+    revision_limit: int = Field(default=3, ge=1, le=5)
+    run_local_gates: bool = True
+    execute_self_checks: bool = False
+    start_revision_batch: bool = False
+    confirm_llm: bool = False
+    max_llm_calls: int = Field(default=6, ge=1, le=10)
+    auto_apply: bool = True
+    rerun_self_check: bool = True
+    retry_batch_id: Optional[str] = None
+    confirm_retry_batch: bool = False
+
+
+class LongformRunCreateRequest(BaseModel):
+    target_chapters: Optional[int] = None
+    chapter_length: Optional[int] = None
+    long_serial_mode: bool = True
+    smoke_chapters: int = Field(default=3, ge=1, le=30)
+    stable_batch_chapters: int = Field(default=30, ge=1, le=30)
+    confirm_start_generation: bool = False
+    confirm_llm_repairs: bool = False
+    auto_start_batch: bool = False
+    max_llm_calls: int = Field(default=10, ge=1, le=100)
+    advance_after_create: bool = False
+
+
+class LongformRunAdvanceRequest(BaseModel):
+    confirm_start_generation: bool = False
+    confirm_llm_repairs: bool = False
+    auto_start_batch: bool = False
+    max_llm_calls: Optional[int] = Field(default=None, ge=1, le=100)
+
+
 PUBLISH_EXPORT_FORMATS = {"txt", "markdown", "json"}
 
 
 @router.get("/")
 async def list_novels():
     """获取小说列表"""
-    novels = await async_fetch_all("SELECT id, title, author, genre, description, created_at FROM novels ORDER BY created_at DESC")
+    novels = await async_fetch_all(
+        """SELECT id, title, author, genre, description, created_at,
+                  reference_ids, reference_mode
+           FROM novels ORDER BY created_at DESC"""
+    )
+    for novel in novels:
+        novel["reference_mode"] = resolve_reference_mode(
+            novel.get("reference_mode"), novel.get("reference_ids")
+        )
     return {"success": True, "data": novels}
 
 
@@ -121,6 +188,22 @@ def cost_report() -> Dict[str, Any]:
     router = get_router()
     report = router.get_cost_report()
     return {"success": True, "data": report}
+
+
+@router.get("/diagnostics/long-chain-regression")
+def get_long_chain_regression_diagnostics() -> Dict[str, Any]:
+    """运行本地长链路固定样本回归，不调用 LLM，不返回样本文本。"""
+    from web.api.services.long_chain_regression import run_long_chain_regression_suite
+
+    return {"success": True, "data": run_long_chain_regression_suite()}
+
+
+@router.post("/longform-runs/sweep")
+def sweep_all_longform_runs(limit: int = 20) -> Dict[str, Any]:
+    """手动巡检未结束的长跑 run；不创建批次，不调用 LLM。"""
+    from web.api.services.longform_run_orchestrator import sweep_longform_runs
+
+    return {"success": True, "data": sweep_longform_runs(limit=limit)}
 
 
 @router.get("/{novel_id}/llm-control-report")
@@ -162,7 +245,7 @@ def get_novel_llm_control_report(novel_id: str) -> Dict[str, Any]:
 
     warnings = []
     if not app_config.llm_api_key:
-        warnings.append("LLM_API_KEY is not configured.")
+        warnings.append("写作模型凭据尚未配置。")
     if remaining_chapters > 50 and not cost.get("is_dual_model"):
         warnings.append("Long generation is using a single model path; consider a cheaper monitoring model.")
     if estimated_total_tokens > 1_000_000:
@@ -245,6 +328,233 @@ def get_generation_readiness(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="小说不存在") from exc
     return {"success": True, "data": readiness}
+
+
+@router.get("/{novel_id}/longform-repair-plan")
+def get_longform_repair_plan(
+    novel_id: str,
+    target_chapters: Optional[int] = None,
+    chapter_length: Optional[int] = None,
+    long_serial_mode: bool = False,
+    limit: int = 20,
+) -> Dict[str, Any]:
+    """获取千万字长篇修复计划，不调用 LLM，不返回正文证据。"""
+    from web.api.services.longform_repair_plan import build_longform_repair_plan
+
+    try:
+        plan = build_longform_repair_plan(
+            novel_id,
+            target_chapters=target_chapters,
+            chapter_length=chapter_length,
+            long_serial_mode=long_serial_mode,
+            limit=limit,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="小说不存在") from exc
+    return {"success": True, "data": plan}
+
+
+@router.get("/{novel_id}/longform-repair-execution-queue")
+def get_longform_repair_execution_queue(
+    novel_id: str,
+    target_chapters: Optional[int] = None,
+    chapter_length: Optional[int] = None,
+    long_serial_mode: bool = False,
+    limit: int = 20,
+    revision_limit: int = 3,
+    retry_batch_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """获取千万字修复执行队列预览，不调用 LLM，不返回正文证据。"""
+    from web.api.services.longform_repair_executor import build_longform_repair_execution_queue
+
+    try:
+        queue = build_longform_repair_execution_queue(
+            novel_id,
+            target_chapters=target_chapters,
+            chapter_length=chapter_length,
+            long_serial_mode=long_serial_mode,
+            limit=limit,
+            revision_limit=revision_limit,
+            retry_batch_id=retry_batch_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="小说不存在") from exc
+    return {"success": True, "data": queue}
+
+
+@router.post("/{novel_id}/longform-repair-execution")
+async def execute_longform_repair_execution(
+    novel_id: str,
+    request: LongformRepairExecutionRequest,
+) -> Dict[str, Any]:
+    """执行受控的千万字修复步骤；LLM 和失败批次重试必须显式确认。"""
+    from web.api.services.generation_batch_executor import get_batch_executor
+    from web.api.services.longform_repair_executor import execute_longform_repair_queue
+    from web.api.services.revision_batch_worker import revision_batch_worker
+
+    async def _retry_failed_generation_batch(batch_id: str) -> dict[str, Any]:
+        return await get_batch_executor().retry_failed(batch_id)
+
+    try:
+        result = await execute_longform_repair_queue(
+            novel_id,
+            target_chapters=request.target_chapters,
+            chapter_length=request.chapter_length,
+            long_serial_mode=request.long_serial_mode,
+            limit=request.limit,
+            revision_limit=request.revision_limit,
+            run_local_gates=request.run_local_gates,
+            execute_self_checks=request.execute_self_checks,
+            start_revision_batch=request.start_revision_batch,
+            confirm_llm=request.confirm_llm,
+            max_llm_calls=request.max_llm_calls,
+            auto_apply=request.auto_apply,
+            rerun_self_check=request.rerun_self_check,
+            retry_batch_id=request.retry_batch_id,
+            confirm_retry_batch=request.confirm_retry_batch,
+            schedule_revision_batch=revision_batch_worker.schedule,
+            retry_failed_batch_runner=_retry_failed_generation_batch,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="小说不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
+
+
+@router.post("/{novel_id}/longform-runs")
+async def create_novel_longform_run(
+    novel_id: str,
+    request: LongformRunCreateRequest,
+) -> Dict[str, Any]:
+    """创建千万字长跑总控 run；默认不启动 LLM 生成。"""
+    from web.api.services.generation_batch_executor import get_batch_executor
+    from web.api.services.longform_run_orchestrator import (
+        advance_longform_run,
+        create_longform_run,
+    )
+
+    try:
+        run = create_longform_run(
+            novel_id,
+            target_chapters=request.target_chapters,
+            chapter_length=request.chapter_length,
+            long_serial_mode=request.long_serial_mode,
+            smoke_chapters=request.smoke_chapters,
+            stable_batch_chapters=request.stable_batch_chapters,
+            confirm_start_generation=request.confirm_start_generation,
+            confirm_llm_repairs=request.confirm_llm_repairs,
+            auto_start_batch=request.auto_start_batch,
+            max_llm_calls=request.max_llm_calls,
+        )
+        if not request.advance_after_create:
+            return {"success": True, "data": run}
+        result = await advance_longform_run(
+            run["run_id"],
+            confirm_start_generation=request.confirm_start_generation,
+            confirm_llm_repairs=request.confirm_llm_repairs,
+            auto_start_batch=request.auto_start_batch,
+            max_llm_calls=request.max_llm_calls,
+            start_batch_runner=get_batch_executor().start_batch,
+        )
+        return {"success": True, "data": result}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="小说不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/{novel_id}/longform-runs")
+def list_novel_longform_runs(
+    novel_id: str,
+    limit: int = 20,
+) -> Dict[str, Any]:
+    """列出小说的长跑总控 run，不返回正文。"""
+    from web.api.services.longform_run_orchestrator import list_longform_runs
+
+    try:
+        runs = list_longform_runs(novel_id, limit=limit)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="小说不存在") from exc
+    return {
+        "success": True,
+        "data": {
+            "novel_id": novel_id,
+            "llm_calls": False,
+            "content_included": False,
+            "runs": runs,
+        },
+    }
+
+
+@router.get("/{novel_id}/longform-runs/{run_id}")
+def get_novel_longform_run(
+    novel_id: str,
+    run_id: str,
+) -> Dict[str, Any]:
+    """获取长跑总控 run 状态，不返回正文。"""
+    from web.api.services.longform_run_orchestrator import build_longform_run_status
+
+    try:
+        status = build_longform_run_status(run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="长跑 run 不存在") from exc
+    if status.get("run", {}).get("novel_id") != novel_id:
+        raise HTTPException(status_code=404, detail="长跑 run 不属于该小说")
+    return {"success": True, "data": status}
+
+
+@router.post("/{novel_id}/longform-runs/{run_id}/reconcile")
+def reconcile_novel_longform_run(
+    novel_id: str,
+    run_id: str,
+) -> Dict[str, Any]:
+    """安全巡检单个长跑 run；不创建批次，不调用 LLM。"""
+    from web.api.services.longform_run_orchestrator import (
+        get_longform_run,
+        reconcile_longform_run,
+    )
+
+    run = get_longform_run(run_id)
+    if not run or run.get("novel_id") != novel_id:
+        raise HTTPException(status_code=404, detail="长跑 run 不存在")
+    try:
+        result = reconcile_longform_run(run_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="长跑 run 不存在") from exc
+    return {"success": True, "data": result}
+
+
+@router.post("/{novel_id}/longform-runs/{run_id}/advance")
+async def advance_novel_longform_run(
+    novel_id: str,
+    run_id: str,
+    request: LongformRunAdvanceRequest,
+) -> Dict[str, Any]:
+    """推进长跑总控 run；生成批次启动必须显式确认。"""
+    from web.api.services.generation_batch_executor import get_batch_executor
+    from web.api.services.longform_run_orchestrator import (
+        advance_longform_run,
+        get_longform_run,
+    )
+
+    run = get_longform_run(run_id)
+    if not run or run.get("novel_id") != novel_id:
+        raise HTTPException(status_code=404, detail="长跑 run 不存在")
+    try:
+        result = await advance_longform_run(
+            run_id,
+            confirm_start_generation=request.confirm_start_generation,
+            confirm_llm_repairs=request.confirm_llm_repairs,
+            auto_start_batch=request.auto_start_batch,
+            max_llm_calls=request.max_llm_calls,
+            start_batch_runner=get_batch_executor().start_batch,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="长跑 run 不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
 
 
 @router.get("/{novel_id}/narrative-diagnostics")
@@ -996,6 +1306,9 @@ async def get_novel(novel_id: str):
     novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
     if not novel:
         raise HTTPException(status_code=404, detail="小说不存在")
+    novel["reference_mode"] = resolve_reference_mode(
+        novel.get("reference_mode"), novel.get("reference_ids")
+    )
     return {"success": True, "data": novel}
 
 
@@ -1016,17 +1329,19 @@ async def create_novel(novel: NovelCreate):
             world_setting = ws_template["template"]
     
     writing_style = novel.writing_style
+    reference_ids = ",".join(normalize_reference_ids(novel.reference_ids))
+    reference_mode = resolve_reference_mode(novel.reference_mode, reference_ids)
     
     await async_execute_query(
         """INSERT INTO novels
            (id, title, author, genre, description, target_chapters, chapter_length,
             writing_style, world_setting, plot_structure, thrill_density,
-            quality_threshold, custom_rules, ending_style)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            quality_threshold, custom_rules, ending_style, reference_ids, reference_mode)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (novel_id, novel.title, novel.author, novel.genre, novel.description,
          novel.target_chapters, novel.chapter_length, writing_style, world_setting,
          novel.plot_structure, novel.thrill_density, novel.quality_threshold,
-         novel.custom_rules, novel.ending_style)
+         novel.custom_rules, novel.ending_style, reference_ids, reference_mode)
     )
     
     result = {"novel_id": novel_id, "title": novel.title, "genre": novel.genre}
@@ -1045,7 +1360,8 @@ async def update_novel(novel_id: str, novel: NovelUpdate):
         'title', 'author', 'genre', 'status', 'description',
         'target_chapters', 'chapter_length', 'writing_style',
         'world_setting', 'plot_structure', 'thrill_density',
-        'quality_threshold', 'custom_rules', 'ending_style'
+        'quality_threshold', 'custom_rules', 'ending_style',
+        'reference_mode', 'reference_ids'
     ])
     updates = []
     params = []

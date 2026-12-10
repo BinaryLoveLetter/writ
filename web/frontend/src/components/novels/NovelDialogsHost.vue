@@ -2,6 +2,7 @@
   <NovelCreateDialog
     :model-value="showCreateDialog"
     :create-form="createForm"
+    :save-error="dialogSaveError"
     :custom-genre="customGenre"
     :preset-genres="presetGenres"
     :quick-setup-data="quickSetupData"
@@ -25,6 +26,7 @@
     :model-value="showEditDialog"
     :custom-genre="customEditGenre"
     :novel="currentNovel"
+    :save-error="dialogSaveError"
     :preset-genres="presetGenres"
     @add-custom-genre="$emit('add-custom-edit-genre')"
     @close="$emit('close')"
@@ -51,6 +53,7 @@ import NovelDeleteDialog from "./NovelDeleteDialog.vue";
 import NovelEditDialog from "./NovelEditDialog.vue";
 
 defineProps({
+  dialogSaveError: { type: String, default: "" },
   createForm: {
     type: Object,
     required: true,

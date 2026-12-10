@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 import { ref } from "vue";
 import axios from "../utils/axios";
 import { successfulMaintenanceResponseData } from "../utils/referenceMaintenance";

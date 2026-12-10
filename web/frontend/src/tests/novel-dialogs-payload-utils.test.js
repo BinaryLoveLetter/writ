@@ -40,6 +40,26 @@ describe("novelDialogs payload utils", () => {
       id: "novel-1",
       title: "标题",
       genre: "现实,历史",
+      reference_mode: "auto",
+      reference_ids: [],
     });
+  });
+
+  it("创建与更新都使用字符串参考ID，并保留关闭模式下的选择", () => {
+    const novel = {
+      title: "参考测试",
+      genres: ["悬疑"],
+      reference_mode: "off",
+      reference_ids: "uuid-ref-a, book-b,uuid-ref-a",
+    };
+    for (const payload of [
+      createNovelPayload(novel),
+      updateNovelPayload(novel),
+    ]) {
+      expect(payload).toMatchObject({
+        reference_mode: "off",
+        reference_ids: ["uuid-ref-a", "book-b"],
+      });
+    }
   });
 });

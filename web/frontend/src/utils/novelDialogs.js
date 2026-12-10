@@ -4,6 +4,8 @@ export function defaultCreateForm() {
     author: "",
     genres: [],
     ending_style: "",
+    reference_mode: "auto",
+    reference_ids: [],
   };
 }
 
@@ -57,6 +59,7 @@ export function createNovelPayload(
 ) {
   const novelData = {
     ...createForm,
+    ...referenceSettingsForNovel(createForm),
     genre: createForm.genres.join(","),
   };
   delete novelData.genres;
@@ -81,8 +84,10 @@ export function createNovelPayload(
 export function updateNovelPayload(currentNovel) {
   const updateData = {
     ...currentNovel,
+    ...referenceSettingsForNovel(currentNovel),
     genre: currentNovel.genres.join(","),
   };
   delete updateData.genres;
   return updateData;
 }
+import { referenceSettingsForNovel } from "./editorReferences";

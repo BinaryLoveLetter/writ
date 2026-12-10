@@ -50,10 +50,28 @@
       ></textarea>
     </div>
 
+    <div class="form-group">
+      <NovelReferenceSettings
+        :novel="novel"
+        id-prefix="edit-novel-reference"
+        @update-field="$emit('update-novel-field', $event)"
+      />
+    </div>
+
+    <p
+      v-if="saveError"
+      id="edit-novel-save-error"
+      class="form-error"
+      role="alert"
+    >
+      {{ saveError }}
+    </p>
+
     <template #footer>
       <button
         class="btn-gothic"
         :disabled="!novel.title?.trim()"
+        :aria-describedby="saveError ? 'edit-novel-save-error' : undefined"
         aria-label="保存"
         @click="$emit('save')"
       >
@@ -73,8 +91,10 @@
 <script setup>
 import GothicModal from "../GothicModal.vue";
 import NovelGenreSelector from "./NovelGenreSelector.vue";
+import NovelReferenceSettings from "./NovelReferenceSettings.vue";
 
 defineProps({
+  saveError: { type: String, default: "" },
   customGenre: {
     type: String,
     default: "",
@@ -112,6 +132,12 @@ function updateNovelField(field, value) {
 <style scoped>
 .form-group {
   margin-bottom: 20px;
+}
+
+.form-error {
+  color: var(--paper-white);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .form-group label {

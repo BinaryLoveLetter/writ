@@ -49,7 +49,7 @@ export function useNovelForeshadows({ novelId, chapters }) {
       showForeshadowDialog.value = false;
       newForeshadow.value = defaultForeshadow();
       await loadForeshadows();
-    } catch (error) {
+    } catch {
       showToast("创建伏笔失败", "error");
     }
   }
@@ -67,7 +67,7 @@ export function useNovelForeshadows({ novelId, chapters }) {
       );
       showToast("伏笔已标记为回收", "success");
       await loadForeshadows();
-    } catch (error) {
+    } catch {
       showToast("更新伏笔失败", "error");
     }
   }

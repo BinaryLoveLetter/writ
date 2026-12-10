@@ -54,6 +54,7 @@ export const useNovelStore = defineStore("novel", {
 
     async updateNovel(id, data) {
       await axios.put(`/novels/${id}`, data);
+      if (this.currentNovel?.id === id) Object.assign(this.currentNovel, data);
       try {
         await this.fetchNovels(true);
       } catch {

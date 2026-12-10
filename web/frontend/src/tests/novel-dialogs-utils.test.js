@@ -8,6 +8,8 @@ describe("novelDialogs utils", () => {
       author: "",
       genres: [],
       ending_style: "",
+      reference_mode: "auto",
+      reference_ids: [],
     });
 
     expect(normalizedGenres("  玄幻, 悬疑 ,, 科幻 ")).toEqual([

@@ -68,4 +68,28 @@ describe("Novel Store", () => {
     await store.fetchNovels();
     expect(axios.get).toHaveBeenCalledTimes(1);
   });
+
+  it("保存参考设置后同步已打开小说，重新进入编辑器不会沿用旧模式", async () => {
+    const store = useNovelStore();
+    store.currentNovel = {
+      id: "novel-1",
+      reference_mode: "auto",
+      reference_ids: [],
+    };
+    const axios = getStoreAxios();
+    axios.put.mockResolvedValueOnce({ data: { success: true } });
+    queueStoreGetResponse([
+      { id: "novel-1", reference_mode: "off", reference_ids: "uuid-ref-a" },
+    ]);
+
+    await store.updateNovel("novel-1", {
+      reference_mode: "off",
+      reference_ids: ["uuid-ref-a"],
+    });
+
+    expect(store.currentNovel).toMatchObject({
+      reference_mode: "off",
+      reference_ids: ["uuid-ref-a"],
+    });
+  });
 });

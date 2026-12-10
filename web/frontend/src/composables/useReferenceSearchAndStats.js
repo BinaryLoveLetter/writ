@@ -46,7 +46,6 @@ export function useReferenceSearchAndStats(referenceStore) {
         referenceStore.references = searchData;
         showToast(`找到 ${searchData?.length || 0} 个相关参考`, "success");
       } catch (error) {
-        // eslint-disable-next-line no-console
         console.error("搜索失败:", error);
         showToast("搜索失败", "error");
       }
@@ -98,7 +97,6 @@ export function useReferenceSearchAndStats(referenceStore) {
         genreOptions.value = genreOptionsFromResponse(data);
       }
     } catch (error) {
-      // eslint-disable-next-line no-console
       console.warn("加载题材分类失败:", error);
     }
   }

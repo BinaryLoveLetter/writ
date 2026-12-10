@@ -22,6 +22,7 @@
       :custom-edit-genre="customEditGenre"
       :custom-genre="customGenre"
       :delete-target="deleteTarget"
+      :dialog-save-error="dialogSaveError"
       :preset-genres="presetGenres"
       :quick-setup-data="quickSetupData"
       :selected-variant="selectedVariant"
@@ -65,6 +66,7 @@ const {
   variantLoading,
   variants,
   selectedVariant,
+  dialogSaveError,
   createForm,
   customGenre,
   customEditGenre,

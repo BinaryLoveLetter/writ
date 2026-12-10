@@ -58,6 +58,14 @@
       ></textarea>
     </div>
 
+    <div class="form-group">
+      <NovelReferenceSettings
+        :novel="createForm"
+        id-prefix="create-novel-reference"
+        @update-field="$emit('update-create-field', $event)"
+      />
+    </div>
+
     <NovelVariantSelector
       :can-generate="createForm.title.trim() && createForm.genres.length > 0"
       :selected-variant="selectedVariant"
@@ -67,11 +75,21 @@
       @select="$emit('select-variant', $event)"
     />
 
+    <p
+      v-if="saveError"
+      id="create-novel-save-error"
+      class="form-error"
+      role="alert"
+    >
+      {{ saveError }}
+    </p>
+
     <template #footer>
       <button
         class="btn-gothic"
         data-testid="create-novel-submit"
         :disabled="!createForm.title.trim()"
+        :aria-describedby="saveError ? 'create-novel-save-error' : undefined"
         aria-label="创建"
         @click="$emit('create')"
       >
@@ -91,9 +109,11 @@
 <script setup>
 import GothicModal from "../GothicModal.vue";
 import NovelGenreSelector from "./NovelGenreSelector.vue";
+import NovelReferenceSettings from "./NovelReferenceSettings.vue";
 import NovelVariantSelector from "./NovelVariantSelector.vue";
 
 defineProps({
+  saveError: { type: String, default: "" },
   createForm: {
     type: Object,
     required: true,
@@ -150,6 +170,12 @@ function updateCreateField(field, value) {
 <style scoped>
 .form-group {
   margin-bottom: 20px;
+}
+
+.form-error {
+  color: var(--paper-white);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .form-group label {
