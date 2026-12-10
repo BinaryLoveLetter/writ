@@ -20,14 +20,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      DB_DIR: ${{ runner.temp }}/writ-data
-      DATA_DIR: ${{ runner.temp }}/writ-data
-      LOG_DIR: ${{ runner.temp }}/writ-logs
-      LOGS_DIR: ${{ runner.temp }}/writ-logs
-      OUTPUT_DIR: ${{ runner.temp }}/writ-output
-      VECTOR_INDEX_DIR: ${{ runner.temp }}/writ-vector-index
-      HF_HOME: ${{ runner.temp }}/writ-huggingface
-      WRIT_CONFIG_FILE: ${{ runner.temp }}/writ-config/.env.local
+      DB_DIR: /tmp/writ-data
+      DATA_DIR: /tmp/writ-data
+      LOG_DIR: /tmp/writ-logs
+      LOGS_DIR: /tmp/writ-logs
+      OUTPUT_DIR: /tmp/writ-output
+      VECTOR_INDEX_DIR: /tmp/writ-vector-index
+      HF_HOME: /tmp/writ-huggingface
+      WRIT_CONFIG_FILE: /tmp/writ-config/.env.local
       LLM_API_KEY: ""
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"

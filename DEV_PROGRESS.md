@@ -2295,3 +2295,11 @@
 - 限制：数据库审计发现的 385 条孤儿记录尚未修复；在人工确认归属前不得删除、合并或补造父小说。
 - 当前阶段：代码与测试已在本地收口，下一阶段是推送当前分支并建立 Pull Request。
 - 提交组：`62d9c76`、`9f98070`、`ffdce80`、`9238192`、`2ce0e6e`、`0ed5c52`、`c7950c7`。
+
+## 2026-12-10：修复 CI 工作流上下文错误
+
+- 问题：首次 GitHub Actions 运行在创建任何任务前失败；手动触发返回 `Unrecognized named-value: 'runner'`。
+- 根因：`jobs.<job_id>.env` 在工作流解析阶段使用了只适用于任务运行阶段的 `${{ runner.temp }}` 上下文。
+- 修复：将 CI 固定运行目录改为 Ubuntu 可用的 `/tmp/writ-*`，保留任务步骤内部合法的 `${{ runner.temp }}/pytest`。
+- 验证：`npx prettier --check ../../.github/workflows/ci.yml`，通过。
+- 下一步：推送修复并重新触发 CI，观察后端、前端和 Docker 任务结果。
