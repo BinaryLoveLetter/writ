@@ -1,4 +1,5 @@
 from web.api.services.story_scale_quality_audit import audit_story_scale_quality
+from web.api.services.chapter_context_pack import build_story_scale_context_pack
 
 
 def _issue_types(issues):
@@ -96,3 +97,59 @@ def test_mega_serial_flags_character_state_gap_and_missing_trackable_hook():
 
     assert "story_scale_mega_character_state_gap" in issue_types
     assert "story_scale_mega_trackable_hook_missing" in issue_types
+
+
+def test_observation_record_profile_skips_webnovel_scale_audit():
+    context = {
+        "novel": {
+            "genre": "纪实",
+            "writing_style": "纪实白描",
+            "target_chapters": 210,
+        },
+        "chapter_number": 120,
+        "story_scale_context_pack_meta": {
+            "mode": "observation_record",
+            "total_chapters": 210,
+        },
+        "story_arcs": [
+            {
+                "arc_name": "入浊卷主线",
+                "status": "active",
+                "description": "现实接入期观察。",
+            }
+        ],
+    }
+    content = "房租到期那天，她把手机扣在桌上，窗外的灯一盏一盏灭。"
+
+    issues = audit_story_scale_quality(content, context)
+
+    assert issues == []
+
+
+def test_story_scale_context_pack_uses_observation_record_profile():
+    context = {
+        "novel": {
+            "title": "持刃观生",
+            "genre": "纪实",
+            "writing_style": "纪实白描",
+            "target_chapters": 210,
+        },
+        "outline": {"title": "抢走橡皮的那一刻没人觉得自己错了"},
+        "volume_info": {
+            "title": "稚隅",
+            "start_chapter": 1,
+            "end_chapter": 30,
+            "core_positioning": "行为初形期",
+        },
+    }
+
+    pack = build_story_scale_context_pack(
+        context,
+        chapter_number=1,
+        chapter_length=3000,
+    )
+
+    assert pack["mode"] == "observation_record"
+    assert pack["label"] == "观察录/纪实案例集"
+    assert "观察录生产上下文包" in pack["pack_text"]
+    assert "不按商业连载刺激密度评价" in pack["pack_text"]
