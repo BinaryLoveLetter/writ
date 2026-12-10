@@ -1,6 +1,6 @@
 <template>
   <transition name="fade">
-    <div v-if="visible" class="save-indicator" :class="status">
+    <div v-if="visible" class="save-indicator" :class="status" role="status">
       <span class="indicator-icon">{{ icon }}</span>
       <span class="indicator-text">{{ text }}</span>
     </div>
@@ -13,8 +13,9 @@ import { ref, watch, computed } from "vue";
 const props = defineProps({
   status: {
     type: String,
-    default: "saved", // saved/saving/error
-    validator: (value) => ["saved", "saving", "error"].includes(value),
+    default: "saved", // saved/saving/unsaved/error
+    validator: (value) =>
+      ["saved", "saving", "unsaved", "error"].includes(value),
   },
 });
 
@@ -24,12 +25,14 @@ const autoHideTimer = ref(null);
 const iconMap = {
   saved: "✅",
   saving: "⏳",
+  unsaved: "✏️",
   error: "❌",
 };
 
 const textMap = {
   saved: "已自动保存",
   saving: "保存中...",
+  unsaved: "未保存",
   error: "保存失败",
 };
 
@@ -111,6 +114,10 @@ watch(
 
 .save-indicator.saving {
   border-color: var(--cinnabar);
+}
+
+.save-indicator.unsaved {
+  border-color: #d4a017;
 }
 
 .save-indicator.error {

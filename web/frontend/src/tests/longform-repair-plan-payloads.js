@@ -1,0 +1,370 @@
+export function longformRepairPlanPayload(overrides = {}) {
+  return {
+    novel_id: "novel-1",
+    novel_title: "测试小说",
+    llm_calls: false,
+    content_included: false,
+    secret_values_exposed: false,
+    summary: {
+      status: "blocked",
+      total_items: 3,
+      blocker_items: 1,
+      warning_items: 2,
+      llm_required_items: 1,
+      manual_required_items: 2,
+      retry_allowed_after_repair: false,
+      readiness_score: 42,
+      generation_local_status: "blocked",
+    },
+    repair_batches: [
+      {
+        name: "structure_blockers",
+        label: "结构阻断修复",
+        status: "blocked",
+        item_count: 1,
+        blocker_count: 1,
+        warning_count: 0,
+        llm_required_count: 0,
+        content_included: false,
+        items: [
+          {
+            id: "repair_title_loop:41:manuscript.repeated_title_core",
+            novel_id: "novel-1",
+            scope: "chapter",
+            chapter_number: 41,
+            issue_codes: ["manuscript.repeated_title_core"],
+            severity: "blocker",
+            repair_type: "repair_title_loop",
+            label: "修复标题重复",
+            reason: "第 41 章后标题核心重复。",
+            suggestion: "先整理重复标题，再重跑发布就绪检查。",
+            requires_llm: false,
+            requires_manual_review: true,
+            safe_to_auto_apply: false,
+            target: "/api/chapters/interventions/novel-1",
+            retry_scope: "chapter",
+            source: "publish_readiness",
+            content_included: false,
+          },
+        ],
+      },
+      {
+        name: "self_check_revisions",
+        label: "自检与低分修订",
+        status: "action_required",
+        item_count: 1,
+        blocker_count: 0,
+        warning_count: 1,
+        llm_required_count: 1,
+        content_included: false,
+        items: [
+          {
+            id: "revise_low_score_chapter:42:self_check_queue.low_score",
+            novel_id: "novel-1",
+            scope: "chapter",
+            chapter_number: 42,
+            issue_codes: ["self_check_queue.low_score"],
+            severity: "warning",
+            repair_type: "revise_low_score_chapter",
+            label: "修订低分章节",
+            reason: "章节自检分低。",
+            suggestion: "执行前必须显式确认 LLM 调用。",
+            requires_llm: true,
+            requires_manual_review: true,
+            safe_to_auto_apply: false,
+            target: "/api/chapters/self-check-queue/novel-1/revision-draft",
+            retry_scope: "chapter",
+            source: "self_check_queue",
+            content_included: false,
+          },
+        ],
+      },
+      {
+        name: "retry_recovery",
+        label: "修复后重试恢复",
+        status: "action_required",
+        item_count: 1,
+        blocker_count: 0,
+        warning_count: 1,
+        llm_required_count: 0,
+        content_included: false,
+        items: [
+          {
+            id: "rerun_generation_readiness:novel:generation.local_status.blocked",
+            novel_id: "novel-1",
+            scope: "novel",
+            chapter_number: null,
+            issue_codes: ["generation.local_status.blocked"],
+            severity: "warning",
+            repair_type: "rerun_generation_readiness",
+            label: "修复后重跑生成准备度",
+            reason: "当前本地生成准备度为 blocked。",
+            suggestion: "修复计划完成后先重跑生成准备度。",
+            requires_llm: false,
+            requires_manual_review: false,
+            safe_to_auto_apply: false,
+            target:
+              "/api/novels/novel-1/generation-readiness?long_serial_mode=true",
+            retry_scope: "batch",
+            source: "generation_readiness",
+            content_included: false,
+          },
+        ],
+      },
+    ],
+    retry_after_repair: {
+      allowed: false,
+      blocked_reason: "仍有 blocker 修复项未完成。",
+      requires: [
+        "complete_blocker_repair_items",
+        "rerun_generation_readiness",
+        "rerun_publish_readiness",
+      ],
+      targets: [
+        "/api/novels/novel-1/generation-readiness?long_serial_mode=true",
+        "/api/novels/novel-1/publish-readiness?min_progress_pct=0&min_overall_health=0",
+      ],
+      batch_retry_target: "/api/generator/batches/{batch_id}/retry-failed",
+      content_included: false,
+    },
+    actions: [
+      {
+        type: "complete_repair_plan",
+        label: "先完成 blocker 修复项",
+        requires_llm: false,
+      },
+      {
+        type: "rerun_generation_readiness",
+        label: "重跑生成准备度",
+        target:
+          "/api/novels/novel-1/generation-readiness?long_serial_mode=true",
+        requires_llm: false,
+      },
+      {
+        type: "rerun_publish_readiness",
+        label: "重跑发布就绪检查",
+        target:
+          "/api/novels/novel-1/publish-readiness?min_progress_pct=0&min_overall_health=0",
+        requires_llm: false,
+      },
+      {
+        type: "retry_failed_batch_after_guard_passes",
+        label: "通过 gate 后重试失败批次",
+        target: "/api/generator/batches/{batch_id}/retry-failed",
+        requires_llm: true,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+export function longformRepairExecutionQueuePayload(overrides = {}) {
+  return {
+    novel_id: "novel-1",
+    novel_title: "测试小说",
+    dry_run: true,
+    llm_calls: false,
+    content_included: false,
+    secret_values_exposed: false,
+    summary: {
+      plan_status: "blocked",
+      total_steps: 5,
+      ready_steps: 2,
+      blocked_steps: 1,
+      waiting_steps: 1,
+      llm_required_steps: 2,
+      manual_required_steps: 3,
+      local_gate_steps: 2,
+      retry_allowed_after_repair: false,
+      content_included: false,
+    },
+    steps: [
+      {
+        type: "complete_manual_repairs",
+        label: "先完成人工修复项",
+        status: "blocked",
+        item_count: 1,
+        blocker_count: 1,
+        requires_llm: false,
+        requires_confirmation: false,
+        requires_manual_review: true,
+        target:
+          "/api/novels/novel-1/longform-repair-plan?long_serial_mode=true",
+        reason: "仍有标题、正文、结构契约或发布阻断项不能安全自动套用。",
+        content_included: false,
+      },
+      {
+        type: "prepare_low_score_revision_batch",
+        label: "创建低分章节修订批次",
+        status: "awaiting_confirmation",
+        item_count: 1,
+        blocker_count: 0,
+        requires_llm: true,
+        requires_confirmation: true,
+        requires_manual_review: true,
+        target: "/api/chapters/self-check-queue/novel-1/revision-batch/start",
+        reason: "创建持久化修订批次，逐章生成、应用并保留回滚快照。",
+        estimated_llm_calls: 2,
+        rollback_available_after_apply: true,
+        content_included: false,
+      },
+      {
+        type: "rerun_generation_readiness",
+        label: "重跑生成准备度",
+        status: "ready",
+        item_count: 1,
+        blocker_count: 0,
+        requires_llm: false,
+        requires_confirmation: false,
+        requires_manual_review: false,
+        target:
+          "/api/novels/novel-1/generation-readiness?long_serial_mode=true",
+        reason: "metadata-only 本地 gate，可在修复后重跑。",
+        content_included: false,
+      },
+      {
+        type: "rerun_publish_readiness",
+        label: "重跑发布就绪检查",
+        status: "ready",
+        item_count: 1,
+        blocker_count: 0,
+        requires_llm: false,
+        requires_confirmation: false,
+        requires_manual_review: false,
+        target:
+          "/api/novels/novel-1/publish-readiness?min_progress_pct=0&min_overall_health=0",
+        reason: "metadata-only 本地 gate，可在修复后重跑。",
+        content_included: false,
+      },
+      {
+        type: "retry_failed_generation_batch",
+        label: "通过 gate 后重试失败批次",
+        status: "waiting_for_batch",
+        item_count: 0,
+        blocker_count: 0,
+        requires_llm: true,
+        requires_confirmation: true,
+        requires_manual_review: true,
+        target: "/api/generator/batches/{batch_id}/retry-failed",
+        reason: "需要传入 retry_batch_id 才能重试具体失败批次。",
+        content_included: false,
+      },
+    ],
+    safeguards: {
+      metadata_only: true,
+      content_returned: false,
+      prompt_returned: false,
+      secret_values_returned: false,
+      llm_steps_require_confirm_llm: true,
+      revision_batch_has_rollback_snapshots: true,
+      retry_failed_batch_requires_batch_id: true,
+    },
+    ...overrides,
+  };
+}
+
+export function longformRunListPayload(overrides = {}) {
+  return {
+    novel_id: "novel-1",
+    llm_calls: false,
+    content_included: false,
+    runs: [
+      {
+        run_id: "run-1",
+        novel_id: "novel-1",
+        status: "waiting_confirmation",
+        phase: "ready_to_start_batch",
+        target_chapters: 5000,
+        chapter_length: 2000,
+        long_serial_mode: true,
+        latest_batch_id: "",
+        latest_repair_required: false,
+        llm_calls: false,
+        content_included: false,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+export function longformRunStatusPayload(overrides = {}) {
+  const run = {
+    ...longformRunListPayload().runs[0],
+    ...(overrides.run || {}),
+  };
+  return {
+    run,
+    readiness: {
+      summary: {
+        local_status: "ready",
+        status: "ready",
+      },
+      llm_calls: false,
+      content_included: false,
+    },
+    latest_batch: overrides.latest_batch || null,
+    events: overrides.events || [],
+    next_action: {
+      type: "confirm_start_generation",
+      label: "确认创建下一批生成任务",
+      requires_llm: true,
+      content_included: false,
+      ...(overrides.next_action || {}),
+    },
+    llm_calls: false,
+    content_included: false,
+    secret_values_exposed: false,
+    ...overrides,
+    run,
+  };
+}
+
+export function longformRunAdvancePayload(overrides = {}) {
+  return {
+    run: {
+      run_id: "run-1",
+      novel_id: "novel-1",
+      status: "waiting_batch_start",
+      phase: "smoke_batch_created",
+      target_chapters: 5000,
+      chapter_length: 2000,
+      long_serial_mode: true,
+      latest_batch_id: "batch-1",
+      latest_repair_required: false,
+      llm_calls: false,
+      content_included: false,
+    },
+    advance_result: {
+      status: "batch_created",
+      batch_id: "batch-1",
+      llm_calls: false,
+      content_included: false,
+    },
+    llm_calls: false,
+    content_included: false,
+    ...overrides,
+  };
+}
+
+export function longformRunReconcilePayload(overrides = {}) {
+  const run = {
+    ...longformRunListPayload().runs[0],
+    status: "waiting_confirmation",
+    phase: "ready_to_start_batch",
+    ...(overrides.run || {}),
+  };
+  return {
+    run_id: run.run_id,
+    novel_id: run.novel_id,
+    status: "waiting_confirmation",
+    reason: "ready_for_next_batch",
+    changed: true,
+    latest_repair_required: false,
+    run,
+    llm_calls: false,
+    content_included: false,
+    secret_values_exposed: false,
+    ...overrides,
+    run,
+  };
+}

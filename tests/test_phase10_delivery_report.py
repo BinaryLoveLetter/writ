@@ -45,13 +45,18 @@ def _insert_release_candidate(db, *, target_chapters=2, chapter_length=100):
            VALUES (?, ?, ?, ?, ?, ?)""",
         (str(uuid.uuid4()), novel_id, "林测试", "protagonist", "沉稳坚韧", "我会去"),
     )
-    content = (
+    chapter_contents = (
         "林测试站在山门前，夜风把衣角吹得猎猎作响。\n"
         "钟声响起后，石门裂开一道缝，里面露出被火光照亮的台阶。\n"
         "林测试说：「我会去。」他没有退，手指按住剑柄，向前跨出一步。\n"
-        "然而台阶尽头传来陌生人的笑声，门后还有谁？"
+        "然而台阶尽头传来陌生人的笑声，门后还有谁？",
+        "次日清晨，林测试潜入藏书阁，在落满灰尘的旧卷中找到一封密信。\n"
+        "信上写着山门守卫的真实身份，也标出了地下水道的入口。\n"
+        "他烧掉密信并离开书架，却听见屋顶传来弓弦绷紧的声音。\n"
+        "窗外没有人，箭尖为什么正对着他的影子？",
     )
     for number in range(1, target_chapters + 1):
+        content = chapter_contents[number - 1]
         db.execute_query(
             """INSERT INTO chapter_outlines
                (id, novel_id, chapter_number, title, outline)
@@ -76,7 +81,7 @@ def _insert_release_candidate(db, *, target_chapters=2, chapter_length=100):
                 "good",
             ),
         )
-    return novel_id, content
+    return novel_id, chapter_contents[0]
 
 
 def _fake_release_root(tmp_path):

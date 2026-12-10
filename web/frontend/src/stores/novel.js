@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import axios from "../utils/axios";
+import { novelFromResponse, novelsFromResponse } from "../utils/novelStoreData";
 
 export const useNovelStore = defineStore("novel", {
   state: () => ({
@@ -20,7 +21,7 @@ export const useNovelStore = defineStore("novel", {
       this.loading = true;
       try {
         const res = await axios.get("/novels/");
-        this.novels = res.data.data || res.data || [];
+        this.novels = novelsFromResponse(res.data);
         return this.novels;
       } finally {
         this.loading = false;
@@ -31,7 +32,7 @@ export const useNovelStore = defineStore("novel", {
       this.loading = true;
       try {
         const res = await axios.get(`/novels/${id}`);
-        this.currentNovel = res.data.data || res.data;
+        this.currentNovel = novelFromResponse(res.data);
         return this.currentNovel;
       } catch (error) {
         this.currentNovel = null;
@@ -53,6 +54,7 @@ export const useNovelStore = defineStore("novel", {
 
     async updateNovel(id, data) {
       await axios.put(`/novels/${id}`, data);
+      if (this.currentNovel?.id === id) Object.assign(this.currentNovel, data);
       try {
         await this.fetchNovels(true);
       } catch {

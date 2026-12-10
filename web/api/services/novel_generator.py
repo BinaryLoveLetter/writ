@@ -68,7 +68,7 @@ class PatchResult(BaseModel):
 
 class ChapterQuality(BaseModel):
     """章节质量评估"""
-    ai_score: float = Field(ge=0, le=100, description="AI感评分（越低越好）")
+    ai_score: float = Field(ge=0, le=100, description="自然度规则评分（0-100，越高越自然；非检测概率）")
     coherence_score: float = Field(ge=0, le=100, description="连贯性评分")
     consistency_score: float = Field(ge=0, le=100, description="一致性评分")
     overall_score: float = Field(ge=0, le=100, description="综合评分")
@@ -84,6 +84,7 @@ class NovelScale(str, Enum):
     NOVEL = "novel"
     LONG_NOVEL = "long_novel"
     EPIC = "epic"
+    OBSERVATION_210 = "observation_210"
 
 
 SCALE_PRESETS = {
@@ -127,6 +128,14 @@ SCALE_PRESETS = {
         "volumes": 10,
         "chapters_per_volume": 50,
     },
+    NovelScale.OBSERVATION_210: {
+        "label": "观察录（210篇）",
+        "total_words": 630000,
+        "total_chapters": 210,
+        "chapter_length": 3000,
+        "volumes": 7,
+        "chapters_per_volume": 30,
+    },
 }
 
 
@@ -137,16 +146,22 @@ class VolumeConfig(BaseModel):
     outline: str = ""
     start_chapter: int = 0
     end_chapter: int = 0
+    # 纪实七卷本支撑：卷级结构化设定（网文卷默认空，不影响原逻辑）
+    core_positioning: str = ""
+    story_types: str = ""
+    volume_theme: str = ""
 
 
 class GenerationConfig(BaseModel):
     """生成配置"""
     novel_id: str
-    total_chapters: int = Field(ge=1, le=1000, description="总章节数")
+    total_chapters: int = Field(ge=1, le=5000, description="总章节数")
     chapter_length: int = Field(ge=1000, le=10000, default=3000, description="每章字数")
     creativity: float = Field(ge=0, le=1, default=0.7, description="创意度")
     max_concurrent: int = Field(ge=1, le=10, default=3, description="最大并发数")
     enable_quality_check: bool = Field(default=True, description="启用质量检查")
+    strict_publish_gate: bool = Field(default=False, description="启用发布前严格闸门")
+    long_serial_mode: bool = Field(default=False, description="启用千万字长篇生产模式")
     auto_retry: bool = Field(default=True, description="自动重试失败章节")
     max_retries: int = Field(ge=0, le=5, default=2, description="最大重试次数")
     api_rate_limit: int = Field(ge=1, le=100, default=10, description="API调用频率限制（每分钟）")

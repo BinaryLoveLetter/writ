@@ -131,8 +131,13 @@ async def rewrite_chapter(novel_id: str, chapter_number: int, target_ai_prob: fl
     if not 0 < target_ai_prob < 1:
         raise HTTPException(status_code=400, detail="target_ai_prob必须在0到1之间")
     try:
-        from web.database import async_fetch_one, get_connection
+        from web.database import async_fetch_one
         from web.api.services.ai_detector import AIDetector, AntiDetectionRewriter
+        from web.api.services.chapter_write_service import (
+            ChapterContractBlockedError,
+            ChapterIntegrityBlockedError,
+            save_chapter_content_async,
+        )
         from llm_client import get_router
 
         chapter = await async_fetch_one(
@@ -155,12 +160,24 @@ async def rewrite_chapter(novel_id: str, chapter_number: int, target_ai_prob: fl
         )
 
         if was_rewritten:
-            with get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute(
-                    "UPDATE chapters SET content = ? WHERE novel_id = ? AND chapter_number = ?",
-                    (rewritten, novel_id, chapter_number)
+            try:
+                saved_result = await save_chapter_content_async(
+                    novel_id=novel_id,
+                    chapter_number=chapter_number,
+                    title=chapter["title"],
+                    content=rewritten,
+                    word_count=len(rewritten),
                 )
+            except ChapterIntegrityBlockedError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"message": str(exc), "manuscript_integrity": exc.report},
+                ) from exc
+            except ChapterContractBlockedError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"message": str(exc), "chapter_result_contract": exc.report},
+                ) from exc
 
         return {
             "success": True,
@@ -169,6 +186,11 @@ async def rewrite_chapter(novel_id: str, chapter_number: int, target_ai_prob: fl
                 "title": chapter['title'],
                 "was_rewritten": was_rewritten,
                 "original_ai_prob": detection_result.ai_probability,
+                "chapter_result_contract": (
+                    saved_result.get("chapter_result_contract")
+                    if "saved_result" in locals()
+                    else None
+                ),
                 "rewritten_content_preview": rewritten[:500] if was_rewritten else None
             }
         }

@@ -164,8 +164,18 @@ or any real LLM. It writes a visual verification screenshot to
 Build the frontend first, then run:
 
 ```bash
-.venv\Scripts\python.exe scripts\smoke_check.py
+.venv\Scripts\python.exe scripts\smoke_check.py --host 127.0.0.1 --port <port> --wait-seconds 60 --log-level info --forwarded-allow-ips "*"
 ```
+
+或在本地执行统一入口（Windows/Unix）：
+
+```bash
+scripts\self_use_smoke_check.bat
+# 或
+./scripts/self_use_smoke_check.sh
+```
+
+入口默认参数为 `--host 127.0.0.1 --port 8000 --wait-seconds 60 --log-level info --forwarded-allow-ips 127.0.0.1`；如需自定义可改为直接执行 `python scripts\\smoke_check.py ...`。
 
 The smoke check starts a temporary backend, verifies:
 
@@ -179,9 +189,15 @@ The script writes backend startup output to a temporary log under `.tmp/`
 instead of piping server output directly, which avoids Windows pipe buffering
 from blocking backend startup during the check.
 
+可选参数口径与 `scripts/production_preflight.py` 保持一致：
+`--host`、`--log-level`、`--forwarded-allow-ips`、`--wait-seconds`。
+`smoke_check.py` 的默认 `--forwarded-allow-ips` 为 `*`；`self_use_smoke_check` 的脚本默认值固定为
+`127.0.0.1`（减少 Windows 通配符参数展开副作用），其余参数与
+`--log-level=info`、`--wait-seconds=60` 保持一致。
+
 ## 4. Production Config Preflight
 
-Run this before exposing the app outside a private local machine:
+Run this for local self-use:
 
 ```bash
 .venv\Scripts\python.exe scripts\production_config_check.py
@@ -199,10 +215,20 @@ Use JSON output in deployment automation:
 .venv\Scripts\python.exe scripts\production_config_check.py --format json
 ```
 
+2026-06-11 自用口径更新：默认 profile 是 `self-use`，缺少公网发布变量不会阻断
+本地自用。`LLM_API_KEY`、provider 和 model 只显示来源与 `value hidden`，
+不输出真实值。
+
+If future public or shared deployment is needed, run the production profile:
+
+```bash
+.venv\Scripts\python.exe scripts\production_config_check.py --profile production --strict
+```
+
 For the full one-command local release preflight, run:
 
 ```bash
-.venv\Scripts\python.exe scripts\production_preflight.py --port 8800
+.venv\Scripts\python.exe scripts\production_preflight.py --port 8800 --host 127.0.0.1 --log-level info --forwarded-allow-ips "*"
 ```
 
 This runs production config checks, backend tests with a stable Windows temp

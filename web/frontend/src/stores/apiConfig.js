@@ -1,6 +1,10 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import axios from "../utils/axios";
+import {
+  customApiSuccessResultFromResponse,
+  providersFromResponse,
+} from "../utils/customApiConfig";
 
 export const useApiConfigStore = defineStore("apiConfig", () => {
   const providers = ref([]);
@@ -10,7 +14,7 @@ export const useApiConfigStore = defineStore("apiConfig", () => {
     loading.value = true;
     try {
       const res = await axios.get("/config/providers");
-      providers.value = res.data.data || res.data || [];
+      providers.value = providersFromResponse(res.data);
     } finally {
       loading.value = false;
     }
@@ -19,9 +23,7 @@ export const useApiConfigStore = defineStore("apiConfig", () => {
   async function testConnection(data) {
     try {
       const res = await axios.post("/custom-api/test-connection", data);
-      const result = res.data.data || res.data;
-      result.success = true;
-      return result;
+      return customApiSuccessResultFromResponse(res.data, true);
     } catch (error) {
       const detail = error.response?.data?.detail;
       if (detail && typeof detail === "object") {
@@ -40,9 +42,7 @@ export const useApiConfigStore = defineStore("apiConfig", () => {
 
   async function saveConfig(data) {
     const res = await axios.post("/custom-api/save-config", data);
-    const result = res.data.data || res.data;
-    result.success = res.data.success;
-    return result;
+    return customApiSuccessResultFromResponse(res.data, res.data.success);
   }
 
   return { providers, loading, fetchProviders, testConnection, saveConfig };

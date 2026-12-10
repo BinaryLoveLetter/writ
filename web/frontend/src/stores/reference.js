@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import axios from "../utils/axios";
+import { referencePageStateFromResponse } from "../utils/referenceSearchAndStats";
 
 export const useReferenceStore = defineStore("reference", () => {
   const references = ref([]);
@@ -17,20 +18,18 @@ export const useReferenceStore = defineStore("reference", () => {
       const res = await axios.get("/references/", {
         params: { page, page_size: pageSize.value },
       });
-      const rawData = res.data.data || res.data || {};
-      const items = Array.isArray(rawData) ? rawData : rawData.items || [];
-      const pagination = rawData.pagination || res.data.pagination || {};
+      const pageState = referencePageStateFromResponse(res.data, page);
 
       if (append) {
-        references.value = [...references.value, ...items];
+        references.value = [...references.value, ...pageState.items];
       } else {
-        references.value = items;
+        references.value = pageState.items;
       }
 
-      currentPage.value = pagination.page || page;
-      totalCount.value = pagination.total || 0;
-      totalPages.value = pagination.total_pages || 0;
-      hasMore.value = currentPage.value < totalPages.value;
+      currentPage.value = pageState.currentPage;
+      totalCount.value = pageState.totalCount;
+      totalPages.value = pageState.totalPages;
+      hasMore.value = pageState.hasMore;
     } finally {
       loading.value = false;
     }
@@ -52,7 +51,7 @@ export const useReferenceStore = defineStore("reference", () => {
     return res.data;
   }
 
-  async function deleteReference(id, novelId) {
+  async function deleteReference(id) {
     await axios.delete(`/references/${id}`);
     references.value = references.value.filter((r) => r.id !== id);
     totalCount.value -= 1;

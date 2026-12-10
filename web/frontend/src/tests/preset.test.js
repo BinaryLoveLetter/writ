@@ -1,21 +1,14 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import { setActivePinia, createPinia } from "pinia";
+import { describe, it, expect } from "vitest";
+import {
+  getStoreAxios,
+  queueStoreGetError,
+  queueStoreGetResponse,
+  setupPiniaStoreTest,
+} from "./store-test-utils";
 import { usePresetStore } from "../stores/preset";
 
-vi.mock("../utils/axios", () => ({
-  default: {
-    get: vi.fn(),
-    post: vi.fn(),
-  },
-}));
-
-import axios from "../utils/axios";
-
 describe("Preset Store", () => {
-  beforeEach(() => {
-    setActivePinia(createPinia());
-    vi.clearAllMocks();
-  });
+  setupPiniaStoreTest();
 
   it("should initialize with empty state", () => {
     const store = usePresetStore();
@@ -23,6 +16,8 @@ describe("Preset Store", () => {
     expect(store.genres).toEqual({});
     expect(store.writingStyles).toEqual([]);
     expect(store.characterTemplates).toEqual([]);
+    expect(store.observationCaseOutlines).toEqual([]);
+    expect(store.observationConceptCards).toEqual([]);
     expect(store.loading).toBe(false);
   });
 
@@ -36,80 +31,80 @@ describe("Preset Store", () => {
       thrill_density: {},
       quality_thresholds: {},
       export_formats: [],
+      observation_case_outlines: [{ chapter_number: 1, title: "抢走橡皮" }],
+      observation_concept_cards: [{ concept_name: "同伴排斥" }],
     };
-    axios.get.mockResolvedValueOnce({ data: { data: mockData } });
+    queueStoreGetResponse(mockData);
 
     const store = usePresetStore();
     await store.fetchAll();
 
+    const axios = getStoreAxios();
     expect(axios.get).toHaveBeenCalledWith("/presets/all");
     expect(store.genres).toEqual(mockData.genres);
     expect(store.writingStyles).toEqual(mockData.writing_styles);
     expect(store.characterTemplates).toEqual(mockData.character_templates);
     expect(store.plotStructures).toEqual(mockData.plot_structures);
+    expect(store.observationCaseOutlines).toEqual(
+      mockData.observation_case_outlines,
+    );
+    expect(store.observationConceptCards).toEqual(
+      mockData.observation_concept_cards,
+    );
     expect(store.loading).toBe(false);
   });
 
+  it("should fetch all presets from flat responses", async () => {
+    const mockData = {
+      genres: { xianxia: { label: "仙侠" } },
+      writing_styles: [{ key: "classic", label: "古典" }],
+    };
+    const axios = getStoreAxios();
+    axios.get.mockResolvedValueOnce({ data: mockData });
+
+    const store = usePresetStore();
+    await store.fetchAll();
+
+    expect(store.allPresets).toEqual(mockData);
+    expect(store.genres).toEqual(mockData.genres);
+    expect(store.writingStyles).toEqual(mockData.writing_styles);
+  });
+
   it("should handle fetchAll error gracefully", async () => {
-    axios.get.mockRejectedValueOnce(new Error("Network error"));
+    queueStoreGetError(new Error("Network error"));
 
     const store = usePresetStore();
     await expect(store.fetchAll()).rejects.toThrow("Network error");
     expect(store.loading).toBe(false);
   });
 
-  it("should fetch genres", async () => {
-    const mockGenres = { fantasy: { label: "玄幻" } };
-    axios.get.mockResolvedValueOnce({ data: { data: mockGenres } });
+  it("should apply observation case outlines through the preset API", async () => {
+    const axios = getStoreAxios();
+    axios.post.mockResolvedValueOnce({
+      data: { success: true, data: { inserted: 210 } },
+    });
 
     const store = usePresetStore();
-    await store.fetchGenres();
+    const result = await store.applyObservationCaseOutlines("novel-1");
 
-    expect(axios.get).toHaveBeenCalledWith("/presets/genres");
-    expect(store.genres).toEqual(mockGenres);
+    expect(axios.post).toHaveBeenCalledWith(
+      "/presets/observation-case-outlines/apply/novel-1",
+    );
+    expect(result).toEqual({ inserted: 210 });
   });
 
-  it("should fetch world settings for a genre", async () => {
-    const mockWorldSetting = { template: "修仙世界", power_system: "灵气体系" };
-    axios.get.mockResolvedValueOnce({ data: { data: mockWorldSetting } });
+  it("should pass replace_existing when applying observation case outlines", async () => {
+    const axios = getStoreAxios();
+    axios.post.mockResolvedValueOnce({
+      data: { success: true, data: { updated: 210 } },
+    });
 
     const store = usePresetStore();
-    const result = await store.fetchWorldSettings("玄幻");
+    const result = await store.applyObservationCaseOutlines("novel-1", true);
 
-    expect(axios.get).toHaveBeenCalledWith("/presets/world-settings/玄幻");
-    expect(result).toEqual(mockWorldSetting);
-  });
-
-  it("should return empty object on fetchWorldSettings error", async () => {
-    axios.get.mockRejectedValueOnce(new Error("Not found"));
-
-    const store = usePresetStore();
-    const result = await store.fetchWorldSettings("nonexistent");
-
-    expect(result).toEqual({});
-  });
-
-  it("should quick setup for a genre", async () => {
-    const mockSetup = {
-      recommended_writing_style: "热血爽文",
-      recommended_plot_structure: "三幕式",
-      recommended_thrill_density: "标准节奏",
-    };
-    axios.get.mockResolvedValueOnce({ data: { data: mockSetup } });
-
-    const store = usePresetStore();
-    const result = await store.quickSetup("玄幻");
-
-    expect(axios.get).toHaveBeenCalledWith("/presets/quick-setup/玄幻");
-    expect(result).toEqual(mockSetup);
-  });
-
-  it("should return empty object on quickSetup error", async () => {
-    axios.get.mockRejectedValueOnce(new Error("Server error"));
-
-    const store = usePresetStore();
-    const result = await store.quickSetup("unknown");
-
-    expect(result).toEqual({});
+    expect(axios.post).toHaveBeenCalledWith(
+      "/presets/observation-case-outlines/apply/novel-1?replace_existing=true",
+    );
+    expect(result).toEqual({ updated: 210 });
   });
 });

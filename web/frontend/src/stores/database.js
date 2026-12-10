@@ -1,6 +1,11 @@
 import { defineStore } from "pinia";
 import { ref } from "vue";
 import axios from "../utils/axios";
+import {
+  databaseBackupStrategyFromResponse,
+  databaseBackupsFromResponse,
+  databaseInfoFromResponse,
+} from "../utils/databaseManagerView";
 
 export const useDatabaseStore = defineStore("database", () => {
   const info = ref(null);
@@ -12,7 +17,7 @@ export const useDatabaseStore = defineStore("database", () => {
     loading.value = true;
     try {
       const res = await axios.get("/database/info");
-      info.value = res.data.data || res.data;
+      info.value = databaseInfoFromResponse(res.data);
     } finally {
       loading.value = false;
     }
@@ -21,7 +26,7 @@ export const useDatabaseStore = defineStore("database", () => {
   async function fetchBackups() {
     try {
       const res = await axios.get("/database/backups");
-      backups.value = res.data.data || res.data || [];
+      backups.value = databaseBackupsFromResponse(res.data);
     } catch (error) {
       console.error("获取备份列表失败:", error);
       backups.value = [];
@@ -30,7 +35,7 @@ export const useDatabaseStore = defineStore("database", () => {
 
   async function fetchBackupStrategy() {
     const res = await axios.get("/database/backup-strategy");
-    backupStrategy.value = res.data.data || res.data;
+    backupStrategy.value = databaseBackupStrategyFromResponse(res.data);
     return backupStrategy.value;
   }
 

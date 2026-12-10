@@ -13,55 +13,12 @@
     <div v-else-if="!phases.length" class="timeline-empty">暂无生成数据</div>
 
     <div v-else class="timeline-track" data-testid="generation-timeline-track">
-      <div
+      <GenerationTimelineNode
         v-for="(phase, idx) in phases"
         :key="phase.phase"
-        class="timeline-node"
-        :data-testid="`generation-timeline-phase-${phase.phase}`"
-        :class="phaseClass(phase)"
-      >
-        <div class="node-indicator">
-          <span class="node-icon">{{ phaseIcon(phase) }}</span>
-          <div
-            v-if="idx < phases.length - 1"
-            class="node-connector"
-            :class="connectorClass(phase)"
-          ></div>
-        </div>
-
-        <div class="node-body">
-          <div class="node-label">{{ phase.label }}</div>
-          <div v-if="phase.status === 'completed'" class="node-meta">
-            <span class="node-status status-done">已完成</span>
-            <span v-if="phase.duration_ms" class="node-duration">{{
-              formatDuration(phase.duration_ms)
-            }}</span>
-          </div>
-          <div v-else-if="phase.status === 'failed'" class="node-meta">
-            <span class="node-status status-failed">失败</span>
-          </div>
-          <div v-else-if="phase.status === 'active'" class="node-meta">
-            <span class="node-status status-active">进行中</span>
-          </div>
-          <div v-else class="node-meta">
-            <span class="node-status status-pending">等待中</span>
-          </div>
-
-          <div
-            v-if="
-              phase.phase === 'quality_check' && phase.overall_score != null
-            "
-            class="node-extra"
-          >
-            <span
-              class="quality-badge"
-              :class="scoreClass(phase.overall_score)"
-            >
-              评分 {{ phase.overall_score.toFixed(0) }}
-            </span>
-          </div>
-        </div>
-      </div>
+        :phase="phase"
+        :is-last="idx === phases.length - 1"
+      />
     </div>
 
     <div v-if="errorSummary" class="timeline-error">
@@ -72,12 +29,82 @@
     <div v-if="retryCount > 0" class="timeline-retry">
       已重试 {{ retryCount }} 次
     </div>
+
+    <div
+      v-if="storyScaleHealthCheck"
+      class="timeline-health-check"
+      :class="healthRiskClass"
+    >
+      <div class="health-title">
+        <span>阶段体检建议</span>
+        <strong>{{
+          storyScaleHealthCheck.due_now ? "现在建议体检" : "观察中"
+        }}</strong>
+      </div>
+      <p>
+        {{ storyScaleHealthCheck.label }}：{{
+          storyScaleHealthCheck.check_type
+        }}； {{ storyScaleHealthCheck.cadence_label }}。
+      </p>
+      <p>
+        当前第 {{ storyScaleHealthCheck.current_chapter }} /
+        {{ storyScaleHealthCheck.total_chapters }} 章； 下一次建议体检：第
+        {{ storyScaleHealthCheck.next_check_chapter }} 章。
+      </p>
+      <ul v-if="storyScaleHealthCheck.checklist?.length">
+        <li v-for="item in storyScaleHealthCheck.checklist" :key="item">
+          {{ item }}
+        </li>
+      </ul>
+    </div>
+
+    <div
+      v-if="phaseReviewGate"
+      class="timeline-phase-gate"
+      :class="phaseGateClass"
+    >
+      <div class="phase-gate-title">
+        <span>阶段闸门</span>
+        <strong>{{ phaseReviewGate.label }}</strong>
+      </div>
+      <p>{{ phaseReviewGate.message }}</p>
+      <p>
+        当前批次：第 {{ phaseReviewGate.start_chapter }}-{{
+          phaseReviewGate.end_chapter
+        }}
+        章； 复核项 {{ phaseReviewGate.completed_count || 0 }} /
+        {{ phaseReviewGate.required_count || 0 }}。
+      </p>
+    </div>
+
+    <div v-if="storyScaleQualityEvents.length" class="timeline-scale-risk">
+      <div class="scale-risk-title">篇幅分型审稿摘要</div>
+      <div
+        v-for="event in storyScaleQualityEvents"
+        :key="`${event.chapter_number}-${event.mode}`"
+        class="scale-risk-item"
+      >
+        <strong>第{{ event.chapter_number }}章</strong>
+        <span>{{ event.label || event.mode || "未标注分型" }}</span>
+        <span>{{ event.warning_count }} 个流程风险</span>
+        <ul v-if="event.issues?.length">
+          <li
+            v-for="issue in event.issues"
+            :key="issue.type || issue.description"
+          >
+            {{ issue.description }}
+          </li>
+        </ul>
+      </div>
+    </div>
   </section>
 </template>
 
 <script setup>
-import { ref, watch, onUnmounted } from "vue";
+import { computed, ref, watch, onUnmounted } from "vue";
+import GenerationTimelineNode from "./generation-timeline/GenerationTimelineNode.vue";
 import axios from "../utils/axios";
+import { phaseOverviewStateFromResponse } from "../utils/generationTimelineView";
 
 const props = defineProps({
   taskId: { type: String, default: "" },
@@ -88,37 +115,19 @@ const loading = ref(false);
 const phases = ref([]);
 const errorSummary = ref("");
 const retryCount = ref(0);
+const storyScaleQualityEvents = ref([]);
+const storyScaleHealthCheck = ref(null);
+const phaseReviewGate = ref(null);
 let _pollTimer = null;
 
-function phaseClass(phase) {
-  return "phase-" + phase.status;
-}
+const healthRiskClass = computed(() => {
+  const level = storyScaleHealthCheck.value?.risk_level || "low";
+  return `risk-${level}`;
+});
 
-function phaseIcon(phase) {
-  if (phase.status === "completed") return "✅";
-  if (phase.status === "failed") return "❌";
-  if (phase.status === "active") return "🔄";
-  return "⏸️";
-}
-
-function connectorClass(phase) {
-  if (phase.status === "completed") return "connector-done";
-  if (phase.status === "active" || phase.status === "failed")
-    return "connector-active";
-  return "connector-pending";
-}
-
-function scoreClass(score) {
-  if (score >= 80) return "score-good";
-  if (score >= 60) return "score-warn";
-  return "score-bad";
-}
-
-function formatDuration(ms) {
-  if (!ms) return "";
-  if (ms < 1000) return ms + "ms";
-  return (ms / 1000).toFixed(1) + "s";
-}
+const phaseGateClass = computed(() =>
+  phaseReviewGate.value?.released ? "gate-released" : "gate-pending",
+);
 
 async function fetchOverview() {
   if (!props.taskId) return;
@@ -127,10 +136,14 @@ async function fetchOverview() {
     const { data } = await axios.get(
       `/generator/tasks/${props.taskId}/phase-overview`,
     );
-    if (data.success && data.data) {
-      phases.value = data.data.phases || [];
-      errorSummary.value = data.data.error_summary || "";
-      retryCount.value = data.data.retry_count || 0;
+    if (data.success) {
+      const overviewState = phaseOverviewStateFromResponse(data);
+      phases.value = overviewState.phases;
+      errorSummary.value = overviewState.errorSummary;
+      retryCount.value = overviewState.retryCount;
+      storyScaleQualityEvents.value = overviewState.storyScaleQualityEvents;
+      storyScaleHealthCheck.value = overviewState.storyScaleHealthCheck;
+      phaseReviewGate.value = overviewState.phaseReviewGate;
     }
   } catch {
     // 静默失败
@@ -210,118 +223,6 @@ onUnmounted(() => stopPolling());
   gap: 2px;
 }
 
-.timeline-node {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-height: 36px;
-}
-
-.node-indicator {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 28px;
-  flex-shrink: 0;
-  padding-top: 2px;
-}
-
-.node-icon {
-  font-size: 14px;
-  line-height: 1;
-}
-
-.node-connector {
-  width: 2px;
-  flex: 1;
-  min-height: 16px;
-  margin: 2px 0;
-  border-radius: 1px;
-}
-
-.connector-done {
-  background: var(--jade-light);
-}
-.connector-active {
-  background: var(--gold-accent);
-}
-.connector-pending {
-  background: var(--border-ink);
-}
-
-.node-body {
-  flex: 1;
-  padding-bottom: 8px;
-  min-height: 32px;
-}
-
-.node-label {
-  font-size: 13px;
-  color: var(--paper-white);
-}
-
-.phase-pending .node-label {
-  color: var(--ink-light);
-}
-.phase-pending .node-icon {
-  opacity: 0.4;
-}
-
-.node-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.node-status {
-  font-size: 11px;
-}
-
-.status-done {
-  color: var(--jade-light);
-}
-.status-failed {
-  color: var(--cinnabar-light);
-}
-.status-active {
-  color: var(--gold-accent);
-  font-weight: 600;
-}
-.status-pending {
-  color: var(--ink-medium);
-}
-
-.node-duration {
-  font-size: 11px;
-  color: var(--ink-light);
-  font-family: monospace;
-}
-
-.node-extra {
-  margin-top: 3px;
-}
-
-.quality-badge {
-  display: inline-block;
-  padding: 1px 8px;
-  font-size: 11px;
-  border-radius: 10px;
-}
-
-.score-good {
-  background: rgba(71, 161, 111, 0.15);
-  color: var(--jade-light);
-}
-.score-warn {
-  background: rgba(212, 168, 67, 0.15);
-  color: var(--gold-accent);
-}
-.score-bad {
-  background: rgba(201, 64, 50, 0.15);
-  color: var(--cinnabar-light);
-}
-
 .timeline-error {
   margin-top: 10px;
   padding: 8px 12px;
@@ -345,5 +246,124 @@ onUnmounted(() => stopPolling());
   margin-top: 6px;
   font-size: 12px;
   color: var(--gold-accent);
+}
+
+.timeline-scale-risk {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: rgba(212, 168, 67, 0.06);
+  border: 1px solid rgba(212, 168, 67, 0.25);
+  border-radius: 4px;
+}
+
+.timeline-health-check {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  background: rgba(71, 161, 111, 0.08);
+  border: 1px solid rgba(71, 161, 111, 0.24);
+}
+
+.timeline-health-check.risk-watch,
+.timeline-health-check.risk-medium {
+  background: rgba(212, 168, 67, 0.06);
+  border-color: rgba(212, 168, 67, 0.25);
+}
+
+.timeline-health-check.risk-high {
+  background: rgba(201, 64, 50, 0.08);
+  border-color: rgba(201, 64, 50, 0.26);
+}
+
+.health-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--gold-accent);
+  font-weight: 600;
+}
+
+.health-title strong {
+  color: var(--paper-white);
+}
+
+.timeline-health-check p {
+  margin: 4px 0;
+  color: var(--ink-light);
+}
+
+.timeline-health-check ul {
+  margin: 6px 0 0 18px;
+  padding: 0;
+  color: var(--ink-light);
+}
+
+.timeline-phase-gate {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.timeline-phase-gate.gate-pending {
+  background: rgba(212, 168, 67, 0.06);
+  border: 1px solid rgba(212, 168, 67, 0.25);
+}
+
+.timeline-phase-gate.gate-released {
+  background: rgba(71, 161, 111, 0.08);
+  border: 1px solid rgba(71, 161, 111, 0.24);
+}
+
+.phase-gate-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--gold-accent);
+  font-weight: 600;
+}
+
+.phase-gate-title strong {
+  color: var(--paper-white);
+}
+
+.timeline-phase-gate p {
+  margin: 4px 0;
+  color: var(--ink-light);
+}
+
+.scale-risk-title {
+  color: var(--gold-accent);
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.scale-risk-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  color: var(--ink-light);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.scale-risk-item + .scale-risk-item {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(212, 168, 67, 0.18);
+}
+
+.scale-risk-item strong {
+  color: var(--paper-white);
+}
+
+.scale-risk-item ul {
+  flex-basis: 100%;
+  margin: 2px 0 0 18px;
+  padding: 0;
 }
 </style>

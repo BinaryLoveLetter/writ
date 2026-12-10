@@ -66,6 +66,22 @@ def _insert_self_check(db, novel_id, number, result, rating="good"):
     )
 
 
+def _contract_ready_revision_text(label="修订"):
+    if "第二" in label or " two" in label or label.endswith("two"):
+        return (
+            f"{label}决定连夜潜入矿栈，为了救出被押账房，他用假账册换走守卫钥牌。\n"
+            f"可矿灯突然熄灭，巡矿使带人封住暗梯，他因此失去退路并被迫亮出黑铁令。\n"
+            f"他发现炉底藏着盐税密匣，撬开铜封后拿到新证词，却也确认账房已经投向敌营。\n"
+            f"井口传来熟悉的笑声：你救的人，真的还站在你这边吗？"
+        )
+    return (
+        f"{label}决定追查名册缺页，为了拿到外门通行牌，他把铜钥匙交给顾管事。\n"
+        f"可顾管事突然锁上药堂，追兵脚步停在门外，他因此暴露了朱砂指印。\n"
+        f"他发现第二枚指印来自失踪师兄，撕开账页后拿到新证据，却也被锁链扣在屋内。\n"
+        f"门后有人低声问：你终于知道那个姓氏了？"
+    )
+
+
 def test_self_check_plan_reports_missing_invalid_and_low_score_without_content(tmp_path, monkeypatch):
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.services.chapter_self_check_plan import build_self_check_plan
@@ -96,6 +112,29 @@ def test_self_check_plan_reports_missing_invalid_and_low_score_without_content(t
     assert by_number[3]["status"] == "low_score"
     assert by_number[4]["status"] == "missing"
     assert manuscript_text not in rendered
+
+    _reset_db_connection(db)
+
+
+def test_self_check_plan_includes_story_scale_health_action_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services.chapter_self_check_plan import build_self_check_plan
+
+    novel_id = _insert_novel(db)
+    manuscript_text = "阶段体检计划不应返回章节正文。"
+    for number in range(1, 5):
+        _insert_chapter(db, novel_id, number, manuscript_text)
+        _insert_self_check(db, novel_id, number, json.dumps({"overall_score": 95}, ensure_ascii=False), "good")
+
+    plan = build_self_check_plan(novel_id)
+    payload = json.dumps(plan, ensure_ascii=False)
+
+    assert plan["summary"]["stage_health_action_count"] == 1
+    assert plan["story_scale_health"]["mode"] == "short_form"
+    assert plan["stage_health_actions"][0]["type"] == "run_story_scale_health_review"
+    assert plan["stage_health_actions"][0]["requires_llm"] is False
+    assert plan["summary"]["needs_action"] is True
+    assert manuscript_text not in payload
 
     _reset_db_connection(db)
 
@@ -248,6 +287,31 @@ def test_self_check_queue_is_dry_run_and_metadata_only(tmp_path, monkeypatch):
     assert by_number[2]["status"] == "low_score"
     assert by_number[2]["requires_revision"] is True
     assert by_number[3]["status"] == "missing"
+    assert manuscript_text not in payload
+
+    _reset_db_connection(db)
+
+
+def test_self_check_queue_can_preview_stage_health_action_without_llm(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.services.chapter_self_check_plan import build_self_check_queue
+
+    novel_id = _insert_novel(db)
+    manuscript_text = "阶段体检队列不应返回章节正文。"
+    for number in range(1, 5):
+        _insert_chapter(db, novel_id, number, manuscript_text)
+        _insert_self_check(db, novel_id, number, json.dumps({"overall_score": 95}, ensure_ascii=False), "good")
+
+    queue = build_self_check_queue(novel_id, action_type="run_story_scale_health_review", limit=10)
+    payload = json.dumps(queue, ensure_ascii=False)
+
+    assert queue["action_type"] == "run_story_scale_health_review"
+    assert queue["summary"]["total_items"] == 0
+    assert queue["summary"]["stage_health_action_count"] == 1
+    assert queue["summary"]["estimated_total_llm_calls"] == 0
+    assert queue["summary"]["requires_user_confirmation"] is False
+    assert queue["items"] == []
+    assert queue["stage_health_actions"][0]["type"] == "run_story_scale_health_review"
     assert manuscript_text not in payload
 
     _reset_db_connection(db)
@@ -445,7 +509,7 @@ async def test_apply_revision_draft_saves_snapshot_reruns_check_and_excludes_con
 
     novel_id = _insert_novel(db)
     original_content = "低分章节原文只应保存到本地快照，不应被应用接口返回。"
-    draft_content = "这是确认后的修订正文，应该覆盖章节并触发复检。"
+    draft_content = _contract_ready_revision_text("确认后的修订正文")
     _insert_chapter(db, novel_id, 1, original_content)
     _insert_self_check(
         db,
@@ -604,6 +668,8 @@ async def test_low_score_revision_batch_applies_multiple_chapters_with_metadata_
     novel_id = _insert_novel(db)
     original_one = "第一章低分原文不应出现在批量响应里。"
     original_two = "第二章低分原文不应出现在批量响应里。"
+    first_revision = _contract_ready_revision_text("第一章批量修订正文")
+    second_revision = _contract_ready_revision_text("第二章批量修订正文")
     _insert_chapter(db, novel_id, 1, original_one)
     _insert_chapter(db, novel_id, 2, original_two)
     _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60, "fail_count": 2}, ensure_ascii=False), "bad")
@@ -613,8 +679,8 @@ async def test_low_score_revision_batch_applies_multiple_chapters_with_metadata_
         prompt = kwargs.get("prompt") or ""
         if "Current chapter:" in prompt:
             if "第一章" in prompt:
-                return "第一章批量修订正文。"
-            return "第二章批量修订正文。"
+                return first_revision
+            return second_revision
         return "目标明确 PASS\n综合判定 PASS"
 
     class FakeLLMClient:
@@ -648,7 +714,8 @@ async def test_low_score_revision_batch_applies_multiple_chapters_with_metadata_
     assert all(item["revision_id"] for item in result["results"])
     assert original_one not in payload
     assert original_two not in payload
-    assert "批量修订正文" not in payload
+    assert "第一章批量修订正文" not in payload
+    assert "第二章批量修订正文" not in payload
     assert "目标明确 PASS" not in payload
 
     snapshots = db.fetch_all(
@@ -657,7 +724,7 @@ async def test_low_score_revision_batch_applies_multiple_chapters_with_metadata_
     )
     assert len(snapshots) == 2
     assert snapshots[0]["before_content"] == original_one
-    assert snapshots[0]["after_content"] == "第一章批量修订正文。"
+    assert snapshots[0]["after_content"] == first_revision
 
     batch = db.fetch_one("SELECT * FROM chapter_revision_batches WHERE id = ?", (result["batch_id"],))
     assert batch["status"] == "completed"
@@ -726,7 +793,7 @@ async def test_revision_batch_isolates_failed_chapter(tmp_path, monkeypatch):
         if "Current chapter:" in prompt and "第二章" in prompt:
             raise RuntimeError("mock chapter 2 failed")
         if "Current chapter:" in prompt:
-            return "第一章成功修订正文。"
+            return _contract_ready_revision_text("第一章成功修订正文")
         return "目标明确 PASS\n综合判定 PASS"
 
     class FakeLLMClient:
@@ -770,13 +837,15 @@ async def test_prepared_revision_batch_runs_as_background_status_flow(tmp_path, 
     _insert_chapter(db, novel_id, 2, original_two)
     _insert_self_check(db, novel_id, 1, json.dumps({"overall_score": 60}, ensure_ascii=False), "bad")
     _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 62}, ensure_ascii=False), "bad")
+    background_one_revision = _contract_ready_revision_text("background batch revised content one")
+    background_two_revision = _contract_ready_revision_text("background batch revised content two")
 
     async def fake_revision_llm(_llm_client, **kwargs):
         prompt = kwargs.get("prompt") or ""
         if "Current chapter:" in prompt:
             if "original one" in prompt:
-                return "background batch revised content one"
-            return "background batch revised content two"
+                return background_one_revision
+            return background_two_revision
         return "target clear PASS\noverall PASS"
 
     class FakeLLMClient:
@@ -1309,6 +1378,8 @@ async def test_retry_failed_revision_batch_items(tmp_path, monkeypatch):
     _insert_self_check(db, novel_id, 2, json.dumps({"overall_score": 62}, ensure_ascii=False), "bad")
 
     draft_attempts = {"chapter_two": 0}
+    retry_one_revision = _contract_ready_revision_text("retry batch revised content one")
+    retry_two_revision = _contract_ready_revision_text("retry batch revised content two")
 
     async def fake_revision_llm(_llm_client, **kwargs):
         prompt = kwargs.get("prompt") or ""
@@ -1317,8 +1388,8 @@ async def test_retry_failed_revision_batch_items(tmp_path, monkeypatch):
                 draft_attempts["chapter_two"] += 1
                 if draft_attempts["chapter_two"] == 1:
                     raise RuntimeError("mock retry chapter two failed")
-                return "retry batch revised content two"
-            return "retry batch revised content one"
+                return retry_two_revision
+            return retry_one_revision
         return "target clear PASS\noverall PASS"
 
     class FakeLLMClient:

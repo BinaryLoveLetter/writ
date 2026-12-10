@@ -15,6 +15,8 @@ from web.api.services.generation_batch_store import (
     GenerationBatchStore,
 )
 
+pytestmark = pytest.mark.usefixtures("isolated_database")
+
 
 def _ensure_db() -> None:
     import web.database as db
@@ -356,7 +358,7 @@ def test_event_message_secret_redaction():
     event = store.record_event(
         batch["batch_id"],
         "test",
-        message="key=sk-cp-1234567890123456789",
+        message="key=" + "sk-" + "cp-" + "1234567890123456789",
     )
     assert "sk-cp-" not in event["message"]
     assert "redacted" in event["message"]
@@ -370,7 +372,7 @@ def test_item_error_summary_redaction():
     updated = store.update_item_status(
         item["item_id"],
         "failed",
-        error_summary="api_key=sk-ant-abcdefghijklmnopq",
+        error_summary="api_key=" + "sk-" + "ant-" + "abcdefghijklmnopq",
     )
     assert "sk-ant-" not in updated["error_summary"]
 

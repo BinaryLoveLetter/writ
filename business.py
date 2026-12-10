@@ -296,6 +296,29 @@ class NovelBusiness:
             for issue in final_check.issues:
                 console.print(f"  - {issue}")
             console.print("[yellow]建议修订此章节[/yellow]\n")
+
+        try:
+            from web.api.services.qidian_publish_audit import (
+                audit_qidian_publish_risk,
+                summarize_qidian_publish_risk,
+            )
+            publish_issues = audit_qidian_publish_risk(
+                chapter_content,
+                {
+                    "novel": {"genre": novel_state.genre},
+                    "chapter_number": next_chapter_num,
+                    "chapter_title": chapter_title,
+                },
+                chapter_number=next_chapter_num,
+                title=chapter_title,
+            )
+            publish_summary = summarize_qidian_publish_risk(publish_issues)
+            if publish_summary["status"] != "PASS":
+                console.print("[yellow]起点发布前风险检查发现需复核项:[/yellow]")
+                for issue in publish_issues:
+                    console.print(f"  - [{issue['severity']}] {issue['description']}：{issue['evidence']}")
+        except Exception as e:
+            logger.warning(f"起点发布风险检查跳过: {e}")
         
         # 9. 保存章节
         save_chapter(chapter, novel_state)

@@ -4,10 +4,78 @@
 
 - **技术栈**: FastAPI + Vue.js + SQLite + LiteLLM + Typer CLI
 - **开始日期**: 2025-05-09
-- **最后更新**: 2026-05-15
-- **当前位置**: M159 ✅ vector index dependency failure diagnostics closed
+- **最后更新**: 2026-06-24
+- **当前位置**: M167 ✅ 短中长与千万字分型生产流程接入
 
 ## 里程碑
+### M167: 短中长与千万字分型生产流程接入 ✅
+- **日期**: 2026-06-24
+- **摘要**: 将 M166 的“千万字长篇上下文包”升级为按篇幅自动分型的生产流程。`chapter_context_pack` 现在会根据 `total_chapters` 与 `long_serial_mode` 自动解析为 `短篇/短故事`、`中篇`、`长篇`、`千万字长篇` 四类生产画像，并分别注入不同的硬目标、禁忌和自检重点：短篇强调闭环与余味，中篇强调三幕推进与阶段兑现，长篇强调卷级主线与长期一致性，千万字强调硬连续性、伏笔台账、失败恢复和发布闸门。章节引擎从“仅长篇模式注入上下文包”改为所有篇幅均注入 `story_scale_context_pack`；前端总章节配置新增自动流程分型说明；生产协议文档从单一千万字协议升级为分型网文生产协议。
+- **修改文件**: `web/api/services/chapter_context_pack.py`, `web/api/services/chapter_engine.py`, `web/frontend/src/components/generator-config/ChapterStructureConfig.vue`, `LONGFORM_PRODUCTION_PROTOCOL.md`, `tests/test_chapter_context_pack.py`, `tests/test_chapter_task_registry.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m pytest tests/test_chapter_context_pack.py tests/test_chapter_task_registry.py tests/test_generation_resume.py -q`（38 passed）；`npm test -- src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js --run`（5 files / 6 tests passed）；`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`（PASS all gates）。
+- **自审 / 密钥**: 本轮只改本地流程分型、prompt 上下文组织、前端说明和离线测试；没有调用真实 LLM 或外部平台接口；未读取、写入或提交 API Key、`.env.local`、provider payload、数据库正文、日志或截图。
+- **提交**: 本轮提交
+
+### M166: 千万字长篇生产模式与上下文包接入 ✅
+- **日期**: 2026-06-24
+- **摘要**: 固化千万字长篇生产协议，新增 `long_serial_mode` 长篇生产模式：普通模式仍限制 `1000` 章，长篇模式允许最高 `5000` 章并强制顺序生成；新增 `chapter_context_pack` 纯本地结构化上下文包，把当前章节坐标、卷目标、主线承诺、人物状态、伏笔、资源、世界规则和重复风险注入章节生成 Prompt；前端新增“启用千万字长篇生产模式”开关并同步校验/透传；live 试写脚本新增 `--long-serial-mode` 与 `--skip-health-check`，用于在 `/health` 异常但 `/api` 可用时继续验证业务链路。顺手修复 `LongformMemoryFacade` 对旧生成链路缺失 `init_truth_files` / `build_context` 兼容方法的问题。
+- **修改文件**: `LONGFORM_PRODUCTION_PROTOCOL.md`, `web/api/services/chapter_context_pack.py`, `web/api/services/novel_generator.py`, `web/api/routes/generator.py`, `web/api/services/chapter_engine.py`, `web/api/services/narrative_memory/facade.py`, `web/frontend/src/utils/generatorConfig.js`, `web/frontend/src/utils/generatorActions.js`, `web/frontend/src/components/generator-config/GenerationBehaviorToggles.vue`, `web/frontend/src/components/generator-config/GenerationBehaviorConfig.vue`, `web/frontend/src/components/generator-config/ChapterStructureConfig.vue`, `web/frontend/src/composables/useGeneratorStartActions.js`, `scripts/live_minimax_e2e_check.py`, `scripts/self_use_live_trial.py`, `tests/test_chapter_context_pack.py`, `tests/test_chapter_task_registry.py`, `tests/test_generation_resume.py`, `tests/test_narrative_memory_facade.py`, `tests/test_live_minimax_e2e_check.py`, `tests/test_self_use_live_trial.py`, `web/frontend/src/tests/generator-action-utils.test.js`, `web/frontend/src/tests/generator-config-utils.test.js`, `web/frontend/src/tests/generator-view-config-utils.test.js`, `web/frontend/src/tests/generator-config-mount.js`, `web/frontend/src/tests/generator-config-validity-utils.test.js`, `DEV_PROGRESS.md`
+- **验证**: `python -m pytest tests/test_narrative_memory_facade.py tests/test_chapter_context_pack.py tests/test_chapter_task_registry.py tests/test_generation_resume.py tests/test_live_minimax_e2e_check.py tests/test_self_use_live_trial.py -q`（55 passed）；`npm test -- src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-config.test.js src/tests/generator.test.js --run`（6 files / 13 tests passed）；`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`（PASS all gates）。生产联调使用本机已有 LLM 配置与临时端口 `8798` 执行 `self_use_live_trial.py --long-serial-mode --skip-health-check --execute-live --confirm-live-cost`：链路成功创建测试小说、角色、大纲并启动生成，长篇上下文包成功构建并进入 Prompt，实际 LLM 生成被代理返回 `RateLimitError` 阻断，原因是 Token Plan 用量上限已达；未生成正文。三次测试小说均已确认 API 返回 `404`，对应 checkpoint、generation report 和 `.tmp` live trial 报告已删除。
+- **自审 / 密钥**: 本轮没有抄写、回显、写入或提交用户图片中的 API Key；生产联调仅读取本机既有环境配置并在日志中只输出 provider/model，不输出密钥；未提交 `.env.local`、provider payload、正文样本、数据库正文、日志或截图。
+- **提交**: 本轮提交
+
+### M165: 起点发布严格闸门接入 ✅
+- **日期**: 2026-06-24
+- **摘要**: 在既有起点发布前流程自检基础上新增 `strict_publish_gate` 开关。默认关闭以保持兼容；开启后，批量生成会在起点发布风险为 `BLOCKED` 且自动重试预算用尽时阻断该章保存并计入失败，单章生成接口在自动保存场景下跳过保存并返回明确提示。前端生成配置新增“启用起点发布严格闸门”开关，并把配置透传到后端启动参数。
+- **修改文件**: `web/api/services/novel_generator.py`, `web/api/routes/generator.py`, `web/api/services/chapter_engine.py`, `web/api/services/ai_generation.py`, `web/frontend/src/utils/generatorConfig.js`, `web/frontend/src/utils/generatorActions.js`, `web/frontend/src/components/generator-config/GenerationBehaviorToggles.vue`, `web/frontend/src/components/generator-config/GenerationBehaviorConfig.vue`, `web/frontend/src/tests/generator-action-utils.test.js`, `web/frontend/src/tests/generator-config-utils.test.js`, `web/frontend/src/tests/generator-view-config-utils.test.js`, `web/frontend/src/tests/generator-config-mount.js`, `tests/test_chapter_task_registry.py`, `tests/test_ai_generation_publish_compliance.py`, `tests/test_generation_resume.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m pytest tests/test_qidian_publish_audit.py tests/test_rule_audit.py tests/test_chapter_task_registry.py tests/test_ai_generation_publish_compliance.py tests/test_generation_resume.py -q`（44 passed）；`npm test -- src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config.test.js --run`（4 files / 5 tests passed）；`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`（PASS all gates）。
+- **自审 / 密钥**: 本轮只新增本地布尔配置、发布风险阻断分支、前端开关和离线测试；不调用真实 LLM 或外部平台接口；未读取、写入或提交 API Key、`.env.local`、数据库正文样本、日志或 provider payload。
+- **提交**: 本轮提交
+
+### M164: 起点发布前流程自检接入 ✅
+- **日期**: 2026-06-24
+- **摘要**: 将起点发布前风险检查加入生成流程：新增 `qidian_publish_audit` 纯本地检查器，覆盖首章字数、涉黄、赌博/毒品、犯罪教学、未成年人伤害、现实政治/宗教/真实人物事件与隐私号码等风险；接入 `chapter_rule_audit` 与 Web 全文生成生命周期，严重项可进入自动重试反馈；直接章节生成接口返回 `publish_compliance`，CLI 生成保存前输出风险提示。
+- **修改文件**: `web/api/services/qidian_publish_audit.py`, `web/api/services/chapter_rule_audit.py`, `web/api/services/chapter_engine.py`, `web/api/services/ai_generation.py`, `business.py`, `tests/test_qidian_publish_audit.py`, `tests/test_rule_audit.py`, `tests/test_chapter_task_registry.py`, `tests/test_ai_generation_publish_compliance.py`, `DEV_PROGRESS.md`
+- **验证**: `python -m pytest tests/test_qidian_publish_audit.py tests/test_rule_audit.py tests/test_chapter_task_registry.py tests/test_ai_generation_publish_compliance.py -q`（22 passed）；`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`（PASS all gates）。
+- **自审 / 密钥**: 本轮只做本地规则扫描、流程接入与单测，不调用真实 LLM 或外部平台接口；未读取、写入或提交 API Key、`.env.local`、数据库正文样本、日志或 provider payload。
+- **提交**: 本轮提交
+
+### M163: Phase D operations closure completed ✅
+- **日期**: 2026-05-22
+- **摘要**: Surfaced Narrative OS Phase D shadow prompt audit status in the existing metadata-only operations summary and Product Workspace. The workspace now shows whether the latest shadow prompt audit evidence has been saved, while the backend summary exposes latest audit metadata, trend counts, export readiness, and safe routes without manuscript text, evidence text, prompt text, provider payloads, or LLM calls. Updated the deployment runbook with the Phase D operator sequence: save go/no-go evidence first, then run/export the shadow prompt audit for human review only.
+- **修改文件**: `web/api/services/task_snapshot.py`, `tests/test_task_snapshot.py`, `web/frontend/src/components/ProductWorkspace.vue`, `web/frontend/src/tests/product-workspace.test.js`, `WEB_DEPLOYMENT_RUNBOOK.md`, `DEV_PROGRESS.md`
+- **验证**: `python -m py_compile web\api\services\task_snapshot.py tests\test_task_snapshot.py` passed；`pytest -q tests/test_task_snapshot.py::test_operations_summary_aggregates_task_readiness_and_semantic_metadata_only` passed；`npm test -- src/tests/product-workspace.test.js src/tests/narrative-diagnostics-panel.test.js --run` passed with 12 tests；`npm run build` passed；`git diff --check` passed with LF/CRLF notices only；changed-content sensitive scan found no API key/token/secret patterns.
+- **自审 / 密钥**: No real LLM or external provider call was made. No API keys, tokens, `.env.local`, `.tmp` artifacts, databases, logs, screenshots, build artifacts, manuscript text, full evidence text, prompt payloads, or provider payloads are intended for commit. `NARRATIVE_OS_USE_CONTEXT_PACK` remains disabled and generation behavior is unchanged.
+- **当前位置 / 下一步**: Phase D now has backend audit persistence/API/export, frontend run/export controls, real UI/API smoke coverage, operations workspace visibility, and a documented operator sequence. Remaining deployment-only work is production environment configuration validation and any explicitly approved live provider drills.
+- **提交**: 本轮提交
+
+### M162: Detailed product features and advantages document completed ✅
+- **日期**: 2026-05-22
+- **摘要**: 按用户反馈将 `产品功能与优势说明.md` 从概要版扩展为详细产品说明书，补充目标用户、完整创作流程、模块级功能、产品优势、与普通 AI 写作工具对比、典型使用场景、工程与部署优势、当前成熟度、对外介绍口径和一句话总结。
+- **修改文件**: `产品功能与优势说明.md`, `DEV_PROGRESS.md`
+- **验证**: `git diff --check` passed；文档 provider-key 模式扫描 0 findings；文档内容人工复核通过。未运行代码测试，原因是本轮仅增强说明文档，不改运行时代码。
+- **自审 / 密钥**: 未调用真实 LLM 或外部 API；未写入或提交任何 API Key、`.env.local`、`.tmp` 报告、数据库、日志、截图、构建产物、正文样本、prompt payload 或 provider payload。
+- **当前位置 / 下一步**: 最新完成 M162。产品对外说明材料已从概览提升为可用于沟通、介绍和评审的详细版本；下一步仍是生产部署前配置上线环境变量并复跑 strict preflight。
+- **提交**: 本轮提交
+
+### M161: Product features and advantages document completed ✅
+- **日期**: 2026-05-22
+- **摘要**: 新增 `产品功能与优势说明.md`，面向对外介绍和项目沟通整理 Writ 的产品定位、核心功能、主要优势、适用场景和一句话总结。文档口径以当前 Web/API 主产品为准，说明 CLI 为维护/兼容入口；内容不包含 API Key、token、私有 URL、正文样本或 provider payload。
+- **修改文件**: `产品功能与优势说明.md`, `DEV_PROGRESS.md`
+- **验证**: `git diff --check` passed；文档内容人工复核通过；未运行代码测试，原因是本轮仅新增说明文档，不改运行时代码。
+- **自审 / 密钥**: 未调用真实 LLM 或外部 API；未写入或提交任何 API Key、`.env.local`、`.tmp` 报告、数据库、日志、截图、构建产物、正文样本、prompt payload 或 provider payload。
+- **当前位置 / 下一步**: 最新完成 M161。产品介绍材料已补齐；下一步仍是生产部署前配置 `AUTH_TOKEN`、`ADMIN_TOKEN`、`ALLOWED_ORIGINS`、`DB_DIR` 并在目标环境复跑 strict preflight。
+- **提交**: 本轮提交
+
+### M160: Robustness sweep environment-auth regression closed ✅
+- **日期**: 2026-05-21
+- **摘要**: Ran the offline robustness suite across backend, frontend, build, browser E2E, smoke, failure recovery, production config, and tracked provider-key scanning. The sweep exposed two environment-sensitive vector diagnostics route tests: when `AUTH_TOKEN` exists in the process environment, the FastAPI app runs in auth mode and the route returns 403 unless admin auth is supplied. The route tests now inject test auth/admin tokens and send explicit authorization headers, making them robust under both local-dev and production-like envs. Also removed two tracked fake provider-key literals from batch-store tests by constructing them at runtime.
+- **修改文件**: `tests/test_vector_search_diagnostics.py`, `tests/test_generation_batch_store.py`, `DEV_PROGRESS.md`
+- **验证**: Initial robustness run found 2 backend failures; after the fix, targeted tests = 4 passed, backend full regression = 366 passed / 1 warning, frontend unit tests = 15 files / 108 tests passed, `npm run build` passed, browser E2E passed, `scripts\smoke_check.py --wait-seconds 90` passed, failure recovery drill passed, `git diff --check` passed, tracked provider-key scan = 0 findings. `production_config_check.py --format json` still reports the expected deployment-environment blocker/warnings: missing `AUTH_TOKEN`, separate `ADMIN_TOKEN`, `ALLOWED_ORIGINS`, and persistent `DB_DIR`.
+- **自审 / 密钥**: No real LLM or external API calls. No API keys, `.env.local`, `.tmp` reports, `data`, databases, logs, screenshots, build artifacts, manuscripts, prompt payloads, or provider payloads were staged. Test-only fake key material is no longer stored as complete key-shaped strings in tracked files.
+- **当前位置 / 下一步**: Latest completed milestone is M160. Offline product robustness is green. Remaining production-only action is to set deployment secrets and persistent paths, then rerun strict production preflight in the target environment.
+- **提交**: 本轮提交
+
 ### M159: Vector index dependency failure diagnostics closed ✅
 - **日期**: 2026-05-16
 - **摘要**: During the full product-engineering closure audit, `get_comprehensive_diagnostics()` still failed when `faiss` was missing because `get_index_stats()` loaded the FAISS index before returning diagnostics. The vector diagnostics path now catches index-load dependency/runtime failures, returns `index_load_error`, marks semantic search as degraded, and keeps the response metadata-only. Added a regression test for missing FAISS so the References diagnostics loop stays usable in partially installed environments.
@@ -1605,3 +1673,658 @@
 - Frontend now checks `/api/auth/status` and hides API configuration and database management navigation for non-admin users.
 - Verification: Python compile passed for `web/main.py`, reference, API config, and database management routes; `pytest -q tests/test_database_management.py tests/test_api_smoke.py` passed with 5 tests; `npm run build` passed in `web/frontend`.
 - Security note: no API keys, tokens, Supabase service keys, database files, or private values were committed.
+
+## 2026-05-22
+
+- Designed the million-plus chapter-scale narrative memory direction in `千万字级长篇叙事系统架构方案.md`.
+- The plan shifts longform support from summary-centered memory to evidence-backed event sourcing: original text evidence, scene slicing, entity registry, event stream, state projections, query planning, context packs, validation, and replay.
+- Current position: architecture design only; no runtime code path was changed in this segment.
+- Recommended next step: implement Phase A as a read-only evidence layer behind feature flags before touching chapter generation.
+- Security note: no API keys, tokens, provider payloads, manuscript text, database files, or private values were recorded.
+
+## 2026-05-22
+
+- Implemented Narrative OS Phase A as a sidecar evidence layer.
+- Added `narrative_entities`, `narrative_scenes`, and `narrative_evidence` tables plus indexes and migration v17.
+- Added `web/api/services/narrative/` with typed contracts, deterministic scene segmentation, entity registration, evidence persistence, and a guarded indexing entrypoint.
+- Chapter saves now call the Phase A indexer after persistence; indexing failures are logged and do not block the existing save or memory-update path.
+- Added `tests/test_narrative_phase_a.py` covering scene/evidence/entity writes, idempotent re-indexing, and chapter-save sidecar indexing.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\entity_registry.py web\api\services\narrative\scene_segmenter.py web\api\services\narrative\evidence_store.py web\api\services\narrative\indexer.py web\database.py web\api\services\chapter_engine.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 13 tests.
+- Current position: Phase A foundation is complete; next recommended phase is event stream and state projections behind separate write flags.
+- Security note: no API keys, tokens, provider payloads, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added the `narrative_memory` facade as a memory-system anti-corruption layer.
+- `chapter_engine.py` now depends on `create_longform_memory()` and the facade budget helper instead of importing `NovelMemorySystem` and `TokenBudgetManager` directly in the generation path.
+- Added `tests/test_narrative_memory_facade.py` to lock the facade contract and keep the legacy memory behavior stable during future migration.
+- Verification: `python -m py_compile web\api\services\narrative_memory\__init__.py web\api\services\narrative_memory\budget.py web\api\services\narrative_memory\facade.py web\api\services\chapter_engine.py tests\test_narrative_memory_facade.py` passed; `pytest -q tests/test_narrative_memory_facade.py tests/test_narrative_phase_a.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 15 tests.
+- Current position: memory refactor boundary is in place; legacy `memory_system.py` remains intact behind the facade and should be migrated only in controlled slices.
+- Security note: no API keys, tokens, provider payloads, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Implemented Narrative OS Phase B minimum event stream and projections.
+- Added `narrative_events` and `narrative_projections` tables plus migration v18 and indexes.
+- Added `event_store.py`, `projection_store.py`, and `fact_extractor.py` under `web/api/services/narrative/`.
+- Phase B currently performs deterministic, no-LLM extraction for `CHARACTER_APPEARS`, `ITEM_ACQUIRED`, and `HOOK_PLANTED`, then updates `character_presence`, `item_state`, and `hook_state` projections.
+- The existing saved-chapter sidecar now indexes scenes/evidence/entities, clears and rewrites that chapter's derived events, and updates projections without changing generation prompts or blocking chapter saves.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\event_store.py web\api\services\narrative\projection_store.py web\api\services\narrative\fact_extractor.py web\api\services\narrative\evidence_store.py web\api\services\narrative\indexer.py web\database.py web\api\services\chapter_engine.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 16 tests.
+- Current position: Phase B minimum is complete; next recommended step is a replay/rebuild utility for projections before expanding event types.
+- Security note: no API keys, tokens, provider payloads, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added Narrative OS projection replay support in `web/api/services/narrative/replay.py`.
+- `rebuild_projections()` can clear projection rows for a novel and rebuild latest-state projections from stored `narrative_events`, with optional chapter-range and projection-type filters.
+- Added event row conversion and ranged event listing helpers in `event_store.py`.
+- Extended `tests/test_narrative_phase_a.py` to verify projections can be deleted and rebuilt from stored events.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\event_store.py web\api\services\narrative\projection_store.py web\api\services\narrative\fact_extractor.py web\api\services\narrative\evidence_store.py web\api\services\narrative\indexer.py web\api\services\narrative\replay.py web\database.py web\api\services\chapter_engine.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 17 tests.
+- Current position: Phase B now has event storage, latest-state projections, and projection replay. Next recommended step is a small internal diagnostics endpoint or service function to inspect narrative events/projections before expanding extraction.
+- Security note: no API keys, tokens, provider payloads, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added a metadata-only Narrative OS diagnostics endpoint at `GET /api/novels/{novel_id}/narrative-diagnostics`.
+- The diagnostics response reports counts, event/projection summaries, recent event/projection metadata, and short evidence previews only; it explicitly does not return full chapter text or evidence text.
+- Manual chapter create/update API paths now trigger the same Narrative OS sidecar indexing as generated chapter saves, so API-created content is visible to diagnostics and replay flows.
+- Sidecar indexing remains non-blocking: chapter writes still succeed if narrative indexing fails, with a warning log for follow-up.
+- Verification: `python -m py_compile web\api\services\narrative\diagnostics.py web\api\routes\novels.py web\api\routes\chapters.py tests\test_api_smoke.py tests\test_narrative_phase_a.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 8 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 18 tests.
+- Current position: Phase B now has event storage, projections, replay, and metadata diagnostics. Next recommended step is Phase C query planning/context-pack design behind a feature flag, still without changing the default generation prompt.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Implemented Narrative OS Phase C read-only context preview.
+- Added typed contracts for `NarrativeQueryNeed`, `NarrativeQueryPlan`, `ContextEvidenceRef`, and `NarrativeContextPack`.
+- Added `query_planner.py` to deterministically plan retrieval needs from existing events/projections before a target chapter.
+- Added `context_pack.py` to assemble a bounded preview with latest projections, retrieval needs, evidence IDs, offsets, and short previews only.
+- Added `GET /api/novels/{novel_id}/narrative-context-preview`, with optional `chapter_number` and bounded `evidence_limit`.
+- The endpoint is preview-only: no LLM calls, no default generation prompt changes, no full chapter text, and no full evidence text.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\query_planner.py web\api\services\narrative\context_pack.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 9 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 19 tests.
+- Current position: Phase C preview is in place but not wired into generation. Next recommended step is a shadow comparison path that builds both legacy context and Narrative OS preview for the same chapter, records metadata-only size/coverage diagnostics, and still keeps `NARRATIVE_OS_USE_CONTEXT_PACK` off by default.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added Narrative OS context shadow comparison.
+- Added `shadow_compare.py`, which builds the legacy longform memory context and Narrative OS context preview for the same target chapter, then returns metadata-only size and coverage diagnostics.
+- Added `GET /api/novels/{novel_id}/narrative-context-shadow`, with optional `chapter_number` and bounded `evidence_limit`.
+- The shadow report includes legacy section counts, estimated legacy tokens, Narrative OS projection count, retrieval need count, evidence ref count, evidence coverage, and guard flags.
+- The report does not return legacy context bodies, full chapter text, full evidence text, prompt content, provider payloads, or secrets; it also does not call an LLM and does not change the default generation prompt.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\shadow_compare.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 10 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 20 tests.
+- Current position: Phase C has preview plus shadow diagnostics. Next recommended step is adding a persisted metadata-only shadow audit row/table or task event, so long generation drills can compare context health over many chapters without exposing manuscript content.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added persisted metadata-only Narrative OS context shadow audits.
+- Added `narrative_context_shadow_audits` plus indexes and migration v19.
+- Added `shadow_audit_store.py` to save and list shadow comparison audit rows.
+- `GET /api/novels/{novel_id}/narrative-context-shadow` now persists each report and returns an `audit_id`.
+- Added `GET /api/novels/{novel_id}/narrative-context-shadow/audits` to review recent audit history for long-run context health tracking.
+- Audit rows store only aggregate metrics and a metadata-only report JSON: estimated tokens, section counts, projection counts, retrieval need counts, evidence ref counts, evidence coverage, warning counts, and guard flags.
+- Verification: `python -m py_compile web\database.py web\api\services\narrative\contracts.py web\api\services\narrative\shadow_audit_store.py web\api\services\narrative\shadow_compare.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 10 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 20 tests.
+- Current position: Phase C now has preview, shadow comparison, and persisted metadata audit history. Next recommended step is a bounded long-run audit drill that runs shadow audits across a chapter range and reports coverage/token trends without calling LLM.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added bounded Narrative OS chapter-range shadow drill.
+- Added `shadow_drill.py`, which runs metadata-only shadow audits across a bounded chapter range and persists each per-chapter audit.
+- Added `GET /api/novels/{novel_id}/narrative-context-shadow/drill` with `start_chapter`, `end_chapter`, and bounded `evidence_limit`.
+- Drill output summarizes average legacy estimated tokens, average Narrative OS preview tokens, average/min/max evidence coverage, total warnings, and generated audit IDs.
+- The drill caps ranges at 20 chapters, uses both saved `chapters` and sidecar `narrative_scenes` to detect available chapter range, calls no LLM, and does not alter generation prompts.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\shadow_drill.py web\api\services\narrative\shadow_compare.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 11 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 21 tests.
+- Current position: Phase C now supports preview, single-chapter shadow, persisted audits, and bounded range drills. Next recommended step is adding a lightweight UI/API-facing trend summary from persisted audits, then using that as the go/no-go criterion before any `NARRATIVE_OS_USE_CONTEXT_PACK` shadow prompt experiment.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added metadata-only Narrative OS shadow audit trend summary.
+- Added `NarrativeContextShadowTrend` contract and `build_shadow_audit_trend()` aggregation over persisted `narrative_context_shadow_audits`.
+- Added `GET /api/novels/{novel_id}/narrative-context-shadow/trend`.
+- Trend output includes audit count, chapter count, per-chapter coverage/token summaries, recent audit metadata, average/min/max evidence coverage, token trends, coverage trend, and warning totals.
+- The trend endpoint reads persisted audits only; it does not rebuild legacy context, call LLM, change prompts, or return manuscript/evidence/prompt/provider payload content.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\shadow_audit_store.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 12 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 22 tests.
+- Current position: Phase C now has preview, shadow comparison, persisted audit history, bounded drill, and trend summary. Next recommended step is defining explicit go/no-go thresholds for context-pack shadow prompt experiments while keeping `NARRATIVE_OS_USE_CONTEXT_PACK` disabled by default.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added metadata-only go/no-go readiness for Narrative OS context-pack shadow prompt experiments.
+- Added `NarrativeContextPackReadiness` contract and `evaluate_context_pack_readiness()` over persisted shadow audit trends.
+- Added `GET /api/novels/{novel_id}/narrative-context-pack-readiness`.
+- Default thresholds are conservative: minimum audit count, minimum chapter count, minimum average and per-chapter evidence coverage, maximum warning count, and maximum Narrative-to-legacy token ratio.
+- The readiness endpoint returns only decision metadata, thresholds, blockers, warnings, summary metrics, and next actions. It does not enable `NARRATIVE_OS_USE_CONTEXT_PACK`, call LLM, change prompts, or expose manuscript/evidence/prompt/provider payload content.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\shadow_audit_store.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 13 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 23 tests.
+- Current position: Phase C now has explicit metadata gates for any future context-pack shadow prompt experiment. Next recommended step is an off-by-default shadow prompt assembly preview that produces prompt size/section metadata only, still without invoking LLM or changing generation.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added off-by-default Narrative OS prompt assembly preview.
+- Added `NarrativePromptAssemblyPreview` contract and `prompt_preview.py`.
+- Added `GET /api/novels/{novel_id}/narrative-prompt-assembly-preview`.
+- The preview first checks context-pack readiness; if blocked, it returns blockers and no sections. If ready, it returns section names, sources, item counts, estimated chars/tokens, evidence ref count, retrieval need count, projection count, and guard flags.
+- The preview does not build or return actual prompt text, does not call LLM, does not enable generation, does not change the default generation prompt, and does not expose manuscript/evidence/prompt/provider payload content.
+- Verification: `python -m py_compile web\api\services\narrative\contracts.py web\api\services\narrative\prompt_preview.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 14 tests; `pytest -q tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 24 tests.
+- Current position: Phase C now supports metadata-only prompt assembly preview without touching generation. Next recommended step is integrating this readiness/preview status into an existing diagnostics surface or task operations summary, still without switching `NARRATIVE_OS_USE_CONTEXT_PACK`.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Integrated Narrative OS context readiness into the existing metadata-only operations summary.
+- `build_operations_summary()` now includes a `narrative_context` block with readiness status, audit summary, prompt preview metadata, blocker/warning counts, and safe routes.
+- Operations manual actions now include `review_narrative_context_readiness` when Narrative OS context-pack readiness is blocked or unavailable.
+- The operations summary remains metadata-only and does not build/return prompt text, manuscript content, evidence text, provider payloads, or secrets; it still does not enable `NARRATIVE_OS_USE_CONTEXT_PACK`.
+- Verification: `python -m py_compile web\api\services\task_snapshot.py tests\test_task_snapshot.py` passed; `pytest -q tests/test_task_snapshot.py::test_operations_summary_aggregates_task_readiness_and_semantic_metadata_only` passed; `pytest -q tests/test_narrative_phase_a.py tests/test_api_smoke.py` passed with 14 tests; `pytest -q tests/test_task_snapshot.py tests/test_narrative_phase_a.py tests/test_narrative_memory_facade.py tests/test_chapter_memory_extractors.py tests/test_chapter_context_hygiene.py` passed with 31 tests.
+- Current position: Phase C status is now visible through the product operations API. Next recommended step is optional frontend rendering in `ProductWorkspace` for `narrative_context_status`, keeping it compact and metadata-only.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added compact frontend rendering for Narrative OS context status in `ProductWorkspace`.
+- The product operations summary now shows a `narrative_context_status` metric beside task, publish-readiness, semantic, and manual-action counts.
+- Added frontend handling for the `review_narrative_context_readiness` manual action; it opens the selected novel detail view as the current safe review surface.
+- Updated the ProductWorkspace test fixture to include blocked Narrative OS readiness and the fourth manual action, and covered the new status label/action event.
+- Verification: `npm test -- src/tests/product-workspace.test.js --run` passed with 4 tests; `npm run build` passed.
+- Current position: Phase C readiness/prompt-preview state is visible through both the operations API and the workspace UI, still metadata-only and still not wired into generation. Next recommended step is a dedicated read-only Narrative OS diagnostics panel that can display readiness, trend, drill, and prompt-preview metadata together before any context-pack shadow prompt experiment.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added a dedicated frontend Narrative OS diagnostics panel on the novel detail page.
+- `NarrativeDiagnosticsPanel` loads metadata-only diagnostics, context-pack readiness, persisted shadow trend summary, and prompt assembly preview.
+- The panel shows scene/event counts, audit count, evidence coverage, prompt preview token/section counts, readiness decision, blockers, warnings, prompt sections, and safety guards.
+- ProductWorkspace now emits a dedicated `open-narrative` action for `review_narrative_context_readiness`, and Dashboard routes that action to `#section-narrative` without changing normal novel navigation.
+- The panel intentionally does not auto-run the chapter-range drill because that endpoint persists audit rows; drill execution remains a future explicit action.
+- Verification: `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 5 tests; `npm run build` passed.
+- Current position: Phase C has a safe UI review surface for Narrative OS readiness and prompt-preview metadata. Next recommended step is an explicit, guarded UI control for bounded chapter-range drill runs, with range limits and clear "metadata-only audit" copy.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added an explicit guarded chapter-range drill control to `NarrativeDiagnosticsPanel`.
+- The drill control requires a user click, validates start/end chapter numbers, enforces the existing 20-chapter maximum, bounds evidence limit to 1-20, and displays that the action persists metadata-only audit rows without calling LLM.
+- Successful drill runs show chapter range, chapter count, generated audit count, average evidence coverage, and LLM-call status, then refresh the surrounding diagnostics/readiness/trend/prompt-preview metadata.
+- The panel still does not return manuscript text, full evidence text, prompt text, provider payloads, or secrets, and it still does not enable `NARRATIVE_OS_USE_CONTEXT_PACK`.
+- Verification: `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 7 tests; `npm run build` passed.
+- Current position: Phase C now supports safe UI review plus explicit bounded drill execution. Next recommended step is a backend/frontend go/no-go summary card that converts readiness + latest drill/trend metrics into a single operator checklist before any shadow prompt experiment.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added a Narrative OS go/no-go operator checklist to `NarrativeDiagnosticsPanel`.
+- The checklist derives its decision from existing metadata: context-pack readiness, blocker count, audit count, chapter coverage, average evidence coverage, prompt-preview section metadata, and safety guards.
+- The UI reports a clear GO/NO-GO status for whether the project is ready for human review of a future shadow prompt experiment; it does not enable or run generation.
+- Added tests for both GO and NO-GO checklist states.
+- Verification: `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 8 tests; `npm run build` passed.
+- Current position: Phase C now has API diagnostics, workspace status, read-only detail diagnostics, explicit drill execution, and a consolidated operator go/no-go checklist. Next recommended step is backend persistence or export of the go/no-go decision as metadata-only audit evidence for release review.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added metadata-only Narrative OS go/no-go snapshot persistence.
+- Added migration v20 and `narrative_go_no_go_snapshots`, plus backend `go_no_go.py` that recomputes the decision from readiness, persisted shadow trend, and prompt preview metadata instead of trusting frontend state.
+- Added `GET /api/novels/{novel_id}/narrative-go-no-go`, `POST /api/novels/{novel_id}/narrative-go-no-go`, and `GET /api/novels/{novel_id}/narrative-go-no-go/snapshots`.
+- `NarrativeDiagnosticsPanel` now reads the backend go/no-go snapshot, lists recent saved snapshots, and has a "save evidence" action that persists the current backend-computed decision.
+- Snapshots store only checklist metadata, summary metrics, thresholds, decision, and safety flags. They do not store manuscript text, full evidence text, prompt text, provider payloads, logs, databases, or secrets, and do not enable `NARRATIVE_OS_USE_CONTEXT_PACK`.
+- Verification: `python -m py_compile web\database.py web\api\services\narrative\contracts.py web\api\services\narrative\go_no_go.py web\api\routes\novels.py tests\test_narrative_phase_a.py` passed; `pytest -q tests/test_narrative_phase_a.py::test_go_no_go_snapshot_persists_metadata_only tests/test_api_smoke.py` passed with 3 tests; `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 9 tests; `npm run build` passed.
+- Current position: Phase C now has release-review evidence for Narrative OS go/no-go decisions. Next recommended step is adding a concise export/download route for the latest snapshot so deployment reviews can attach the metadata report without database access.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added metadata-only export for the latest persisted Narrative OS go/no-go snapshot.
+- Added backend export support in `go_no_go.py` and `GET /api/novels/{novel_id}/narrative-go-no-go/export?format=json|md`.
+- JSON export returns the snapshot envelope; Markdown export returns a concise release-review report with decision, summary, checklist, thresholds, and safety guard statements.
+- `NarrativeDiagnosticsPanel` now exposes Markdown and JSON download buttons after a snapshot has been saved.
+- Exports do not include manuscript text, full evidence text, prompt text, provider payloads, API keys, tokens, secrets, database files, or logs.
+- Verification: `python -m py_compile web\api\services\narrative\go_no_go.py web\api\routes\novels.py tests\test_narrative_phase_a.py` passed; `pytest -q tests/test_narrative_phase_a.py::test_go_no_go_snapshot_export_is_metadata_only tests/test_api_smoke.py` passed with 3 tests; `npm test -- src/tests/narrative-diagnostics-panel.test.js src/tests/product-workspace.test.js --run` passed with 10 tests; `npm run build` passed.
+- Current position: Phase C now has diagnostics, explicit drill, go/no-go decisioning, persistence, and metadata-only export. Next recommended step is a final release readiness runbook section describing the exact operator sequence before any future shadow prompt experiment.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Documented the Narrative OS release-review operator sequence.
+- `WEB_DEPLOYMENT_RUNBOOK.md` now includes a Narrative OS release review section covering diagnostics, optional bounded drill, go/no-go checklist, snapshot persistence, and Markdown/JSON export.
+- `PRODUCTION_CHECKLIST.md` now includes a Narrative OS go/no-go gate table for deployment review.
+- The documented process explicitly keeps `NARRATIVE_OS_USE_CONTEXT_PACK` disabled and treats GO as human-review readiness only, not permission to alter the generation chain.
+- Verification: documentation-only update; `git diff --check` and staged sensitive-pattern scan passed.
+- Current position: Phase C now has implementation plus a documented release-review procedure. Next recommended step is a small backend status endpoint or operations-summary field indicating whether the latest go/no-go snapshot has been saved/exported for the selected novel.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Exposed Narrative OS go/no-go release-review status in the existing operations summary.
+- `build_operations_summary()` now includes `narrative_context.go_no_go` with latest saved snapshot metadata and export readiness, plus `summary.narrative_go_no_go_saved`.
+- `ProductWorkspace` now shows a compact "trace saved" metric beside task, publish, semantic, narrative, and manual-action counts.
+- The new status is metadata-only and does not return manuscript text, evidence text, prompt text, provider payloads, database files, logs, or secrets.
+- Verification: `python -m py_compile web\api\services\task_snapshot.py tests\test_task_snapshot.py` passed; `pytest -q tests/test_task_snapshot.py::test_operations_summary_aggregates_task_readiness_and_semantic_metadata_only` passed; `npm test -- src/tests/product-workspace.test.js src/tests/narrative-diagnostics-panel.test.js --run` passed with 10 tests; `npm run build` passed. `pytest -q tests/test_api_smoke.py::test_non_llm_api_crud_smoke -vv -s` timed out in this run without an assertion failure, so it remains a follow-up verification item rather than a known regression.
+- Current position: Phase C release-review closure is visible on the workspace surface. Next recommended step is investigating the API smoke timeout separately or running the broader backend suite with a longer CI-style timeout.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Resolved the follow-up API smoke timeout found after the Narrative OS release-review status work.
+- Root cause: metadata-only Narrative OS shadow diagnostics called the legacy generation context builder, which attempted semantic vector recall and could load the BGE-M3/HuggingFace embedding runtime during a non-LLM CRUD smoke test.
+- Added an explicit `include_vector_recall` option to the legacy memory context boundary and facade. The default remains enabled for generation-facing context, while Narrative OS shadow diagnostics now pass `include_vector_recall=False`.
+- Added a regression guard so the shadow diagnostics test fails if semantic search is invoked.
+- Verification: `python -m py_compile web\api\services\memory_system.py web\api\services\narrative_memory\facade.py web\api\services\narrative\shadow_compare.py tests\test_narrative_phase_a.py` passed; `pytest -q tests/test_narrative_phase_a.py::test_context_shadow_report_is_metadata_only tests/test_chapter_memory_extractors.py::test_memory_context_uses_semantic_search_for_vector_recall` passed; `pytest -q tests/test_api_smoke.py::test_non_llm_api_crud_smoke -vv -s` passed in 5.18s.
+- Current position: Phase C release-review closure remains metadata-only, and the non-LLM smoke path no longer pulls optional embedding models. Next recommended step is a broader backend regression pass or the next Narrative OS Phase C hardening item.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Ran a broader non-live release-readiness regression pass after the Narrative OS smoke fix.
+- Backend core set passed: `pytest -q tests/test_api_smoke.py tests/test_task_snapshot.py tests/test_narrative_phase_a.py tests/test_chapter_self_check_plan.py tests/test_generation_batch_store.py tests/test_generation_batch_api.py tests/test_publish_readiness.py tests/test_publishing.py tests/test_production_config_check.py tests/test_vector_search_diagnostics.py` completed with 157 passed and 1 skipped.
+- Frontend verification passed: `npm test -- --run` completed with 16 files and 114 tests passed; `npm run build` completed successfully.
+- Registered the pytest `slow` marker and made the real optional semantic embedding runtime load test opt-in via `RUN_OPTIONAL_SEMANTIC_MODEL_CHECK=1`. The default regression now verifies metadata-only diagnostics and degraded behavior without importing the unstable Windows native dependency chain (`FlagEmbedding`/`datasets`/`pyarrow`).
+- Verification: `python -m py_compile tests\test_vector_search_diagnostics.py` passed; `pytest -q tests/test_vector_search_diagnostics.py` passed with 10 passed and 1 skipped; the broader backend core set passed with 157 passed and 1 skipped.
+- Current position: default local regression is stable for backend core APIs, Narrative OS Phase C metadata surfaces, publishing gates, task snapshots, and frontend build/tests. Remaining deployment work is the production-environment checklist and any explicitly live LLM/provider drills.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added and ran a real frontend/backend browser smoke for the Narrative OS release-review surface.
+- `web/frontend/scripts/narrative-real-smoke.mjs` seeds an isolated smoke novel through the real API, opens the real Vite UI on the novel detail Narrative OS diagnostics section, verifies the diagnostics panel renders, saves the backend-computed go/no-go snapshot, downloads Markdown and JSON exports, checks the exports are metadata-only, captures a screenshot, and deletes the smoke novel afterward.
+- Added `npm run e2e:narrative-real` and documented the local browser smoke in `WEB_DEPLOYMENT_RUNBOOK.md`.
+- Verification command used local isolated settings: backend on port 8765 with `DB_DIR=.tmp/narrative-smoke-db`, frontend on port 3173, local-only auth token, and empty LLM key environment variables. The smoke passed and wrote `.tmp\narrative-real-smoke.png`, `.tmp\narrative-smoke-go-no-go.md`, and `.tmp\narrative-smoke-go-no-go.json`.
+- Current position: Narrative OS Phase C now has API tests, frontend unit tests, production build, backend core regression, and a real UI/API smoke covering diagnostics, save evidence, and exports. Remaining deployment work is production environment configuration validation and any explicitly live provider drills.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, prompt content, database files, logs, or private values were recorded. The smoke token was local-only and not written to tracked files.
+
+## 2026-05-22
+
+- Started Narrative OS Phase D with a backend-only metadata shadow prompt audit loop.
+- Added migration v21 and `narrative_shadow_prompt_audits` for persisted shadow prompt audit evidence.
+- Added `shadow_prompt_audit.py`, which orchestrates existing context shadow comparison, prompt assembly preview, and go/no-go metadata into a single audit decision without assembling full prompt text, calling LLM, changing the default generation prompt, or enabling generation.
+- Added API endpoints for the latest audit, running/persisting an audit, trend metadata, and Markdown/JSON export:
+  `GET/POST /api/novels/{novel_id}/narrative-shadow-prompt-audit`,
+  `GET /api/novels/{novel_id}/narrative-shadow-prompt-audit/trend`,
+  and `GET /api/novels/{novel_id}/narrative-shadow-prompt-audit/export?format=md|json`.
+- Verification: `python -m py_compile web\database.py web\api\services\narrative\contracts.py web\api\services\narrative\shadow_prompt_audit.py web\api\routes\novels.py tests\test_narrative_phase_a.py tests\test_api_smoke.py` passed; `pytest -q tests/test_narrative_phase_a.py::test_shadow_prompt_audit_persists_and_exports_metadata_only tests/test_api_smoke.py::test_non_llm_api_crud_smoke -vv -s` passed.
+- Current position: Phase D backend minimum viable audit loop is in place and metadata-only. Next recommended step is adding the frontend Narrative diagnostics panel controls for running/exporting shadow prompt audits and extending the real browser smoke.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, full evidence text, prompt text, database files, logs, or private values were recorded.
+
+## 2026-05-22
+
+- Added Phase D shadow prompt audit controls to the existing Narrative OS diagnostics panel.
+- The panel now loads latest shadow prompt audit metadata and trend metadata as optional data, shows a dedicated Shadow prompt audit card, runs the backend audit via explicit user action, and downloads Markdown/JSON exports for the latest audit.
+- Extended the real frontend/backend browser smoke to run the shadow prompt audit and verify both shadow prompt Markdown and JSON exports remain metadata-only.
+- Verification: `npm test -- src/tests/narrative-diagnostics-panel.test.js --run` passed with 8 tests; `node --check web/frontend/scripts/narrative-real-smoke.mjs` passed; `npm run build` passed; a manual local browser smoke passed with backend on port 8782 and frontend on port 3181, writing `.tmp\narrative-smoke-shadow-prompt-audit.md` and `.tmp\narrative-smoke-shadow-prompt-audit.json`.
+- Current position: Phase D now has backend audit persistence/API/export plus frontend run/export controls and a real UI/API smoke. Remaining work is surfacing Phase D status in the operations workspace and documenting the Phase D operator sequence before any future shadow prompt experiment review.
+- Security note: no API keys, tokens, provider payloads, full manuscript text, full evidence text, prompt text, database files, logs, or private values were recorded. The smoke token remained local-only and was not written to tracked files.
+
+## 2026-06-24
+
+- M168：接入篇幅分型质量审稿器，把短篇/中篇/长篇/千万字的生产差异从提示词层推进到本地规则审稿层。
+- 新增 `web/api/services/story_scale_quality_audit.py`，复用现有 `resolve_story_scale_profile` 与 `story_scale_context_pack_meta`，按分型输出确定性质量风险。
+- 短篇检查重点：设定过度扩张、后段继续开坑但缺少闭环回收。
+- 中篇检查重点：中后段伏笔/线索负债过高、后段新增悬念挤压兑现空间。
+- 长篇检查重点：章节是否明显脱离当前活跃故事线，降低卷级主线漂移风险。
+- 千万字检查重点：人物状态连续性、章节尾部可追踪钩子、疑似无铺垫战力/资源变化。
+- 已接入 `web/api/services/chapter_rule_audit.py`，作为现有规则审稿的一部分返回 `category=story_scale_quality` 的 warning 级问题；默认不阻断、不破坏稳定生成路径。
+- 新增 `tests/test_story_scale_quality_audit.py`，并在 `tests/test_rule_audit.py` 增加规则审稿入口集成用例。
+- 验证：`python -m pytest tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_chapter_context_pack.py tests/test_chapter_task_registry.py -q` 通过，32 passed。
+- 验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure` 通过，PASS all gates。
+- 残留风险：验证过程中出现 `requests` 依赖版本警告，但测试与自用验证均通过，暂不判定为本次功能回归。
+- 当前推进位置：M168 已完成。下一步建议 M169：新增生成前 provider/API 可用性预检，提前识别鉴权、模型不存在、额度不足和最小 completion 失败。
+- 安全说明：未记录 API Key、token、provider payload、完整正文、提示词全文、数据库文件、日志或私有值。
+
+## 2026-06-24
+
+- M169：新增生成前 provider/API 可用性预检，避免真实生产开始后才暴露鉴权、模型、额度或网络问题。
+- 新增 `web/api/services/provider_preflight.py`，复用现有 `LLMRouter.async_generate_text()`，执行一次极小的 `OK` 连通性请求，不直接拼接 provider 接口。
+- 预检会把异常归类为 `auth_failed`、`quota_exceeded`、`model_not_found`、`rate_limited`、`timeout`、`network_error`、`unknown_provider_error` 或 `empty_response`。
+- 预检返回 `operator_message`、`retryable`、`model`、`client_type`、`has_base_url`、`parallel_enabled`、`latency_ms` 等元信息，错误提示会脱敏 API Key、Bearer token、长十六进制串等敏感片段。
+- 在 `web/api/routes/api_config.py` 新增受管理员令牌保护的 `POST /api/config/preflight`，显式调用时才消耗一次最小 provider 请求，默认不增加普通生成成本。
+- 新增 `tests/test_provider_preflight.py`，覆盖额度不足、鉴权失败脱敏、模型不存在、最小 router 调用参数和失败脱敏返回。
+- 验证：`python -m pytest tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q` 通过，6 passed。
+- 验证：`python -m pytest tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_chapter_context_pack.py tests/test_chapter_task_registry.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q` 通过，38 passed。
+- 验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure` 通过，PASS all gates。
+- 残留风险：验证过程中仍出现 `requests` 依赖版本警告，但测试和自用验证均通过，暂不判定为本次功能回归。
+- 当前推进位置：M169 已完成。下一步建议 M170：把分型质量审稿结果和 provider 预检状态展示到前端生成面板/任务详情，让用户在生成前后能直接看到风险分类。
+- 安全说明：未记录 API Key、token、provider payload、完整正文、提示词全文、数据库文件、日志或私有值。
+
+## 2026-06-24
+
+- M170：新增本地 provider/API 预检命令行入口，方便真实生成前在本机直接验证 provider 可用性。
+- 新增 `scripts/provider_preflight_check.py`，复用 `web/api/services/provider_preflight.py`，不自行读取、拼接或输出 API Key。
+- 支持 `--task-type`、`--timeout-seconds`、`--json-output`、`--allow-failure` 参数；JSON 输出只包含脱敏后的预检元信息。
+- 默认预检失败时退出码为 2，适合接入自动化流程；使用 `--allow-failure` 时可只采集报告不阻断脚本。
+- 验证：`python scripts/provider_preflight_check.py --help` 通过，仅打印帮助信息，未执行真实 provider 请求。
+- 验证：`python -m pytest tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q` 通过，6 passed。
+- 残留风险：验证过程中仍出现 `requests` 依赖版本警告，但测试通过，暂不判定为本次功能回归。
+- 当前推进位置：M170 已完成。下一步建议 M171：把分型质量审稿结果和 provider 预检状态展示到前端生成面板/任务详情。
+- 安全说明：未记录 API Key、token、provider payload、完整正文、提示词全文、数据库文件、日志或私有值。
+
+## 2026-06-24
+
+- M171：把分型质量审稿结果和 provider 预检状态接入前端可见链路。
+- 后端 `web/api/services/chapter_engine.py` 现在会在规则审稿后返回 `story_scale_quality` 摘要，包含分型 mode、label、stage、warning_count 和前 5 条脱敏问题摘要。
+- 后端 `web/api/services/task_manager.py` 现在会把 `story_scale_quality` 与 `publish_compliance` 放入 `chapter_completed` 任务事件 payload，复用现有事件表，不新增数据库结构。
+- 前端新增 `web/frontend/src/components/generator-config/ProviderPreflightPanel.vue`，在生成配置页展示“生成前 API 预检”按钮和预检结果。
+- `GeneratorConfig`、`FullNovelGeneratorSetupPanel`、`FullNovelGenerator` 与 `useGenerator` 已接通 provider 预检状态与显式触发动作；打开页面不会自动调用 provider，只有点击预检才消耗一次最小请求。
+- 新增/更新测试覆盖：分型审稿摘要挂载、provider 预检面板展示、预检事件 emit。
+- 验证：`python -m pytest tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_provider_preflight.py -q` 通过，22 passed。
+- 验证：`npm test -- src/tests/generator-config.test.js --run` 通过，1 file / 3 tests passed。
+- 验证：`python -m pytest tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q` 通过，34 passed。
+- 验证：`npm test -- src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js --run` 通过，5 files / 7 tests passed。
+- 验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure` 通过，PASS all gates。
+- 残留风险：验证过程中仍出现 `requests` 依赖版本警告，但测试和自用验证均通过，暂不判定为本次功能回归。
+- 当前推进位置：M171 已完成。下一步建议 M172：把章节完成事件中的 `story_scale_quality` 在生成进度时间线中做更清晰的风险摘要展示。
+- 安全说明：未记录 API Key、token、provider payload、完整正文、提示词全文、数据库文件、日志或私有值。
+
+## 2026-06-24
+
+- M172：把章节完成事件里的分型质量审稿结果展示到生成进度时间线。
+- 后端 `web/api/services/task_manager.py` 的 phase overview 现在会从最近任务事件中汇总最多 5 条有风险的 `story_scale_quality` 摘要，返回 `story_scale_quality_events`。
+- 前端 `web/frontend/src/utils/generationTimelineView.js` 现在会规范化 `story_scale_quality_events`。
+- 前端 `web/frontend/src/components/GenerationTimeline.vue` 新增“篇幅分型审稿摘要”区块，展示章节号、分型标签、风险数量和前 3 条问题描述。
+- 展示策略只使用事件 payload 中的脱敏摘要，不展示正文证据、完整章节内容、完整提示词或 provider payload。
+- 新增/更新测试覆盖：phase overview 汇总分型质量事件、时间线工具规范化、时间线展示风险摘要。
+- 验证：`python -m pytest tests/test_task_phase_overview.py -q` 通过，3 passed。
+- 验证：`npm test -- src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js --run` 通过，2 files / 5 tests passed。
+- 验证：`python -m pytest tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q` 通过，37 passed。
+- 验证：`npm test -- src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js --run` 通过，9 files / 15 tests passed。
+- 验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure` 通过，PASS all gates。
+- 残留风险：验证过程中仍出现 `requests` 依赖版本警告，但测试和自用验证均通过，暂不判定为本次功能回归。
+- 当前推进位置：M172 已完成。下一步建议 M173：实现按篇幅分型的阶段性体检调度建议，让短篇/中篇/长篇/千万字在不同章节节奏自动提示何时做阶段审查。
+- 安全说明：未记录 API Key、token、provider payload、完整正文、提示词全文、数据库文件、日志或私有值。
+
+## 2026-06-24
+
+- M173：实现按短篇/中篇/长篇/千万字分型的阶段性体检调度建议。
+- 新增 `web/api/services/story_scale_health_schedule.py`，复用现有篇幅分型规则，按当前章节、总章节、长篇模式和卷边界计算体检建议。
+- 体检建议包含 mode、label、cadence_label、due_now、next_check_chapter、risk_level、check_type 和 checklist。
+- 短篇：每 3 章轻体检，终局 25% 每章闭环体检。
+- 中篇：每 10 章阶段体检，三幕边界强制体检。
+- 长篇：每 25 章卷级体检，卷尾强制体检。
+- 千万字：每 50 章连续性体检，每 100 章伏笔债务体检。
+- 后端 `web/api/services/task_manager.py` 的 phase overview 现在返回 `story_scale_health_check`，前端时间线可直接展示。
+- 前端 `web/frontend/src/components/GenerationTimeline.vue` 新增“阶段体检建议”区块，展示是否当前建议体检、当前章节、下一次体检章节、检查类型和清单。
+- 前端 `web/frontend/src/utils/generationTimelineView.js` 已规范化 `story_scale_health_check`。
+- 新增 `tests/test_story_scale_health_schedule.py`，覆盖短篇终局、中篇周期、长篇卷尾、千万字高风险周期体检。
+- 验证：`python -m pytest tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py -q` 通过，8 passed。
+- 验证：`npm test -- src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js --run` 通过，2 files / 6 tests passed。
+- 验证：`python -m pytest tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q` 通过，42 passed。
+- 验证：`npm test -- src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js --run` 通过，9 files / 16 tests passed。
+- 验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure` 通过，PASS all gates。
+- 残留风险：验证过程中仍出现 `requests` 依赖版本警告，但测试和自用验证均通过，暂不判定为本次功能回归。
+- 当前推进位置：M173 已完成。下一步建议 M174：把“阶段体检建议”接入生成前计划/自检队列，让系统不仅提示体检，还能生成本地可执行的待办动作。
+- 安全说明：未记录 API Key、token、provider payload、完整正文、提示词全文、数据库文件、日志或私有值。
+
+## 2026-06-24
+
+- M174：把阶段体检建议接入生成前计划/自检队列，形成本地可执行待办动作。
+- `web/api/services/check/_planner.py` 的 `build_self_check_plan()` 现在返回 `story_scale_health` 与 `stage_health_actions`，summary 增加 `stage_health_action_count`，`needs_action` 会包含阶段体检动作。
+- `build_self_check_queue()` 支持 `action_type=run_story_scale_health_review`，返回 dry-run 的阶段体检动作；普通章节自检 items 可为空，且不触发 LLM。
+- `SelfCheckQueuePreview.vue` 展示“阶段体检待办”，包含分型标签、下一次体检章节和 checklist。
+- 后端聚焦验证：`python -m pytest tests/test_chapter_self_check_plan.py::test_self_check_plan_includes_story_scale_health_action_metadata_only tests/test_chapter_self_check_plan.py::test_self_check_queue_can_preview_stage_health_action_without_llm -q`，结果 2 passed。
+- 前端聚焦验证：`npm test -- src/tests/chapter-intervention-panel-self-check-preview.test.js --run`，结果 1 个测试文件通过。
+- 后端关联验证：`python -m pytest tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py -q`，结果 32 passed。
+- 前端关联验证：`npm test -- src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js --run`，结果 4 个测试文件、9 个测试通过。
+- M168-M174 核心回归：后端 70 passed；前端 11 个测试文件、19 个测试通过。
+- 本地自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，结果 PASS all gates。
+- 安全说明：本阶段未记录、未提交、未输出任何 API Key 字符；新增链路只传阶段体检元数据，不传正文、prompt 或 provider 敏感信息。
+- 残留风险：验证过程中仍有既有 `requests` 依赖版本提示，不影响本阶段功能结果。
+- 当前推进位置：M174 完成。下一步建议 M175：把阶段体检待办接入生成前“一键预检/准备面板”，把 provider 预检、分型体检、自检覆盖、起点审核合并成单个生产前检查视图。
+
+## 2026-06-24
+
+- M175：把 Provider/API 预检、自检覆盖、分型阶段体检、起点发布合规合并为生成前“一键预检/准备面板”。
+- 新增 `web/api/services/generation_readiness.py`，聚合生成前本地准备状态；只返回 metadata，不调用 LLM，不返回正文、prompt、provider payload 或密钥。
+- `web/api/routes/novels.py` 新增 `GET /api/novels/{novel_id}/generation-readiness`，用于前端生成配置页拉取本地准备状态。
+- 新增 `GenerationReadinessPanel.vue`，在一个面板展示 Provider/API、自检覆盖、分型阶段体检、起点发布合规和下一步动作。
+- `useGenerator.js` 新增 `runGenerationReadiness()`：先执行本地准备检查，再调用既有 `/config/preflight` 做实时 Provider/API 预检；只有用户点击按钮才会触发。
+- 替换旧的单独 Provider 预检展示为合并面板，同时保留 provider 失败分类、模型和延迟信息。
+- 后端聚焦验证：`python -m pytest tests/test_publish_readiness.py::test_generation_readiness_combines_local_gates_without_content -q`，结果 1 passed。
+- 前端聚焦验证：`npm test -- src/tests/generator-config.test.js --run`，结果 1 个测试文件、4 个测试通过。
+- 后端关联验证：`python -m pytest tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py -q`，结果 45 passed。
+- 前端关联验证：`npm test -- src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js --run`，结果 5 个测试文件、8 个测试通过。
+- M168-M175 核心回归：后端 83 passed；前端 11 个测试文件、20 个测试通过。
+- 本地自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，结果 PASS all gates。
+- 安全说明：本阶段未记录、未提交、未输出任何 API Key 字符；新接口和前端面板不返回正文证据，只展示合规风险摘要和动作元数据。
+- 残留风险：验证过程中仍有既有 `requests` 依赖版本提示，不影响本阶段功能结果。
+- 当前推进位置：M175 完成。下一步建议 M176：把“一键预检”结果与正式开始生成按钮联动，加入可配置软拦截策略：阻断项禁止直接开跑，警告项允许人工确认后继续。
+
+## 2026-06-24
+
+- M176：把生成前“一键预检”结果接入正式开始生成按钮，加入软拦截策略。
+- `useGeneratorStartActions.js` 新增可注入的 `ensureStartReadiness` 启动前守卫；实际 `/generator/start` 请求逻辑不变。
+- `useGenerator.js` 新增 `ensureGenerationReadinessBeforeStart()`：正式启动前如果未预检或 Provider/API 未通过，会自动执行一键预检。
+- 启动策略：Provider/API 预检失败直接阻止启动；本地准备状态为 `blocked` 直接阻止启动；`action_required` 或 `review` 作为警告项，需要用户确认后才允许继续。
+- 警告确认内容会汇总自检缺失/异常/低分、分型阶段体检到期、起点发布合规复核项，避免用户在千万字生产前盲开任务。
+- 前端测试补充：阻断项拦截、警告项确认后放行、警告项取消后停止、启动前自动预检调用顺序。
+- 前端聚焦验证：`npm test -- src/tests/generator.test.js --run`，结果 1 个测试文件、10 个测试通过。
+- 前端关联验证：`npm test -- src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，结果 12 个测试文件、30 个测试通过。
+- 后端关联验证：`python -m pytest tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，结果 50 passed。
+- M168-M176 核心后端回归：`python -m pytest tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，结果 83 passed。
+- 本地自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，结果 PASS all gates。
+- 安全说明：本阶段未记录、未提交、未输出任何 API Key 字符；启动前守卫只读取 readiness/provider 状态摘要，不读取或展示正文、prompt、provider payload。
+- 残留风险：验证过程中仍有既有 `requests` 依赖版本提示，不影响本阶段功能结果。
+- 当前推进位置：M176 完成。下一步建议 M177：为千万字级生产增加“长任务分段开跑策略”，按短篇/中篇/长篇/千万字分型自动建议试跑章数、批次规模、断点频率和失败停止阈值。
+
+## 2026-06-24
+
+- M177：为短篇/中篇/长篇/千万字生产增加“分段开跑策略”，并接入生成前准备面板。
+- 新增 `web/api/services/generation_run_strategy.py`，按 `short_form`、`medium_form`、`long_form`、`mega_serial` 生成本地策略建议；不调用 LLM，不读取或输出密钥。
+- 策略输出包含烟测章数、首轮试跑章数、稳定批次章数、断点间隔、人工复核间隔、失败停止阈值、预计批次数和阶段步骤。
+- `generation-readiness` 现在接收当前生成配置的 `target_chapters`、`chapter_length`、`long_serial_mode`，避免只按数据库旧目标给出过时建议。
+- 生成前准备面板新增“分段开跑策略”展示，明确首轮试跑、稳定批次、断点间隔、剩余章节、预计批次数和失败停止阈值。
+- 千万字模式策略：首轮试跑 10 章，稳定批次 30 章，断点间隔 5 章，连续失败阈值 1，并加入恢复演练步骤。
+- 后端聚焦验证：`python -m pytest tests/test_generation_run_strategy.py tests/test_publish_readiness.py::test_generation_readiness_api_returns_metadata_only_payload -q`，结果 3 passed。
+- 前端聚焦验证：`npm test -- src/tests/generator-config.test.js src/tests/generator.test.js --run`，结果 2 个测试文件、14 个测试通过。
+- 后端关联验证：`python -m pytest tests/test_generation_run_strategy.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，结果 52 passed。
+- 前端关联验证：`npm test -- src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/generator-action-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，结果 12 个测试文件、30 个测试通过。
+- M168-M177 核心后端回归：`python -m pytest tests/test_generation_run_strategy.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，结果 85 passed。
+- 本地自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，结果 PASS all gates。
+- 安全说明：本阶段未记录、未提交、未输出任何 API Key 字符；策略和面板只处理章节数、字数、分型、批次、失败阈值等元数据。
+- 残留风险：验证过程中仍有既有 `requests` 依赖版本提示，不影响本阶段功能结果。
+- 当前推进位置：M177 完成。下一步建议 M178：把分段开跑策略从“建议”升级为“可执行启动配置”，支持一键按策略先跑 smoke/trial 批次，而不是直接启动全量章节。
+
+## 2026-06-24
+
+- M178：把分段开跑策略从“建议”升级为“可执行启动配置”，支持一键按策略启动 smoke/trial 批次。
+- `generation_run_strategy.py` 现在输出 `executable_runs`，包含 smoke 与 trial 两类可执行配置：起始章、终止章、批次章数、临时 `total_chapters`、断点间隔、顺序生成、是否千万字模式等元数据。
+- `/api/generator/start` 新增 `start_chapter` 参数，复用已有 `task_manager.start_full_novel_generation(..., start_chapter=...)` 能力；`total_chapters` 作为当前批次终止章节边界。
+- 生成启动 payload 新增 `start_chapter` 与 `checkpoint_interval`，保持原有全量启动兼容。
+- 生成前准备面板新增 smoke/trial 按钮，可从“分段开跑策略”直接发起对应分段试跑。
+- `useGenerator` 新增 `startSegmentedGeneration()`，分段启动仍复用 M176 的 readiness/provider 启动前守卫，不绕过预检。
+- 前端分段启动会清空卷配置并使用 `custom` scale，避免试跑批次误走全量分卷生成。
+- 后端聚焦验证：`python -m pytest tests/test_generation_run_strategy.py tests/test_generator_segment_start.py -q`，结果 3 passed。
+- 前端聚焦验证：`npm test -- src/tests/generator-config.test.js src/tests/generator.test.js src/tests/generator-action-utils.test.js --run`，结果 3 个测试文件、17 个测试通过。
+- 后端关联验证：`python -m pytest tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，结果 53 passed。
+- 前端关联验证：`npm test -- src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，结果 12 个测试文件、32 个测试通过。
+- M168-M178 核心后端回归：`python -m pytest tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，结果 86 passed。
+- 本地自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，结果 PASS all gates。
+- 安全说明：本阶段未记录、未提交、未输出任何 API Key 字符；新增分段配置只包含章节边界、批次、断点和模式元数据。
+- 残留风险：验证过程中仍有既有 `requests` 依赖版本提示，不影响本阶段功能结果。
+- 当前推进位置：M178 完成。下一步建议 M179：为分段试跑完成后增加“批次复盘面板”，自动汇总成功/失败章节、自检覆盖、分型质量、发布合规和是否建议扩大批次。
+
+## M179：分段试跑完成后的批次复盘面板
+- 时间：2026-06-24
+- 目标：为分段试跑完成后增加批次复盘能力，汇总成功/失败章节、自检覆盖、分型质量、发布合规，并给出是否建议扩大批次。
+- 后端：新增 `web/api/services/generation_batch_review.py`，仅聚合任务元数据、事件元数据、自检状态、分型质量摘要和发布合规摘要，不包含正文、提示词、供应商请求或密钥。
+- 接口：新增 `GET /generator/batch-review/{task_id}`，复用现有任务状态和任务事件存储，任务不存在时返回 404。
+- 前端：新增 `GenerationBatchReviewPanel.vue`，在生成结束后展示批次复盘、章节结果、自检覆盖、分型质量、发布合规和扩大批次建议；接入 `FullNovelGeneratorProgressPanel.vue`。
+- 测试：新增 `tests/test_generation_batch_review.py` 覆盖干净批次建议扩大、失败批次阻断；新增 `generation-batch-review-panel.test.js` 覆盖前端面板渲染和接口调用。
+- 验证：`python -m pytest tests/test_generation_batch_review.py -q`，2 passed。
+- 验证：`npm test -- src/tests/generation-batch-review-panel.test.js --run`，1 file passed，1 test passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，55 passed。
+- 关联验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，13 files passed，33 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，88 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M180：批次复盘一键扩大下一批
+- 时间：2026-06-24
+- 目标：将批次复盘建议升级为一键扩大下一批入口，自动带入下一段 `start_chapter` 和 `total_chapters`，保留阻断与确认机制。
+- 后端：`generation_batch_review.py` 在复盘结果中新增 `next_run`，基于目标总章数、当前批次范围和既有分段策略计算下一批配置；`total_chapters` 继续沿用现有分段启动语义，表示本次下一批的结束章节。
+- 后端：`next_run` 只返回任务元数据与启动参数，不包含正文、prompt、provider payload 或密钥；复盘未通过、目标已完成时返回不可启动原因。
+- 前端：`GenerationBatchReviewPanel.vue` 展示下一批章节范围，并新增“一键启动第 X-Y 章”按钮；按钮只在复盘允许扩大且下一批可用时启用，点击前要求人工确认。
+- 前端：`FullNovelGeneratorProgressPanel.vue` 和 `FullNovelGenerator.vue` 接通 `start-next-batch` 事件，复用现有 `startSegmentedGeneration`，不新增启动接口。
+- 生成链路：`useGenerator.js` 对分段任务启动前强制刷新 Provider/API 与本地准备检查，避免复用上一批缓存预检结论；阻断项继续阻止启动，警告项继续要求确认。
+- 测试：更新 `tests/test_generation_batch_review.py`，覆盖下一批配置计算和失败批次阻断。
+- 测试：更新 `generation-batch-review-panel.test.js`，覆盖下一批展示、确认弹窗和事件抛出。
+- 测试：更新 `generator.test.js`，覆盖分段扩大启动前刷新预检并在阻断状态下不调用 `/generator/start`。
+- 验证：`python -m pytest tests/test_generation_batch_review.py -q`，2 passed。
+- 验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js --run`，2 files passed，13 tests passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，55 passed。
+- 关联验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，13 files passed，34 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，88 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M181：批次流水线控制台
+- 时间：2026-06-24
+- 目标：增加批次流水线控制台，显示当前处于 `smoke`、`trial`、`stable_batch`、`phase_gate` 的阶段，并给出继续扩大、阶段复核或暂停修复的下一步动作。
+- 后端：`generation_batch_review.py` 在复盘结果中新增 `pipeline`，复用既有分段策略计算当前阶段、当前批次范围、阶段闸门规则和下一步动作。
+- 后端：下一步动作包含 `wait_for_completion`、`pause_for_repair`、`phase_review`、`continue_expand`、`target_complete`；失败、自检、质量和发布合规问题优先于目标完成。
+- 后端：长篇/千万字模式到达人工复核间隔时，流水线进入 `phase_gate`，复盘建议改为 `phase_gate_review`，并阻止 `next_run` 启动，避免越过阶段闸门。
+- 前端：`GenerationBatchReviewPanel.vue` 新增“批次流水线”卡片，展示当前阶段、下一步动作、动作说明和阶段复核间隔。
+- 前端：一键启动下一批现在同时要求复盘允许扩大、`next_run` 可用、且 `pipeline.next_action.start_next_batch_allowed` 未被阻断。
+- 测试：更新 `tests/test_generation_batch_review.py`，覆盖 `trial -> continue_expand`、失败批次 `pause_for_repair`、阶段闸门 `phase_gate -> phase_review`。
+- 测试：更新 `generation-batch-review-panel.test.js`，覆盖流水线展示、继续扩大事件抛出、阶段闸门禁用下一批启动。
+- 修正：聚焦验证发现失败批次覆盖目标章节时误判为 `target_complete`；已调整优先级为复盘未通过先 `pause_for_repair`。
+- 验证：`python -m pytest tests/test_generation_batch_review.py -q`，3 passed。
+- 验证：`npm test -- src/tests/generation-batch-review-panel.test.js --run`，1 file passed，2 tests passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，56 passed。
+- 关联验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，13 files passed，35 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，89 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M182：阶段闸门一键复核清单
+- 时间：2026-06-24
+- 目标：为 `phase_gate` 增加一键生成阶段复核清单，覆盖人物状态、伏笔债务、主线漂移、失败恢复、发布合规五类检查项，并要求清单完成后才允许继续扩大下一批。
+- 后端：`generation_batch_review.py` 新增 `phase_review_checklist`，仅在 `phase_gate` 阶段返回可用清单；非阶段闸门返回 `not_required`。
+- 后端：清单固定覆盖五类必检项：`character_state`、`foreshadowing_debt`、`mainline_drift`、`failure_recovery`、`publish_compliance`。
+- 后端：阶段闸门下普通 `next_run` 仍保持禁用；清单内单独返回 `next_run_after_completion`，表示人工完成清单后才能启动的下一批配置。
+- 前端：`GenerationBatchReviewPanel.vue` 在阶段闸门时显示“一键生成阶段复核清单”按钮；点击后展示五类复核项。
+- 前端：五项未全部勾选时，“完成清单并启动下一批”按钮保持禁用；全部勾选并确认后，才抛出带 `phase_review_completed: true` 的下一批启动配置。
+- 安全：阶段复核清单和下一批配置仍为本地元数据，不包含正文、prompt、provider payload 或密钥，不调用 LLM。
+- 测试：更新 `tests/test_generation_batch_review.py`，覆盖普通批次清单不需要、阶段闸门返回五类清单、清单完成后的下一批配置。
+- 测试：更新 `generation-batch-review-panel.test.js`，覆盖阶段闸门下普通启动禁用、一键生成清单、五项勾选后才允许启动。
+- 验证：`python -m pytest tests/test_generation_batch_review.py -q`，3 passed。
+- 验证：`npm test -- src/tests/generation-batch-review-panel.test.js --run`，1 file passed，2 tests passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，56 passed。
+- 关联验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，13 files passed，35 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，89 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M183：阶段复核完成事件持久化
+- 时间：2026-06-24
+- 目标：将阶段复核清单完成结果写入任务事件，刷新后仍能识别已完成阶段复核，并由后端正式放开 `next_run`。
+- 后端：`generation_batch_review.py` 新增 `phase_review_completed` 事件识别；事件匹配当前批次章节范围后，流水线 `phase_gate.completed` 置为 `true`，下一步动作切换为 `continue_expand`。
+- 后端：阶段复核完成后，`phase_review_checklist.status` 返回 `completed`，并标记已完成的五类必检项；普通 `next_run` 由后端正式放开。
+- 后端：`generator.py` 新增 `POST /generator/batch-review/{task_id}/phase-review-complete`，验证当前批次确实需要阶段复核且必检项全部完成后，写入 `phase_review_completed` 任务事件并返回刷新后的复盘。
+- 前端：`GenerationBatchReviewPanel.vue` 完成五类复核后不再只依赖本地勾选；点击启动前先提交完成接口，使用后端刷新后放开的 `next_run` 发起下一批。
+- 安全：完成事件只存章节范围、完成项 ID、完成数量和 metadata-only 标记，不存正文、prompt、provider payload 或密钥，不调用 LLM。
+- 修正：聚焦验证发现 `completion` 参数误传给 `_next_run_config`，已改为只传给阶段复核清单构建函数。
+- 测试：更新 `tests/test_generation_batch_review.py`，覆盖阶段复核完成事件写入后刷新复盘、清单已完成、流水线放行和 `next_run` 可用。
+- 测试：更新 `generation-batch-review-panel.test.js`，覆盖前端提交完成接口、提交五类 ID、后端刷新后发出下一批启动配置。
+- 验证：`python -m pytest tests/test_generation_batch_review.py -q`，3 passed。
+- 验证：`npm test -- src/tests/generation-batch-review-panel.test.js --run`，1 file passed，2 tests passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，56 passed。
+- 关联验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，13 files passed，35 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_task_phase_overview.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，89 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M184：阶段闸门状态接入时间线和事件摘要
+- 时间：2026-06-24
+- 目标：将批次流水线和阶段复核状态接入时间线/任务事件摘要，使用户不进入复盘面板也能看到阶段闸门待完成、已完成和已放行状态。
+- 后端：`task_manager.py` 的 `get_phase_overview` 新增 `phase_review_gate`，复用生成任务事件和分段策略判断阶段闸门状态。
+- 后端：当任务到达长篇/千万字阶段闸门且未完成阶段复核时，`phase_review_gate.status` 返回 `pending`，展示待阶段复核、章节范围和必检项数量。
+- 后端：当存在匹配当前批次范围的 `phase_review_completed` 事件时，`phase_review_gate.status` 返回 `released`，展示阶段复核已完成、已放行下一批、完成项数量和事件时间。
+- 后端：`generation_task_store.py` 的 `event_summary` 新增 `phase_review`，包含 `completed`、`completed_count`、`latest_event`、`content_included` 和 `llm_calls`。
+- 前端：`generationTimelineView.js` 归一化 `phaseReviewGate`。
+- 前端：`GenerationTimeline.vue` 在时间线中新增“阶段闸门”状态卡片，显示待复核或已放行，以及当前批次章节范围和复核项完成数。
+- 安全：时间线和事件摘要仍只返回元数据，不包含正文、prompt、provider payload 或密钥，不调用 LLM。
+- 测试：更新 `tests/test_task_phase_overview.py`，覆盖阶段闸门待复核和已放行两种状态。
+- 测试：更新 `tests/test_task_snapshot.py`，覆盖 `event_summary.phase_review` 聚合。
+- 测试：更新 `generation-timeline-utils.test.js` 和 `generation-timeline.test.js`，覆盖前端归一化、待阶段复核展示和已放行展示。
+- 验证：`python -m pytest tests/test_task_phase_overview.py tests/test_task_snapshot.py::test_generation_task_event_summary_reports_phase_review_completion -q`，6 passed。
+- 验证：`npm test -- src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js --run`，2 files passed，8 tests passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py::test_generation_task_event_summary_reports_phase_review_completion tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，62 passed。
+- 关联验证：`npm test -- src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，13 files passed，37 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py::test_generation_task_event_summary_reports_phase_review_completion tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，91 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M185：生成器主操作区下一步操作中心
+- 时间：2026-06-24
+- 目标：在生成器主操作区增加下一步操作中心，汇总下一批可启动、阶段闸门待处理、失败需修复等状态，并提供对应主操作入口。
+- 前端：新增 `GenerationNextActionCenter.vue`，读取 `GET /generator/batch-review/{task_id}` 的 metadata-only 复盘结果，按优先级判断主操作。
+- 前端：主操作优先级为运行中等待、失败/阻断暂停修复、阶段闸门待处理、目标完成、下一批可启动、人工复核、等待判断。
+- 前端：当后端 `recommendation.expand_allowed`、`pipeline.next_action.start_next_batch_allowed` 和 `next_run.available` 均满足时，显示“一键启动第 X-Y 章”。
+- 前端：阶段闸门未完成时，主操作区提示进入下方批次复盘面板并点击“一键生成阶段复核清单”，不提供绕过启动。
+- 前端：`FullNovelGeneratorProgressPanel.vue` 将下一步操作中心放在时间线之后、详细复盘之前，并复用既有 `start-next-batch` 事件向上传递启动配置。
+- 安全：主操作中心只读取批次复盘元数据，不包含正文、prompt、provider payload 或密钥，不调用 LLM。
+- 测试：新增 `generation-next-action-center.test.js`，覆盖后端放行下一批时可启动、阶段闸门未完成时不可启动。
+- 验证：`npm test -- src/tests/generation-next-action-center.test.js src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js --run`，3 files passed，16 tests passed。
+- 验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py::test_generation_task_event_summary_reports_phase_review_completion -q`，9 passed。
+- 关联验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py::test_generation_task_event_summary_reports_phase_review_completion tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_provider_preflight.py -q`，62 passed。
+- 关联验证：`npm test -- src/tests/generation-next-action-center.test.js src/tests/generation-batch-review-panel.test.js src/tests/generator.test.js src/tests/generator-config.test.js src/tests/generator-action-utils.test.js src/tests/generator-config-utils.test.js src/tests/generator-view-config-utils.test.js src/tests/generator-config-validity-utils.test.js src/tests/chapter-intervention-panel-self-check-preview.test.js src/tests/chapter-intervention-panel-self-check-execute.test.js src/tests/generation-timeline.test.js src/tests/generation-timeline-utils.test.js src/tests/generation-timeline-states.test.js src/tests/generation-timeline-empty-task.test.js --run`，14 files passed，39 tests passed。
+- 核心验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py::test_generation_task_event_summary_reports_phase_review_completion tests/test_generation_run_strategy.py tests/test_generator_segment_start.py tests/test_publish_readiness.py tests/test_chapter_self_check_plan.py tests/test_story_scale_health_schedule.py tests/test_chapter_task_registry.py tests/test_story_scale_quality_audit.py tests/test_rule_audit.py tests/test_provider_preflight.py tests/test_api_smoke.py::test_non_llm_api_crud_smoke -q`，91 passed。
+- 自用验证：`python scripts/self_use_verification.py --include-entry-matrix-check --skip-strict --skip-audit-strict --skip-trial-report-check --continue-on-failure`，PASS all gates。
+
+## M186：任务中心同步下一步操作状态
+
+- 目标：将生成器“下一步操作中心”的关键状态同步到任务中心列表与监控摘要，让用户不打开生成器弹窗也能看到当前任务应处理什么。
+- 后端：`task_snapshot.py` 为生成任务和低分修订批次补充 `next_action_summary`，覆盖生成中、暂停修复、阶段复核、阶段复核完成可扩批、批次复盘、修订重试、修订恢复等动作。
+- 后端：任务监控摘要复用 `next_action_summary`，新增待人工动作、可启动下一批、阶段复核计数，并把下一步动作写入关注项。
+- 前端：任务中心任务行展示“下一步”状态块，监控关注项展示相同动作标签和说明。
+- 前端：`taskCenter.js` 统一规范化任务和监控关注项的 `next_action_summary`，兼容旧响应缺字段。
+- 验证：`python -m pytest tests/test_task_snapshot.py -q`，9 passed。
+- 验证：`npm test -- src/tests/task-center-task-payload-utils.test.js --run`，2 passed。
+- 验证：`python -m pytest tests/test_generation_batch_review.py tests/test_task_phase_overview.py tests/test_task_snapshot.py -q`，17 passed。
+- 验证：`npm run build`，Vite production build passed。
+- 安全：所有新增接口字段均为元数据；未返回正文、prompt、provider payload 或 API Key。
+
+## 2026-12-10：本地工作区收口与验证
+
+- 目标：把 2026-06-29 之后积累的本地工作按功能分组提交，降低丢失风险，并为后续推送和 Pull Request 做准备。
+- 完成：固化 Python、Node 与 Docker 依赖及 CI 配置，移除重复的 `temp_marker.txt` 临时启动脚本。
+- 完成：提交参考模式策略、参考设置控件，并将设置接入小说创建、编辑和章节编辑流程。
+- 完成：提交编辑器草稿保护、版本检查、旧稿快照和数据库安全恢复能力。
+- 完成：提交纪实长篇修复、观察模式、稿件完整性审计和相关前端面板。
+- 完成：提交后端生成批次、发布就绪、质量检查、任务状态链路，以及前端生成器和任务中心交互。
+- 文档：新增参考模式、数据库安全恢复、原稿保护与评分、数据库完整性审计说明。
+- 验证：`python -m pytest -q`，772 passed，1 skipped。
+- 验证：`npm test -- --run`，378 files passed，561 tests passed。
+- 验证：`npm run lint:ci`，通过。
+- 验证：`npm run build`，Vite production build 与 PWA 生成通过。
+- 限制：数据库审计发现的 385 条孤儿记录尚未修复；在人工确认归属前不得删除、合并或补造父小说。
+- 当前阶段：代码与测试已在本地收口，下一阶段是推送当前分支并建立 Pull Request。
+- 提交组：`62d9c76`、`9f98070`、`ffdce80`、`9238192`、`2ce0e6e`、`0ed5c52`、`c7950c7`。
+
+## 2026-12-10：修复 CI 工作流上下文错误
+
+- 问题：首次 GitHub Actions 运行在创建任何任务前失败；手动触发返回 `Unrecognized named-value: 'runner'`。
+- 根因：`jobs.<job_id>.env` 在工作流解析阶段使用了只适用于任务运行阶段的 `${{ runner.temp }}` 上下文。
+- 修复：将 CI 固定运行目录改为 Ubuntu 可用的 `/tmp/writ-*`，保留任务步骤内部合法的 `${{ runner.temp }}/pytest`。
+- 验证：`npx prettier --check ../../.github/workflows/ci.yml`，通过。
+- 下一步：推送修复并重新触发 CI，观察后端、前端和 Docker 任务结果。
+
+## 2026-12-10：修复 CI 依赖门禁
+
+- 第一次有效 CI 运行：`48599794385`，后端“验证依赖锁可复现”和前端“审计生产依赖”失败。
+- 依赖锁问题：重新解析范围依赖会吸收后来发布的新版本，而比较时又包含由约束文件路径生成的注释，造成假差异。
+- 修复：固定 `uv==0.11.14`；重新编译时使用现有锁文件作为约束；比较时只忽略注释，继续严格比较版本、哈希和安装标记。
+- 前端安全问题：生产依赖中存在 Axios、Vue、`follow-redirects`、`nanoid`、`source-map-js` 高危公告。
+- 修复：将 Vue 最低版本提升到 `3.5.47`，刷新 npm 锁文件中的安全依赖版本。
+- 验证：依赖锁规范化比较四个锁文件全部通过。
+- 验证：`npm audit --omit=dev --audit-level=high`，0 vulnerabilities。
+- 验证：`npm test -- --run`，378 files passed，561 tests passed。
+- 验证：`npm run lint:ci` 与 `npm run build`，通过。
+- 下一步：推送修复并重新运行完整 CI。
+
+## 2026-12-10：修复后端安全依赖与干净环境测试
+
+- CI 运行 `48601492901` 中前端质量门禁已通过，后端依赖锁校验已通过；仅后端生产依赖审计失败。
+- 审计问题：`aiohttp`、`filelock`、`litellm`、`multidict`、`pypdf`、`soupsieve`、`urllib3` 存在已知漏洞。
+- 根因补充：`soupsieve 4.x` 要求 Python 3.11.5+，原锁文件解析目标 `3.11` 过宽，无法选择安全版本。
+- 修复：依赖锁解析目标改为 Python 3.11.5；升级上述生产依赖并刷新四个锁文件。
+- 测试隔离修复：章节发布合规测试显式使用 `isolated_database`，不再依赖开发机已有数据库。
+- 验证：`pip-audit --requirement requirements.lock --disable-pip`，No known vulnerabilities found。
+- 验证：四个依赖锁的规范化复现比较全部通过。
+- 验证：Python 3.11.5 干净环境运行 `pytest -q -m "not slow"`，772 passed，1 deselected。
+- 下一步：推送修复并重新运行完整 CI。

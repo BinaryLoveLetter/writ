@@ -7,15 +7,27 @@ from pathlib import Path
 from typing import Optional
 import json
 import logging
-import shutil
 import threading
+from contextlib import closing
 from datetime import datetime
+from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 logger = logging.getLogger(__name__)
 
 import os
 _PROJECT_ROOT = Path(__file__).parent.parent.resolve()
-DB_DIR = Path(os.getenv('DB_DIR', str(_PROJECT_ROOT / 'data')))
+
+
+def _env_value(key: str, default: str) -> str:
+    raw_value = os.getenv(key, default)
+    if raw_value is None:
+        return default
+    value = str(raw_value).strip()
+    return value or default
+
+
+DB_DIR = Path(_env_value("DB_DIR", str(_PROJECT_ROOT / "data")))
 if not DB_DIR.is_absolute():
     DB_DIR = _PROJECT_ROOT / DB_DIR
 DB_PATH = DB_DIR / "novel_writer.db"
@@ -57,7 +69,11 @@ def init_db():
     DB_DIR.mkdir(parents=True, exist_ok=True)
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     
-    conn = get_connection()
+    _initialize_database(get_connection())
+
+
+def _initialize_database(conn: sqlite3.Connection, *, strict_migrations: bool = False) -> None:
+    """在明确指定的连接上建表，供正常启动和隔离恢复预演共用。"""
     cursor = conn.cursor()
     
     # 小说表
@@ -248,6 +264,41 @@ def init_db():
             FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
         )
     """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS chapter_result_contracts (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            chapter_id TEXT,
+            chapter_number INTEGER NOT NULL,
+            goal TEXT DEFAULT '',
+            obstacle TEXT DEFAULT '',
+            new_information TEXT DEFAULT '',
+            state_change TEXT DEFAULT '',
+            cost TEXT DEFAULT '',
+            hook TEXT DEFAULT '',
+            source TEXT DEFAULT 'heuristic',
+            confidence REAL DEFAULT 0,
+            missing_fields TEXT DEFAULT '[]',
+            audit_json TEXT DEFAULT '{}',
+            planned_goal TEXT DEFAULT '',
+            planned_obstacle TEXT DEFAULT '',
+            planned_new_information TEXT DEFAULT '',
+            planned_state_change TEXT DEFAULT '',
+            planned_cost TEXT DEFAULT '',
+            planned_hook TEXT DEFAULT '',
+            plan_source TEXT DEFAULT 'outline_heuristic',
+            plan_confidence REAL DEFAULT 0,
+            plan_missing_fields TEXT DEFAULT '[]',
+            plan_audit_json TEXT DEFAULT '{}',
+            plan_locked_at TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL,
+            UNIQUE(novel_id, chapter_number)
+        )
+    """)
     
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS reference_passages (
@@ -340,6 +391,131 @@ def init_db():
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (task_id) REFERENCES generation_tasks(id) ON DELETE CASCADE,
             FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_entities (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            entity_type TEXT NOT NULL,
+            canonical_name TEXT NOT NULL,
+            aliases TEXT DEFAULT '[]',
+            first_seen_chapter INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'active',
+            metadata TEXT DEFAULT '{}',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            UNIQUE(novel_id, entity_type, canonical_name)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_scenes (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            chapter_number INTEGER NOT NULL,
+            scene_index INTEGER NOT NULL,
+            title TEXT DEFAULT '',
+            location_entity_id TEXT DEFAULT '',
+            time_label TEXT DEFAULT '',
+            participant_entity_ids TEXT DEFAULT '[]',
+            summary TEXT DEFAULT '',
+            start_offset INTEGER DEFAULT 0,
+            end_offset INTEGER DEFAULT 0,
+            content_hash TEXT DEFAULT '',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            UNIQUE(novel_id, chapter_number, scene_index)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_evidence (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            chapter_number INTEGER NOT NULL,
+            scene_id TEXT NOT NULL,
+            start_offset INTEGER DEFAULT 0,
+            end_offset INTEGER DEFAULT 0,
+            evidence_text TEXT NOT NULL,
+            evidence_hash TEXT NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            FOREIGN KEY (scene_id) REFERENCES narrative_scenes(id) ON DELETE CASCADE,
+            UNIQUE(novel_id, chapter_number, scene_id, evidence_hash)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_events (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            chapter_number INTEGER NOT NULL,
+            scene_id TEXT DEFAULT '',
+            event_type TEXT NOT NULL,
+            subject_entity_id TEXT DEFAULT '',
+            object_entity_id TEXT DEFAULT '',
+            target_entity_id TEXT DEFAULT '',
+            event_time_label TEXT DEFAULT '',
+            payload TEXT DEFAULT '{}',
+            evidence_id TEXT DEFAULT '',
+            confidence REAL DEFAULT 1.0,
+            source TEXT DEFAULT 'phase_b_heuristic',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            FOREIGN KEY (scene_id) REFERENCES narrative_scenes(id) ON DELETE SET NULL,
+            FOREIGN KEY (evidence_id) REFERENCES narrative_evidence(id) ON DELETE SET NULL,
+            UNIQUE(novel_id, chapter_number, scene_id, event_type, subject_entity_id, object_entity_id, target_entity_id, evidence_id)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_projections (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            projection_type TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            chapter_number INTEGER NOT NULL,
+            state_json TEXT NOT NULL DEFAULT '{}',
+            source_event_ids TEXT DEFAULT '[]',
+            built_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+            UNIQUE(novel_id, projection_type, entity_id)
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_context_shadow_audits (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            target_chapter INTEGER NOT NULL,
+            legacy_estimated_tokens INTEGER DEFAULT 0,
+            legacy_section_count INTEGER DEFAULT 0,
+            narrative_estimated_preview_tokens INTEGER DEFAULT 0,
+            narrative_projection_count INTEGER DEFAULT 0,
+            narrative_retrieval_need_count INTEGER DEFAULT 0,
+            narrative_evidence_ref_count INTEGER DEFAULT 0,
+            narrative_evidence_coverage REAL DEFAULT 0,
+            warning_count INTEGER DEFAULT 0,
+            report_json TEXT DEFAULT '{}',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS narrative_go_no_go_snapshots (
+            id TEXT PRIMARY KEY,
+            novel_id TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            ready INTEGER DEFAULT 0,
+            checklist_json TEXT DEFAULT '[]',
+            summary_json TEXT DEFAULT '{}',
+            thresholds_json TEXT DEFAULT '{}',
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
         )
     """)
 
@@ -443,16 +619,17 @@ def init_db():
     
     conn.commit()
     
-    _migrate_db()
+    _migrate_db(conn, strict=strict_migrations)
     
-    _create_indexes()
+    _create_indexes(conn, strict=strict_migrations)
     
     logger.info("✅ 数据库初始化完成")
 
 
-def _create_indexes():
+def _create_indexes(conn: sqlite3.Connection | None = None, *, strict: bool = False):
     """创建数据库索引（在迁移之后执行）"""
-    conn = get_connection()
+    if conn is None:
+        conn = get_connection()
     cursor = conn.cursor()
     
     try:
@@ -471,6 +648,8 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_story_arcs_novel_id ON story_arcs(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_self_checks_novel_id ON chapter_self_checks(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_self_checks_novel_chapter ON chapter_self_checks(novel_id, chapter_number)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_result_contracts_novel ON chapter_result_contracts(novel_id, chapter_number)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_result_contracts_chapter ON chapter_result_contracts(chapter_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_outlines_novel_id ON chapter_outlines(novel_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_outlines_novel_chapter ON chapter_outlines(novel_id, chapter_number)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_passages_ref_type ON reference_passages(reference_id, passage_type)')
@@ -488,6 +667,19 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_task ON generation_task_events(task_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_novel ON generation_task_events(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_generation_task_events_type ON generation_task_events(event_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_entities_novel_type ON narrative_entities(novel_id, entity_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_entities_name ON narrative_entities(novel_id, canonical_name)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_scenes_chapter ON narrative_scenes(novel_id, chapter_number, scene_index)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_evidence_scene ON narrative_evidence(scene_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_evidence_chapter ON narrative_evidence(novel_id, chapter_number)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_events_chapter ON narrative_events(novel_id, chapter_number)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_events_type ON narrative_events(novel_id, event_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_events_subject ON narrative_events(novel_id, subject_entity_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_projections_type ON narrative_projections(novel_id, projection_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_projections_entity ON narrative_projections(novel_id, entity_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_shadow_audits_novel ON narrative_context_shadow_audits(novel_id, created_at)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_shadow_audits_chapter ON narrative_context_shadow_audits(novel_id, target_chapter)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_narrative_go_no_go_novel ON narrative_go_no_go_snapshots(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_publish_calibrations_novel ON publish_calibrations(novel_id, created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_novel ON chapter_revision_snapshots(novel_id, applied_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_chapter ON chapter_revision_snapshots(chapter_id, applied_at)')
@@ -500,12 +692,231 @@ def _create_indexes():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_chapter_revision_batch_events_type ON chapter_revision_batch_events(event_type)')
         conn.commit()
     except Exception as e:
+        if strict:
+            raise
         logger.warning(f"创建索引失败（可忽略）: {e}")
 
 
-def _migrate_db():
+class DatabaseMigrationError(RuntimeError):
+    """数据库结构不完整或迁移未能原子完成。"""
+
+
+ColumnSignature = tuple[str, bool, str | None, int]
+IndexSignature = tuple[tuple[str, ...], bool, bool]
+ForeignKeySignature = tuple[str, str, str, str, str, str]
+
+
+def _normalize_schema_default(value) -> str | None:
+    if value is None:
+        return None
+    normalized = str(value).strip()
+    while len(normalized) >= 2 and normalized.startswith("(") and normalized.endswith(")"):
+        normalized = normalized[1:-1].strip()
+    if normalized.upper() in {"CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP"}:
+        return normalized.upper()
+    return normalized
+
+
+def _table_columns(cursor, table_name: str) -> dict[str, ColumnSignature]:
+    return {
+        str(row[1]): (
+            str(row[2]).strip().upper(),
+            bool(row[3]),
+            _normalize_schema_default(row[4]),
+            int(row[5]),
+        )
+        for row in cursor.execute(f"PRAGMA table_info('{table_name}')")
+    }
+
+
+def _table_indexes(cursor, table_name: str) -> dict[str, IndexSignature]:
+    index_rows = cursor.execute(f"PRAGMA index_list('{table_name}')").fetchall()
+    indexes: dict[str, IndexSignature] = {}
+    for row in index_rows:
+        index_name = str(row[1])
+        columns = tuple(
+            str(index_row[2])
+            for index_row in cursor.execute(f"PRAGMA index_info('{index_name}')").fetchall()
+        )
+        indexes[index_name] = (columns, bool(row[2]), bool(row[4]))
+    return indexes
+
+
+def _table_foreign_keys(cursor, table_name: str) -> set[ForeignKeySignature]:
+    return {
+        (
+            str(row[3]),
+            str(row[2]),
+            str(row[4]),
+            str(row[5]).upper(),
+            str(row[6]).upper(),
+            str(row[7]).upper(),
+        )
+        for row in cursor.execute(f"PRAGMA foreign_key_list('{table_name}')")
+    }
+
+
+def _require_no_foreign_key_violations(cursor, table_name: str) -> None:
+    violations = cursor.execute(
+        f"PRAGMA foreign_key_check('{table_name}')"
+    ).fetchall()
+    if violations:
+        raise DatabaseMigrationError(
+            f"{table_name} 存在外键数据违规: {[tuple(row) for row in violations[:5]]}"
+        )
+
+
+def _require_schema_items(
+    cursor,
+    *,
+    table_name: str,
+    columns: dict[str, ColumnSignature],
+    indexes: dict[str, IndexSignature] | None = None,
+    foreign_keys: set[ForeignKeySignature] | None = None,
+) -> None:
+    actual_columns = _table_columns(cursor, table_name)
+    missing_columns = columns.keys() - actual_columns.keys()
+    if missing_columns:
+        raise DatabaseMigrationError(
+            f"{table_name} 缺少字段: {', '.join(sorted(missing_columns))}"
+        )
+    mismatched_columns = {
+        name: (expected, actual_columns[name])
+        for name, expected in columns.items()
+        if actual_columns[name] != expected
+    }
+    if mismatched_columns:
+        raise DatabaseMigrationError(
+            f"{table_name} 字段定义不匹配: {mismatched_columns}"
+        )
+
+    actual_indexes = _table_indexes(cursor, table_name)
+    expected_indexes = indexes or {}
+    missing_indexes = expected_indexes.keys() - actual_indexes.keys()
+    if missing_indexes:
+        raise DatabaseMigrationError(
+            f"{table_name} 缺少索引: {', '.join(sorted(missing_indexes))}"
+        )
+    mismatched_indexes = {
+        name: (expected, actual_indexes[name])
+        for name, expected in expected_indexes.items()
+        if actual_indexes[name] != expected
+    }
+    if mismatched_indexes:
+        raise DatabaseMigrationError(
+            f"{table_name} 索引定义不匹配: {mismatched_indexes}"
+        )
+
+    actual_foreign_keys = _table_foreign_keys(cursor, table_name)
+    missing_foreign_keys = (foreign_keys or set()) - actual_foreign_keys
+    if missing_foreign_keys:
+        raise DatabaseMigrationError(
+            f"{table_name} 缺少外键: {sorted(missing_foreign_keys)}"
+        )
+
+
+def _validate_v26_migration(cursor) -> None:
+    _require_schema_items(
+        cursor,
+        table_name="longform_runs",
+        columns={
+            "id": ("TEXT", False, None, 1),
+            "novel_id": ("TEXT", True, None, 0),
+            "status": ("TEXT", True, "'pending'", 0),
+            "phase": ("TEXT", True, "'created'", 0),
+            "target_chapters": ("INTEGER", False, None, 0),
+            "chapter_length": ("INTEGER", False, None, 0),
+            "long_serial_mode": ("INTEGER", False, "1", 0),
+            "policy_json": ("TEXT", False, "'{}'", 0),
+            "latest_batch_id": ("TEXT", False, "''", 0),
+            "latest_repair_required": ("INTEGER", False, "0", 0),
+            "created_at": ("TEXT", False, "CURRENT_TIMESTAMP", 0),
+            "updated_at": ("TEXT", False, "CURRENT_TIMESTAMP", 0),
+            "completed_at": ("TEXT", False, "''", 0),
+            "error_summary": ("TEXT", False, "''", 0),
+        },
+        indexes={
+            "idx_longform_runs_novel": (("novel_id",), False, False),
+            "idx_longform_runs_status": (("status",), False, False),
+        },
+        foreign_keys={
+            ("novel_id", "novels", "id", "NO ACTION", "CASCADE", "NONE"),
+        },
+    )
+    _require_schema_items(
+        cursor,
+        table_name="longform_run_events",
+        columns={
+            "id": ("TEXT", False, None, 1),
+            "run_id": ("TEXT", True, None, 0),
+            "novel_id": ("TEXT", True, None, 0),
+            "phase": ("TEXT", True, None, 0),
+            "event_type": ("TEXT", True, None, 0),
+            "severity": ("TEXT", False, "'info'", 0),
+            "message": ("TEXT", False, "''", 0),
+            "payload_json": ("TEXT", False, "'{}'", 0),
+            "created_at": ("TEXT", False, "CURRENT_TIMESTAMP", 0),
+        },
+        indexes={
+            "idx_longform_run_events_run": (
+                ("run_id", "created_at"),
+                False,
+                False,
+            ),
+        },
+        foreign_keys={
+            ("run_id", "longform_runs", "id", "NO ACTION", "CASCADE", "NONE"),
+        },
+    )
+    _require_no_foreign_key_violations(cursor, "longform_runs")
+    _require_no_foreign_key_violations(cursor, "longform_run_events")
+
+
+def _validate_v27_migration(cursor) -> None:
+    _require_schema_items(
+        cursor,
+        table_name="novels",
+        columns={"reference_mode": ("TEXT", False, None, 0)},
+    )
+
+
+_STRICT_MIGRATION_VALIDATORS = {
+    26: _validate_v26_migration,
+    27: _validate_v27_migration,
+}
+
+
+def _validate_strict_migration(cursor, version: int) -> None:
+    validator = _STRICT_MIGRATION_VALIDATORS.get(version)
+    if validator is None:
+        raise DatabaseMigrationError(f"严格迁移 v{version} 缺少结构验证器")
+    validator(cursor)
+
+
+def _apply_strict_migration(cursor, version: int, name: str, sqls: list[str]) -> None:
+    savepoint = f"migration_v{version}"
+    cursor.execute(f"SAVEPOINT {savepoint}")
+    try:
+        for sql in sqls:
+            cursor.execute(sql)
+        _validate_strict_migration(cursor, version)
+        cursor.execute(
+            "INSERT INTO _migrations (version, name) VALUES (?, ?)",
+            (version, name),
+        )
+        cursor.execute(f"RELEASE SAVEPOINT {savepoint}")
+    except Exception as exc:
+        cursor.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+        cursor.execute(f"RELEASE SAVEPOINT {savepoint}")
+        raise DatabaseMigrationError(
+            f"数据库迁移 v{version} ({name}) 失败"
+        ) from exc
+
+
+def _migrate_db(conn: sqlite3.Connection | None = None, *, strict: bool = False):
     """数据库迁移：为已有表添加新字段（带版本号管理）"""
-    conn = get_connection()
+    if conn is None:
+        conn = get_connection()
     cursor = conn.cursor()
 
     try:
@@ -517,6 +928,8 @@ def _migrate_db():
             )
         """)
         conn.commit()
+        # 串行化启动迁移，避免多个进程基于同一份过期版本快照重复登记。
+        cursor.execute("BEGIN IMMEDIATE")
 
         cursor.execute("SELECT version FROM _migrations")
         applied = {row[0] for row in cursor.fetchall()}
@@ -755,15 +1168,254 @@ def _migrate_db():
                     FOREIGN KEY (batch_id) REFERENCES generation_batches(id) ON DELETE CASCADE
                 )""",
             ]),
+            (17, "narrative_phase_a", [
+                """CREATE TABLE IF NOT EXISTS narrative_entities (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    entity_type TEXT NOT NULL,
+                    canonical_name TEXT NOT NULL,
+                    aliases TEXT DEFAULT '[]',
+                    first_seen_chapter INTEGER DEFAULT 0,
+                    status TEXT DEFAULT 'active',
+                    metadata TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    UNIQUE(novel_id, entity_type, canonical_name)
+                )""",
+                """CREATE TABLE IF NOT EXISTS narrative_scenes (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    chapter_number INTEGER NOT NULL,
+                    scene_index INTEGER NOT NULL,
+                    title TEXT DEFAULT '',
+                    location_entity_id TEXT DEFAULT '',
+                    time_label TEXT DEFAULT '',
+                    participant_entity_ids TEXT DEFAULT '[]',
+                    summary TEXT DEFAULT '',
+                    start_offset INTEGER DEFAULT 0,
+                    end_offset INTEGER DEFAULT 0,
+                    content_hash TEXT DEFAULT '',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    UNIQUE(novel_id, chapter_number, scene_index)
+                )""",
+                """CREATE TABLE IF NOT EXISTS narrative_evidence (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    chapter_number INTEGER NOT NULL,
+                    scene_id TEXT NOT NULL,
+                    start_offset INTEGER DEFAULT 0,
+                    end_offset INTEGER DEFAULT 0,
+                    evidence_text TEXT NOT NULL,
+                    evidence_hash TEXT NOT NULL,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    FOREIGN KEY (scene_id) REFERENCES narrative_scenes(id) ON DELETE CASCADE,
+                    UNIQUE(novel_id, chapter_number, scene_id, evidence_hash)
+                )""",
+            ]),
+            (18, "narrative_phase_b_events", [
+                """CREATE TABLE IF NOT EXISTS narrative_events (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    chapter_number INTEGER NOT NULL,
+                    scene_id TEXT DEFAULT '',
+                    event_type TEXT NOT NULL,
+                    subject_entity_id TEXT DEFAULT '',
+                    object_entity_id TEXT DEFAULT '',
+                    target_entity_id TEXT DEFAULT '',
+                    event_time_label TEXT DEFAULT '',
+                    payload TEXT DEFAULT '{}',
+                    evidence_id TEXT DEFAULT '',
+                    confidence REAL DEFAULT 1.0,
+                    source TEXT DEFAULT 'phase_b_heuristic',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    FOREIGN KEY (scene_id) REFERENCES narrative_scenes(id) ON DELETE SET NULL,
+                    FOREIGN KEY (evidence_id) REFERENCES narrative_evidence(id) ON DELETE SET NULL,
+                    UNIQUE(novel_id, chapter_number, scene_id, event_type, subject_entity_id, object_entity_id, target_entity_id, evidence_id)
+                )""",
+                """CREATE TABLE IF NOT EXISTS narrative_projections (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    projection_type TEXT NOT NULL,
+                    entity_id TEXT NOT NULL,
+                    chapter_number INTEGER NOT NULL,
+                    state_json TEXT NOT NULL DEFAULT '{}',
+                    source_event_ids TEXT DEFAULT '[]',
+                    built_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    UNIQUE(novel_id, projection_type, entity_id)
+                )""",
+            ]),
+            (19, "narrative_context_shadow_audits", [
+                """CREATE TABLE IF NOT EXISTS narrative_context_shadow_audits (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    target_chapter INTEGER NOT NULL,
+                    legacy_estimated_tokens INTEGER DEFAULT 0,
+                    legacy_section_count INTEGER DEFAULT 0,
+                    narrative_estimated_preview_tokens INTEGER DEFAULT 0,
+                    narrative_projection_count INTEGER DEFAULT 0,
+                    narrative_retrieval_need_count INTEGER DEFAULT 0,
+                    narrative_evidence_ref_count INTEGER DEFAULT 0,
+                    narrative_evidence_coverage REAL DEFAULT 0,
+                    warning_count INTEGER DEFAULT 0,
+                    report_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
+            ]),
+            (20, "narrative_go_no_go_snapshots", [
+                """CREATE TABLE IF NOT EXISTS narrative_go_no_go_snapshots (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    decision TEXT NOT NULL,
+                    ready INTEGER DEFAULT 0,
+                    checklist_json TEXT DEFAULT '[]',
+                    summary_json TEXT DEFAULT '{}',
+                    thresholds_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
+                "CREATE INDEX IF NOT EXISTS idx_narrative_go_no_go_novel ON narrative_go_no_go_snapshots(novel_id, created_at)",
+            ]),
+            (21, "narrative_shadow_prompt_audits", [
+                """CREATE TABLE IF NOT EXISTS narrative_shadow_prompt_audits (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    target_chapter INTEGER NOT NULL,
+                    decision TEXT NOT NULL,
+                    ready INTEGER DEFAULT 0,
+                    legacy_estimated_tokens INTEGER DEFAULT 0,
+                    prompt_estimated_total_tokens INTEGER DEFAULT 0,
+                    token_ratio REAL DEFAULT 0,
+                    section_count INTEGER DEFAULT 0,
+                    evidence_ref_count INTEGER DEFAULT 0,
+                    warning_count INTEGER DEFAULT 0,
+                    blocker_count INTEGER DEFAULT 0,
+                    checklist_json TEXT DEFAULT '[]',
+                    summary_json TEXT DEFAULT '{}',
+                    thresholds_json TEXT DEFAULT '{}',
+                    report_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
+                "CREATE INDEX IF NOT EXISTS idx_narrative_shadow_prompt_audits_novel ON narrative_shadow_prompt_audits(novel_id, created_at)",
+            ]),
+            # 迁移 22：volumes 表加卷级结构化设定字段（纪实七卷本支撑，网文卷字段为空不影响）
+            (22, "volumes_structured", [
+                "ALTER TABLE volumes ADD COLUMN core_positioning TEXT DEFAULT ''",
+                "ALTER TABLE volumes ADD COLUMN story_types TEXT DEFAULT ''",
+                "ALTER TABLE volumes ADD COLUMN volume_theme TEXT DEFAULT ''",
+            ]),
+            # 迁移 23：novels 表加 ending_style 字段（结尾文体，与 writing_style 对称；非空时作为纪实模式隐式开关）
+            (23, "novels_ending_style", [
+                "ALTER TABLE novels ADD COLUMN ending_style TEXT DEFAULT ''",
+            ]),
+            # 迁移 24：章节结果契约表。每章保存目标、冲突、信息增量、状态变化、代价和钩子。
+            (24, "chapter_result_contracts", [
+                """CREATE TABLE IF NOT EXISTS chapter_result_contracts (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    chapter_id TEXT,
+                    chapter_number INTEGER NOT NULL,
+                    goal TEXT DEFAULT '',
+                    obstacle TEXT DEFAULT '',
+                    new_information TEXT DEFAULT '',
+                    state_change TEXT DEFAULT '',
+                    cost TEXT DEFAULT '',
+                    hook TEXT DEFAULT '',
+                    source TEXT DEFAULT 'heuristic',
+                    confidence REAL DEFAULT 0,
+                    missing_fields TEXT DEFAULT '[]',
+                    audit_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL,
+                    UNIQUE(novel_id, chapter_number)
+                )""",
+                "CREATE INDEX IF NOT EXISTS idx_chapter_result_contracts_novel ON chapter_result_contracts(novel_id, chapter_number)",
+                "CREATE INDEX IF NOT EXISTS idx_chapter_result_contracts_chapter ON chapter_result_contracts(chapter_id)",
+            ]),
+            # 迁移 25：章节写前契约字段。生成前先锁定计划，生成后再写入结果契约。
+            (25, "chapter_plan_contract_fields", [
+                "ALTER TABLE chapter_result_contracts ADD COLUMN planned_goal TEXT DEFAULT ''",
+                "ALTER TABLE chapter_result_contracts ADD COLUMN planned_obstacle TEXT DEFAULT ''",
+                "ALTER TABLE chapter_result_contracts ADD COLUMN planned_new_information TEXT DEFAULT ''",
+                "ALTER TABLE chapter_result_contracts ADD COLUMN planned_state_change TEXT DEFAULT ''",
+                "ALTER TABLE chapter_result_contracts ADD COLUMN planned_cost TEXT DEFAULT ''",
+                "ALTER TABLE chapter_result_contracts ADD COLUMN planned_hook TEXT DEFAULT ''",
+                "ALTER TABLE chapter_result_contracts ADD COLUMN plan_source TEXT DEFAULT 'outline_heuristic'",
+                "ALTER TABLE chapter_result_contracts ADD COLUMN plan_confidence REAL DEFAULT 0",
+                "ALTER TABLE chapter_result_contracts ADD COLUMN plan_missing_fields TEXT DEFAULT '[]'",
+                "ALTER TABLE chapter_result_contracts ADD COLUMN plan_audit_json TEXT DEFAULT '{}'",
+                "ALTER TABLE chapter_result_contracts ADD COLUMN plan_locked_at TEXT",
+            ]),
+            # 迁移 26：将长篇长跑总控表纳入中央迁移，并从此版本开始严格验证。
+            (26, "longform_run_control", [
+                """CREATE TABLE IF NOT EXISTS longform_runs (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    phase TEXT NOT NULL DEFAULT 'created',
+                    target_chapters INTEGER,
+                    chapter_length INTEGER,
+                    long_serial_mode INTEGER DEFAULT 1,
+                    policy_json TEXT DEFAULT '{}',
+                    latest_batch_id TEXT DEFAULT '',
+                    latest_repair_required INTEGER DEFAULT 0,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    completed_at TEXT DEFAULT '',
+                    error_summary TEXT DEFAULT '',
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
+                """CREATE TABLE IF NOT EXISTS longform_run_events (
+                    id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL,
+                    novel_id TEXT NOT NULL,
+                    phase TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    severity TEXT DEFAULT 'info',
+                    message TEXT DEFAULT '',
+                    payload_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (run_id) REFERENCES longform_runs(id) ON DELETE CASCADE
+                )""",
+                "CREATE INDEX IF NOT EXISTS idx_longform_runs_novel ON longform_runs(novel_id)",
+                "CREATE INDEX IF NOT EXISTS idx_longform_runs_status ON longform_runs(status)",
+                "CREATE INDEX IF NOT EXISTS idx_longform_run_events_run ON longform_run_events(run_id, created_at)",
+            ]),
+            # 迁移 27：只扩展结构；旧值保持 NULL，由读取逻辑兼容推导参考模式。
+            (27, "novel_reference_mode", [
+                "ALTER TABLE novels ADD COLUMN reference_mode TEXT",
+            ]),
         ]
 
         for version, name, sqls in migrations:
             if version in applied:
+                if version >= 26:
+                    _validate_strict_migration(cursor, version)
+                continue
+            if version >= 26:
+                _apply_strict_migration(cursor, version, name, sqls)
+                logger.info(f"数据库迁移 v{version} ({name}) 已严格应用")
                 continue
             for sql in sqls:
                 try:
                     cursor.execute(sql)
                 except Exception as e:
+                    # 历史建表已包含部分增量字段；恢复预演只容许明确的重复字段，
+                    # 其定义还会与当前空库逐项比对，其他 SQL 失败不能继续登记成功。
+                    if strict and not (
+                        isinstance(e, sqlite3.OperationalError)
+                        and str(e).startswith("duplicate column name:")
+                        and sql.lstrip().upper().startswith("ALTER TABLE ")
+                    ):
+                        raise
                     logger.warning(f"迁移SQL跳过 (可能已存在): {str(e)[:80]}")
             cursor.execute(
                 "INSERT INTO _migrations (version, name) VALUES (?, ?)",
@@ -772,8 +1424,10 @@ def _migrate_db():
             logger.info(f"数据库迁移 v{version} ({name}) 已应用")
 
         conn.commit()
-    except Exception as e:
-        logger.warning(f"数据库迁移跳过: {e}")
+    except Exception:
+        conn.rollback()
+        logger.exception("数据库迁移失败")
+        raise
 
 
 # 便捷函数
@@ -827,74 +1481,275 @@ def transaction():
 
 # ========== 数据库备份和恢复功能 ==========
 
-def backup_database(backup_name: str = None) -> Path:
+_REQUIRED_DATABASE_TABLES = frozenset({"novels"})
+_database_recovery_lock = threading.Lock()
+
+
+def inspect_database_file(database_path: str | Path) -> dict:
+    """
+    只读检查待恢复或导入的数据库。
+
+    外键违规作为历史数据风险上报，但不直接判定文件无效；这样旧备份仍可恢复，
+    同时损坏文件或非本项目数据库会在覆盖当前数据前被拒绝。
+    """
+    path = Path(database_path)
+    result = {
+        "valid": False,
+        "quick_check": "failed",
+        "foreign_key_clean": False,
+        "foreign_key_violation_count": 0,
+        "foreign_key_violation_tables": [],
+        "missing_required_tables": sorted(_REQUIRED_DATABASE_TABLES),
+        "error": None,
+    }
+
+    if not path.is_file():
+        result["error"] = "数据库文件不存在或不是普通文件"
+        return result
+
+    conn = None
+    try:
+        readonly_uri = f"{path.resolve().as_uri()}?mode=ro"
+        conn = sqlite3.connect(readonly_uri, uri=True)
+        conn.execute("PRAGMA query_only=ON")
+
+        quick_check_rows = [str(row[0]) for row in conn.execute("PRAGMA quick_check")]
+        quick_check_ok = quick_check_rows == ["ok"]
+        result["quick_check"] = "ok" if quick_check_ok else "; ".join(quick_check_rows[:3])
+
+        table_names = {
+            str(row[0])
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        missing_tables = sorted(_REQUIRED_DATABASE_TABLES - table_names)
+        result["missing_required_tables"] = missing_tables
+
+        violation_count = 0
+        violation_tables = set()
+        for row in conn.execute("PRAGMA foreign_key_check"):
+            violation_count += 1
+            violation_tables.add(str(row[0]))
+        result["foreign_key_violation_count"] = violation_count
+        result["foreign_key_violation_tables"] = sorted(violation_tables)
+        result["foreign_key_clean"] = violation_count == 0
+        result["valid"] = quick_check_ok and not missing_tables
+    except (OSError, sqlite3.DatabaseError, ValueError) as exc:
+        result["error"] = f"{type(exc).__name__}: {exc}"
+        logger.warning("数据库文件预检失败 %s: %s", path, exc)
+    finally:
+        if conn is not None:
+            conn.close()
+
+    return result
+
+
+def _close_thread_connection() -> None:
+    connection = getattr(_local, "db_connection", None)
+    if connection is None:
+        return
+    try:
+        connection.close()
+    except sqlite3.Error as exc:
+        logger.warning("关闭数据库连接失败: %s", exc)
+    finally:
+        _local.db_connection = None
+
+
+def _same_database_file(first: Path, second: Path) -> bool:
+    """同时识别相对路径、符号链接和硬链接别名。"""
+    return first.resolve() == second.resolve() or (
+        first.exists() and second.exists() and first.samefile(second)
+    )
+
+
+def _unique_backup_name(prefix: str) -> str:
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    return f"{prefix}{timestamp}_{uuid4().hex}.db"
+
+
+def _copy_database(source: sqlite3.Connection, destination: sqlite3.Connection) -> None:
+    def check_progress(status: int, remaining: int, total: int) -> None:
+        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise sqlite3.OperationalError("数据库正在使用中，请暂停写入后重试备份或恢复")
+
+    # 未完成时抛错会使 SQLite backup 事务回滚，不把半份数据作为恢复结果。
+    source.backup(destination, pages=256, progress=check_progress)
+
+
+def backup_database(backup_name: str | None = None) -> Path | None:
     if backup_name is None:
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_name = f"novel_writer_backup_{timestamp}.db"
-    
+        backup_name = _unique_backup_name("novel_writer_backup_")
+    if not backup_name or Path(backup_name).name != backup_name or any(
+        separator in backup_name for separator in ("/", "\\")
+    ):
+        raise ValueError("备份名必须是备份目录内的文件名")
+
     backup_path = BACKUP_DIR / backup_name
-    
+    if _same_database_file(backup_path, DB_PATH):
+        raise ValueError("备份目标不能是当前数据库或其别名")
+    if not DB_PATH.exists():
+        logger.warning("数据库文件不存在，无法备份")
+        return None
+
+    created = False
     try:
         BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-        
-        if DB_PATH.exists():
-            source_conn = get_connection()
-            dest_conn = sqlite3.connect(str(backup_path))
-            source_conn.backup(dest_conn)
-            dest_conn.close()
-            logger.info(f"数据库备份成功: {backup_path}")
-            return backup_path
-        else:
-            logger.warning("数据库文件不存在，无法备份")
-            return None
-            
-    except Exception as e:
-        logger.error(f"数据库备份失败: {e}")
+        # 独占创建；时间碰撞或指定了已有文件时拒绝，不覆盖历史恢复点。
+        with backup_path.open("xb"):
+            created = True
+        with closing(sqlite3.connect(str(backup_path))) as destination:
+            _copy_database(get_connection(), destination)
+        logger.info("数据库备份成功: %s", backup_path)
+        return backup_path
+    except (OSError, sqlite3.Error, ValueError):
+        if created:
+            backup_path.unlink(missing_ok=True)
+        logger.exception("数据库备份失败: %s", backup_path)
         raise
 
 
-def restore_database(backup_path: str | Path, *, return_details: bool = False) -> bool | dict:
-    backup_path = Path(backup_path)
-    
-    if not backup_path.exists():
-        logger.error(f"备份文件不存在: {backup_path}")
-        return {"success": False, "pre_restore_backup": None} if return_details else False
-    
-    try:
-        pre_restore_backup = None
-        if DB_PATH.exists():
-            auto_backup = backup_database("auto_backup_before_restore.db")
-            pre_restore_backup = auto_backup.name if auto_backup else None
-            logger.info(f"恢复前自动备份: {auto_backup}")
-        
-        DB_DIR.mkdir(parents=True, exist_ok=True)
-        
-        old_conn = getattr(_local, 'db_connection', None)
-        if old_conn is not None:
-            try:
-                old_conn.close()
-            except Exception:
-                pass
-            _local.db_connection = None
-        
-        source_conn = sqlite3.connect(str(backup_path))
-        dest_conn = sqlite3.connect(str(DB_PATH))
-        source_conn.backup(dest_conn)
-        dest_conn.close()
-        source_conn.close()
-        
-        logger.info(f"数据库恢复成功: {backup_path} -> {DB_PATH}")
-        if return_details:
-            return {
-                "success": True,
-                "backup_name": backup_path.name,
-                "pre_restore_backup": pre_restore_backup,
+def _prepare_database_recovery(candidate: sqlite3.Connection) -> dict:
+    """只迁移临时副本，再与同一套建表代码生成的当前结构逐项核对。"""
+    with closing(sqlite3.connect(":memory:")) as expected:
+        expected.execute("PRAGMA foreign_keys=ON")
+        _initialize_database(expected, strict_migrations=True)
+        expected_versions = {
+            int(row[0]) for row in expected.execute("SELECT version FROM _migrations")
+        }
+        has_history = candidate.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("_migrations",),
+        ).fetchone()
+        applied_versions = {
+            int(row[0]) for row in candidate.execute("SELECT version FROM _migrations")
+        } if has_history else set()
+        unknown_versions = applied_versions - expected_versions
+        if unknown_versions:
+            raise DatabaseMigrationError(
+                f"备份包含当前程序不认识的迁移版本: {sorted(unknown_versions)}"
+            )
+
+        candidate.execute("PRAGMA foreign_keys=ON")
+        _initialize_database(candidate, strict_migrations=True)
+        expected_cursor, actual_cursor = expected.cursor(), candidate.cursor()
+        table_names = [
+            str(row[0])
+            for row in expected.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            if not str(row[0]).startswith("sqlite_")
+        ]
+        for table_name in table_names:
+            expected_indexes = _table_indexes(expected_cursor, table_name)
+            _require_schema_items(
+                actual_cursor,
+                table_name=table_name,
+                columns=_table_columns(expected_cursor, table_name),
+                indexes={
+                    name: signature
+                    for name, signature in expected_indexes.items()
+                    if not name.startswith("sqlite_")
+                },
+            )
+            required_unique_indexes = {
+                signature for signature in expected_indexes.values() if signature[1]
             }
-        return True
-        
-    except Exception as e:
-        logger.error(f"数据库恢复失败: {e}")
-        return {"success": False, "pre_restore_backup": None} if return_details else False
+            actual_indexes = set(_table_indexes(actual_cursor, table_name).values())
+            if not required_unique_indexes.issubset(actual_indexes):
+                raise DatabaseMigrationError(f"{table_name} 缺少当前程序依赖的唯一约束")
+
+    return {
+        "compatible": True,
+        "source_version": max(applied_versions, default=0),
+        "current_version": max(expected_versions, default=0),
+        "applied_migrations": sorted(expected_versions - applied_versions),
+    }
+
+
+def _recover_database(source_path: Path, operation: str) -> dict:
+    protection_key = f"pre_{operation}_backup"
+    created_target_identity = None
+    result = {
+        "success": False,
+        "backup_name": source_path.name,
+        protection_key: None,
+        "source_integrity": inspect_database_file(source_path),
+        "compatibility": {"compatible": False},
+    }
+    try:
+        if _same_database_file(source_path, DB_PATH):
+            raise ValueError("恢复或导入来源不能是当前数据库或其别名")
+        if not result["source_integrity"]["valid"]:
+            raise ValueError("来源未通过数据库文件预检")
+
+        with TemporaryDirectory(prefix="novel_database_recovery_") as temporary_dir:
+            candidate_path = Path(temporary_dir) / "candidate.db"
+            with closing(sqlite3.connect(
+                f"{source_path.resolve().as_uri()}?mode=ro", uri=True
+            )) as source, closing(sqlite3.connect(str(candidate_path))) as candidate:
+                source.execute("PRAGMA query_only=ON")
+                _copy_database(source, candidate)
+                # 预检和迁移针对同一份快照，来源在外部变化也不会跳过实际恢复内容的检查。
+                result["source_integrity"] = inspect_database_file(candidate_path)
+                if not result["source_integrity"]["valid"]:
+                    raise ValueError("来源快照未通过数据库文件预检")
+                result["compatibility"] = _prepare_database_recovery(candidate)
+
+            prepared_integrity = inspect_database_file(candidate_path)
+            if not prepared_integrity["valid"]:
+                raise DatabaseMigrationError("迁移后的临时副本未通过完整性检查")
+            if not result["source_integrity"]["foreign_key_clean"]:
+                logger.warning(
+                    "恢复来源含 %s 条历史外键违规；保留原记录，不自动修复或删除",
+                    result["source_integrity"]["foreign_key_violation_count"],
+                )
+
+            if DB_PATH.exists():
+                backup_name = _unique_backup_name(f"auto_backup_before_{operation}_")
+                protection_path = BACKUP_DIR / backup_name
+                if _same_database_file(source_path, protection_path) or _same_database_file(
+                    DB_PATH, protection_path
+                ):
+                    raise ValueError("保护备份目标与来源或当前数据库冲突")
+                protection = backup_database(backup_name)
+                if protection is None:
+                    raise OSError("未能建立恢复前保护备份")
+                result[protection_key] = protection.name
+
+            DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+            _close_thread_connection()
+            if not DB_PATH.exists():
+                with DB_PATH.open("xb") as new_target:
+                    target_stat = os.fstat(new_target.fileno())
+                    created_target_identity = (target_stat.st_dev, target_stat.st_ino)
+            with closing(sqlite3.connect(
+                f"{candidate_path.resolve().as_uri()}?mode=ro", uri=True
+            )) as source, closing(sqlite3.connect(str(DB_PATH))) as destination:
+                _copy_database(source, destination)
+                # SQLite 已提交即算切换成功；后续清理失败不得谎报“当前库未改动”。
+                result["success"] = True
+
+        logger.info("数据库%s成功: %s -> %s", operation, source_path, DB_PATH)
+    except (OSError, sqlite3.Error, DatabaseMigrationError, ValueError) as exc:
+        if result["success"]:
+            result["cleanup_warning"] = str(exc)
+            logger.warning("数据库%s已完成，但临时资源清理失败", operation, exc_info=True)
+        else:
+            if created_target_identity is not None and DB_PATH.is_file():
+                target_stat = DB_PATH.stat()
+                if (
+                    (target_stat.st_dev, target_stat.st_ino) == created_target_identity
+                    and target_stat.st_size == 0
+                ):
+                    # 只清理本次独占创建且仍为空的文件，不动原有库或并发写入的数据。
+                    DB_PATH.unlink()
+            result["error"] = str(exc)
+            logger.exception("数据库%s失败，未完成切换: %s", operation, source_path)
+    return result
+
+
+def restore_database(backup_path: str | Path, *, return_details: bool = False) -> bool | dict:
+    with _database_recovery_lock:
+        result = _recover_database(Path(backup_path), "restore")
+    return result if return_details else result["success"]
 
 
 def list_backups() -> list:
@@ -971,8 +1826,15 @@ def export_database(export_path: str | Path) -> Path:
             export_path.parent.mkdir(parents=True, exist_ok=True)
             target_path = export_path
         
-        # 复制数据库文件
-        shutil.copy2(DB_PATH, target_path)
+        if target_path.resolve() == DB_PATH.resolve():
+            raise ValueError("不能将数据库导出到当前数据库文件")
+
+        # 在线备份同时包含 WAL 中已提交的设置和正文，避免只复制主文件而遗漏新数据。
+        destination = sqlite3.connect(str(target_path))
+        try:
+            get_connection().backup(destination)
+        finally:
+            destination.close()
         logger.info(f"✅ 数据库导出成功: {target_path}")
         return target_path
         
@@ -991,29 +1853,8 @@ def import_database(import_path: str | Path) -> bool:
     Returns:
         是否成功
     """
-    import_path = Path(import_path)
-    
-    if not import_path.exists():
-        logger.error(f"❌ 导入文件不存在: {import_path}")
-        return False
-    
-    try:
-        # 导入前自动备份当前数据库
-        if DB_PATH.exists():
-            auto_backup = backup_database("auto_backup_before_import.db")
-            logger.info(f"📦 导入前自动备份: {auto_backup}")
-        
-        # 确保目标目录存在
-        DB_DIR.mkdir(parents=True, exist_ok=True)
-        
-        # 复制文件到数据库位置
-        shutil.copy2(import_path, DB_PATH)
-        logger.info(f"✅ 数据库导入成功: {import_path} -> {DB_PATH}")
-        return True
-        
-    except Exception as e:
-        logger.error(f"❌ 数据库导入失败: {e}")
-        return False
+    with _database_recovery_lock:
+        return _recover_database(Path(import_path), "import")["success"]
 
 
 def get_database_info() -> dict:
@@ -1059,8 +1900,9 @@ def get_backup_strategy() -> dict:
         "latest_backup": latest,
         "restore_protection": {
             "enabled": True,
-            "pre_restore_backup_name": "auto_backup_before_restore.db",
-            "description": "恢复前会自动备份当前数据库。",
+            "pre_restore_backup_name": "auto_backup_before_restore_<timestamp>_<unique>.db",
+            "unique_per_operation": True,
+            "description": "恢复前先验证并迁移临时副本，再为当前数据库建立独立保护备份。",
         },
         "manual_backup_enabled": True,
     }

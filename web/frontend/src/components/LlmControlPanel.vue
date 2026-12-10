@@ -110,6 +110,11 @@
 <script setup>
 import { onMounted, ref, watch } from "vue";
 import axios from "../utils/axios";
+import {
+  formatLlmControlNumber as formatNumber,
+  formatLlmControlWords as formatWords,
+  llmControlReportFromResponse,
+} from "../utils/llmControlView";
 import { showToast } from "../utils/toast";
 
 const props = defineProps({
@@ -119,23 +124,13 @@ const props = defineProps({
 const loading = ref(false);
 const report = ref(null);
 
-function formatNumber(value) {
-  return Number(value || 0).toLocaleString();
-}
-
-function formatWords(value) {
-  const words = Number(value || 0);
-  if (words >= 10000) return `${(words / 10000).toFixed(1)} 万字`;
-  return `${words.toLocaleString()} 字`;
-}
-
 async function loadReport() {
   if (!props.novelId) return;
   loading.value = true;
   try {
     const res = await axios.get(`/novels/${props.novelId}/llm-control-report`);
-    report.value = res.data.data || res.data;
-  } catch (error) {
+    report.value = llmControlReportFromResponse(res.data);
+  } catch {
     showToast("LLM 控制报告加载失败", "warning");
   } finally {
     loading.value = false;

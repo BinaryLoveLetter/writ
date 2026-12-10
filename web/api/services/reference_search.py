@@ -9,6 +9,11 @@ import json
 import logging
 from typing import List, Optional, Dict, Any
 from web.database import fetch_all, fetch_one, async_fetch_one, async_fetch_all, async_execute_query
+from web.api.services.reference_policy import (
+    ReferenceMode,
+    normalize_reference_ids,
+    resolve_reference_mode,
+)
 
 METADATA_FIELDS = (
     "id, title, author, plot_types, tags, summary, key_plots, "
@@ -221,6 +226,7 @@ async def search_references_for_generation(
     genre: str = "",
     reference_ids: Optional[List[str]] = None,
     limit: int = 3,
+    reference_mode: Optional[ReferenceMode] = None,
 ) -> List[Dict[str, Any]]:
     """为章节生成检索参考小说（语义检索 + 按需分析 + 风格冲突检测）
 
@@ -233,18 +239,27 @@ async def search_references_for_generation(
         genre: 当前小说的题材
         reference_ids: 用户指定的参考小说ID列表
         limit: 返回数量上限
+        reference_mode: 自动、仅选定作品或关闭；省略时兼容旧调用
 
     Returns:
         参考小说列表（已包含style_notes）
     """
-    if reference_ids:
-        ids = reference_ids[:limit]
+    mode = resolve_reference_mode(reference_mode, reference_ids)
+    if mode == "off" or limit <= 0:
+        return []
+
+    if mode == "manual":
+        ids = normalize_reference_ids(reference_ids)[:limit]
+        if not ids:
+            return []
         placeholders = ','.join('?' * len(ids))
         rows = await async_fetch_all(f'SELECT {METADATA_FIELDS} FROM "references" WHERE id IN ({placeholders})', tuple(ids))
-        refs = [dict(r) for r in rows] if rows else []
-        if refs:
-            refs = await _ensure_analyzed(refs)
-            return _check_style_conflict(refs)
+        by_id = {row["id"]: dict(row) for row in rows or []}
+        refs = [by_id[reference_id] for reference_id in ids if reference_id in by_id]
+        if not refs:
+            return []
+        refs = await _ensure_analyzed(refs)
+        return _check_style_conflict(refs)
 
     candidates = _semantic_search_candidates(genre, n=50)
     if not candidates:

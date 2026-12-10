@@ -118,6 +118,18 @@ GENRE_PROFILES = {
         "chapter_rhythm": {"small_climax": 1, "big_climax": 5, "rest_chapter": 1},
         "opening_template": "主角获得神秘系统，通过完成任务不断变强",
         "conflict_pattern": "新手任务→进阶挑战→系统对决→终极真相"
+    },
+    "纪实": {
+        "name": "纪实",
+        "pacing_pattern": "案例铺陈→冲突→留白，不按爽点轮换",
+        "cool_point_types": ["共鸣点", "刺痛点", "留白点", "对照点", "闭环点"],
+        "hook_types": ["人性暴露瞬间", "命运转折", "对照案例切入", "卷主旨回响", "混沌显形"],
+        "style_guide": "百分百生活化真实案例，无滤镜不文艺不讲理只记录，上帝视角不评判",
+        "vocabulary": ["市井", "日常", "选择", "代价", "人性", "混沌", "双刃", "众生", "留白", "闭环"],
+        "taboo": ["避免文艺化修辞", "避免说教式结论", "避免AI痕迹词", "避免结尾未拟人暗喻", "避免案例同质化"],
+        "chapter_rhythm": {"small_climax": 0, "big_climax": 0, "rest_chapter": 1},
+        "opening_template": "一个普通人在某个普通时刻做出了一个普通选择，而这个选择暴露了人性的某个原型",
+        "conflict_pattern": "案例铺陈→冲突浮现→人性显形→卷主旨回响→万物拟人暗喻结尾"
     }
 }
 

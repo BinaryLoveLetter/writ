@@ -26,6 +26,7 @@ init_config()
 
 from web.api.routes import novels, chapters, references, api_config, characters, db_management, examples, generator, websocket, presets
 from web.api.services import ai_generation, custom_api, auto_backup
+from web.api.services.longform_run_worker import longform_run_worker
 from web.api.services.revision_batch_worker import revision_batch_worker
 from web.database import init_db
 
@@ -35,6 +36,33 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+
+def _env_value(key: str, default: str = "") -> str:
+    raw_value = os.environ.get(key, default)
+    if raw_value is None:
+        return default
+    return str(raw_value).strip()
+
+
+def _env_int(key: str, default: int, min_value: int = None, max_value: int = None) -> int:
+    raw_value = _env_value(key, str(default))
+    try:
+        value = int(raw_value)
+    except (TypeError, ValueError):
+        logger.warning("环境变量 %s 的值[%s]无法解析为整数，已回退到默认值 %s", key, raw_value, default)
+        return default
+    if min_value is not None and value < min_value:
+        logger.warning("环境变量 %s 的值%s低于下限，已回退到下限%s", key, value, min_value)
+        return min_value
+    if max_value is not None and value > max_value:
+        logger.warning("环境变量 %s 的值%s高于上限，已回退到上限%s", key, value, max_value)
+        return max_value
+    return value
+
+
+def _env_bool(key: str, default: bool = False) -> bool:
+    return _env_value(key, "true" if default else "false").lower() in ("1", "true", "yes", "on", "y")
 
 
 class SPAStaticFiles(StaticFiles):
@@ -80,12 +108,31 @@ async def lifespan(app: FastAPI):
     recovered_revision_batches = await revision_batch_worker.recover_pending_batches()
     if recovered_revision_batches:
         logger.info("已调度 %s 个低分修订批量任务恢复", len(recovered_revision_batches))
+
+    if _env_bool("LONGFORM_RUN_WORKER_ENABLED", True):
+        longform_sweep_limit = _env_int("LONGFORM_RUN_WORKER_LIMIT", 20, 1, 100)
+        logger.info("🧭 启动长跑总控巡检 worker...")
+        recovered_longform_runs = await longform_run_worker.sweep_once(limit=longform_sweep_limit)
+        logger.info(
+            "长跑总控启动巡检：扫描 %s 个，更新 %s 个",
+            recovered_longform_runs.get("scanned_count", 0),
+            recovered_longform_runs.get("changed_count", 0),
+        )
+        started_longform_worker = longform_run_worker.start(
+            interval_seconds=_env_int("LONGFORM_RUN_WORKER_INTERVAL_SECONDS", 60, 10, 3600),
+            limit=longform_sweep_limit,
+        )
+        if started_longform_worker:
+            logger.info("长跑总控巡检 worker 已启动")
     
     logger.info("✨ 天章云锦 - AI网文写作系统已启动")
     yield
     # 关闭时清理
     logger.info("⏹️ 停止低分修订批量任务 worker...")
     await revision_batch_worker.shutdown()
+
+    logger.info("⏹️ 停止长跑总控巡检 worker...")
+    await longform_run_worker.shutdown()
 
     logger.info("⏹️ 停止自动备份调度器...")
     auto_backup.shutdown_auto_backup()
@@ -104,11 +151,17 @@ app = FastAPI(
 # 配置CORS（允许前端跨域访问）
 import hmac
 
-ALLOWED_ORIGINS = os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001").split(",")
+raw_allowed_origins = _env_value(
+    "ALLOWED_ORIGINS",
+    "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"
+)
+ALLOWED_ORIGINS = [o.strip() for o in raw_allowed_origins.split(",") if o.strip()]
 
 if "*" in ALLOWED_ORIGINS:
     logger.error("安全错误: allow_credentials=True 时不允许使用通配符 Origin '*'")
     ALLOWED_ORIGINS = [o for o in ALLOWED_ORIGINS if o != "*"]
+if not ALLOWED_ORIGINS:
+    ALLOWED_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:3001", "http://127.0.0.1:3001"]
 
 app.add_middleware(
     CORSMiddleware,
@@ -125,8 +178,8 @@ RATE_LIMIT_MAX_REQUESTS = 120
 RATE_LIMIT_AI_MAX = 20
 RATE_LIMIT_CLEANUP_INTERVAL = 300
 
-AUTH_TOKEN = os.environ.get("AUTH_TOKEN", "")
-ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
+AUTH_TOKEN = _env_value("AUTH_TOKEN", "")
+ADMIN_TOKEN = _env_value("ADMIN_TOKEN", "")
 _AUTH_MODE = bool(AUTH_TOKEN)
 if not AUTH_TOKEN:
     logger.warning("=" * 60)
@@ -135,7 +188,7 @@ if not AUTH_TOKEN:
     logger.warning("⚠️  生产环境请务必设置 AUTH_TOKEN 环境变量")
     logger.warning("=" * 60)
 PUBLIC_PATHS = {
-    "/", "/health", "/api", "/docs", "/openapi.json",
+    "/", "/health", "/api", "/api/auth/status", "/docs", "/openapi.json",
 }
 PUBLIC_PREFIXES = (
     "/assets/", "/api/presets",
@@ -171,9 +224,9 @@ def _is_sensitive_path(path: str) -> bool:
 def _extract_bearer_token(request: Request) -> str:
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
-        return auth_header[7:]
+        return auth_header[7:].strip()
     if auth_header.startswith("Token "):
-        return auth_header[6:]
+        return auth_header[6:].strip()
     return ""
 
 
@@ -316,10 +369,20 @@ async def api_root():
 @app.get("/api/auth/status")
 async def auth_status(request: Request):
     token = _extract_bearer_token(request)
+    if not AUTH_TOKEN:
+        return {
+            "success": True,
+            "data": {
+                "auth_required": False,
+                "authenticated": True,
+                "is_admin": True,
+            },
+        }
     is_authenticated = _token_matches(token, AUTH_TOKEN) or _token_matches(token, ADMIN_TOKEN)
     return {
         "success": True,
         "data": {
+            "auth_required": True,
             "authenticated": is_authenticated,
             "is_admin": _token_matches(token, ADMIN_TOKEN),
         },
@@ -331,7 +394,7 @@ async def health_check():
     """健康检查"""
     from web.database import DB_DIR, DB_PATH, BACKUP_DIR
 
-    logs_dir = Path(os.environ.get("LOG_DIR", str(Path(_PROJECT_ROOT) / "logs")))
+    logs_dir = Path(_env_value("LOG_DIR", str(Path(_PROJECT_ROOT) / "logs")))
     frontend_dist = _FRONTEND_DIST
     checks = {
         "database_dir": {
@@ -368,7 +431,7 @@ async def health_check():
         "data": {
             "status": "healthy" if not blockers else "degraded",
             "theme": "tianzhang_yunjin",
-            "mode": "production" if os.environ.get("RELOAD", "false").lower() == "false" else "development",
+            "mode": "production" if not _env_bool("RELOAD", False) else "development",
             "checks": checks,
             "blockers": blockers,
             "secret_values_exposed": False,
@@ -397,14 +460,18 @@ except Exception as e:
 
 if __name__ == "__main__":
     import uvicorn
-    host = os.environ.get("HOST", "0.0.0.0")
-    port = int(os.environ.get("PORT", 8000))
-    reload_mode = os.environ.get("RELOAD", "true").lower() == "true"
+    host = _env_value("HOST", "0.0.0.0")
+    port = _env_int("PORT", 8000, 1, 65535)
+    reload_mode = _env_bool("RELOAD", True)
+    log_level = _env_value("LOG_LEVEL", "info").strip().lower() or "info"
+    forwarded_allow_ips = _env_value("FORWARDED_ALLOW_IPS", "*")
     uvicorn.run(
         "web.main:app",
         host=host,
         port=port,
         reload=reload_mode,
         reload_dirs=["web"] if reload_mode else None,
-        log_level="info"
+        log_level=log_level,
+        proxy_headers=True,
+        forwarded_allow_ips=forwarded_allow_ips,
     )

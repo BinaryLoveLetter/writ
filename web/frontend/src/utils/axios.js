@@ -79,10 +79,7 @@ export function restoreGlobalErrors() {
 
 apiClient.interceptors.request.use(
   (config) => {
-    let authToken = getStoredAuthToken();
-    if (!authToken && config.requireAuth !== false) {
-      authToken = requestAuthToken();
-    }
+    const authToken = getStoredAuthToken();
     if (authToken) {
       config.headers = config.headers || {};
       if (!config.headers.Authorization) {
@@ -113,7 +110,9 @@ apiClient.interceptors.response.use(
     if (error.response) {
       const status = error.response.status;
       if (status === 401 && !config._authRetry) {
-        const authToken = requestAuthToken("Access token expired or invalid. Enter access token");
+        const authToken = requestAuthToken(
+          "Access token expired or invalid. Enter access token",
+        );
         if (authToken) {
           config._authRetry = true;
           config.headers = config.headers || {};

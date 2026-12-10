@@ -1,3 +1,5 @@
+import pytest
+
 from web.api.services.chapter_task_registry import ChapterTaskRegistry
 from web.api.services.novel_generator import ChapterQuality, GenerationConfig, QualityIssue
 
@@ -90,6 +92,160 @@ def test_phase_rule_audit_respects_retry_configuration():
     engine.config.max_retries = 1
     feedback = engine._phase_rule_audit(chapter_data, context, "task-1", retry=0)
     assert "critical rule issue" in feedback
+
+
+def test_phase_rule_audit_attaches_publish_compliance_summary():
+    engine = _make_engine_for_phase_tests()
+    chapter_data = {
+        "chapter_number": 1,
+        "title": "第一章 风起",
+        "content": "林轩推开石门。",
+    }
+    context = {"novel": {"id": "novel-1"}}
+    engine._update_task_phase = lambda task_id, phase: None
+
+    feedback = engine._phase_rule_audit(chapter_data, context, "task-1", retry=0)
+
+    assert feedback
+    assert chapter_data["publish_compliance"]["platform"] == "qidian"
+    assert chapter_data["publish_compliance"]["status"] == "BLOCKED"
+    assert chapter_data["publish_compliance"]["critical_count"] >= 1
+
+
+def test_phase_rule_audit_attaches_story_scale_quality_summary():
+    engine = _make_engine_for_phase_tests()
+    chapter_data = {
+        "chapter_number": 11,
+        "title": "尾声前夜",
+        "content": "真正的秘密尚未揭开。无人知道更大的秘密，这只是开始。",
+    }
+    context = {
+        "novel": {"id": "novel-1", "target_chapters": 12},
+        "story_scale_context_pack_meta": {
+            "mode": "short_form",
+            "label": "短篇/短故事",
+            "stage": "终局回收与完结兑现阶段",
+            "total_chapters": 12,
+        },
+    }
+
+    feedback = engine._phase_rule_audit(chapter_data, context, "task-1", retry=0)
+
+    assert feedback is None
+    assert chapter_data["story_scale_quality"]["mode"] == "short_form"
+    assert chapter_data["story_scale_quality"]["warning_count"] == 1
+    assert chapter_data["story_scale_quality"]["issues"][0]["type"] == "story_scale_short_closure_risk"
+
+
+def test_phase_rule_audit_strict_publish_gate_blocks_after_retry_budget():
+    from web.api.services.chapter_engine import PublishGateBlockedError
+
+    engine = _make_engine_for_phase_tests()
+    engine.config.strict_publish_gate = True
+    engine.config.auto_retry = True
+    engine.config.max_retries = 0
+    chapter_data = {
+        "chapter_number": 1,
+        "title": "第一章 风起",
+        "content": "林轩推开石门。",
+    }
+    context = {"novel": {"id": "novel-1"}}
+    engine._update_task_phase = lambda task_id, phase: None
+
+    with pytest.raises(PublishGateBlockedError, match="起点发布闸门"):
+        engine._phase_rule_audit(chapter_data, context, "task-1", retry=0)
+
+    assert chapter_data["publish_compliance"]["status"] == "BLOCKED"
+
+
+@pytest.mark.asyncio
+async def test_call_ai_api_injects_long_serial_context_pack(monkeypatch):
+    from web.api.services import chapter_engine
+
+    engine = _make_engine_for_phase_tests()
+    engine.config.chapter_length = 1000
+    captured = {}
+
+    class FakeLLMClient:
+        async def async_generate_text(self, **kwargs):
+            return "林轩抬头看见旧碑裂开，灵脉低鸣。"
+
+    class FakeRouter:
+        def get_client(self, task_name):
+            return FakeLLMClient()
+
+    def fake_assemble_chapter_prompt(**kwargs):
+        captured.update(kwargs)
+        return {
+            "full_prompt": "prompt",
+            "system_prompt": "system",
+            "static_prefix": "",
+            "dynamic_zone": "",
+            "sections": {"estimated_tokens": 1},
+        }
+
+    monkeypatch.setattr(
+        chapter_engine.PromptAssembler,
+        "assemble_chapter_prompt",
+        fake_assemble_chapter_prompt,
+    )
+    engine.llm_router = FakeRouter()
+    context = {
+        "novel": {"genre": "玄幻", "target_chapters": 3334},
+        "outline": {"title": "第一章", "outline": "推进旧碑裂纹。"},
+        "previous_summary": "前情摘要",
+        "long_serial_context_pack": "## 千万字长篇生产上下文包\n必须推进主线。",
+    }
+
+    result = await engine._call_ai_api("novel-1", 1, context)
+
+    assert result["chapter_number"] == 1
+    assert "千万字长篇生产上下文包" in captured["main_promise_check"]
+
+
+@pytest.mark.asyncio
+async def test_call_ai_api_injects_story_scale_context_pack(monkeypatch):
+    from web.api.services import chapter_engine
+
+    engine = _make_engine_for_phase_tests()
+    engine.config.chapter_length = 1000
+    captured = {}
+
+    class FakeLLMClient:
+        async def async_generate_text(self, **kwargs):
+            return "雨停以后，林轩把借来的时间还给了钟楼。"
+
+    class FakeRouter:
+        def get_client(self, task_name):
+            return FakeLLMClient()
+
+    def fake_assemble_chapter_prompt(**kwargs):
+        captured.update(kwargs)
+        return {
+            "full_prompt": "prompt",
+            "system_prompt": "system",
+            "static_prefix": "",
+            "dynamic_zone": "",
+            "sections": {"estimated_tokens": 1},
+        }
+
+    monkeypatch.setattr(
+        chapter_engine.PromptAssembler,
+        "assemble_chapter_prompt",
+        fake_assemble_chapter_prompt,
+    )
+    engine.llm_router = FakeRouter()
+    context = {
+        "novel": {"genre": "都市奇幻", "target_chapters": 12},
+        "outline": {"title": "尾声", "outline": "主角归还借来的时间。"},
+        "previous_summary": "前情摘要",
+        "story_scale_context_pack": "## 短篇闭环生产上下文包\n结尾优先情绪余味。",
+    }
+
+    result = await engine._call_ai_api("novel-1", 12, context)
+
+    assert result["chapter_number"] == 12
+    assert "短篇闭环生产上下文包" in captured["main_promise_check"]
 
 
 async def test_phase_quality_check_returns_agent_revised_chapter_data():

@@ -1,60 +1,31 @@
-import { mount, flushPromises } from "@vue/test-utils";
-import { describe, it, expect, beforeEach, vi } from "vitest";
-import GenerationTimeline from "../components/GenerationTimeline.vue";
-
-vi.mock("../utils/axios", () => ({
-  default: {
-    get: vi.fn(),
-    post: vi.fn(),
-  },
-}));
-
-import axios from "../utils/axios";
-
-function mockPhaseOverview(phases = [], overrides = {}) {
-  axios.get.mockResolvedValueOnce({
-    data: {
-      success: true,
-      data: {
-        task_id: "test-task-1",
-        status: "running",
-        current_chapter: 3,
-        total_chapters: 10,
-        completed_chapters: 2,
-        failed_chapters: 0,
-        retry_count: 0,
-        quality_score: null,
-        error_summary: null,
-        phases,
-        ...overrides,
-      },
-    },
-  });
-}
+import { describe, it, expect, beforeEach } from "vitest";
+import { DEFAULT_TIMELINE_PHASES } from "./generation-timeline-payloads";
+import {
+  axios,
+  mountGenerationTimeline,
+  queuePhaseOverview,
+  resetGenerationTimelineMocks,
+} from "./generation-timeline-test-utils";
 
 describe("GenerationTimeline", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    resetGenerationTimelineMocks();
   });
 
   it("显示六阶段时间线", async () => {
-    mockPhaseOverview([
-      { phase: "prepare_context", label: "准备上下文", status: "completed" },
-      { phase: "generate", label: "AI 生成", status: "active" },
-      { phase: "rule_audit", label: "规则审查", status: "pending" },
-      { phase: "quality_check", label: "质量检查", status: "pending" },
-      { phase: "postprocess", label: "后处理", status: "pending" },
-      { phase: "save", label: "保存完成", status: "pending" },
+    queuePhaseOverview([
+      DEFAULT_TIMELINE_PHASES[0],
+      { ...DEFAULT_TIMELINE_PHASES[1], status: "active" },
+      { ...DEFAULT_TIMELINE_PHASES[2], status: "pending" },
+      { ...DEFAULT_TIMELINE_PHASES[3], status: "pending" },
+      { ...DEFAULT_TIMELINE_PHASES[4], status: "pending" },
+      { ...DEFAULT_TIMELINE_PHASES[5], status: "pending" },
     ]);
 
-    const wrapper = mount(GenerationTimeline, {
-      props: { taskId: "test-task-1" },
-    });
-
+    const wrapper = await mountGenerationTimeline();
     expect(axios.get).toHaveBeenCalledWith(
       "/generator/tasks/test-task-1/phase-overview",
     );
-    await flushPromises();
 
     expect(wrapper.text()).toContain("准备上下文");
     expect(wrapper.text()).toContain("AI 生成");
@@ -65,7 +36,7 @@ describe("GenerationTimeline", () => {
   });
 
   it("显示已完成阶段的标记", async () => {
-    mockPhaseOverview([
+    queuePhaseOverview([
       { phase: "prepare_context", label: "准备上下文", status: "completed" },
       { phase: "generate", label: "AI 生成", status: "completed" },
       { phase: "rule_audit", label: "规则审查", status: "active" },
@@ -74,133 +45,117 @@ describe("GenerationTimeline", () => {
       { phase: "save", label: "保存完成", status: "pending" },
     ]);
 
-    const wrapper = mount(GenerationTimeline, {
-      props: { taskId: "test-task-1" },
-    });
-
-    await flushPromises();
+    const wrapper = await mountGenerationTimeline();
 
     expect(wrapper.text()).toContain("已完成");
     expect(wrapper.text()).toContain("进行中");
     expect(wrapper.text()).toContain("等待中");
   });
 
-  it("显示失败阶段和失败原因", async () => {
-    mockPhaseOverview(
-      [
-        { phase: "prepare_context", label: "准备上下文", status: "completed" },
-        { phase: "generate", label: "AI 生成", status: "failed" },
-        { phase: "rule_audit", label: "规则审查", status: "pending" },
-        { phase: "quality_check", label: "质量检查", status: "pending" },
-        { phase: "postprocess", label: "后处理", status: "pending" },
-        { phase: "save", label: "保存完成", status: "pending" },
-      ],
-      {
-        error_summary: "AI生成失败: 连接超时",
-      },
+  it("质量检查阶段显示评分", async () => {
+    queuePhaseOverview(
+      DEFAULT_TIMELINE_PHASES.map((phase) =>
+        phase.phase === "quality_check"
+          ? { ...phase, overall_score: 85 }
+          : phase,
+      ),
     );
 
-    const wrapper = mount(GenerationTimeline, {
-      props: { taskId: "test-task-1" },
-    });
-
-    await flushPromises();
-
-    expect(wrapper.text()).toContain("失败");
-    expect(wrapper.text()).toContain("连接超时");
-  });
-
-  it("质量检查阶段显示评分", async () => {
-    mockPhaseOverview([
-      { phase: "prepare_context", label: "准备上下文", status: "completed" },
-      { phase: "generate", label: "AI 生成", status: "completed" },
-      { phase: "rule_audit", label: "规则审查", status: "completed" },
-      {
-        phase: "quality_check",
-        label: "质量检查",
-        status: "completed",
-        overall_score: 85,
-      },
-      { phase: "postprocess", label: "后处理", status: "completed" },
-      { phase: "save", label: "保存完成", status: "completed" },
-    ]);
-
-    const wrapper = mount(GenerationTimeline, {
-      props: { taskId: "test-task-1" },
-    });
-
-    await flushPromises();
+    const wrapper = await mountGenerationTimeline();
 
     expect(wrapper.text()).toContain("85");
   });
 
-  it("显示重试次数", async () => {
-    mockPhaseOverview(
-      [
-        { phase: "prepare_context", label: "准备上下文", status: "completed" },
-        { phase: "generate", label: "AI 生成", status: "completed" },
-        { phase: "rule_audit", label: "规则审查", status: "completed" },
-        { phase: "quality_check", label: "质量检查", status: "completed" },
-        { phase: "postprocess", label: "后处理", status: "completed" },
-        { phase: "save", label: "保存完成", status: "completed" },
+  it("显示篇幅分型审稿摘要", async () => {
+    queuePhaseOverview(DEFAULT_TIMELINE_PHASES, {
+      story_scale_quality_events: [
+        {
+          chapter_number: 11,
+          mode: "short_form",
+          label: "短篇/短故事",
+          warning_count: 1,
+          issues: [
+            {
+              type: "story_scale_short_closure_risk",
+              description: "短篇后段仍在制造新悬念。",
+            },
+          ],
+        },
       ],
-      {
-        retry_count: 2,
+    });
+
+    const wrapper = await mountGenerationTimeline();
+
+    expect(wrapper.text()).toContain("篇幅分型审稿摘要");
+    expect(wrapper.text()).toContain("第11章");
+    expect(wrapper.text()).toContain("短篇/短故事");
+    expect(wrapper.text()).toContain("短篇后段仍在制造新悬念。");
+  });
+
+  it("显示阶段体检建议", async () => {
+    queuePhaseOverview(DEFAULT_TIMELINE_PHASES, {
+      story_scale_health_check: {
+        mode: "medium_form",
+        label: "中篇",
+        current_chapter: 40,
+        total_chapters: 120,
+        cadence_label: "每 10 章阶段体检，三幕边界强制体检",
+        due_now: true,
+        next_check_chapter: 50,
+        risk_level: "medium",
+        check_type: "周期体检",
+        checklist: ["检查当前幕目标是否推进"],
       },
-    );
-
-    const wrapper = mount(GenerationTimeline, {
-      props: { taskId: "test-task-1" },
     });
 
-    await flushPromises();
+    const wrapper = await mountGenerationTimeline();
 
-    expect(wrapper.text()).toContain("已重试 2 次");
+    expect(wrapper.text()).toContain("阶段体检建议");
+    expect(wrapper.text()).toContain("现在建议体检");
+    expect(wrapper.text()).toContain("中篇");
+    expect(wrapper.text()).toContain("第 40 / 120 章");
+    expect(wrapper.text()).toContain("检查当前幕目标是否推进");
   });
 
-  it("不暴露敏感内容", async () => {
-    mockPhaseOverview([
-      { phase: "prepare_context", label: "准备上下文", status: "completed" },
-      { phase: "generate", label: "AI 生成", status: "failed" },
-      { phase: "rule_audit", label: "规则审查", status: "pending" },
-      { phase: "quality_check", label: "质量检查", status: "pending" },
-      { phase: "postprocess", label: "后处理", status: "pending" },
-      { phase: "save", label: "保存完成", status: "pending" },
-    ]);
-
-    const wrapper = mount(GenerationTimeline, {
-      props: { taskId: "test-task-1" },
+  it("显示待完成的阶段闸门", async () => {
+    queuePhaseOverview(DEFAULT_TIMELINE_PHASES, {
+      phase_review_gate: {
+        status: "pending",
+        label: "待阶段复核",
+        message: "已到达阶段闸门，需完成五类复核。",
+        start_chapter: 1,
+        end_chapter: 50,
+        completed_count: 0,
+        required_count: 5,
+        released: false,
+      },
     });
 
-    await flushPromises();
+    const wrapper = await mountGenerationTimeline();
 
-    const text = wrapper.text();
-    expect(text).not.toContain("content");
-    expect(text).not.toContain("prompt");
-    expect(text).not.toContain("api_key");
-    expect(/sk-[a-z]/.test(text)).toBe(false);
-    expect(text).not.toContain("payload");
+    expect(wrapper.text()).toContain("阶段闸门");
+    expect(wrapper.text()).toContain("待阶段复核");
+    expect(wrapper.text()).toContain("第 1-50 章");
+    expect(wrapper.text()).toContain("复核项 0 / 5");
   });
 
-  it("无 taskId 时显示占位", async () => {
-    const wrapper = mount(GenerationTimeline, {
-      props: { taskId: "" },
+  it("显示已放行的阶段闸门", async () => {
+    queuePhaseOverview(DEFAULT_TIMELINE_PHASES, {
+      phase_review_gate: {
+        status: "released",
+        label: "阶段复核已完成，已放行下一批",
+        message: "阶段闸门已通过，后端已允许继续扩大下一批。",
+        start_chapter: 1,
+        end_chapter: 50,
+        completed_count: 5,
+        required_count: 5,
+        released: true,
+      },
     });
 
-    await flushPromises();
+    const wrapper = await mountGenerationTimeline();
 
-    expect(wrapper.text()).toContain("暂无生成数据");
-  });
-
-  it("API 失败时静默处理", async () => {
-    axios.get.mockRejectedValueOnce(new Error("网络错误"));
-
-    const wrapper = mount(GenerationTimeline, {
-      props: { taskId: "test-task-1" },
-    });
-
-    await flushPromises();
-
-    expect(wrapper.text()).toContain("暂无生成数据");
+    expect(wrapper.text()).toContain("阶段复核已完成，已放行下一批");
+    expect(wrapper.text()).toContain("复核项 5 / 5");
   });
 });

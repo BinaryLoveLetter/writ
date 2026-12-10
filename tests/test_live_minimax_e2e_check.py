@@ -68,6 +68,8 @@ def test_live_drill_dry_run_writes_stats_only_report(tmp_path):
         report_output=str(report),
         dry_run=True,
         chapter_timeout_seconds=1200,
+        long_serial_mode=True,
+        skip_health_check=True,
     )
 
     result = runner.run()
@@ -78,9 +80,13 @@ def test_live_drill_dry_run_writes_stats_only_report(tmp_path):
     assert result["content_included"] is False
     assert result["token_budget"]["estimated_total_tokens"] == 15600
     assert result["chapter_timeout_seconds"] == 1200
+    assert result["long_serial_mode"] is True
+    assert result["skip_health_check"] is True
     assert result["wait_timeout_seconds"] == 1500
     assert result["breakpoint_chapters"] == [1, 3]
     assert payload["chapter_timeout_seconds"] == 1200
+    assert payload["long_serial_mode"] is True
+    assert payload["skip_health_check"] is True
     assert payload["wait_timeout_seconds"] == 1500
     assert payload["export_formats"] == ["json", "txt"]
     assert payload["report_sections"]["provider_latency"]["status"] == "planned"
@@ -286,6 +292,7 @@ def test_live_drill_start_generation_sends_chapter_timeout(monkeypatch):
         3,
         1000,
         chapter_timeout_seconds=1200,
+        long_serial_mode=True,
     )
     runner.novel_id = "novel-timeout"
     captured = {}
@@ -304,6 +311,7 @@ def test_live_drill_start_generation_sends_chapter_timeout(monkeypatch):
     assert captured["method"] == "POST"
     assert captured["path"] == "/generator/start"
     assert captured["data"]["chapter_timeout_seconds"] == 1200
+    assert captured["data"]["long_serial_mode"] is True
 
 
 def test_live_drill_publish_readiness_uses_backend_api(monkeypatch):

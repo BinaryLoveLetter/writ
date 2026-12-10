@@ -4,6 +4,8 @@
 # ========================================================================
 
 from ._genres import GENRE_RULES, GENRE_KEYWORDS
+from web.api.services.observation_case_outline import build_observation_case_outline_preset
+from web.api.services.observation_concept_cards import DEFAULT_OBSERVATION_CONCEPT_CARDS
 
 WORLD_SETTING_TEMPLATES = {
     "玄幻": {
@@ -53,6 +55,12 @@ WORLD_SETTING_TEMPLATES = {
         "template": "被选中者进入无限副本世界，每个副本都有独特规则。通关获得奖励，失败意味着死亡。副本之间有隐藏的主线，而主神的真正目的无人知晓。",
         "power_system": "副本积分/技能等级/道具等级/通关评价",
         "key_elements": ["副本", "规则", "积分", "技能", "道具", "队友", "主神", "隐藏主线"]
+    },
+    "纪实": {
+        "label": "现实人间纪实",
+        "template": "现实人间，无超自然力量。市井、家庭、职场、婚恋、校园，皆是人性道场。上帝视角俯瞰众生，不评判不结论，只记录。男女对半，千人千面，混沌无善恶，万物必有双刃。",
+        "power_system": "无",
+        "key_elements": ["市井", "家庭", "职场", "婚恋", "校园", "人性原型", "生命周期", "双刃"]
     }
 }
 
@@ -92,6 +100,18 @@ WRITING_STYLE_PRESETS = {
         "description": "逻辑严密，细节真实，适合都市/科幻/悬疑",
         "features": ["逻辑严密", "细节真实", "专业性强", "人物立体", "因果清晰"],
         "prompt_modifiers": "逻辑必须严密，细节要真实可信。专业领域要有干货，不能外行。人物行为要有充分动机，因果关系要清晰。不要为了爽而牺牲逻辑。"
+    },
+    "纪实白描": {
+        "label": "纪实白描文体（正文）",
+        "description": "生活化现实质感案例，普通人处境，无滤镜不文艺不讲理只记录",
+        "features": ["生活化白描", "现实质感", "无滤镜", "不文艺", "不讲理", "只记录", "上帝视角"],
+        "prompt_modifiers": "正文必须保持生活化现实质感，写普通人的处境、动作、关系和沉默。无滤镜，不文艺化，不讲理不说教，只记录不结论。用白描手法，细节真实具体，对话生活化。上帝视角俯瞰，不评判任何人。禁止抒情议论，禁止道德结论。没有来源支撑时，不把现实原型合成案例宣称为可核验真事。"
+    },
+    "万物拟人暗喻": {
+        "label": "万物拟人暗喻文体（结尾）",
+        "description": "无一字写人，万物拟人，冷感留白，暗讽混沌，升维收尾",
+        "features": ["无一字写人", "万物拟人", "冷感留白", "暗讽混沌", "升维收尾"],
+        "prompt_modifiers": "结尾段落必须无一字写人，用万物拟人暗喻收束。冷感留白，不点破不解释。暗讽混沌无善恶，升维到生命哲学层面。例如：写一片落叶、一盏路灯、一阵风，暗喻人性。禁止直接写人物动作心理，禁止抒情议论。"
     }
 }
 
@@ -193,6 +213,62 @@ CHARACTER_TEMPLATES = {
             "speech_habits": "言辞犀利但关心时很温柔",
             "speech_examples": "别自作多情。/ 你...小心点。"
         }
+    },
+    "守心者": {
+        "label": "守心者（纪实·沈砚原型）",
+        "role": "protagonist",
+        "template": {
+            "personality": "看透黑暗不堕落，知世故而自持，冷眼旁观却不冷漠",
+            "background": "历经人性混沌，目睹众人沉沦，自身始终守着一条线",
+            "surface_goal": "在浊世中清醒地活",
+            "stage_goal": "不成为自己曾鄙视的人",
+            "deep_obsession": "终身遗憾——曾错过一个纯粹的人",
+            "arc_type": "旁观→动摇→坚守→遗憾→清醒",
+            "speech_habits": "话少，点到为止，偶有冷幽默",
+            "speech_examples": "看明白了，也就这样。/ 谁都不是坏人，谁也都不干净。"
+        }
+    },
+    "纵欲者": {
+        "label": "纵欲者（纪实·陆驰原型）",
+        "role": "supporting",
+        "template": {
+            "personality": "年少贫瘠压抑，成年暴发补偿，外表光鲜内心空洞",
+            "background": "出身寒微，靠手段翻身，得世俗繁华后疯狂补偿年少的缺失",
+            "surface_goal": "把年少没得到的全部拿回来",
+            "stage_goal": "用资源买断温柔、掌控感、新鲜感",
+            "deep_obsession": "治愈或报复年少的自己——永远填不满",
+            "arc_type": "贫瘠→暴发→纵欲→空洞→孤独",
+            "speech_habits": "语气张扬，喜用命令式，酒后话多",
+            "speech_examples": "我以前吃过的苦，现在十倍还回来。/ 钱能解决的事都不叫事。"
+        }
+    },
+    "纯白献祭者": {
+        "label": "纯白献祭者（纪实·薇薇原型）",
+        "role": "supporting",
+        "template": {
+            "personality": "人间极致纯粹，全盘信任，易碎，被消耗后终身封心",
+            "background": "少年时毫无保留地付出真心，被辜负后定格在那一刻",
+            "surface_goal": "把真心交给值得的人",
+            "stage_goal": "守住那份纯粹不染浊",
+            "deep_obsession": "少年那份纯白——成了终身解不开的结",
+            "arc_type": "纯粹→全盘信任→被消耗→封心→定格",
+            "speech_habits": "话轻且少，曾爱笑后来不再笑",
+            "speech_examples": "我那时候真的信。/ 后来就不信了。"
+        }
+    },
+    "黑化现实者": {
+        "label": "黑化现实者（纪实·苏敛原型）",
+        "role": "supporting",
+        "template": {
+            "personality": "曾赤诚被伤透，后温柔有度、利己自保、通透寒凉",
+            "background": "年少也曾真心，被辜负后学会算计，如今不再赌真心",
+            "surface_goal": "体面地活着，不被任何人拖累",
+            "stage_goal": "把感情的价码算清楚，不再吃亏",
+            "deep_obsession": "绝不重蹈赤诚的覆辙——哪怕代价是孤独",
+            "arc_type": "赤诚→被伤→觉醒→利己→寒凉",
+            "speech_habits": "语气温柔但话里有话，从不说满",
+            "speech_examples": "我对你好，是因为值得。/ 别误会，我只是习惯了。"
+        }
     }
 }
 
@@ -235,6 +311,19 @@ PLOT_STRUCTURE_TEMPLATES = {
             {"phase": "第三圈", "range": "50-75%", "description": "区域级困境→突破→发现终极真相"},
             {"phase": "终极圈", "range": "75-100%", "description": "世界级困境→终极突破→新秩序建立"}
         ]
+    },
+    "七卷编年": {
+        "label": "七卷编年式（纪实）",
+        "description": "按人生全周期分七卷，每卷独立主题，上帝视角俯瞰众生",
+        "structure": [
+            {"phase": "卷一·稚隅", "range": "6-12岁", "description": "人性本源：自私攀比占有嫉妒排他的原型萌芽"},
+            {"phase": "卷二·青碎", "range": "13-18岁", "description": "纯白崩塌期：最真诚最易碎最不可逆变形"},
+            {"phase": "卷三·歧路", "range": "18-22岁", "description": "人性彻底分流：守纯良/学现实/走捷径"},
+            {"phase": "卷四·入浊", "range": "22-26岁", "description": "入世见众生：天真死亡，看懂交易与价码"},
+            {"phase": "卷五·偿荒", "range": "26-35岁", "description": "人生补偿期：年少贫瘠成年反噬式补偿"},
+            {"phase": "卷六·钝锋", "range": "35-60岁", "description": "代价兑现期：所有选择的对价现世兑现"},
+            {"phase": "卷七·归寂", "range": "60岁至终老", "description": "万物归零：众生皆刃众生皆憾"}
+        ]
     }
 }
 
@@ -264,6 +353,66 @@ VOLUME_STRUCTURE_PRESETS = {
         {"volume_number": 5, "title": "天道之争", "start_chapter": 121, "end_chapter": 150, "outline": "天道法则+逆天改命"},
         {"volume_number": 6, "title": "诸天万界", "start_chapter": 151, "end_chapter": 180, "outline": "跨界征战+终极真相"},
         {"volume_number": 7, "title": "万古神帝", "start_chapter": 181, "end_chapter": 200, "outline": "终极对决+永恒传说"}
+    ],
+    "纪实七卷本": [
+        {"volume_number": 1, "title": "稚隅", "start_chapter": 1, "end_chapter": 10, "outline": "6-12岁·人性本源",
+         "core_positioning": "没有坏孩子，只有天生自私、攀比、占有、嫉妒、排他的人性原型。善恶未成型，混沌已扎根。",
+         "story_types": "孩童攀比、小团体排挤、隐性心机；争抢、嫉妒、讨好型人格萌芽；童年缺爱/溺爱导致的性格底色定型",
+         "volume_theme": "所有人性黑暗，从幼年早已预埋种子。"},
+        {"volume_number": 2, "title": "青碎", "start_chapter": 11, "end_chapter": 20, "outline": "13-18岁·纯白崩塌期",
+         "core_positioning": "人生最干净、最真诚、最无杂质的年纪，也是最容易被辜负、最容易碎、一生不可逆变形的年纪。",
+         "story_types": "女生纯白付出、全盘信任、被消耗后终身封心；男生年少无知、肆意辜负、后知后觉终身愧疚；青春双向真心、双向遗憾、双向破碎；早熟利己少年掠夺青涩真心",
+         "volume_theme": "少年赤诚最廉价，也最珍贵。青春的裂痕，会带一辈子。"},
+        {"volume_number": 3, "title": "歧路", "start_chapter": 21, "end_chapter": 30, "outline": "18-22岁·人性彻底分流",
+         "core_positioning": "大学、青年前期，人生第一次阶层、三观、人格彻底分叉。有人守纯良，有人学现实，有人开始走捷径。",
+         "story_types": "男生：自卑、虚荣、浮躁、内卷、躺平、价值观偏移；女生：恋爱脑觉醒、开始慕利、开始自保、不再赌真心；同龄人之间的隐形阶层差距、心态差距",
+         "volume_theme": "人生后半程的善恶与取舍，在这里悄悄定局。"},
+        {"volume_number": 4, "title": "入浊", "start_chapter": 31, "end_chapter": 40, "outline": "22-26岁·入世见众生",
+         "core_positioning": "踏入社会，天真彻底死亡。看懂交易、看懂资源、看懂温柔有价、看懂真心无用。",
+         "story_types": "男性：有钱即选择权、青春掠夺、新鲜感利己；女性：受过伤不再共苦、温柔商业化、择优而栖；婚恋真相、阶层差距、青春买卖、世俗枷锁；老实人被辜负、利己者享红利",
+         "volume_theme": "社会不教人变坏，只是让人露出本来的混沌。"},
+        {"volume_number": 5, "title": "偿荒", "start_chapter": 41, "end_chapter": 50, "outline": "26-35岁·人生补偿期",
+         "core_positioning": "全书最黑暗、最核心、最真实的一卷。年少所有贫瘠、自卑、缺爱、没钱、没选择权，成年全部反噬式补偿。",
+         "story_types": "男性暴富补偿：奢靡、温柔买断、掌控欲爆发、内心空洞；女性成熟补偿：不再吃苦、极致现实、情绪利己、拒绝清贫；真心者终身遗憾、利己者短期圆满；完整人性闭环：受害者变加害者",
+         "volume_theme": "人成年后的所有极端，都是在治愈或报复年少的自己。"},
+        {"volume_number": 6, "title": "钝锋", "start_chapter": 51, "end_chapter": 60, "outline": "35-60岁·代价兑现期",
+         "core_positioning": "人到中年，所有选择的对价全部现世兑现。利刃磨钝、欲望退烧、浮华见底、好坏终有报。",
+         "story_types": "年少纵欲者：中年孤独、无真心、空有财富；年少算计者：一生权衡、从未热烈活过；年少真诚者：安稳但满是遗憾；男女晚年双向的空寂与悔恨",
+         "volume_theme": "人生没有输赢，只有「得失对应」。"},
+        {"volume_number": 7, "title": "归寂", "start_chapter": 61, "end_chapter": 70, "outline": "60岁至终老·万物归零",
+         "core_positioning": "所有虚荣、欲望、算计、补偿、爱恨，尽数归尘。上帝视角终极回望：众生皆刃，众生皆憾。",
+         "story_types": "各式老人晚年独白、一生复盘；平凡者、成功者、纵欲者、守心者、现实者的终局对照",
+         "volume_theme": "人间无满分，万物皆双刃，众生尽混沌。"}
+    ],
+    "持刃观生观察录(210篇)": [
+        {"volume_number": 1, "title": "稚隅", "start_chapter": 1, "end_chapter": 30, "outline": "6-12岁·行为初形期",
+         "core_positioning": "本能、占有、模仿、排斥尚未被社会语言完全修饰，童年里最早显形的是注意力争夺和安全感排序。",
+         "story_types": "孩童攀比、小团体排挤、偏爱与忽视、误会与解释权缺失、讨好和说谎的萌芽",
+         "volume_theme": "童年不是平等竞争的乐园，而是人性原型第一次露出边缘。"},
+        {"volume_number": 2, "title": "青碎", "start_chapter": 31, "end_chapter": 60, "outline": "13-18岁·情感初裂期",
+         "core_positioning": "纯真、投入、误判、破裂集中发生，少年人的真心常常在还不会表达时就被消耗。",
+         "story_types": "初恋误判、冷处理、消失式告别、被敷衍的纪念日、朋友规训认真者、爱过却未被承认",
+         "volume_theme": "青春的裂痕经常没有戏剧化结尾，只是在某个下午安静形成。"},
+        {"volume_number": 3, "title": "歧路", "start_chapter": 61, "end_chapter": 90, "outline": "18-22岁·分流期",
+         "core_positioning": "学校与社会的边界打开，同龄人第一次明显分层，理想、人脉、条件和机会开始重排关系。",
+         "story_types": "同学陌生化、赚钱与迷茫、未来规划差异、关系工具化萌芽、提前进入社会与仍未毕业的错位",
+         "volume_theme": "青年期的分开通常没有告别，只是未来不再重合。"},
+        {"volume_number": 4, "title": "入浊", "start_chapter": 91, "end_chapter": 120, "outline": "22-26岁·现实接入期",
+         "core_positioning": "第一份工作、城市房租、工资、条件和稳定性进入关系内部，天真开始向现实缴税。",
+         "story_types": "工作压过浪漫、感情成本化、择偶条件显形、低价值关系被拒绝、社交工具化、城市改变人",
+         "volume_theme": "成年世界不是突然变坏，而是开始要求每个人为选择标价。"},
+        {"volume_number": 5, "title": "偿荒", "start_chapter": 121, "end_chapter": 150, "outline": "26-35岁·补偿期",
+         "core_positioning": "年少缺失在成年后反弹，金钱、选择权、安全感、欲望和空虚共同放大人的复杂性。",
+         "story_types": "暴富补偿、成熟后拒绝将就、旧关系清理、情绪消费、信任变贵、快乐变短、成功后的不稳定",
+         "volume_theme": "人成年后的很多极端，都是在治愈或报复年少的自己。"},
+        {"volume_number": 6, "title": "钝锋", "start_chapter": 151, "end_chapter": 180, "outline": "35-60岁·稳定收敛期",
+         "core_positioning": "锋利欲望逐渐变钝，家庭、身体、责任、财务和旧选择开始集中显现代价。",
+         "story_types": "中年收缩、婚姻惯性、事业天花板、亲子投射、健康警讯、旧情回望、得失对应",
+         "volume_theme": "中年不是答案出现，而是早年选择开始变成生活本身。"},
+        {"volume_number": 7, "title": "归寂", "start_chapter": 181, "end_chapter": 210, "outline": "60岁以上·终局期",
+         "core_positioning": "欲望、虚荣、爱恨和算计退潮，晚年的回望不负责给人生打分，只呈现清算后的空处。",
+         "story_types": "老人独白、家庭疏离、旧物回声、成败失重、悔恨与释然、无人继承的秘密、临终前的沉默",
+         "volume_theme": "人间无满分，万物皆双刃，最后留下的常常不是输赢。"}
     ]
 }
 
@@ -291,6 +440,14 @@ THRILL_DENSITY_PRESETS = {
         "conflict_density": "building",
         "upgrade_speed": "slow",
         "prompt_modifiers": "慢热型节奏，每7-8章一个大爽点，但铺垫充分，爆发更震撼。前期注重世界观和角色塑造，后期爽感集中爆发。升级要慢但每次都是质的飞跃。"
+    },
+    "纪实舒缓": {
+        "label": "纪实舒缓节奏",
+        "description": "案例铺陈→冲突浮现→人性显形→留白，节奏舒缓",
+        "thrill_interval": 0,
+        "conflict_density": "building",
+        "upgrade_speed": "slow",
+        "prompt_modifiers": "纪实模式不按商业连载刺激点轮换，按案例铺陈→冲突浮现→人性显形→卷主旨回响→万物拟人暗喻结尾推进。节奏舒缓，案例之间留呼吸感。重点追求人性共鸣、观察余味与克制留白。"
     }
 }
 
@@ -320,6 +477,15 @@ QUALITY_THRESHOLD_PRESETS = {
         "min_coherence": 65,
         "min_consistency": 65,
         "auto_retry_threshold": 75,
+        "enable_self_check": True
+    },
+    "纪实严格": {
+        "label": "纪实严格模式",
+        "description": "纪实模式专用，重点拦截文艺化、说教、AI痕迹词、结尾未拟人暗喻",
+        "min_overall_score": 70,
+        "min_coherence": 60,
+        "min_consistency": 60,
+        "auto_retry_threshold": 70,
         "enable_self_check": True
     }
 }
@@ -354,7 +520,10 @@ def get_all_presets():
                            for k, v in PLOT_STRUCTURE_TEMPLATES.items()},
         "volume_presets": {k: [{"volume_number": v["volume_number"], "title": v["title"],
                                 "start_chapter": v["start_chapter"], "end_chapter": v["end_chapter"],
-                                "outline": v["outline"]}
+                                "outline": v["outline"],
+                                "core_positioning": v.get("core_positioning", ""),
+                                "story_types": v.get("story_types", ""),
+                                "volume_theme": v.get("volume_theme", "")}
                                for v in vals]
                           for k, vals in VOLUME_STRUCTURE_PRESETS.items()},
         "thrill_density": {k: {"label": v["label"], "description": v["description"],
@@ -367,9 +536,11 @@ def get_all_presets():
                                    "min_coherence": v["min_coherence"],
                                    "min_consistency": v["min_consistency"]}
                               for k, v in QUALITY_THRESHOLD_PRESETS.items()},
-        "export_formats": {k: {"label": v["label"], "description": v["description"]}
+            "export_formats": {k: {"label": v["label"], "description": v["description"]}
                           for k, v in EXPORT_FORMATS.items()},
-        "scale_presets": _get_scale_presets()
+        "scale_presets": _get_scale_presets(),
+        "observation_case_outlines": build_observation_case_outline_preset(),
+        "observation_concept_cards": DEFAULT_OBSERVATION_CONCEPT_CARDS,
     }
 
 

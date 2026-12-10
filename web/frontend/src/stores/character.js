@@ -1,5 +1,6 @@
 import { defineStore } from "pinia";
 import axios from "../utils/axios";
+import { charactersFromResponse } from "../utils/charactersPage";
 
 export const useCharacterStore = defineStore("character", {
   state: () => ({
@@ -19,7 +20,7 @@ export const useCharacterStore = defineStore("character", {
         const params = {};
         if (novelId) params.novel_id = novelId;
         const res = await axios.get("/characters/", { params });
-        this.characters = res.data.data || res.data || [];
+        this.characters = charactersFromResponse(res.data);
         return this.characters;
       } finally {
         this.loading = false;

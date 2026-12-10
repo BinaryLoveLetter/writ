@@ -9,6 +9,7 @@ import logging
 import json
 import re
 import uuid
+import inspect
 
 from web.api.services.novel_generator import GenerationConfig, NovelScale, SCALE_PRESETS, VolumeConfig
 from web.api.services.task_manager import task_manager
@@ -16,7 +17,10 @@ from web.api.services.generation_batch_store import (
     BATCH_TERMINAL_STATUSES,
     GenerationBatchStore,
 )
-from web.api.services.generation_batch_executor import get_batch_executor
+from web.api.services.generation_batch_executor import (
+    BatchRetryBlocked,
+    get_batch_executor,
+)
 from web.api.services.generation_task_store import redact_sensitive_text
 from web.api.services.quality_prompts import (
     get_genre_rules_block, OUTLINE_GENERATION_PROMPT,
@@ -29,6 +33,18 @@ from web.database import fetch_one, fetch_all, execute_query, get_connection, tr
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["小说生成"])
+
+
+async def _start_generation_task(config: GenerationConfig, *, start_chapter: int) -> str:
+    start_fn = task_manager.start_full_novel_generation
+    parameters = inspect.signature(start_fn).parameters
+    accepts_start_chapter = "start_chapter" in parameters or any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    )
+    if accepts_start_chapter:
+        return await start_fn(config, start_chapter=start_chapter)
+    return await start_fn(config)
 
 
 def _build_customization_blocks(novel: dict, characters: list, plot_structure: str = '', thrill_density: str = '', custom_rules_override: str = None) -> tuple:
@@ -85,20 +101,29 @@ class VolumeRequest(BaseModel):
     outline: str = ""
     start_chapter: int = 0
     end_chapter: int = 0
+    # 纪实七卷本支撑：卷级结构化设定（网文卷默认空，不影响原逻辑）
+    core_positioning: str = ""
+    story_types: str = ""
+    volume_theme: str = ""
 
 
 class SaveOutlineRequest(BaseModel):
     novel_id: str
     outline_text: str
+    expected_chapters: Optional[int] = None
+    allow_weak_outline: bool = False
 
 
 class StartGenerationRequest(BaseModel):
     novel_id: str
+    start_chapter: int = 1
     total_chapters: int = 50
     chapter_length: int = 3000
     creativity: float = 0.7
     max_concurrent: int = 3
     enable_quality_check: bool = True
+    strict_publish_gate: bool = False
+    long_serial_mode: bool = False
     auto_retry: bool = True
     max_retries: int = 2
     api_rate_limit: int = 10
@@ -109,6 +134,10 @@ class StartGenerationRequest(BaseModel):
     enable_volume_summary: bool = True
     checkpoint_interval: int = 5
     chapter_timeout_seconds: int = 600
+
+
+class PhaseReviewCompletionRequest(BaseModel):
+    completed_item_ids: Optional[List[str]] = None
 
 
 @router.get("/presets")
@@ -127,14 +156,20 @@ async def start_full_novel_generation(request: StartGenerationRequest):
     
     - **novel_id**: 小说ID
     - **scale**: 规模预设（short_story/novella/novel/long_novel/epic）
-    - **total_chapters**: 总章节数（1-1000）
+    - **start_chapter**: 起始章节（默认 1，用于分段试跑）
+    - **total_chapters**: 终止章节/总章节边界（普通模式 1-1000，长篇模式 1-5000）
     - **chapter_length**: 每章字数（1000-10000）
     - **sequential_generation**: 是否顺序生成（长篇推荐）
     - **volumes**: 卷/篇结构（可选）
     """
     try:
-        if request.total_chapters < 1 or request.total_chapters > 1000:
-            raise HTTPException(status_code=400, detail="章节数必须在1-1000之间")
+        from web.api.services.chapter_context_pack import max_total_chapters
+
+        max_chapters = max_total_chapters(long_serial_mode=request.long_serial_mode)
+        if request.total_chapters < 1 or request.total_chapters > max_chapters:
+            raise HTTPException(status_code=400, detail=f"章节数必须在1-{max_chapters}之间")
+        if request.start_chapter < 1 or request.start_chapter > request.total_chapters:
+            raise HTTPException(status_code=400, detail="起始章节必须在1到总章节数之间")
         
         if request.chapter_length < 1000 or request.chapter_length > 10000:
             raise HTTPException(status_code=400, detail="每章字数必须在1000-10000之间")
@@ -157,7 +192,10 @@ async def start_full_novel_generation(request: StartGenerationRequest):
                     title=v.title,
                     outline=v.outline,
                     start_chapter=v.start_chapter,
-                    end_chapter=v.end_chapter
+                    end_chapter=v.end_chapter,
+                    core_positioning=v.core_positioning,
+                    story_types=v.story_types,
+                    volume_theme=v.volume_theme
                 )
                 for v in request.volumes
             ]
@@ -165,6 +203,8 @@ async def start_full_novel_generation(request: StartGenerationRequest):
         sequential = request.sequential_generation
         if sequential is None:
             sequential = request.total_chapters > 50 or (scale is not None and scale in [NovelScale.LONG_NOVEL, NovelScale.EPIC])
+        if request.long_serial_mode:
+            sequential = True
         
         config = GenerationConfig(
             novel_id=request.novel_id,
@@ -173,6 +213,8 @@ async def start_full_novel_generation(request: StartGenerationRequest):
             creativity=request.creativity,
             max_concurrent=request.max_concurrent,
             enable_quality_check=request.enable_quality_check,
+            strict_publish_gate=request.strict_publish_gate,
+            long_serial_mode=request.long_serial_mode,
             auto_retry=request.auto_retry,
             max_retries=request.max_retries,
             api_rate_limit=request.api_rate_limit,
@@ -182,10 +224,13 @@ async def start_full_novel_generation(request: StartGenerationRequest):
             context_window=request.context_window,
             enable_volume_summary=request.enable_volume_summary,
             checkpoint_interval=request.checkpoint_interval,
-            chapter_timeout_seconds=request.chapter_timeout_seconds
+            chapter_timeout_seconds=request.chapter_timeout_seconds,
         )
         
-        task_id = await task_manager.start_full_novel_generation(config)
+        task_id = await _start_generation_task(
+            config,
+            start_chapter=request.start_chapter,
+        )
         
         scale_label = SCALE_PRESETS.get(scale, {}).get('label', '自定义')
         estimated_hours = request.total_chapters * 3 / 60
@@ -196,6 +241,8 @@ async def start_full_novel_generation(request: StartGenerationRequest):
             "task_id": task_id,
             "message": f"已启动生成任务：{scale_label}，共{request.total_chapters}章",
             "scale": request.scale,
+            "start_chapter": request.start_chapter,
+            "end_chapter": request.total_chapters,
             "estimated_time": f"{estimated_hours:.1f}小时",
             "generation_mode": "分卷顺序" if volumes else ("顺序" if sequential else "并发")
         }
@@ -217,6 +264,79 @@ async def get_task_status(task_id: str):
         raise HTTPException(status_code=404, detail="任务不存在")
     
     return {"success": True, "data": status}
+
+
+@router.get("/batch-review/{task_id}")
+async def get_generation_batch_review(task_id: str):
+    """获取单个生成批次的 metadata-only 复盘摘要。"""
+    from web.api.services.generation_batch_review import build_generation_batch_review
+
+    status = await task_manager.get_task_status(task_id)
+    if not status:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    review = build_generation_batch_review(
+        task_id,
+        task_status=status,
+        task_store=task_manager._task_store,
+    )
+    return {"success": True, "data": review}
+
+
+@router.post("/batch-review/{task_id}/phase-review-complete")
+async def complete_generation_phase_review(task_id: str, request: PhaseReviewCompletionRequest):
+    """记录阶段复核清单完成结果，并返回刷新后的 metadata-only 复盘摘要。"""
+    from web.api.services.generation_batch_review import build_generation_batch_review
+
+    status = await task_manager.get_task_status(task_id)
+    if not status:
+        raise HTTPException(status_code=404, detail="任务不存在")
+
+    review = build_generation_batch_review(
+        task_id,
+        task_status=status,
+        task_store=task_manager._task_store,
+    )
+    checklist = review.get("phase_review_checklist") or {}
+    if not checklist.get("required"):
+        raise HTTPException(status_code=400, detail="当前批次不需要阶段复核")
+    if checklist.get("status") == "completed":
+        return {"success": True, "data": review}
+
+    required_ids = [
+        str(item.get("id"))
+        for item in checklist.get("items", [])
+        if item.get("required") is not False and item.get("id")
+    ]
+    completed_ids = sorted(set(request.completed_item_ids or []))
+    missing_ids = [item_id for item_id in required_ids if item_id not in completed_ids]
+    if missing_ids:
+        raise HTTPException(
+            status_code=400,
+            detail=f"阶段复核清单未完成：{', '.join(missing_ids)}",
+        )
+
+    task_manager._task_store.record_event(
+        task_id,
+        "phase_review_completed",
+        novel_id=review.get("novel_id") or status.get("novel_id"),
+        severity="info",
+        payload={
+            "start_chapter": review.get("range", {}).get("start_chapter"),
+            "end_chapter": review.get("range", {}).get("end_chapter"),
+            "completed_item_ids": completed_ids,
+            "completed_count": len(completed_ids),
+            "required_count": len(required_ids),
+            "content_included": False,
+            "llm_calls": False,
+            "secret_values_exposed": False,
+        },
+    )
+    refreshed = build_generation_batch_review(
+        task_id,
+        task_status=status,
+        task_store=task_manager._task_store,
+    )
+    return {"success": True, "data": refreshed}
 
 
 @router.post("/cancel/{task_id}")
@@ -463,6 +583,12 @@ async def generate_ai_outline(request: AIOutlineRequest):
             chapter_count=request.total_chapters,
             genre_rules_block=genre_rules
         )
+        from web.api.services.chapter_outline_quality import (
+            analyze_outline_text,
+            outline_generation_requirements,
+        )
+
+        prompt += "\n\n" + outline_generation_requirements()
         
         if structure_block or thrill_block or style_block or custom_block:
             prompt += "\n\n## 自定义配置（必须遵循）\n"
@@ -479,20 +605,27 @@ async def generate_ai_outline(request: AIOutlineRequest):
         
         if not outline_text:
             raise HTTPException(status_code=500, detail="AI大纲生成失败，返回为空")
+
+        outline_quality = analyze_outline_text(
+            outline_text,
+            novel_id=request.novel_id,
+            expected_chapters=request.total_chapters,
+        )["report"]
         
         return {
             "success": True,
             "data": {
                 "novel_id": request.novel_id,
                 "outline_text": outline_text,
+                "outline_quality": outline_quality,
                 "genre": genre,
                 "total_chapters": request.total_chapters,
                 "chapter_length": request.chapter_length,
                 "customization": {
-                    "plot_structure": plot_structure or "默认(三幕式)",
-                    "thrill_density": thrill_density or "默认(标准)",
-                    "writing_style": writing_style or "默认",
-                    "has_custom_rules": bool(custom_rules)
+                    "plot_structure": request.plot_structure or "默认(三幕式)",
+                    "thrill_density": request.thrill_density or "默认(标准)",
+                    "writing_style": novel.get("writing_style") or "默认",
+                    "has_custom_rules": bool(novel.get("custom_rules"))
                 }
             }
         }
@@ -510,23 +643,32 @@ async def save_ai_outline(request: SaveOutlineRequest):
     novel_id = request.novel_id
     outline_text = request.outline_text
     try:
-        chapters = re.findall(
-            r'第(\d+)章[：:]\s*(.+?)(?:\n|$)',
-            outline_text
+        from web.api.services.chapter_outline_quality import analyze_outline_text
+        from web.api.services.chapter_result_contract import save_chapter_plan_contract_sync
+
+        analysis = analyze_outline_text(
+            outline_text,
+            novel_id=novel_id,
+            expected_chapters=request.expected_chapters,
         )
-        
-        if not chapters:
-            chapters = re.findall(
-                r'(\d+)[.、]\s*(.+?)(?:\n|$)',
-                outline_text
+        sections = analysis["sections"]
+        outline_quality = analysis["report"]
+        if not outline_quality.get("passed") and not request.allow_weak_outline:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "大纲质量闸门阻断：逐章细纲缺少写前契约核心字段",
+                    "outline_quality": outline_quality,
+                },
             )
         
         saved = 0
         with transaction() as conn:
             cursor = conn.cursor()
-            for ch_num_str, ch_title in chapters:
-                ch_num = int(ch_num_str)
-                ch_title = ch_title.strip()[:100]
+            for section in sections:
+                ch_num = int(section["chapter_number"])
+                ch_title = str(section["title"]).strip()[:100]
+                ch_outline = str(section["outline"]).strip()
                 
                 cursor.execute(
                     "SELECT id FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
@@ -537,24 +679,35 @@ async def save_ai_outline(request: SaveOutlineRequest):
                 if existing:
                     cursor.execute(
                         "UPDATE chapter_outlines SET title = ?, outline = ? WHERE novel_id = ? AND chapter_number = ?",
-                        (ch_title, outline_text, novel_id, ch_num)
+                        (ch_title, ch_outline, novel_id, ch_num)
                     )
                 else:
                     outline_id = str(uuid.uuid4())
                     cursor.execute(
                         "INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline) VALUES (?, ?, ?, ?, ?)",
-                        (outline_id, novel_id, ch_num, ch_title, "")
+                        (outline_id, novel_id, ch_num, ch_title, ch_outline)
                     )
                 saved += 1
+
+        for section in sections:
+            save_chapter_plan_contract_sync(
+                novel_id=novel_id,
+                chapter_number=int(section["chapter_number"]),
+                title=str(section["title"]),
+                outline_text=str(section["outline"]),
+            )
         
         return {
             "success": True,
             "data": {
                 "saved_chapters": saved,
+                "outline_quality": outline_quality,
                 "message": f"已保存{saved}章大纲"
             }
         }
     
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"保存大纲失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="操作失败，请查看服务端日志")
@@ -958,7 +1111,12 @@ def _pipeline_self_check_action(novel_id: str | None) -> dict | None:
         return None
 
     summary = plan.get("summary") or {}
-    if not summary.get("needs_action"):
+    chapter_action_count = (
+        int(summary.get("missing_count") or 0)
+        + int(summary.get("invalid_count") or 0)
+        + int(summary.get("low_score_count") or 0)
+    )
+    if chapter_action_count <= 0:
         return None
 
     return {
@@ -1056,13 +1214,13 @@ async def one_click_generate(request: OneClickRequest, background_tasks: Backgro
             style_genre_map = {
                 "玄幻": "热血爽文", "仙侠": "唯美文艺", "都市": "沉稳厚黑",
                 "悬疑": "硬核写实", "言情": "唯美文艺", "末世": "暗黑压抑",
-                "科幻": "硬核写实", "无限流": "热血爽文"
+                "科幻": "硬核写实", "无限流": "热血爽文", "纪实": "纪实白描"
             }
             writing_style = style_genre_map.get(detected_genre, "热血爽文")
 
-        plot_structure = request.plot_structure or "三幕式"
-        thrill_density = request.thrill_density or "标准节奏"
-        quality_threshold = request.quality_threshold or "标准模式"
+        plot_structure = request.plot_structure or ("七卷编年" if detected_genre == "纪实" else "三幕式")
+        thrill_density = request.thrill_density or ("纪实舒缓" if detected_genre == "纪实" else "标准节奏")
+        quality_threshold = request.quality_threshold or ("纪实严格" if detected_genre == "纪实" else "标准模式")
 
         variant_desc = ""
         if request.selected_variant:
@@ -1206,6 +1364,13 @@ async def _pipeline_generate_outline_and_start(
             chapter_count=request.total_chapters,
             genre_rules_block=genre_rules
         )
+        from web.api.services.chapter_outline_quality import (
+            analyze_outline_text,
+            outline_generation_requirements,
+        )
+        from web.api.services.chapter_result_contract import save_chapter_plan_contract_async
+
+        prompt += "\n\n" + outline_generation_requirements()
 
         if structure_block or thrill_block or style_block or custom_block:
             prompt += "\n\n## 自定义配置（必须遵循）\n"
@@ -1232,14 +1397,32 @@ async def _pipeline_generate_outline_and_start(
         await _set_pipeline_fields(pipeline_id, status="saving_outline")
         logger.info(f"[一键全流程] 步骤3完成: 大纲生成 {len(outline_text)}字")
 
-        chapters = re.findall(r'第(\d+)章[：:]\s*(.+?)(?:\n|$)', outline_text)
-        if not chapters:
-            chapters = re.findall(r'(\d+)[.、]\s*(.+?)(?:\n|$)', outline_text)
+        analysis = analyze_outline_text(
+            outline_text,
+            novel_id=novel_id,
+            expected_chapters=request.total_chapters,
+        )
+        sections = analysis["sections"]
+        outline_quality = analysis["report"]
+        if not outline_quality.get("passed"):
+            await _append_pipeline_step(pipeline_id, {
+                "step": "outline_quality_gate",
+                "status": "blocked",
+                "outline_quality": outline_quality,
+            })
+            await _set_pipeline_fields(
+                pipeline_id,
+                status="failed",
+                error="大纲质量闸门阻断：逐章细纲缺少写前契约核心字段",
+            )
+            logger.error("[一键全流程] 大纲质量闸门阻断")
+            return
 
         saved = 0
-        for ch_num_str, ch_title in chapters:
-            ch_num = int(ch_num_str)
-            ch_title = ch_title.strip()[:100]
+        for section in sections:
+            ch_num = int(section["chapter_number"])
+            ch_title = str(section["title"]).strip()[:100]
+            ch_outline = str(section["outline"]).strip()
             existing = await async_fetch_one(
                 "SELECT id FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
                 (novel_id, ch_num)
@@ -1247,19 +1430,26 @@ async def _pipeline_generate_outline_and_start(
             if existing:
                 await async_execute_query(
                     "UPDATE chapter_outlines SET title = ?, outline = ? WHERE novel_id = ? AND chapter_number = ?",
-                    (ch_title, outline_text, novel_id, ch_num)
+                    (ch_title, ch_outline, novel_id, ch_num)
                 )
             else:
                 outline_id = str(uuid.uuid4())
                 await async_execute_query(
                     "INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline) VALUES (?, ?, ?, ?, ?)",
-                    (outline_id, novel_id, ch_num, ch_title, "")
+                    (outline_id, novel_id, ch_num, ch_title, ch_outline)
                 )
+            await save_chapter_plan_contract_async(
+                novel_id=novel_id,
+                chapter_number=ch_num,
+                title=ch_title,
+                outline_text=ch_outline,
+            )
             saved += 1
 
         await _append_pipeline_step(pipeline_id, {
             "step": "save_outline", "status": "done",
-            "saved_chapters": saved
+            "saved_chapters": saved,
+            "outline_quality": outline_quality,
         })
         await _set_pipeline_fields(pipeline_id, status="starting_generation")
         logger.info(f"[一键全流程] 步骤4完成: 大纲保存 {saved}章")
@@ -1795,6 +1985,8 @@ BATCH_MIN_TIMEOUT_SECONDS = 60
 BATCH_MAX_TIMEOUT_SECONDS = 3600
 BATCH_MIN_CHECKPOINT_INTERVAL = 1
 BATCH_MAX_CHECKPOINT_INTERVAL = 50
+BATCH_MIN_RUNTIME_INTEGRITY_CHECK_INTERVAL = 1
+BATCH_MAX_RUNTIME_INTEGRITY_CHECK_INTERVAL = 50
 BATCH_EXPORT_FORMATS = {"txt", "markdown", "json"}
 
 
@@ -1811,6 +2003,7 @@ class BatchItemConfig(BaseModel):
     total_chapters: int = 10
     chapter_length: int = 3000
     checkpoint_interval: int = 1
+    runtime_integrity_check_interval: int = 1
     chapter_timeout_seconds: int = 600
     scale: str = "medium"
 
@@ -1883,6 +2076,12 @@ async def _normalize_batch_items(raw_items: list[dict]) -> list[dict[str, Any]]:
             min_value=BATCH_MIN_CHECKPOINT_INTERVAL,
             max_value=BATCH_MAX_CHECKPOINT_INTERVAL,
         )
+        runtime_integrity_check_interval = _safe_int(
+            item_data.get("runtime_integrity_check_interval", 1),
+            1,
+            min_value=BATCH_MIN_RUNTIME_INTEGRITY_CHECK_INTERVAL,
+            max_value=BATCH_MAX_RUNTIME_INTEGRITY_CHECK_INTERVAL,
+        )
         chapter_timeout_seconds = _safe_int(
             item_data.get("chapter_timeout_seconds", 600),
             600,
@@ -1896,6 +2095,7 @@ async def _normalize_batch_items(raw_items: list[dict]) -> list[dict[str, Any]]:
                 "total_chapters": total_chapters,
                 "chapter_length": chapter_length,
                 "checkpoint_interval": checkpoint_interval,
+                "runtime_integrity_check_interval": runtime_integrity_check_interval,
                 "chapter_timeout_seconds": chapter_timeout_seconds,
                 "scale": _safe_scale(item_data.get("scale", "medium")),
             },
@@ -1987,11 +2187,48 @@ def _enforce_batch_guardrails(
     estimate: dict[str, Any],
     *,
     confirm_large_batch: bool,
+    preflight: dict[str, Any] | None = None,
 ) -> None:
+    if preflight and not preflight.get("passed", False):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "批次本地预检未通过，请先修复后再创建",
+                "cost_estimate": estimate,
+                "preflight": preflight,
+            },
+        )
     if estimate.get("limit_exceeded"):
         _raise_batch_guardrail_error("批次超过安全上限，请拆分后再创建", estimate)
     if estimate.get("requires_confirmation") and not confirm_large_batch:
         _raise_batch_guardrail_error("批次规模较大，请确认后再创建", estimate)
+
+
+def _build_batch_preflight() -> dict[str, Any]:
+    from web.api.services.long_chain_regression import run_long_chain_regression_suite
+
+    long_chain = run_long_chain_regression_suite()
+    passed = bool(long_chain.get("passed"))
+    return {
+        "passed": passed,
+        "llm_calls": False,
+        "content_included": False,
+        "secret_values_exposed": False,
+        "long_chain_regression": {
+            "status": "ready" if passed else "blocked",
+            "passed": passed,
+            "summary": dict(long_chain.get("summary") or {}),
+            "failed_cases": [
+                {
+                    "case_id": case.get("case_id") or "",
+                    "observed_codes": list(case.get("observed_codes") or []),
+                    "missing_expected_codes": list(case.get("missing_expected_codes") or []),
+                }
+                for case in list(long_chain.get("cases") or [])
+                if not case.get("expectation_met")
+            ][:5],
+        },
+    }
 
 
 def _batch_export_target(novel_id: str, export_format: str) -> str:
@@ -2170,7 +2407,8 @@ async def estimate_batch(request: CreateBatchRequest):
     try:
         normalized_items = await _normalize_batch_items(request.items)
         estimate = _estimate_batch_plan(normalized_items)
-        return {"success": True, "data": {"cost_estimate": estimate}}
+        preflight = _build_batch_preflight()
+        return {"success": True, "data": {"cost_estimate": estimate, "preflight": preflight}}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
@@ -2187,11 +2425,16 @@ async def create_batch(request: CreateBatchRequest):
     try:
         normalized_items = await _normalize_batch_items(request.items)
         estimate = _estimate_batch_plan(normalized_items)
+        preflight = _build_batch_preflight()
         if request.dry_run:
-            return {"success": True, "data": {"dry_run": True, "cost_estimate": estimate}}
+            return {
+                "success": True,
+                "data": {"dry_run": True, "cost_estimate": estimate, "preflight": preflight},
+            }
         _enforce_batch_guardrails(
             estimate,
             confirm_large_batch=bool(request.confirm_large_batch),
+            preflight=preflight,
         )
 
         store = GenerationBatchStore()
@@ -2200,6 +2443,7 @@ async def create_batch(request: CreateBatchRequest):
             concurrency=request.concurrency,
             metadata={
                 "cost_estimate": estimate,
+                "preflight": preflight,
                 "guardrails": {
                     "confirmed_large_batch": bool(request.confirm_large_batch),
                 },
@@ -2353,6 +2597,11 @@ async def retry_failed_batch(batch_id: str):
         return {"success": True, "data": batch}
     except LookupError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except BatchRetryBlocked as e:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": str(e), "retry_guard": e.payload},
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

@@ -1,5 +1,9 @@
 import { defineStore } from "pinia";
 import axios from "../utils/axios";
+import {
+  chapterFromResponse,
+  chaptersFromResponse,
+} from "../utils/chapterStoreData";
 
 export const useChapterStore = defineStore("chapter", {
   state: () => ({
@@ -21,7 +25,7 @@ export const useChapterStore = defineStore("chapter", {
         const res = await axios.get("/chapters/", {
           params: { novel_id: novelId },
         });
-        this.chapters = res.data.data || res.data || [];
+        this.chapters = chaptersFromResponse(res.data);
         return this.chapters;
       } finally {
         this.loading = false;
@@ -32,7 +36,7 @@ export const useChapterStore = defineStore("chapter", {
       this.loading = true;
       try {
         const res = await axios.get(`/chapters/detail/${chapterId}`);
-        this.currentChapter = res.data.data || res.data;
+        this.currentChapter = chapterFromResponse(res.data);
         return this.currentChapter;
       } catch (error) {
         this.currentChapter = null;
@@ -48,10 +52,27 @@ export const useChapterStore = defineStore("chapter", {
     },
 
     async updateChapter(chapterId, data) {
-      await axios.put(`/chapters/detail/${chapterId}`, data);
-      if (this.currentChapter?.id === chapterId) {
-        this.currentChapter = { ...this.currentChapter, ...data };
+      const requestData = { ...data };
+      const res = await axios.put(`/chapters/detail/${chapterId}`, requestData);
+      const result = res.data?.data || res.data || {};
+      const savedFields = { ...requestData };
+      delete savedFields.expected_content_version;
+      if (result.content_version) {
+        savedFields.content_version = result.content_version;
       }
+      const canUpdateCachedChapter = (chapter) =>
+        chapter?.id === chapterId &&
+        (!requestData.expected_content_version ||
+          chapter.content_version === requestData.expected_content_version);
+      if (canUpdateCachedChapter(this.currentChapter)) {
+        this.currentChapter = { ...this.currentChapter, ...savedFields };
+      }
+      this.chapters = this.chapters.map((chapter) =>
+        canUpdateCachedChapter(chapter)
+          ? { ...chapter, ...savedFields }
+          : chapter,
+      );
+      return result;
     },
 
     async deleteChapter(chapterId) {

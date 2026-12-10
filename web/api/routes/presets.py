@@ -6,8 +6,10 @@ from web.api.services.quality_prompts import (
     WRITING_STYLE_PRESETS, CHARACTER_TEMPLATES,
     PLOT_STRUCTURE_TEMPLATES, VOLUME_STRUCTURE_PRESETS,
     THRILL_DENSITY_PRESETS, QUALITY_THRESHOLD_PRESETS,
-    EXPORT_FORMATS, detect_genre, get_genre_rules_block
+    EXPORT_FORMATS, detect_genre, get_genre_rules_block,
+    DEFAULT_OBSERVATION_CONCEPT_CARDS, build_observation_case_outline_preset
 )
+from web.api.services.observation_case_outline import apply_observation_case_outlines_to_novel
 
 router = APIRouter(tags=["预设/模板"])
 
@@ -80,6 +82,31 @@ async def get_volume_presets():
     return {"success": True, "data": VOLUME_STRUCTURE_PRESETS}
 
 
+@router.get("/observation-case-outlines")
+async def get_observation_case_outlines():
+    """获取《持刃观生》观察录 210 篇案例结构。"""
+    return {"success": True, "data": build_observation_case_outline_preset()}
+
+
+@router.post("/observation-case-outlines/apply/{novel_id}")
+async def apply_observation_case_outlines(novel_id: str, replace_existing: bool = False):
+    """将《持刃观生》观察录 210 篇案例结构写入指定小说的大纲表。"""
+    try:
+        result = await apply_observation_case_outlines_to_novel(
+            novel_id,
+            replace_existing=replace_existing,
+        )
+        return {"success": True, "data": result}
+    except LookupError:
+        raise HTTPException(status_code=404, detail="小说不存在")
+
+
+@router.get("/observation-concept-cards")
+async def get_observation_concept_cards():
+    """获取观察录默认概念卡。"""
+    return {"success": True, "data": DEFAULT_OBSERVATION_CONCEPT_CARDS}
+
+
 @router.get("/thrill-density")
 async def get_thrill_density_presets():
     """获取爽点节奏预设列表"""
@@ -125,12 +152,24 @@ async def get_quick_setup(genre: str):
     style_genre_map = {
         "玄幻": "热血爽文", "仙侠": "唯美文艺", "都市": "沉稳厚黑",
         "悬疑": "硬核写实", "言情": "唯美文艺", "末世": "暗黑压抑",
-        "科幻": "硬核写实", "无限流": "热血爽文"
+        "科幻": "硬核写实", "无限流": "热血爽文", "纪实": "纪实白描"
     }
     recommended_style = style_genre_map.get(detected, "热血爽文")
-    
+
+    structure_genre_map = {"纪实": "七卷编年"}
+    recommended_structure = structure_genre_map.get(detected, "三幕式")
+
+    thrill_genre_map = {"纪实": "纪实舒缓"}
+    recommended_thrill = thrill_genre_map.get(detected, "标准节奏")
+
+    quality_genre_map = {"纪实": "纪实严格"}
+    recommended_quality = quality_genre_map.get(detected, "标准模式")
+
+    volume_genre_map = {"纪实": "持刃观生观察录(210篇)"}
+    recommended_volume = volume_genre_map.get(detected, "中篇(50章)")
+
     ws = WORLD_SETTING_TEMPLATES.get(detected, {})
-    
+
     return {
         "success": True,
         "data": {
@@ -143,6 +182,6 @@ async def get_quick_setup(genre: str):
             "recommended_plot_structure": recommended_structure,
             "recommended_thrill_density": recommended_thrill,
             "recommended_quality_threshold": recommended_quality,
-            "recommended_volume_preset": "中篇(50章)"
+            "recommended_volume_preset": recommended_volume
         }
     }

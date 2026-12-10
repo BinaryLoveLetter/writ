@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from pathlib import Path
 from unittest.mock import patch, MagicMock, PropertyMock
@@ -77,6 +79,10 @@ class TestGetSemanticRuntimeStatus:
         assert result['model_checked'] is False
 
     @pytest.mark.slow
+    @pytest.mark.skipif(
+        os.environ.get("RUN_OPTIONAL_SEMANTIC_MODEL_CHECK") != "1",
+        reason="optional embedding model runtime loads native dependencies; enable explicitly with RUN_OPTIONAL_SEMANTIC_MODEL_CHECK=1",
+    )
     def test_full_check_attempts_model_load(self):
         from web.api.services.vector_search import get_semantic_runtime_status
         result = get_semantic_runtime_status(check_model=True)
@@ -129,9 +135,17 @@ class TestEmbeddingShapeNormalization:
 
 
 class TestVectorDiagnosticsRoute:
-    def test_vector_diagnostics_route_returns_metadata_only(self, monkeypatch):
+    def _auth_headers(self, monkeypatch):
+        token = "vector-diagnostics-admin-token"
+        monkeypatch.setattr("web.main.AUTH_TOKEN", token)
+        monkeypatch.setattr("web.main.ADMIN_TOKEN", token)
+        monkeypatch.setattr("web.api.routes.references.ADMIN_TOKEN", token)
+        return {"Authorization": f"Bearer {token}"}
+
+    def test_vector_diagnostics_route_returns_metadata_only(self, monkeypatch, isolated_database):
         from fastapi.testclient import TestClient
         from web.main import app
+        headers = self._auth_headers(monkeypatch)
 
         def fake_diagnostics(check_model=False):
             assert check_model is True
@@ -152,7 +166,7 @@ class TestVectorDiagnosticsRoute:
         )
 
         with TestClient(app) as client:
-            response = client.get("/api/references/vector-diagnostics?check_model=true")
+            response = client.get("/api/references/vector-diagnostics?check_model=true", headers=headers)
 
         assert response.status_code == 200
         payload = response.json()
@@ -166,9 +180,10 @@ class TestVectorDiagnosticsRoute:
         assert "PRIVATE_TOKEN" not in rendered
         assert "Authorization" not in rendered
 
-    def test_vector_diagnostics_route_error_is_sanitized(self, monkeypatch):
+    def test_vector_diagnostics_route_error_is_sanitized(self, monkeypatch, isolated_database):
         from fastapi.testclient import TestClient
         from web.main import app
+        headers = self._auth_headers(monkeypatch)
 
         def fail_diagnostics(check_model=False):
             raise RuntimeError("C:\\Users\\private\\secret PRIVATE_TOKEN_SHOULD_NEVER_APPEAR")
@@ -179,7 +194,7 @@ class TestVectorDiagnosticsRoute:
         )
 
         with TestClient(app) as client:
-            response = client.get("/api/references/vector-diagnostics")
+            response = client.get("/api/references/vector-diagnostics", headers=headers)
 
         assert response.status_code == 500
         detail = response.json()["detail"]

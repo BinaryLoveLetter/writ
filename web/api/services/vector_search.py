@@ -10,8 +10,17 @@ from typing import List, Dict, Optional, Any
 
 logger = logging.getLogger(__name__)
 
+
+def _env_value(key: str, default: str = "") -> str:
+    raw_value = os.environ.get(key, default)
+    if raw_value is None:
+        return default
+    return str(raw_value).strip()
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-VECTOR_DIR = Path(os.environ.get("VECTOR_INDEX_DIR", str(PROJECT_ROOT / "data" / "vector_index")))
+VECTOR_DIR = Path(
+    _env_value("VECTOR_INDEX_DIR", str(PROJECT_ROOT / "data" / "vector_index"))
+)
 try:
     VECTOR_DIR.as_posix().encode('ascii')
 except UnicodeEncodeError:
@@ -32,7 +41,11 @@ INDEX_PATH = VECTOR_DIR / "index.faiss"
 ID_MAP_PATH = VECTOR_DIR / "id_map.json"
 FAISS_ID_MAP_PATH = VECTOR_DIR / "faiss_id_map.json"
 
-HF_CACHE_DIR = PROJECT_ROOT / ".cache" / "huggingface"
+HF_CACHE_DIR = Path(
+    _env_value("HF_HOME", str(PROJECT_ROOT / ".cache" / "huggingface"))
+)
+if not HF_CACHE_DIR.is_absolute():
+    HF_CACHE_DIR = PROJECT_ROOT / HF_CACHE_DIR
 HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("HF_HOME", str(HF_CACHE_DIR))
 

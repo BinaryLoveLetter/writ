@@ -1,7 +1,9 @@
-"""Production configuration preflight for Writ.
+"""Configuration preflight for Writ.
 
-The check reports whether required production settings are present without
-printing secret values. It intentionally does not call external services.
+The check reports whether required settings are present without printing secret
+values. The default profile is for local self-use; the production profile keeps
+the stricter public/shared deployment gate. It intentionally does not call
+external services.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ PASS = "pass"
 WARN = "warn"
 BLOCKER = "blocker"
 INFO = "info"
+SELF_USE_PROFILE = "self-use"
+PRODUCTION_PROFILE = "production"
 
 KNOWN_PROVIDERS = {
     "openai",
@@ -43,9 +47,17 @@ class CheckResult:
     safe_detail: str = ""
 
 
-def run_checks(root: Path | None = None, env: Mapping[str, str] | None = None) -> list[CheckResult]:
+def run_checks(
+    root: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    *,
+    profile: str = SELF_USE_PROFILE,
+) -> list[CheckResult]:
     root = (root or Path(__file__).resolve().parents[1]).resolve()
     env = dict(os.environ if env is None else env)
+    if profile not in {SELF_USE_PROFILE, PRODUCTION_PROFILE}:
+        raise ValueError(f"Unsupported config check profile: {profile}")
+    self_use = profile == SELF_USE_PROFILE
     env_file = root / ".env.local"
     env_file_values = _read_env_file(env_file)
     gitignore_patterns = _read_gitignore(root)
@@ -54,22 +66,31 @@ def run_checks(root: Path | None = None, env: Mapping[str, str] | None = None) -
     def add(id_: str, status: str, message: str, action: str = "", safe_detail: str = "") -> None:
         results.append(CheckResult(id_, status, message, action, safe_detail))
 
-    auth_token = env.get("AUTH_TOKEN", "")
-    admin_token = env.get("ADMIN_TOKEN", "")
+    auth_token = _normalize_value(env.get("AUTH_TOKEN", ""))
+    admin_token = _normalize_value(env.get("ADMIN_TOKEN", ""))
     if not auth_token:
-        add(
-            "auth.auth_token",
-            BLOCKER,
-            "AUTH_TOKEN is not configured in the process environment.",
-            "Set a strong AUTH_TOKEN before exposing the backend.",
-            "web.main reads AUTH_TOKEN from os.environ.",
-        )
+        if self_use:
+            add(
+                "auth.auth_token",
+                INFO,
+                "AUTH_TOKEN is not configured; local self-use mode allows unauthenticated private use.",
+                "Set a strong AUTH_TOKEN only before exposing the backend to a network.",
+                "web.main reads AUTH_TOKEN from os.environ.",
+            )
+        else:
+            add(
+                "auth.auth_token",
+                BLOCKER,
+                "AUTH_TOKEN is not configured in the process environment.",
+                "Set a strong AUTH_TOKEN before exposing the backend.",
+                "web.main reads AUTH_TOKEN from os.environ.",
+            )
     elif len(auth_token) < 24:
         add(
             "auth.auth_token_strength",
-            WARN,
+            INFO if self_use else WARN,
             "AUTH_TOKEN is configured but short for production use.",
-            "Use a high-entropy token with at least 24 characters.",
+            "Use a high-entropy token with at least 24 characters before network exposure.",
             "value hidden",
         )
     else:
@@ -77,28 +98,28 @@ def run_checks(root: Path | None = None, env: Mapping[str, str] | None = None) -
     add(
         "mode.local_dev_note",
         INFO,
-        "Local development can still run without production tokens; production exposure must clear blockers first.",
+        "Self-use mode is for local/private operation. Use --profile production before any public or shared deployment.",
     )
 
     if not admin_token:
         add(
             "auth.admin_token",
-            WARN,
+            INFO if self_use else WARN,
             "ADMIN_TOKEN is not configured; database/admin APIs will fall back to AUTH_TOKEN if it is set.",
-            "Set ADMIN_TOKEN separately for database and config operations.",
+            "Set ADMIN_TOKEN separately only before shared or production operation.",
         )
     elif auth_token and admin_token == auth_token:
         add(
             "auth.admin_token_distinct",
-            WARN,
+            INFO if self_use else WARN,
             "ADMIN_TOKEN matches AUTH_TOKEN.",
-            "Use a separate high-entropy ADMIN_TOKEN for admin-only operations.",
+            "Use a separate high-entropy ADMIN_TOKEN for admin-only operations before shared or production operation.",
             "value hidden",
         )
     else:
         add("auth.admin_token", PASS, "ADMIN_TOKEN is configured separately.", safe_detail="value hidden")
 
-    allowed_origins = env.get("ALLOWED_ORIGINS", "")
+    allowed_origins = _normalize_value(env.get("ALLOWED_ORIGINS", ""))
     if "*" in _split_csv(allowed_origins):
         add(
             "web.cors_wildcard",
@@ -109,16 +130,16 @@ def run_checks(root: Path | None = None, env: Mapping[str, str] | None = None) -
     elif not allowed_origins:
         add(
             "web.cors_origins",
-            WARN,
+            INFO if self_use else WARN,
             "ALLOWED_ORIGINS is not set; the app will use localhost defaults.",
-            "Set ALLOWED_ORIGINS to the deployed frontend origin when serving cross-origin.",
+            "Set ALLOWED_ORIGINS to the deployed frontend origin only when serving cross-origin.",
         )
     elif all(_is_local_origin(origin) for origin in _split_csv(allowed_origins)):
         add(
             "web.cors_local_only",
-            WARN,
+            INFO if self_use else WARN,
             "ALLOWED_ORIGINS only contains localhost origins.",
-            "Add the real production frontend origin before remote deployment.",
+            "Add the real frontend origin before remote deployment.",
         )
     else:
         add("web.cors_origins", PASS, "ALLOWED_ORIGINS contains a non-local origin.")
@@ -200,24 +221,24 @@ def run_checks(root: Path | None = None, env: Mapping[str, str] | None = None) -
     else:
         add("frontend.build", PASS, "Frontend production build output is present.")
 
-    db_dir_raw = env.get("DB_DIR", "")
+    db_dir_raw = _normalize_value(env.get("DB_DIR", ""))
     db_dir = Path(db_dir_raw) if db_dir_raw else root / "data"
     if not db_dir.is_absolute():
         db_dir = root / db_dir
     if not db_dir_raw:
         add(
             "database.db_dir",
-            WARN,
-            "DB_DIR is not set; production will use the repository data directory.",
-            "Set DB_DIR to a persistent backed-up volume in production.",
+            INFO if self_use else WARN,
+            "DB_DIR is not set; the app will use the repository data directory.",
+            "Set DB_DIR to a persistent backed-up volume before production or long-running shared use.",
             str(db_dir),
         )
     elif _is_under_path(db_dir, root):
         add(
             "database.db_dir_inside_repo",
-            WARN,
+            INFO if self_use else WARN,
             "DB_DIR points inside the repository checkout.",
-            "Use a persistent backed-up volume outside the git working tree for production.",
+            "Use a persistent backed-up volume outside the git working tree before production or long-running shared use.",
             str(db_dir),
         )
     elif _is_path_writable(db_dir):
@@ -298,11 +319,11 @@ def summarize(results: list[CheckResult]) -> dict[str, int | bool]:
     }
 
 
-def format_text(results: list[CheckResult]) -> str:
+def format_text(results: list[CheckResult], *, profile: str = SELF_USE_PROFILE) -> str:
     summary = summarize(results)
     status = "PASS" if summary["ok"] else "FAIL"
     lines = [
-        f"Production config check: {status}",
+        f"Config check ({profile}): {status}",
         f"Info: {summary['info']}  Warnings: {summary['warnings']}  Blockers: {summary['blockers']}",
         "",
     ]
@@ -329,9 +350,10 @@ def format_text(results: list[CheckResult]) -> str:
     return "\n".join(lines)
 
 
-def format_json(results: list[CheckResult]) -> str:
+def format_json(results: list[CheckResult], *, profile: str = SELF_USE_PROFILE) -> str:
     payload = {
         "summary": summarize(results),
+        "profile": profile,
         "checks": [asdict(item) for item in results],
     }
     return json.dumps(payload, ensure_ascii=False, indent=2)
@@ -346,7 +368,7 @@ def _read_env_file(path: Path) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        values[key.strip()] = value.strip().strip('"').strip("'")
+        values[key.strip()] = _normalize_value(value).strip('"').strip("'")
     return values
 
 
@@ -356,12 +378,20 @@ def _setting(
     env_file_values: Mapping[str, str],
     *,
     default: str = "",
-) -> tuple[str, str]:
-    if name in env and env[name]:
-        return env[name], "process environment"
-    if name in env_file_values and env_file_values[name]:
-        return env_file_values[name], ".env.local"
+    ) -> tuple[str, str]:
+    if name in env:
+        value = _normalize_value(env[name])
+        if value:
+            return value, "process environment"
+    if name in env_file_values:
+        value = _normalize_value(env_file_values[name])
+        if value:
+            return value, ".env.local"
     return default, "default" if default else "missing"
+
+
+def _normalize_value(value: str) -> str:
+    return (value or "").strip()
 
 
 def _split_csv(value: str) -> list[str]:
@@ -374,7 +404,7 @@ def _is_local_origin(origin: str) -> bool:
 
 
 def _looks_placeholder(value: str) -> bool:
-    lowered = value.lower()
+    lowered = (value or "").strip().lower()
     return lowered in {"", "none", "null"} or "your_api_key" in lowered or "sk-your" in lowered
 
 
@@ -481,17 +511,23 @@ def _is_under_path(path: Path, parent: Path) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check production configuration without printing secrets.")
+    parser = argparse.ArgumentParser(description="Check Writ configuration without printing secrets.")
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     parser.add_argument("--format", choices=("text", "json"), default="text")
+    parser.add_argument(
+        "--profile",
+        choices=(SELF_USE_PROFILE, PRODUCTION_PROFILE),
+        default=SELF_USE_PROFILE,
+        help="Use self-use for local/private operation or production for public/shared deployment gates.",
+    )
     parser.add_argument("--strict", action="store_true", help="Exit non-zero when warnings are present.")
     args = parser.parse_args(argv)
 
-    results = run_checks(Path(args.root))
+    results = run_checks(Path(args.root), profile=args.profile)
     if args.format == "json":
-        print(format_json(results))
+        print(format_json(results, profile=args.profile))
     else:
-        print(format_text(results))
+        print(format_text(results, profile=args.profile))
 
     summary = summarize(results)
     if summary["blockers"]:

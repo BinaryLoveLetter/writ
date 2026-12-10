@@ -123,7 +123,9 @@ CHAPTER_DYNAMIC_TEMPLATE = """
 {style_reminder}
 
 ## 本章大纲（最重要 - 紧邻输出位置）
-{outline}"""
+{outline}
+
+{ending_style_injection}"""
 
 CHAPTER_GENERATION_PROMPT = CHAPTER_STATIC_PREFIX + CACHE_BOUNDARY + CHAPTER_DYNAMIC_TEMPLATE
 

@@ -6,6 +6,14 @@ import { dirname, resolve } from 'path'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
+const readEnv = (value, fallback = "") => {
+  if (typeof value !== 'string') {
+    return fallback
+  }
+  const trimmed = value.trim()
+  return trimmed === '' ? fallback : trimmed
+}
+
 export default defineConfig({
   plugins: [
     vue(),
@@ -82,11 +90,11 @@ export default defineConfig({
     }
   },
   server: {
-    host: '0.0.0.0',
+    host: readEnv(process.env.VITE_DEV_HOST, '127.0.0.1'),
     port: 3000,
     proxy: {
-      '/api': {
-        target: process.env.VITE_API_URL || 'http://127.0.0.1:8000',
+    '/api': {
+        target: readEnv(process.env.VITE_API_URL, 'http://127.0.0.1:8000'),
         changeOrigin: true,
         ws: true
       }
@@ -95,11 +103,19 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          'vue-vendor': ['vue', 'vue-router', 'pinia'],
-          'axios-vendor': ['axios']
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vue-vendor',
+              test: /node_modules\/(?:vue|vue-router|pinia)\//
+            },
+            {
+              name: 'axios-vendor',
+              test: /node_modules\/axios\//
+            }
+          ]
         }
       }
     }

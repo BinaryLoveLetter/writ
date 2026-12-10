@@ -1,16 +1,27 @@
-# 生产上线手动操作流程
+# 本地自用与可选生产上线操作流程
 
-这份文档专门记录需要用户亲自完成的生产部署配置。不要把真实 API Key、访问 token、Cookie、密码或带密钥的私有 URL 写进本仓库。
+这份文档记录当前本地自用口径，以及未来如果要公网或多人共享时才需要亲自完成的生产部署配置。不要把真实 API Key、访问 token、Cookie、密码或带密钥的私有 URL 写进本仓库。
 
 ## 当前状态
 
-- 代码基线：Phase 16 已完成到 M156。
+- 代码基线：最新记录已同步到 M166。
 - 本地开发环境可以运行。
-- 公网上线前必须先配置生产环境密钥、CORS 和持久化数据目录。
-- 当前生产预检 blocker：部署进程环境里没有 `AUTH_TOKEN`。
-- 当前生产预检 warnings：`ADMIN_TOKEN`、`ALLOWED_ORIGINS`、`DB_DIR` 未按生产环境设置。
+- 2026-06-11 本地快速验证：后端重点测试 13 passed，前端 Product Workspace 测试 4 passed。
+- 当前定位：本地自用，不准备公网发布。
+- 默认配置检查使用 `self-use` profile，不再因为缺少 `AUTH_TOKEN`、`ADMIN_TOKEN`、公网 `ALLOWED_ORIGINS`、仓库外 `DB_DIR` 阻断当前使用。
+- 如果未来要公网或多人共享，必须先配置生产环境密钥、CORS 和持久化数据目录，并运行 `scripts\production_config_check.py --profile production --strict`。
+- `.env.local` 只用于本地且已被 Git 忽略，不要把里面的任何值写入本文档或提交到仓库。
 
-## 你需要提前准备
+## 本地自用准备
+
+1. 保留 `.env.local` 在本地使用，不提交。
+2. 启动后只在本机或可信内网访问。
+3. 如果只是本机使用，可以继续使用默认 localhost CORS 和仓库内 `data/`。
+4. 定期备份 `data/`，尤其是保存了重要作品之后。
+
+## 可选生产上线准备
+
+以下内容只在未来要公网或多人共享时需要：
 
 1. 部署方式：
    - Docker / Docker Compose，或
@@ -103,8 +114,15 @@ docker compose exec writ python scripts/production_config_check.py --strict
 6. 从容器外跑 smoke check：
 
 ```powershell
-python scripts/smoke_check.py --port 8000 --wait-seconds 90
+python scripts/smoke_check.py --port 8000 --wait-seconds 90 --host 127.0.0.1 --log-level info --forwarded-allow-ips "*"
 ```
+
+可选参数（与 `scripts/production_preflight.py` 使用一致）：
+
+- `--host`：默认 `127.0.0.1`，用于绑定监听地址。
+- `--log-level`：默认 `info`，用于日志级别。
+- `--forwarded-allow-ips`：默认 `*`，用于允许的反向代理 IP。
+- `--port` / `--wait-seconds`：保留现有默认行为。
 
 7. 浏览器访问部署地址并确认：
 
@@ -201,8 +219,15 @@ python scripts\start_production.py
 6. 另开一个终端跑 smoke check：
 
 ```powershell
-python scripts\smoke_check.py --port 8000 --wait-seconds 90
+python scripts\smoke_check.py --port 8000 --wait-seconds 90 --host 127.0.0.1 --log-level info --forwarded-allow-ips "*"
 ```
+
+可选参数（与 `scripts/production_preflight.py` 使用一致）：
+
+- `--host`：默认 `127.0.0.1`，用于绑定监听地址。
+- `--log-level`：默认 `info`，用于日志级别。
+- `--forwarded-allow-ips`：默认 `*`，用于允许的反向代理 IP。
+- `--port` / `--wait-seconds`：保留现有默认行为。
 
 ## 反向代理和 HTTPS
 
@@ -225,7 +250,7 @@ python scripts\smoke_check.py --port 8000 --wait-seconds 90
 
 ```powershell
 python scripts\production_config_check.py --strict
-python scripts\production_preflight.py --port 8000
+python scripts\production_preflight.py --port 8000 --host 127.0.0.1 --log-level info --forwarded-allow-ips "*"
 ```
 
 确认：

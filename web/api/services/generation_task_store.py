@@ -112,7 +112,8 @@ class GenerationTaskStore:
                 lease_owner TEXT DEFAULT '',
                 lease_expires_at TEXT DEFAULT '',
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
             )"""
         )
         db.execute_query(
@@ -125,7 +126,9 @@ class GenerationTaskStore:
                 chapter_number INTEGER,
                 message TEXT DEFAULT '',
                 payload_json TEXT DEFAULT '{}',
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (task_id) REFERENCES generation_tasks(id) ON DELETE CASCADE,
+                FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
             )"""
         )
         db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_tasks_novel ON generation_tasks(novel_id)")
@@ -215,6 +218,7 @@ class GenerationTaskStore:
         event_id = str(uuid4())
         created_at = _utc_now()
         clean_message = redact_sensitive_text(message or "")[:500]
+        stored_novel_id = novel_id if _novel_exists(novel_id) else None
         db.execute_query(
             """INSERT INTO generation_task_events
                (id, task_id, novel_id, event_type, severity, chapter_number,
@@ -223,7 +227,7 @@ class GenerationTaskStore:
             (
                 event_id,
                 task_id,
-                novel_id,
+                stored_novel_id,
                 event_type,
                 severity,
                 chapter_number,
@@ -235,7 +239,7 @@ class GenerationTaskStore:
         return {
             "id": event_id,
             "task_id": task_id,
-            "novel_id": novel_id,
+            "novel_id": stored_novel_id,
             "event_type": event_type,
             "severity": severity,
             "chapter_number": chapter_number,
@@ -292,11 +296,35 @@ class GenerationTaskStore:
         )
         counts = {row["severity"]: int(row["count"] or 0) for row in rows}
         recent = self.list_events(task_id, limit=5)
+        phase_review_row = db.fetch_one(
+            """SELECT COUNT(*) AS count
+               FROM generation_task_events
+               WHERE task_id = ? AND event_type = 'phase_review_completed'""",
+            (task_id,),
+        )
+        phase_review_completed_count = int((phase_review_row or {}).get("count") or 0)
+        phase_review_latest = None
+        if phase_review_completed_count:
+            phase_review_latest = next(
+                (
+                    event
+                    for event in self.list_events(task_id, limit=20)
+                    if event.get("event_type") == "phase_review_completed"
+                ),
+                None,
+            )
         return {
             "event_count": sum(counts.values()),
             "error_count": counts.get("error", 0),
             "warning_count": counts.get("warning", 0),
             "recent_events": recent,
+            "phase_review": {
+                "completed": phase_review_completed_count > 0,
+                "completed_count": phase_review_completed_count,
+                "latest_event": phase_review_latest,
+                "content_included": False,
+                "llm_calls": False,
+            },
         }
 
     def acquire_task_lease(

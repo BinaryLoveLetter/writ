@@ -114,6 +114,7 @@ async def test_start_generation_accepts_chapter_timeout(monkeypatch):
             novel_id="novel-1",
             total_chapters=2,
             chapter_length=1200,
+            strict_publish_gate=True,
             chapter_timeout_seconds=1200,
         )
     )
@@ -121,6 +122,53 @@ async def test_start_generation_accepts_chapter_timeout(monkeypatch):
     assert response["success"] is True
     assert response["data"]["task_id"] == "task-timeout"
     assert captured["config"].chapter_timeout_seconds == 1200
+    assert captured["config"].strict_publish_gate is True
+
+
+@pytest.mark.asyncio
+async def test_start_generation_long_serial_mode_allows_large_chapter_count(monkeypatch):
+    from web.api.routes import generator
+
+    captured = {}
+
+    async def fake_start(config):
+        captured["config"] = config
+        return "task-long-serial"
+
+    monkeypatch.setattr(generator.task_manager, "start_full_novel_generation", fake_start)
+
+    response = await generator.start_full_novel_generation(
+        generator.StartGenerationRequest(
+            novel_id="novel-1",
+            total_chapters=3334,
+            chapter_length=3000,
+            long_serial_mode=True,
+            sequential_generation=False,
+        )
+    )
+
+    assert response["success"] is True
+    assert captured["config"].long_serial_mode is True
+    assert captured["config"].total_chapters == 3334
+    assert captured["config"].sequential_generation is True
+
+
+@pytest.mark.asyncio
+async def test_start_generation_rejects_large_chapter_count_without_long_serial_mode():
+    from fastapi import HTTPException
+    from web.api.routes import generator
+
+    with pytest.raises(HTTPException) as exc:
+        await generator.start_full_novel_generation(
+            generator.StartGenerationRequest(
+                novel_id="novel-1",
+                total_chapters=1001,
+                chapter_length=3000,
+            )
+        )
+
+    assert exc.value.status_code == 400
+    assert "1-1000" in exc.value.detail
 
 
 @pytest.mark.asyncio

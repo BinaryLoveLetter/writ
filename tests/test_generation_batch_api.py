@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 import pytest
 from fastapi import HTTPException
 
@@ -23,6 +24,7 @@ from web.api.routes.generator import (
     get_batch_diagnostics,
     get_batch_export_summary,
     list_batches,
+    retry_failed_batch,
     CleanupBatchesRequest,
 )
 from web.api.services.generation_batch_store import (
@@ -30,9 +32,12 @@ from web.api.services.generation_batch_store import (
     GenerationBatchStore,
 )
 from web.api.services.generation_batch_executor import (
+    BatchRetryBlocked,
     GenerationBatchExecutor,
     get_batch_executor,
 )
+
+pytestmark = pytest.mark.usefixtures("isolated_database")
 
 
 def _ensure_db() -> None:
@@ -58,6 +63,7 @@ def _ensure_db() -> None:
         "INSERT OR IGNORE INTO novels (id, title) VALUES ('novel-m144-2', '批量测试小说2')"
     )
     db._migrate_db()
+    db.execute_query("DELETE FROM chapters WHERE novel_id IN (?, ?)", ("novel-m144-1", "novel-m144-2"))
 
 
 def _make_store() -> GenerationBatchStore:
@@ -271,6 +277,11 @@ def test_estimate_batch_endpoint_returns_safe_metadata():
     assert estimate["total_chapters"] == 2
     assert estimate["estimated_words"] == 2400
     assert estimate["limit_exceeded"] is False
+    preflight = result["data"]["preflight"]
+    assert preflight["llm_calls"] is False
+    assert preflight["content_included"] is False
+    assert preflight["long_chain_regression"]["status"] == "ready"
+    assert preflight["long_chain_regression"]["summary"]["failed_expectation_count"] == 0
 
 
 def test_create_large_batch_requires_confirmation():
@@ -304,6 +315,37 @@ def test_create_large_batch_with_confirmation_allowed():
     assert result["data"]["total_items"] == 1
     assert result["data"]["cost_estimate"]["requires_confirmation"] is True
     assert result["data"]["metadata"]["guardrails"]["confirmed_large_batch"] is True
+    assert result["data"]["metadata"]["preflight"]["long_chain_regression"]["status"] == "ready"
+
+
+def test_create_batch_rejects_failed_local_preflight(monkeypatch):
+    _ensure_db()
+
+    monkeypatch.setattr(
+        "web.api.routes.generator._build_batch_preflight",
+        lambda: {
+            "passed": False,
+            "llm_calls": False,
+            "content_included": False,
+            "long_chain_regression": {
+                "status": "blocked",
+                "passed": False,
+                "summary": {"failed_expectation_count": 1},
+            },
+        },
+    )
+    request = _make_create_request_payload(
+        items=[
+            {"novel_id": "novel-m144-1", "total_chapters": 2, "chapter_length": 1200},
+        ],
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(create_batch(request))
+
+    assert exc.value.status_code == 400
+    assert exc.value.detail["message"] == "批次本地预检未通过，请先修复后再创建"
+    assert exc.value.detail["preflight"]["long_chain_regression"]["status"] == "blocked"
 
 
 def test_create_oversized_batch_rejected():
@@ -340,6 +382,20 @@ def test_create_batch_rejects_invalid_or_empty_items():
 
     assert exc.value.status_code == 400
     assert "missing-novel" in exc.value.detail
+
+
+def test_normalize_batch_items_preserves_runtime_integrity_interval():
+    _ensure_db()
+    normalized = asyncio.run(_normalize_batch_items([
+        {
+            "novel_id": "novel-m144-1",
+            "total_chapters": 8,
+            "chapter_length": 1500,
+            "runtime_integrity_check_interval": 3,
+        }
+    ]))
+
+    assert normalized[0]["config"]["runtime_integrity_check_interval"] == 3
 
 
 # ====== 2. 执行器控制逻辑 ======
@@ -542,6 +598,161 @@ def test_executor_single_item_failure_isolation():
     assert final is not None
 
 
+def test_executor_integrity_fuse_stops_batch():
+    _ensure_db()
+    import web.database as db
+
+    db.execute_query("DELETE FROM chapters WHERE novel_id = ?", ("novel-m144-1",))
+    repeated_content = (
+        "林测试发现名册缺页，决定把铜钥匙交给顾管事，拿到外门通行牌。"
+        "林测试拒绝退回山门，打开暗格后又确认第二枚朱砂指印。"
+    ) * 6
+    for number in (1, 2):
+        db.execute_query(
+            """INSERT INTO chapters
+               (id, novel_id, chapter_number, title, content, word_count)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                str(uuid.uuid4()),
+                "novel-m144-1",
+                number,
+                f"第{number}章 熔断样本",
+                repeated_content,
+                len(repeated_content),
+            ),
+        )
+
+    store = _make_store()
+    batch = store.create_batch("完整性熔断批次")
+    first = store.add_item(batch["batch_id"], "novel-m144-1", order_index=0, config={"total_chapters": 3})
+    second = store.add_item(batch["batch_id"], "novel-m144-2", order_index=1, config={"total_chapters": 3})
+    task_manager = MockTaskManager()
+    executor = GenerationBatchExecutor(task_manager)
+
+    async def run_batch():
+        await executor.start_batch(batch["batch_id"])
+        task = executor._active_batches[batch["batch_id"]]
+        await asyncio.wait_for(task, timeout=5)
+
+    asyncio.run(run_batch())
+
+    final_batch = store.get_batch(batch["batch_id"])
+    first_after = store.get_item(first["item_id"])
+    second_after = store.get_item(second["item_id"])
+    events = store.list_events(batch["batch_id"], limit=20)
+
+    assert final_batch["status"] == "completed_with_issues"
+    assert first_after["status"] == "failed"
+    assert first_after["export_status"] == "blocked"
+    assert second_after["status"] == "cancelled"
+    assert task_manager.cancelled_tasks == ["mock-task-1"]
+    batch_fuse_event = next(
+        event for event in events if event["event_type"] == "batch_integrity_fuse_tripped"
+    )
+    assert batch_fuse_event["payload"]["trigger_chapter_number"] == 3
+    assert batch_fuse_event["payload"]["completed_chapter_count"] == 3
+    assert batch_fuse_event["payload"]["cancelled_pending_items"] == 1
+
+
+def test_executor_runtime_integrity_fuse_waits_for_configured_interval(monkeypatch):
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("运行时熔断间隔批次")
+    first = store.add_item(
+        batch["batch_id"],
+        "novel-m144-1",
+        order_index=0,
+        config={"total_chapters": 4, "runtime_integrity_check_interval": 2},
+    )
+    second = store.add_item(
+        batch["batch_id"],
+        "novel-m144-2",
+        order_index=1,
+        config={"total_chapters": 4, "runtime_integrity_check_interval": 2},
+    )
+
+    class ProgressingTaskManager:
+        def __init__(self):
+            self.cancelled_tasks = []
+            self._calls = 0
+
+        async def start_full_novel_generation(self, config, **kwargs):
+            return "runtime-fuse-task"
+
+        async def get_task_status(self, task_id: str):
+            self._calls += 1
+            if self._calls == 1:
+                return {
+                    "task_id": task_id,
+                    "status": "running",
+                    "is_done": False,
+                    "completed_chapter_numbers": [1],
+                    "failed_chapter_numbers": [],
+                }
+            return {
+                "task_id": task_id,
+                "status": "running",
+                "is_done": False,
+                "completed_chapter_numbers": [1, 2],
+                "failed_chapter_numbers": [],
+            }
+
+        async def cancel_task(self, task_id: str):
+            self.cancelled_tasks.append(task_id)
+            return True
+
+    async def no_sleep(_seconds):
+        return None
+
+    fuse_calls = []
+
+    def fake_fuse_payload(novel_id: str):
+        fuse_calls.append(novel_id)
+        return {
+            "reason": "runtime fuse tripped",
+            "score": 0,
+            "blocker_count": 1,
+            "issues": [{"code": "manuscript.near_duplicate_chapter", "severity": "blocker"}],
+            "llm_calls": False,
+            "content_included": False,
+        }
+
+    monkeypatch.setattr("web.api.services.generation_batch_executor.asyncio.sleep", no_sleep)
+    monkeypatch.setattr(GenerationBatchExecutor, "_integrity_fuse_payload", staticmethod(fake_fuse_payload))
+
+    task_manager = ProgressingTaskManager()
+    executor = GenerationBatchExecutor(task_manager)
+
+    async def run_batch():
+        await executor.start_batch(batch["batch_id"])
+        task = executor._active_batches[batch["batch_id"]]
+        await asyncio.wait_for(task, timeout=5)
+
+    asyncio.run(run_batch())
+
+    final_batch = store.get_batch(batch["batch_id"])
+    first_after = store.get_item(first["item_id"])
+    second_after = store.get_item(second["item_id"])
+    events = store.list_events(batch["batch_id"], limit=20)
+
+    assert fuse_calls == ["novel-m144-1"]
+    assert task_manager.cancelled_tasks == ["runtime-fuse-task"]
+    assert final_batch["status"] == "completed_with_issues"
+    assert first_after["status"] == "failed"
+    assert first_after["completed_chapters"] == [1, 2]
+    assert first_after["export_status"] == "blocked"
+    assert second_after["status"] == "cancelled"
+    item_fuse_event = next(
+        event for event in events if event["event_type"] == "item_integrity_fuse_tripped"
+    )
+    batch_fuse_event = next(
+        event for event in events if event["event_type"] == "batch_integrity_fuse_tripped"
+    )
+    assert item_fuse_event["payload"]["trigger_chapter_number"] == 2
+    assert item_fuse_event["payload"]["runtime_integrity_check_interval"] == 2
+    assert batch_fuse_event["payload"]["cancelled_pending_items"] == 1
+
+
 def test_completed_with_issues_when_item_fails():
     _ensure_db()
     store = _make_store()
@@ -559,13 +770,28 @@ def test_completed_with_issues_when_item_fails():
 
 # ====== 4. 重试失败 ======
 
-def test_retry_failed_resets_failed_items():
+def test_retry_failed_resets_failed_items(monkeypatch):
     _ensure_db()
     store = _make_store()
     batch = store.create_batch("重试批次")
     item = store.add_item(batch["batch_id"], "novel-m144-1")
     store.update_item_status(item["item_id"], "failed", error_summary="timeout")
     store.update_batch_status(batch["batch_id"], "completed_with_issues")
+
+    monkeypatch.setattr(
+        "web.api.routes.generator._build_batch_preflight",
+        lambda: {
+            "passed": True,
+            "llm_calls": False,
+            "content_included": False,
+            "secret_values_exposed": False,
+        },
+    )
+    monkeypatch.setattr(
+        GenerationBatchExecutor,
+        "_integrity_fuse_payload",
+        staticmethod(lambda novel_id: None),
+    )
 
     executor = GenerationBatchExecutor(MockTaskManager())
     loop = asyncio.new_event_loop()
@@ -575,6 +801,184 @@ def test_retry_failed_resets_failed_items():
     finally:
         _cancel_executor_tasks(loop, executor)
         loop.close()
+
+
+def test_retry_failed_blocks_when_local_preflight_fails(monkeypatch):
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("预检阻断重试批次")
+    item = store.add_item(batch["batch_id"], "novel-m144-1")
+    store.update_item_status(item["item_id"], "failed", error_summary="timeout")
+    store.update_batch_status(batch["batch_id"], "completed_with_issues")
+
+    monkeypatch.setattr(
+        "web.api.routes.generator._build_batch_preflight",
+        lambda: {
+            "passed": False,
+            "llm_calls": False,
+            "content_included": False,
+            "secret_values_exposed": False,
+            "long_chain_regression": {
+                "status": "blocked",
+                "passed": False,
+                "summary": {"failed": 1},
+                "failed_cases": [
+                    {
+                        "case_id": "chapter-contract-repeat-title",
+                        "observed_codes": [],
+                        "missing_required_codes": ["chapter_contract.duplicate_title"],
+                    }
+                ],
+            },
+        },
+    )
+    fuse_calls: list[str] = []
+    monkeypatch.setattr(
+        GenerationBatchExecutor,
+        "_integrity_fuse_payload",
+        staticmethod(lambda novel_id: fuse_calls.append(novel_id) or None),
+    )
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(BatchRetryBlocked) as exc_info:
+            loop.run_until_complete(executor.retry_failed(batch["batch_id"]))
+    finally:
+        loop.close()
+
+    assert fuse_calls == []
+    retry_guard = exc_info.value.payload
+    assert retry_guard["blocked"] is True
+    assert retry_guard["preflight"]["passed"] is False
+    assert retry_guard["retry_policy"]["auto_retry"] is False
+
+    unchanged_item = store.get_item(item["item_id"])
+    assert unchanged_item["status"] == "failed"
+    assert unchanged_item["error_summary"] == "timeout"
+
+    events = store.list_events(batch["batch_id"])
+    blocked_event = next(e for e in events if e["event_type"] == "batch_retry_blocked")
+    assert blocked_event["severity"] == "error"
+    assert blocked_event["payload"]["llm_calls"] is False
+    assert "blocked_novels" not in blocked_event["payload"]
+
+
+def test_retry_failed_blocks_when_structural_blockers_remain(monkeypatch):
+    _ensure_db()
+    store = _make_store()
+    batch = store.create_batch("熔断阻断重试批次")
+    item = store.add_item(batch["batch_id"], "novel-m144-1")
+    store.update_item_status(
+        item["item_id"],
+        "failed",
+        export_status="blocked",
+        error_summary="稿件结构熔断",
+    )
+    store.update_batch_status(batch["batch_id"], "completed_with_issues")
+    store.record_event(
+        batch["batch_id"],
+        "batch_integrity_fuse_tripped",
+        novel_id="novel-m144-1",
+        severity="error",
+        message="稿件结构熔断",
+        payload={"content_included": False},
+    )
+
+    monkeypatch.setattr(
+        "web.api.routes.generator._build_batch_preflight",
+        lambda: {
+            "passed": True,
+            "llm_calls": False,
+            "content_included": False,
+            "secret_values_exposed": False,
+        },
+    )
+    monkeypatch.setattr(
+        GenerationBatchExecutor,
+        "_integrity_fuse_payload",
+        staticmethod(
+            lambda novel_id: {
+                "reason": "稿件结构熔断：发现 1 个结构性 blocker，已停止当前批次。",
+                "score": 42,
+                "blocker_count": 1,
+                "llm_calls": False,
+                "content_included": False,
+                "issues": [
+                    {
+                        "code": "chapter_contract.duplicate_title",
+                        "severity": "blocker",
+                        "message": "不应进入重试阻断事件",
+                        "evidence": "不应进入重试阻断事件",
+                        "chapter_number": 41,
+                    }
+                ],
+            }
+        ),
+    )
+
+    executor = GenerationBatchExecutor(MockTaskManager())
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(BatchRetryBlocked) as exc_info:
+            loop.run_until_complete(executor.retry_failed(batch["batch_id"]))
+    finally:
+        loop.close()
+
+    retry_guard = exc_info.value.payload
+    assert retry_guard["blocked"] is True
+    assert retry_guard["preflight"]["passed"] is True
+    assert retry_guard["blocked_novels"][0]["novel_id"] == "novel-m144-1"
+    assert retry_guard["blocked_novels"][0]["repair_plan_target"] == (
+        "/api/novels/novel-m144-1/longform-repair-plan?long_serial_mode=true"
+    )
+    issue = retry_guard["blocked_novels"][0]["issues"][0]
+    assert issue == {
+        "code": "chapter_contract.duplicate_title",
+        "severity": "blocker",
+        "chapter_number": 41,
+    }
+
+    unchanged_item = store.get_item(item["item_id"])
+    assert unchanged_item["status"] == "failed"
+    assert unchanged_item["export_status"] == "blocked"
+
+    blocked_event = next(
+        e for e in store.list_events(batch["batch_id"])
+        if e["event_type"] == "batch_retry_blocked"
+    )
+    assert "message" not in blocked_event["payload"]["blocked_novels"][0]["issues"][0]
+    assert "evidence" not in blocked_event["payload"]["blocked_novels"][0]["issues"][0]
+
+
+def test_retry_failed_route_returns_retry_guard_on_block(monkeypatch):
+    class BlockingExecutor:
+        async def retry_failed(self, batch_id):
+            raise BatchRetryBlocked(
+                "批次本地预检未通过，禁止重试失败项。",
+                {
+                    "batch_id": batch_id,
+                    "blocked": True,
+                    "llm_calls": False,
+                    "content_included": False,
+                },
+            )
+
+    monkeypatch.setattr(
+        "web.api.routes.generator.get_batch_executor",
+        lambda: BlockingExecutor(),
+    )
+
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(HTTPException) as exc_info:
+            loop.run_until_complete(retry_failed_batch("batch-retry-blocked"))
+    finally:
+        loop.close()
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.detail["retry_guard"]["batch_id"] == "batch-retry-blocked"
+    assert exc_info.value.detail["retry_guard"]["blocked"] is True
 
 
 # ====== 5. 状态落库恢复 ======

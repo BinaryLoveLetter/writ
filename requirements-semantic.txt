@@ -1,0 +1,6 @@
+-r requirements.txt
+
+# 可选：本地 BGE-M3 语义检索（会安装 FAISS、PyTorch 等大型依赖）
+faiss-cpu>=1.8.0
+FlagEmbedding>=1.4.0
+torch==2.13.0

@@ -26,22 +26,32 @@ build/
 
 # 日志文件
 logs/*.log
+*.log
 
 # 数据库文件
 *.db
 *.db-shm
 *.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3-shm
+*.sqlite3-wal
 
 # 数据目录
 data/
 .cache/
+.codegraph/
 .tmp/
 
 # 备份文件
 data/backups/
+backups/
 
 # 生成报告
 data/generation_reports/
+generation_reports/
 
 # 构建产物
 dist/
@@ -61,3 +71,5 @@ desktop.ini
 
 # 输出文件
 output/
+exports/
+downloads/

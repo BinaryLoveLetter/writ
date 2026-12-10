@@ -3,14 +3,156 @@ LLM客户端封装
 使用LiteLLM统一接口，支持多提供商、多API Key并行
 """
 import json
+import os
 import time
 import threading
+import urllib.error
+import urllib.request
 from typing import Optional, Dict, Any, Union, List
 from litellm import completion, acompletion
 import logging
 import config as _config_module
 
 logger = logging.getLogger(__name__)
+
+
+def _env_int(value: Optional[str], default: int) -> int:
+    if value is None:
+        return default
+    normalized = str(value).strip()
+    try:
+        return int(normalized)
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_multi_keys(key_str: str) -> List[str]:
+    """解析多 API Key 字符串，支持逗号、换行、分号分隔"""
+    if not key_str:
+        return []
+    keys = []
+    for sep in ['\n', ';', ',']:
+        if sep in key_str:
+            keys = [k.strip() for k in key_str.split(sep) if k.strip()]
+            break
+    if not keys:
+        keys = [key_str.strip()]
+    return [k for k in keys if k and k != 'your_api_key_here']
+
+
+def _aios_mimo_delegate_config() -> Optional[Dict[str, str]]:
+    """读取 AIOS 统一 LLM MiMo 委派配置；只返回内存值，不写入日志或文件。"""
+    api_key = os.environ.get("AIOS_LLM_MIMO_API_KEY") or os.environ.get("AIOS_LLM_API_KEY") or ""
+    base_url = os.environ.get("AIOS_LLM_MIMO_BASE_URL") or os.environ.get("AIOS_LLM_BASE_URL") or ""
+    model = os.environ.get("AIOS_LLM_MIMO_MODEL") or os.environ.get("AIOS_LLM_MODEL_NAME") or ""
+    provider = (os.environ.get("AIOS_LLM_PROVIDER") or "").strip().lower()
+    if provider not in {"", "mimo"} and not os.environ.get("AIOS_LLM_MIMO_API_KEY"):
+        return None
+    if not api_key.strip() or not base_url.strip() or not model.strip():
+        return None
+    return {
+        "api_key": api_key.strip(),
+        "base_url": base_url.strip(),
+        "model": model.strip(),
+    }
+
+
+def _combined_prompt(prompt: str, system_prompt: Optional[str]) -> str:
+    if not system_prompt:
+        return prompt
+    return f"{system_prompt}\n\n{prompt}"
+
+
+def _aios_mimo_model(model: str) -> str:
+    normalized = model.strip()
+    aliases = {
+        "mimo-2.5pro": "mimo-v2.5-pro",
+        "mimo-2.5-pro": "mimo-v2.5-pro",
+        "mimo-v2.5pro": "mimo-v2.5-pro",
+        "mimo-v2.5-pro": "mimo-v2.5-pro",
+    }
+    return aliases.get(normalized, normalized)
+
+
+def _join_openai_compatible_url(base_url: str) -> str:
+    normalized_base = base_url.rstrip("/")
+    normalized_path = "/v1/chat/completions"
+    if normalized_base.endswith(normalized_path):
+        return normalized_base
+    if normalized_base.endswith("/v1"):
+        normalized_path = "/chat/completions"
+    return normalized_base + normalized_path
+
+
+async def _aios_mimo_async_generate_text(
+    *,
+    delegate: Dict[str, str],
+    prompt: str,
+    system_prompt: Optional[str],
+    max_tokens: int,
+    temperature: float,
+    timeout_seconds: float,
+) -> str:
+    import asyncio
+
+    return await asyncio.to_thread(
+        _aios_mimo_generate_text_sync,
+        delegate=delegate,
+        prompt=prompt,
+        system_prompt=system_prompt,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        timeout_seconds=timeout_seconds,
+    )
+
+
+def _aios_mimo_generate_text_sync(
+    *,
+    delegate: Dict[str, str],
+    prompt: str,
+    system_prompt: Optional[str],
+    max_tokens: int,
+    temperature: float,
+    timeout_seconds: float,
+) -> str:
+    payload = {
+        "model": _aios_mimo_model(delegate["model"]),
+        "messages": [{"role": "user", "content": _combined_prompt(prompt, system_prompt)}],
+        "temperature": temperature,
+        "stream": False,
+        "max_completion_tokens": max_tokens,
+        "thinking": {"type": "disabled"},
+    }
+    request = urllib.request.Request(
+        _join_openai_compatible_url(delegate["base_url"]),
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "api-key": delegate["api_key"],
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:  # nosec B310
+            raw = response.read(2 * 1024 * 1024 + 1)
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"AIOS MiMo provider HTTP error: {exc.code}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise RuntimeError("AIOS MiMo provider network error") from exc
+    if len(raw) > 2 * 1024 * 1024:
+        raise RuntimeError("AIOS MiMo provider response too large")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("AIOS MiMo provider response invalid") from exc
+    choices = data.get("choices") if isinstance(data, dict) else None
+    first = choices[0] if isinstance(choices, list) and choices else None
+    message = first.get("message") if isinstance(first, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError("AIOS MiMo provider response missing text")
+    return content
 
 
 class LLMClient:
@@ -203,6 +345,21 @@ class LLMClient:
         timeout: Optional[float] = None,
         **kwargs
     ) -> str:
+        aios_delegate = _aios_mimo_delegate_config()
+        if aios_delegate:
+            try:
+                return await _aios_mimo_async_generate_text(
+                    delegate=aios_delegate,
+                    prompt=prompt,
+                    system_prompt=system_prompt,
+                    max_tokens=max_tokens or self.max_tokens,
+                    temperature=temperature if temperature is not None else self.temperature,
+                    timeout_seconds=timeout or self.DEFAULT_TIMEOUT,
+                )
+            except Exception as e:
+                logger.error(f"AIOS MiMo 委派调用失败: {e}")
+                raise
+
         messages = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
@@ -782,21 +939,6 @@ class MultiKeyLLMClient:
             "model": self.model
         }
 
-
-def _parse_multi_keys(key_str: str) -> List[str]:
-    """解析多API Key字符串，支持逗号、换行、分号分隔"""
-    if not key_str:
-        return []
-    keys = []
-    for sep in ['\n', ';', ',']:
-        if sep in key_str:
-            keys = [k.strip() for k in key_str.split(sep) if k.strip()]
-            break
-    if not keys:
-        keys = [key_str.strip()]
-    return [k for k in keys if k and k != 'your_api_key_here']
-
-
 # 全局LLM客户端实例
 _llm_client_instance = None
 
@@ -851,8 +993,7 @@ def reset_router():
             if "MONITORING_LLM_PROVIDER" in env_vars:
                 _cfg.monitoring_llm_provider = env_vars["MONITORING_LLM_PROVIDER"]
             if "API_RATE_LIMIT_PER_KEY" in env_vars:
-                val = env_vars["API_RATE_LIMIT_PER_KEY"]
-                _cfg.api_rate_limit_per_key = int(val) if val.isdigit() else 10
+                _cfg.api_rate_limit_per_key = _env_int(env_vars["API_RATE_LIMIT_PER_KEY"], 10)
 
             logger.info("配置已从.env.local重新加载")
     except Exception as e:

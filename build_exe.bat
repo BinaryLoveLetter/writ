@@ -1,21 +1,45 @@
 @echo off
+setlocal
 chcp 65001 >nul
+
+set "APP_NAME=WritDesktop"
+set "SPEC_FILE=%APP_NAME%.spec"
+set "DIST_EXE=dist\%APP_NAME%.exe"
+set "DIST_DATA_DIR=dist\%APP_NAME%\_internal"
+set "DESKTOP=%USERPROFILE%\Desktop"
+
+if /i "%~1"=="--help" goto :HELP
+if /i "%~1"=="-h" goto :HELP
+if /i "%~1"=="/?" goto :HELP
+goto :MAIN
+
+:HELP
+echo Usage:
+echo   build_exe.bat
+echo   build_exe.bat --help
+echo   build_exe.bat -h
+echo   build_exe.bat /?
+echo.
+echo Build a desktop executable package from current source.
+exit /b 0
+
+:MAIN
 echo ========================================
-echo 自动化网文写作系统 - 打包程序
+echo Writ Desktop Packager
 echo ========================================
 echo.
 
-echo [1/4] 清理旧文件...
+echo [1/4] Clean old artifacts...
 if exist build rmdir /s /q build
 if exist dist rmdir /s /q dist
-if exist "网文写作系统.spec" del "网文写作系统.spec"
-echo ✅ 清理完成
+if exist "%SPEC_FILE%" del "%SPEC_FILE%"
+echo [OK] Cleaned old build artifacts.
 echo.
 
-echo [2/4] 开始打包（这可能需要几分钟）...
+echo [2/4] Start packaging...
 pyinstaller --onefile ^
     --windowed ^
-    --name "网文写作系统" ^
+    --name "%APP_NAME%" ^
     --icon=NONE ^
     --add-data ".env.example;." ^
     --add-data "prompts;prompts" ^
@@ -34,52 +58,50 @@ pyinstaller --onefile ^
 
 if errorlevel 1 (
     echo.
-    echo ❌ 打包失败！请检查错误信息
+    echo [ERROR] Build failed. Please check the command output above.
     pause
     exit /b 1
 )
 
-echo ✅ 打包完成
+echo [OK] Build finished.
 echo.
 
-echo [3/4] 复制必要文件...
-if not exist "dist\网文写作系统\_internal\data" mkdir "dist\网文写作系统\_internal\data"
-if not exist "dist\网文写作系统\_internal\data\chapters" mkdir "dist\网文写作系统\_internal\data\chapters"
-if not exist "dist\网文写作系统\_internal\data\characters" mkdir "dist\网文写作系统\_internal\data\characters"
-if not exist "dist\网文写作系统\_internal\data\outlines" mkdir "dist\网文写作系统\_internal\data\outlines"
-if not exist "dist\网文写作系统\_internal\prompts" xcopy prompts "dist\网文写作系统\_internal\prompts" /E /I /Y
-copy .env.example "dist\网文写作系统\_internal\.env.example" >nul
-echo ✅ 文件复制完成
+echo [3/4] Copy required runtime files...
+if not exist "%DIST_DATA_DIR%\data" mkdir "%DIST_DATA_DIR%\data"
+if not exist "%DIST_DATA_DIR%\data\chapters" mkdir "%DIST_DATA_DIR%\data\chapters"
+if not exist "%DIST_DATA_DIR%\data\characters" mkdir "%DIST_DATA_DIR%\data\characters"
+if not exist "%DIST_DATA_DIR%\data\outlines" mkdir "%DIST_DATA_DIR%\data\outlines"
+if not exist "%DIST_DATA_DIR%\prompts" xcopy prompts "%DIST_DATA_DIR%\prompts" /E /I /Y
+copy .env.example "%DIST_DATA_DIR%\.env.example" >nul
+echo [OK] Resources copied.
 echo.
 
-echo [4/4] 创建桌面快捷方式...
-set DESKTOP=%USERPROFILE%\Desktop
+echo [4/4] Create desktop shortcut copy...
 if exist "%DESKTOP%" (
-    copy "dist\网文写作系统.exe" "%DESKTOP%\网文写作系统.exe" >nul
-    echo ✅ 已复制到桌面：%DESKTOP%\网文写作系统.exe
+    copy "%DIST_EXE%" "%DESKTOP%\%APP_NAME%.exe" >nul
+    echo [OK] Copied shortcut to: %DESKTOP%\%APP_NAME%.exe
 ) else (
-    echo ⚠️ 未找到桌面，文件在 dist 目录
+    echo [WARN] Desktop not found, executable is under dist.
 )
 echo.
-
 echo ========================================
-echo 🎉 打包完成！
+echo Build result
 echo ========================================
 echo.
-echo 📍 可执行文件位置：
-echo    - dist\网文写作系统.exe
-if exist "%DESKTOP%\网文写作系统.exe" (
-    echo    - %DESKTOP%\网文写作系统.exe （桌面快捷方式）
+echo Output:
+echo    - %DIST_EXE%
+if exist "%DESKTOP%\%APP_NAME%.exe" (
+    echo    - %DESKTOP%\%APP_NAME%.exe (desktop shortcut)
 )
 echo.
-echo 💡 使用说明：
-echo    1. 双击运行 网文写作系统.exe
-echo    2. 首次运行需要配置API密钥
-echo    3. 配置文件在程序同目录下的 .env.local
+echo Usage:
+echo    1. Run %DIST_EXE%
+echo    2. First launch may be slower because it needs extraction.
+echo    3. Put .env.local beside the executable.
 echo.
-echo ⚠️  注意：
-echo    - 首次运行较慢（需要解压）
-echo    - 确保有网络连接（调用AI API）
-echo    - 建议先配置好 .env.local 再运行
+echo Notes:
+echo    - First launch may be slower.
+echo    - Ensure network access for AI API calls.
+echo    - Recommended to configure .env.local before first run.
 echo.
 pause

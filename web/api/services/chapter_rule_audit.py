@@ -82,7 +82,32 @@ def rule_based_audit(content: str, context: dict[str, Any]) -> list[dict[str, An
             "severity": "warning",
             "description": f"章节字数过少：{len(content)}字",
             "evidence": f"{len(content)}字",
-        })
+            })
+
+    try:
+        from web.api.services.story_scale_quality_audit import audit_story_scale_quality
+        issues.extend(audit_story_scale_quality(content, context))
+    except Exception as e:
+        logger = __import__("logging").getLogger(__name__)
+        logger.warning(f"篇幅分型质量审稿跳过: {e}")
+
+    try:
+        from web.api.services.qidian_publish_audit import audit_qidian_publish_risk
+        chapter_number = context.get("chapter_number")
+        title = context.get("chapter_title", "")
+        if not title and isinstance(context.get("outline"), dict):
+            title = context["outline"].get("title", "")
+        issues.extend(
+            audit_qidian_publish_risk(
+                content,
+                context,
+                chapter_number=chapter_number if isinstance(chapter_number, int) else None,
+                title=title,
+            )
+        )
+    except Exception as e:
+        logger = __import__("logging").getLogger(__name__)
+        logger.warning(f"起点发布风险审计跳过: {e}")
 
     meta_leak_patterns = ["```", "```json", "作为AI", "作为人工智能", "以上是", "以下是生成"]
     for p in meta_leak_patterns:
@@ -94,4 +119,33 @@ def rule_based_audit(content: str, context: dict[str, Any]) -> list[dict[str, An
                 "evidence": p,
             })
 
+    # 纪实模式双文体审计（ending_style 非空才调用，网文模式跳过）
+    try:
+        issues.extend(audit_dual_style_consistency(content, context))
+    except Exception as e:
+        logger = __import__("logging").getLogger(__name__)
+        logger.warning(f"双文体审计跳过: {e}")
+
+    try:
+        from web.api.services.observation_narrative_audit import audit_observation_narrative
+        issues.extend(audit_observation_narrative(content, context))
+    except Exception as e:
+        logger = __import__("logging").getLogger(__name__)
+        logger.warning(f"观察录叙事审计跳过: {e}")
+
     return issues
+
+
+def audit_dual_style_consistency(content: str, context: dict[str, Any]) -> list[dict[str, Any]]:
+    """传统文学书模式结尾文体一致性审计（保留接口，实质审计交给 LLM 自检）
+
+    设计说明：
+    - ending_style 为空（网文模式）直接返回空列表，零影响。
+    - ending_style 非空（传统文学书模式）也返回空列表。
+      原因：用户自由描述文体（如"古典白话章回体""红楼梦式婉约"
+      "三国演义式宏大叙事"等），确定性规则无法判断 LLM 是否
+      执行了用户描述的文体——这类语义级判断应交给 AI 自检
+      （_ai_self_check）而非规则审计。
+    - 保留函数签名与调用链路，避免影响 rule_based_audit 的 try/except 调用。
+    """
+    return []

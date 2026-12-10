@@ -2,16 +2,28 @@ version: "3.8"
 
 services:
   writ:
-    build: .
+    build:
+      context: .
+      args:
+        INSTALL_SEMANTIC: "${INSTALL_SEMANTIC:-false}"
+        SEMANTIC_BACKEND: "${SEMANTIC_BACKEND:-cpu}"
     container_name: writ
     restart: unless-stopped
     ports:
-      - "${PORT:-8000}:8000"
+      - "${HOST_PORT:-8000}:8000"
     env_file:
       - .env.production
     environment:
-      - DB_DIR=/data
-      - LOG_DIR=/app/logs
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      DB_DIR: "/data"
+      DATA_DIR: "/data"
+      OUTPUT_DIR: "/data/output"
+      LOG_DIR: "/app/logs"
+      LOGS_DIR: "/app/logs"
+      WRIT_CONFIG_FILE: "/data/config/.env.local"
+      HF_HOME: "/data/huggingface"
+      VECTOR_INDEX_DIR: "/data/vector_index"
     volumes:
       - writ-data:/data
       - writ-logs:/app/logs

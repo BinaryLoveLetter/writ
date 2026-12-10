@@ -29,6 +29,11 @@ GUI版本已经集成了后端业务逻辑，可以像真正的桌面软件一�
 双击 start_gui.bat
 ```
 
+**方式1.5：查看启动脚本帮助**
+```
+start_gui.bat --help
+```
+
 **方式2：命令行启动**
 ```bash
 python main_gui.py

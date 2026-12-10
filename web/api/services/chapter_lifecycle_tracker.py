@@ -70,8 +70,8 @@ class ChapterLifecycleTracker:
             novel_id=novel_id,
             started_at=datetime.now(timezone.utc).isoformat(),
         )
-        self._phase_starts: dict[str, float] = {}
-        self._chapter_start = time.monotonic()
+        self._phase_starts: dict[str, int] = {}
+        self._chapter_start_ns = time.perf_counter_ns()
 
     # ── 记录操作 ──
 
@@ -81,17 +81,24 @@ class ChapterLifecycleTracker:
     def _record(self, event: PhaseEvent):
         self._lifecycle.timeline.append(asdict(event))
 
+    @staticmethod
+    def _elapsed_ms(started_at_ns: int | None) -> int:
+        if started_at_ns is None:
+            return 0
+        elapsed_ns = max(0, time.perf_counter_ns() - started_at_ns)
+        return elapsed_ns // 1_000_000
+
     def phase_start(self, phase: str):
-        self._phase_starts[phase] = time.monotonic()
+        self._phase_starts[phase] = time.perf_counter_ns()
         self._record(PhaseEvent(phase=phase, status="started", timestamp=self._now()))
 
     def phase_complete(self, phase: str, **kwargs):
-        duration = int((time.monotonic() - self._phase_starts.pop(phase, time.monotonic())) * 1000)
+        duration = self._elapsed_ms(self._phase_starts.pop(phase, None))
         event = PhaseEvent(phase=phase, status="completed", timestamp=self._now(), duration_ms=duration, **kwargs)
         self._record(event)
 
     def phase_fail(self, phase: str, error: str):
-        duration = int((time.monotonic() - self._phase_starts.pop(phase, time.monotonic())) * 1000)
+        duration = self._elapsed_ms(self._phase_starts.pop(phase, None))
         self._record(PhaseEvent(
             phase=phase, status="failed", timestamp=self._now(),
             duration_ms=duration,
@@ -105,7 +112,7 @@ class ChapterLifecycleTracker:
     def finalize(self, success: bool, error: str = ""):
         self._lifecycle.success = success
         self._lifecycle.completed_at = self._now()
-        self._lifecycle.total_duration_ms = int((time.monotonic() - self._chapter_start) * 1000)
+        self._lifecycle.total_duration_ms = self._elapsed_ms(self._chapter_start_ns)
         if not success and error:
             self._record(PhaseEvent(
                 phase="abort",
