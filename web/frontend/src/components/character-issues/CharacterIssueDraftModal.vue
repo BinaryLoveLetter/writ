@@ -24,8 +24,7 @@
         <pre
           class="draft-content"
           data-testid="character-issue-draft-content"
-          >{{ preview.draft_content }}</pre
-        >
+          >{{ preview.draft_content }}</pre>
       </div>
       <div class="draft-actions">
         <button

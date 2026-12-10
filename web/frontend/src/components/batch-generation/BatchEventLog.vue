@@ -3,7 +3,7 @@
     <summary>事件日志 ({{ events.length }})</summary>
     <div class="event-list">
       <div
-        v-for="event in events"
+        v-for="event in eventsWithFuse"
         :key="event.id"
         class="event-item"
         :class="event.severity"
@@ -11,17 +11,65 @@
         <span class="event-time">{{ formatTime(event.created_at) }}</span>
         <span class="event-type">{{ event.event_type }}</span>
         <span class="event-msg">{{ event.message }}</span>
+        <div v-if="event.fuseSummary" class="event-fuse">
+          <strong>熔断</strong>
+          <span>{{ event.fuseSummary.reason }}</span>
+          <small v-if="batchFuseSummaryText(event.fuseSummary)">
+            {{ batchFuseSummaryText(event.fuseSummary) }}
+          </small>
+          <a
+            v-if="event.fuseSummary.repair_plan_target"
+            class="repair-link"
+            :href="event.fuseSummary.repair_plan_target"
+            target="_blank"
+            rel="noreferrer"
+          >
+            修复计划
+          </a>
+        </div>
+        <div
+          v-if="event.repairSummary && !event.fuseSummary"
+          class="event-repair"
+        >
+          <strong>修复</strong>
+          <span>{{ event.repairSummary.reason }}</span>
+          <small v-if="event.repairSummary.blocker_count">
+            blocker {{ event.repairSummary.blocker_count }} 个
+          </small>
+          <a
+            class="repair-link"
+            :href="event.repairSummary.repair_plan_target"
+            target="_blank"
+            rel="noreferrer"
+          >
+            修复计划
+          </a>
+        </div>
       </div>
     </div>
   </details>
 </template>
 
 <script setup>
-import { formatTime } from "../../utils/batchGenerationView";
+import { computed } from "vue";
+import {
+  batchFuseSummaryFromEvent,
+  batchFuseSummaryText,
+  batchRepairSummaryFromEvent,
+  formatTime,
+} from "../../utils/batchGenerationView";
 
-defineProps({
+const props = defineProps({
   events: { type: Array, required: true },
 });
+
+const eventsWithFuse = computed(() =>
+  props.events.map((event) => ({
+    ...event,
+    fuseSummary: batchFuseSummaryFromEvent(event),
+    repairSummary: batchRepairSummaryFromEvent(event),
+  })),
+);
 </script>
 
 <style scoped>
@@ -71,5 +119,38 @@ defineProps({
 .event-msg {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.event-fuse,
+.event-repair {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+  font-size: 0.78rem;
+}
+
+.event-fuse strong,
+.event-repair strong {
+  color: #ff9b9b;
+}
+
+.event-repair strong {
+  color: #90caf9;
+}
+
+.event-fuse small,
+.event-repair small {
+  color: var(--color-muted, #888);
+}
+
+.repair-link {
+  color: #90caf9;
+  text-decoration: none;
+}
+
+.repair-link:hover {
+  text-decoration: underline;
 }
 </style>

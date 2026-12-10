@@ -16,6 +16,8 @@ describe("Preset Store", () => {
     expect(store.genres).toEqual({});
     expect(store.writingStyles).toEqual([]);
     expect(store.characterTemplates).toEqual([]);
+    expect(store.observationCaseOutlines).toEqual([]);
+    expect(store.observationConceptCards).toEqual([]);
     expect(store.loading).toBe(false);
   });
 
@@ -29,6 +31,8 @@ describe("Preset Store", () => {
       thrill_density: {},
       quality_thresholds: {},
       export_formats: [],
+      observation_case_outlines: [{ chapter_number: 1, title: "抢走橡皮" }],
+      observation_concept_cards: [{ concept_name: "同伴排斥" }],
     };
     queueStoreGetResponse(mockData);
 
@@ -41,6 +45,12 @@ describe("Preset Store", () => {
     expect(store.writingStyles).toEqual(mockData.writing_styles);
     expect(store.characterTemplates).toEqual(mockData.character_templates);
     expect(store.plotStructures).toEqual(mockData.plot_structures);
+    expect(store.observationCaseOutlines).toEqual(
+      mockData.observation_case_outlines,
+    );
+    expect(store.observationConceptCards).toEqual(
+      mockData.observation_concept_cards,
+    );
     expect(store.loading).toBe(false);
   });
 
@@ -66,5 +76,35 @@ describe("Preset Store", () => {
     const store = usePresetStore();
     await expect(store.fetchAll()).rejects.toThrow("Network error");
     expect(store.loading).toBe(false);
+  });
+
+  it("should apply observation case outlines through the preset API", async () => {
+    const axios = getStoreAxios();
+    axios.post.mockResolvedValueOnce({
+      data: { success: true, data: { inserted: 210 } },
+    });
+
+    const store = usePresetStore();
+    const result = await store.applyObservationCaseOutlines("novel-1");
+
+    expect(axios.post).toHaveBeenCalledWith(
+      "/presets/observation-case-outlines/apply/novel-1",
+    );
+    expect(result).toEqual({ inserted: 210 });
+  });
+
+  it("should pass replace_existing when applying observation case outlines", async () => {
+    const axios = getStoreAxios();
+    axios.post.mockResolvedValueOnce({
+      data: { success: true, data: { updated: 210 } },
+    });
+
+    const store = usePresetStore();
+    const result = await store.applyObservationCaseOutlines("novel-1", true);
+
+    expect(axios.post).toHaveBeenCalledWith(
+      "/presets/observation-case-outlines/apply/novel-1?replace_existing=true",
+    );
+    expect(result).toEqual({ updated: 210 });
   });
 });

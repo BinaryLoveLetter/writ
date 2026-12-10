@@ -110,7 +110,9 @@ apiClient.interceptors.response.use(
     if (error.response) {
       const status = error.response.status;
       if (status === 401 && !config._authRetry) {
-        const authToken = requestAuthToken("Access token expired or invalid. Enter access token");
+        const authToken = requestAuthToken(
+          "Access token expired or invalid. Enter access token",
+        );
         if (authToken) {
           config._authRetry = true;
           config.headers = config.headers || {};

@@ -40,14 +40,10 @@ describe("useGenerator pipeline flow", () => {
         },
       },
     );
-    expect(axios.post).toHaveBeenNthCalledWith(
-      1,
-      "/config/preflight",
-      {
-        task_type: "generation",
-        timeout_seconds: 20,
-      },
-    );
+    expect(axios.post).toHaveBeenNthCalledWith(1, "/config/preflight", {
+      task_type: "generation",
+      timeout_seconds: 20,
+    });
     expect(axios.post).toHaveBeenNthCalledWith(
       2,
       "/generator/start",

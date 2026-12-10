@@ -22,5 +22,7 @@ export function presetStateFromAllResponse(responseData) {
     thrillDensity: data.thrill_density,
     qualityThresholds: data.quality_thresholds,
     exportFormats: data.export_formats,
+    observationCaseOutlines: data.observation_case_outlines || [],
+    observationConceptCards: data.observation_concept_cards || [],
   };
 }

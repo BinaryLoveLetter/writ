@@ -14,6 +14,25 @@
     </div>
 
     <div
+      v-if="task.fuse_summary"
+      class="task-fuse-summary"
+      data-testid="task-fuse-summary"
+    >
+      <span>熔断原因</span>
+      <strong>{{ task.fuse_summary.reason }}</strong>
+      <small>{{ fuseMetaText(task.fuse_summary) }}</small>
+      <a
+        v-if="task.fuse_summary.repair_plan_target"
+        class="repair-link"
+        :href="task.fuse_summary.repair_plan_target"
+        target="_blank"
+        rel="noreferrer"
+      >
+        修复计划
+      </a>
+    </div>
+
+    <div
       v-if="task.event_count"
       class="task-diagnostics"
       data-testid="task-diagnostics"
@@ -68,6 +87,22 @@ defineProps({
 });
 
 defineEmits(["open-chapter-number"]);
+
+function fuseMetaText(summary) {
+  const parts = [];
+  if (summary.trigger_chapter_number) {
+    parts.push(`触发章节 #${summary.trigger_chapter_number}`);
+  } else if (summary.completed_chapter_count) {
+    parts.push(`已完成 ${summary.completed_chapter_count} 章时触发`);
+  }
+  if (summary.blocker_count) {
+    parts.push(`结构 blocker ${summary.blocker_count} 个`);
+  }
+  if (summary.cancelled_pending_items) {
+    parts.push(`已取消剩余 ${summary.cancelled_pending_items} 个条目`);
+  }
+  return parts.join("；");
+}
 </script>
 
 <style scoped>
@@ -131,6 +166,53 @@ defineEmits(["open-chapter-number"]);
 
 .task-next-action.active {
   border-color: rgba(144, 202, 249, 0.34);
+}
+
+.task-fuse-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 8px;
+  align-items: center;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border: 1px solid rgba(244, 67, 54, 0.35);
+  border-radius: 6px;
+  background: rgba(244, 67, 54, 0.08);
+  color: var(--ink-light);
+  font-size: 12px;
+}
+
+.task-fuse-summary span {
+  color: #ff9b9b;
+  white-space: nowrap;
+}
+
+.task-fuse-summary strong,
+.task-fuse-summary small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-fuse-summary strong {
+  color: var(--paper-white);
+}
+
+.task-fuse-summary small {
+  grid-column: 2;
+  color: var(--ink-muted);
+}
+
+.task-fuse-summary .repair-link {
+  grid-column: 2;
+  color: #90caf9;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.task-fuse-summary .repair-link:hover {
+  text-decoration: underline;
 }
 
 .task-diagnostics {

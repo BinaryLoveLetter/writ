@@ -1,4 +1,3 @@
-/* eslint-disable no-console -- 生成任务控制失败需要保留本地诊断日志。 */
 import axios from "../utils/axios";
 import { readableGeneratorError } from "../utils/generatorErrors";
 import { checkpointList, resumeTaskData } from "../utils/generatorProgress";

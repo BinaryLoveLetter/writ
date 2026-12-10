@@ -69,8 +69,11 @@
       </div>
       <div v-if="aiRewriteResult" class="ai-rewrite-result">
         <div v-if="aiRewriteResult.was_rewritten" class="rewrite-success">
-          ✅ 已改写 | 原AI概率:
-          {{ ((aiRewriteResult.original_ai_prob ?? 0) * 100).toFixed(1) }}%
+          ✅ 改写候选稿已生成，生成时未保存正文。
+          <span v-if="aiRewriteResult.original_ai_prob != null">
+            原AI概率:
+            {{ (aiRewriteResult.original_ai_prob * 100).toFixed(1) }}%
+          </span>
         </div>
         <div v-else class="rewrite-skipped">
           ℹ️ 无需改写，当前文本AI概率已足够低

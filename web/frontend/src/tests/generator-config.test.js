@@ -163,9 +163,23 @@ describe("GeneratorConfig", () => {
     };
     const wrapper = mountConfig({
       generationReadiness: {
-        self_check: { status: "ready", message: "ready", coverage_pct: 100, missing_count: 0, invalid_count: 0, low_score_count: 0 },
+        self_check: {
+          status: "ready",
+          message: "ready",
+          coverage_pct: 100,
+          missing_count: 0,
+          invalid_count: 0,
+          low_score_count: 0,
+        },
         story_scale_health: { status: "ready", message: "ready" },
-        publish_compliance: { status: "ready", message: "ready", score: 100, blocker_count: 0, warning_count: 0, qidian_issue_count: 0 },
+        publish_compliance: {
+          status: "ready",
+          message: "ready",
+          score: 100,
+          blocker_count: 0,
+          warning_count: 0,
+          qidian_issue_count: 0,
+        },
         run_strategy: {
           label: "千万字长篇",
           first_run_chapters: 10,

@@ -36,12 +36,14 @@
       <div class="review-card pipeline-card" :class="pipelineActionClass">
         <strong>批次流水线</strong>
         <span>
-          当前阶段：{{ pipeline?.stage_label || "未知阶段" }}；
-          下一步：{{ pipeline?.next_action?.label || "待判断" }}
+          当前阶段：{{ pipeline?.stage_label || "未知阶段" }}； 下一步：{{
+            pipeline?.next_action?.label || "待判断"
+          }}
         </span>
         <span>{{ pipeline?.next_action?.message || "暂无流水线建议" }}</span>
         <span v-if="pipeline?.phase_gate?.manual_review_every_chapters">
-          阶段复核间隔：每 {{ pipeline.phase_gate.manual_review_every_chapters }} 章
+          阶段复核间隔：每
+          {{ pipeline.phase_gate.manual_review_every_chapters }} 章
         </span>
         <button
           v-if="phaseReviewChecklist?.available"
@@ -86,28 +88,38 @@
         <strong>章节结果</strong>
         <span>
           第{{ review.range.start_chapter }}-{{ review.range.end_chapter }}章；
-          完成 {{ review.task.completed_count }}，失败 {{ review.task.failed_count }}
+          完成 {{ review.task.completed_count }}，失败
+          {{ review.task.failed_count }}
         </span>
       </div>
       <div class="review-card" :class="sectionClass(review.self_check?.status)">
         <strong>自检覆盖</strong>
         <span>
-          覆盖 {{ review.self_check.coverage_pct }}%；缺失 {{ review.self_check.missing_count }}，
-          异常 {{ review.self_check.invalid_count }}，低分 {{ review.self_check.low_score_count }}
+          覆盖 {{ review.self_check.coverage_pct }}%；缺失
+          {{ review.self_check.missing_count }}， 异常
+          {{ review.self_check.invalid_count }}，低分
+          {{ review.self_check.low_score_count }}
         </span>
       </div>
-      <div class="review-card" :class="sectionClass(review.story_scale_quality?.status)">
+      <div
+        class="review-card"
+        :class="sectionClass(review.story_scale_quality?.status)"
+      >
         <strong>分型质量</strong>
         <span>
-          警告 {{ review.story_scale_quality.warning_count }}；
-          涉及 {{ review.story_scale_quality.chapters_with_warnings }} 章
+          警告 {{ review.story_scale_quality.warning_count }}； 涉及
+          {{ review.story_scale_quality.chapters_with_warnings }} 章
         </span>
       </div>
-      <div class="review-card" :class="sectionClass(review.publish_compliance?.status)">
+      <div
+        class="review-card"
+        :class="sectionClass(review.publish_compliance?.status)"
+      >
         <strong>发布合规</strong>
         <span>
-          分数 {{ review.publish_compliance.score }}/100；阻断 {{ review.publish_compliance.blocker_count }}，
-          警告 {{ review.publish_compliance.warning_count }}
+          分数 {{ review.publish_compliance.score }}/100；阻断
+          {{ review.publish_compliance.blocker_count }}， 警告
+          {{ review.publish_compliance.warning_count }}
         </span>
       </div>
     </div>
@@ -168,7 +180,8 @@ const nextBatchButtonText = computed(() => {
 
 const pipelineActionClass = computed(() => {
   const action = pipeline.value?.next_action?.action;
-  if (action === "continue_expand" || action === "target_complete") return "ready";
+  if (action === "continue_expand" || action === "target_complete")
+    return "ready";
   if (action === "phase_review") return "warning";
   if (action === "pause_for_repair") return "blocked";
   return "pending";
@@ -183,7 +196,9 @@ const phaseReviewRequiredIds = computed(() =>
 const phaseReviewCompleted = computed(
   () =>
     phaseReviewRequiredIds.value.length > 0 &&
-    phaseReviewRequiredIds.value.every((id) => completedChecklistItems.value[id]),
+    phaseReviewRequiredIds.value.every(
+      (id) => completedChecklistItems.value[id],
+    ),
 );
 
 const phaseReviewStartButtonText = computed(() => {
@@ -210,9 +225,12 @@ async function loadReview() {
   loading.value = true;
   errorMessage.value = "";
   try {
-    const response = await axios.get(`/generator/batch-review/${props.taskId}`, {
-      silent: true,
-    });
+    const response = await axios.get(
+      `/generator/batch-review/${props.taskId}`,
+      {
+        silent: true,
+      },
+    );
     review.value = response?.data?.data || response?.data || null;
     checklistVisible.value = false;
     completedChecklistItems.value = {};
@@ -294,7 +312,12 @@ function sectionClass(status) {
 }
 
 watch(
-  () => [props.taskId, props.isGenerating, props.completedChapters, props.failedChapters],
+  () => [
+    props.taskId,
+    props.isGenerating,
+    props.completedChapters,
+    props.failedChapters,
+  ],
   () => {
     if (props.taskId && !props.isGenerating) loadReview();
   },

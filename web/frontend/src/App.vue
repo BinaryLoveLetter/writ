@@ -105,7 +105,7 @@ function onLoadingChange(e) {
 
 onErrorCaptured((err) => {
   // 保留全局异常日志，便于定位渲染期错误。
-  // eslint-disable-next-line no-console
+
   console.error("全局错误捕获:", err);
   hasError.value = true;
   errorMsg.value = err.message || "未知错误";

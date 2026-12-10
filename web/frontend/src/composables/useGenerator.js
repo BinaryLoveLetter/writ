@@ -159,7 +159,9 @@ export function useGenerator(novelId) {
       return false;
     } catch (error) {
       const message =
-        error?.response?.data?.detail || error?.message || "生成前 API 预检失败。";
+        error?.response?.data?.detail ||
+        error?.message ||
+        "生成前 API 预检失败。";
       providerPreflight.value = {
         success: false,
         category: "frontend_request_failed",
@@ -198,7 +200,9 @@ export function useGenerator(novelId) {
       return status === "ready";
     } catch (error) {
       const message =
-        error?.response?.data?.detail || error?.message || "本地生成前准备检查失败。";
+        error?.response?.data?.detail ||
+        error?.message ||
+        "本地生成前准备检查失败。";
       generationReadiness.value = {
         summary: { local_status: "failed", needs_action: true },
         error_message: message,
@@ -212,14 +216,18 @@ export function useGenerator(novelId) {
   }
 
   async function runGenerationReadiness() {
-    if (generationReadinessRunning.value || providerPreflightRunning.value) return false;
+    if (generationReadinessRunning.value || providerPreflightRunning.value)
+      return false;
     const localReady = await runLocalGenerationReadiness();
     const providerReady = await runProviderPreflight();
     if (localReady && providerReady) {
       showToast("生成前一键预检通过", "success", 4000);
       return true;
     }
-    if (providerReady && generationReadiness.value?.summary?.local_status !== "blocked") {
+    if (
+      providerReady &&
+      generationReadiness.value?.summary?.local_status !== "blocked"
+    ) {
       showToast("生成前一键预检完成，存在可人工确认的提示项", "warning", 6000);
       return false;
     }
@@ -252,7 +260,8 @@ export function useGenerator(novelId) {
     }
 
     if (localStatus === "blocked") {
-      const message = "生成前预检存在阻断项，请先处理起点发布合规或章节阻断问题。";
+      const message =
+        "生成前预检存在阻断项，请先处理起点发布合规或章节阻断问题。";
       addLog(message, "warning");
       showToast(message, "warning", 6000);
       return false;

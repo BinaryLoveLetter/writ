@@ -1,4 +1,4 @@
-import { ref, computed, onUnmounted } from "vue";
+import { ref, computed } from "vue";
 import { useBatchGenerationActions } from "./useBatchGenerationActions";
 import { useBatchGenerationData } from "./useBatchGenerationData";
 import {
@@ -159,10 +159,6 @@ export function useBatchGeneration() {
     }
     pollingBatchId.value = null;
   }
-
-  onUnmounted(() => {
-    stopPolling();
-  });
 
   return {
     batches,

@@ -1,4 +1,3 @@
-/* eslint-disable no-console -- 生成任务启动失败需要保留本地诊断日志。 */
 import axios from "../utils/axios";
 import {
   generatorStartData,
@@ -32,7 +31,8 @@ export function createGeneratorStartActions({
           checkpoint_interval:
             runConfig.checkpoint_interval || config.value.checkpoint_interval,
           sequential_generation: runConfig.sequential_generation ?? true,
-          long_serial_mode: runConfig.long_serial_mode ?? config.value.long_serial_mode,
+          long_serial_mode:
+            runConfig.long_serial_mode ?? config.value.long_serial_mode,
         }
       : config.value;
     const effectiveVolumes = runConfig?.volumes || volumeList.value;

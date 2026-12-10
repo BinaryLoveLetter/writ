@@ -16,7 +16,9 @@ describe("generator config validity utils", () => {
         chapter_timeout_seconds: 30,
       }),
     ).toBe(false);
-    expect(isGeneratorConfigValid({ ...config, total_chapters: 1001 })).toBe(false);
+    expect(isGeneratorConfigValid({ ...config, total_chapters: 1001 })).toBe(
+      false,
+    );
     expect(
       isGeneratorConfigValid({
         ...config,

@@ -2,14 +2,14 @@
   <div>
     <div class="quality-scores">
       <div class="score-item">
-        <span class="score-label">AI感</span>
+        <span class="score-label">自然度</span>
         <div class="score-bar">
           <div
             class="score-fill"
             :style="{ width: qualityReport.ai_score + '%' }"
           ></div>
         </div>
-        <span class="score-value">{{ qualityReport.ai_score }}</span>
+        <span class="score-value">{{ qualityReport.ai_score }}/100</span>
       </div>
       <div class="score-item">
         <span class="score-label">连贯性</span>
@@ -41,6 +41,9 @@
         </div>
         <span class="score-value">{{ qualityReport.overall_score }}</span>
       </div>
+      <p class="score-help">
+        自然度为 0–100 分，越高越自然，不是 AI 生成概率。
+      </p>
     </div>
 
     <div v-if="qualityReport.readability" class="readability-section">
@@ -149,10 +152,18 @@ defineProps({
 }
 
 .score-value {
-  width: 30px;
+  width: 48px;
+  flex-shrink: 0;
   text-align: right;
   font-weight: bold;
   color: #d4a017;
+}
+
+.score-help {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary, #aaa);
 }
 
 .readability-section,

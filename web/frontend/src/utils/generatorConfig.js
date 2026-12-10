@@ -5,6 +5,12 @@ export const SCALE_PRESETS = [
   { value: "long_novel", label: "100万超长篇", detail: "250章·8卷", icon: "⚔" },
   { value: "epic", label: "200万史诗", detail: "500章·10卷", icon: "👑" },
   { value: "documentary", label: "纪实七卷本", detail: "70章·7卷", icon: "🔮" },
+  {
+    value: "observation_210",
+    label: "观察录210篇",
+    detail: "210篇·7卷",
+    icon: "◈",
+  },
   { value: "custom", label: "自定义", detail: "自由配置", icon: "⚙" },
 ];
 
@@ -45,6 +51,12 @@ export const PRESET_CONFIGS = {
     volumes: 7,
     chapters_per_volume: 10,
   },
+  observation_210: {
+    total_chapters: 210,
+    chapter_length: 3000,
+    volumes: 7,
+    chapters_per_volume: 30,
+  },
 };
 
 export const VOLUME_PRESET_MAP = {
@@ -54,6 +66,7 @@ export const VOLUME_PRESET_MAP = {
   long_novel: "超长篇(200章)",
   epic: "超长篇(200章)",
   documentary: "纪实七卷本",
+  observation_210: "持刃观生观察录(210篇)",
 };
 
 export const DEFAULT_GENERATOR_CONFIG = {

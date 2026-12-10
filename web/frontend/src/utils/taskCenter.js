@@ -91,8 +91,9 @@ export function monitorHealthStatus(monitorSummary) {
 export function monitorMetricRows(monitorSummary) {
   const metricValue = (key) => Number(monitorSummary?.summary?.[key] || 0);
   const nextActionCount =
-    metricValue("operator_action_tasks") + metricValue("next_batch_ready_tasks");
-  return [
+    metricValue("operator_action_tasks") +
+    metricValue("next_batch_ready_tasks");
+  const rows = [
     {
       key: "active_tasks",
       label: "活跃",
@@ -118,12 +119,15 @@ export function monitorMetricRows(monitorSummary) {
       label: "错误事件",
       value: metricValue("error_events"),
     },
-    {
+  ];
+  if (nextActionCount > 0) {
+    rows.push({
       key: "next_actions",
       label: "下一步",
       value: nextActionCount,
-    },
-  ];
+    });
+  }
+  return rows;
 }
 
 export function monitorAttentionRows(monitorSummary, tasks = []) {
@@ -166,6 +170,7 @@ export function normalizeTask(task = {}) {
   const summary = task.summary || {};
   const controls = task.controls || {};
   const isRevisionBatch = task.task_type === "low_score_revision_batch";
+  const isBatchGeneration = task.task_type === "batch_generation";
   return {
     ...task,
     task_type: task.task_type || "generation",
@@ -174,15 +179,22 @@ export function normalizeTask(task = {}) {
     controls,
     completed_chapters: isRevisionBatch
       ? Number(summary.completed_count || 0)
-      : Number(summary.completed_chapters ?? task.completed_chapters ?? 0),
+      : isBatchGeneration
+        ? Number(summary.completed_items || 0)
+        : Number(summary.completed_chapters ?? task.completed_chapters ?? 0),
     total_chapters: isRevisionBatch
       ? Number(summary.total_items || 0)
-      : Number(summary.total_chapters ?? task.total_chapters ?? 0),
+      : isBatchGeneration
+        ? Number(summary.total_items || 0)
+        : Number(summary.total_chapters ?? task.total_chapters ?? 0),
     failed_chapters: isRevisionBatch
       ? Number(summary.failed_count || 0)
-      : Number(summary.failed_chapters ?? task.failed_chapters ?? 0),
+      : isBatchGeneration
+        ? Number(summary.failed_items || 0)
+        : Number(summary.failed_chapters ?? task.failed_chapters ?? 0),
     skipped_count: Number(summary.skipped_count || 0),
-    pending_count: Number(summary.pending_count || 0),
+    pending_count: Number(summary.pending_count ?? summary.pending_items ?? 0),
+    cancelled_items: Number(summary.cancelled_items || 0),
     current_chapter: summary.current_chapter ?? task.current_chapter,
     estimated_time_remaining:
       summary.estimated_time_remaining ?? task.estimated_time_remaining,
@@ -202,6 +214,7 @@ export function normalizeTask(task = {}) {
     warning_count: Number(summary.warning_count ?? task.warning_count ?? 0),
     error_count: Number(summary.error_count ?? task.error_count ?? 0),
     next_action_summary: normalizeNextActionSummary(task.next_action_summary),
+    fuse_summary: normalizeFuseSummary(task.fuse_summary),
     failed_chapter_numbers:
       summary.failed_chapter_numbers ?? task.failed_chapter_numbers ?? [],
     recent_events: task.recent_events ?? [],
@@ -210,10 +223,53 @@ export function normalizeTask(task = {}) {
   };
 }
 
+export function normalizeFuseSummary(value = null) {
+  if (!value || typeof value !== "object") return null;
+  const reason = String(value.reason || "").trim();
+  return {
+    reason: reason || "稿件结构熔断",
+    trigger_chapter_number:
+      value.trigger_chapter_number === undefined ||
+      value.trigger_chapter_number === null
+        ? null
+        : Number(value.trigger_chapter_number),
+    completed_chapter_count: Number(value.completed_chapter_count || 0),
+    runtime_integrity_check_interval: Number(
+      value.runtime_integrity_check_interval || 1,
+    ),
+    cancelled_pending_items: Number(value.cancelled_pending_items || 0),
+    blocker_count: Number(value.blocker_count || 0),
+    issue_codes: Array.isArray(value.issue_codes)
+      ? value.issue_codes.filter(Boolean).slice(0, 5)
+      : [],
+    repair_plan_target: safeApiTarget(value.repair_plan_target),
+    content_included: false,
+  };
+}
+
+function safeApiTarget(target = "") {
+  const value = String(target || "");
+  if (!value.startsWith("/api/")) return "";
+  const lower = value.toLowerCase();
+  if (
+    lower.includes("api_key") ||
+    lower.includes("token=") ||
+    lower.includes("authorization") ||
+    lower.includes("bearer")
+  ) {
+    return "";
+  }
+  return value;
+}
+
 export function normalizeMonitorAttentionItem(item = {}) {
+  const nextActionSummary = normalizeNextActionSummary(
+    item.next_action_summary,
+  );
+  if (!nextActionSummary) return { ...item };
   return {
     ...item,
-    next_action_summary: normalizeNextActionSummary(item.next_action_summary),
+    next_action_summary: nextActionSummary,
   };
 }
 
@@ -299,6 +355,7 @@ export function canRetryTask(task) {
 }
 
 export function retryActionText(task) {
+  if (task.task_type === "batch_generation") return "重试失败作品";
   return task.task_type === "low_score_revision_batch"
     ? "重试失败项"
     : "恢复断点";

@@ -152,7 +152,9 @@ describe("GenerationBatchReviewPanel", () => {
 
     await wrapper.find(".start-next-button").trigger("click");
 
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("第4-10章"));
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("第4-10章"),
+    );
     expect(wrapper.emitted("start-next-batch")?.[0]?.[0]).toEqual(
       expect.objectContaining({
         start_chapter: 4,
@@ -196,7 +198,8 @@ describe("GenerationBatchReviewPanel", () => {
             next_action: {
               action: "phase_review",
               label: "阶段复核",
-              message: "已到达阶段闸门，先复核人物状态、伏笔债务、主线漂移和失败恢复记录。",
+              message:
+                "已到达阶段闸门，先复核人物状态、伏笔债务、主线漂移和失败恢复记录。",
               start_next_batch_allowed: false,
             },
             phase_gate: {
@@ -275,7 +278,9 @@ describe("GenerationBatchReviewPanel", () => {
     expect(wrapper.text()).toContain("当前阶段：阶段闸门");
     expect(wrapper.text()).toContain("下一步：阶段复核");
     expect(wrapper.text()).toContain("阶段复核间隔：每 50 章");
-    expect(wrapper.find(".start-next-button").attributes("disabled")).toBeDefined();
+    expect(
+      wrapper.find(".start-next-button").attributes("disabled"),
+    ).toBeDefined();
 
     await wrapper.find(".start-next-button").trigger("click");
 
@@ -289,7 +294,9 @@ describe("GenerationBatchReviewPanel", () => {
     expect(wrapper.text()).toContain("主线漂移");
     expect(wrapper.text()).toContain("失败恢复");
     expect(wrapper.text()).toContain("发布合规");
-    expect(wrapper.find(".phase-checklist-start").attributes("disabled")).toBeDefined();
+    expect(
+      wrapper.find(".phase-checklist-start").attributes("disabled"),
+    ).toBeDefined();
 
     const checkboxes = wrapper.findAll(".phase-checklist-item input");
     expect(checkboxes).toHaveLength(5);
@@ -297,10 +304,14 @@ describe("GenerationBatchReviewPanel", () => {
       await checkbox.setValue(true);
     }
 
-    expect(wrapper.find(".phase-checklist-start").attributes("disabled")).toBeUndefined();
+    expect(
+      wrapper.find(".phase-checklist-start").attributes("disabled"),
+    ).toBeUndefined();
     await wrapper.find(".phase-checklist-start").trigger("click");
 
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("第51-80章"));
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("第51-80章"),
+    );
     expect(axios.post).toHaveBeenCalledWith(
       "/generator/batch-review/task-phase/phase-review-complete",
       {

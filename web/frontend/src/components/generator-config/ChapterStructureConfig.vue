@@ -13,13 +13,17 @@
       />
       <small>
         当前预估总字数：{{ estimatedWords }}万字；{{
-          config.long_serial_mode ? "长篇模式上限 5000 章" : "普通模式上限 1000 章"
+          config.long_serial_mode
+            ? "长篇模式上限 5000 章"
+            : "普通模式上限 1000 章"
         }}
       </small>
       <div class="param-explain">
         <p>
           <b>自动流程分型：</b>
-          {{ scaleFlowLabel(config) }}。系统会按篇幅调整上下文包、伏笔密度、结尾策略和自检重点。
+          {{
+            scaleFlowLabel(config)
+          }}。系统会按篇幅调整上下文包、伏笔密度、结尾策略和自检重点。
         </p>
       </div>
     </div>

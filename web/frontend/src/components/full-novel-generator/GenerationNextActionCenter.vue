@@ -86,25 +86,36 @@ const currentAction = computed(() => {
     return {
       kind: "repair",
       label: "暂停修复",
-      message: pipelineAction.message || recommendation.message || "批次存在失败或阻断项，需要先修复。",
+      message:
+        pipelineAction.message ||
+        recommendation.message ||
+        "批次存在失败或阻断项，需要先修复。",
       detail: `失败章节：${task.failed_count || 0}。`,
     };
   }
 
-  if (pipelineAction.action === "phase_review" || checklist.status === "action_required") {
+  if (
+    pipelineAction.action === "phase_review" ||
+    checklist.status === "action_required"
+  ) {
     return {
       kind: "phase_gate",
       label: "阶段闸门待处理",
-      message: pipelineAction.message || "阶段复核清单未完成，先完成五类复核项。",
+      message:
+        pipelineAction.message || "阶段复核清单未完成，先完成五类复核项。",
       detail: "进入下方批次复盘面板，点击“一键生成阶段复核清单”。",
     };
   }
 
-  if (pipelineAction.action === "target_complete" || recommendation.action === "target_complete") {
+  if (
+    pipelineAction.action === "target_complete" ||
+    recommendation.action === "target_complete"
+  ) {
     return {
       kind: "done",
       label: "目标完成",
-      message: pipelineAction.message || recommendation.message || "已覆盖目标章节。",
+      message:
+        pipelineAction.message || recommendation.message || "已覆盖目标章节。",
     };
   }
 
@@ -112,7 +123,10 @@ const currentAction = computed(() => {
     return {
       kind: "ready",
       label: "下一批可启动",
-      message: pipelineAction.message || recommendation.message || "后端已放行下一批。",
+      message:
+        pipelineAction.message ||
+        recommendation.message ||
+        "后端已放行下一批。",
       detail: `下一批：第${nextRun.value.start_chapter}-${nextRun.value.end_chapter}章。`,
     };
   }
@@ -148,9 +162,12 @@ async function loadReview() {
   loading.value = true;
   errorMessage.value = "";
   try {
-    const response = await axios.get(`/generator/batch-review/${props.taskId}`, {
-      silent: true,
-    });
+    const response = await axios.get(
+      `/generator/batch-review/${props.taskId}`,
+      {
+        silent: true,
+      },
+    );
     review.value = response?.data?.data || response?.data || null;
   } catch (error) {
     errorMessage.value =
@@ -174,7 +191,12 @@ function startNextBatch() {
 }
 
 watch(
-  () => [props.taskId, props.isGenerating, props.completedChapters, props.failedChapters],
+  () => [
+    props.taskId,
+    props.isGenerating,
+    props.completedChapters,
+    props.failedChapters,
+  ],
   () => {
     if (props.taskId && !props.isGenerating) loadReview();
   },

@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 import { computed, onMounted, ref } from "vue";
 import axios from "../utils/axios";
 import { useGenerationTaskCenterActions } from "./useGenerationTaskCenterActions";

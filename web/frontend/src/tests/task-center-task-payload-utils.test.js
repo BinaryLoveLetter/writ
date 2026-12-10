@@ -67,4 +67,52 @@ describe("taskCenter task payload utils", () => {
       }),
     ]);
   });
+
+  it("normalizes batch generation task metadata and fuse summaries", () => {
+    expect(
+      normalizeTasksPayload([
+        {
+          task_id: "batch-1",
+          task_type: "batch_generation",
+          status: "completed_with_issues",
+          summary: {
+            total_items: 2,
+            completed_items: 0,
+            failed_items: 1,
+            cancelled_items: 1,
+            pending_items: 0,
+            fuse_tripped: true,
+          },
+          fuse_summary: {
+            reason: "稿件结构熔断",
+            trigger_chapter_number: 41,
+            cancelled_pending_items: 1,
+            blocker_count: 1,
+            repair_plan_target:
+              "/api/novels/novel-1/longform-repair-plan?long_serial_mode=true",
+          },
+          controls: { can_retry: true },
+        },
+      ]),
+    ).toEqual([
+      expect.objectContaining({
+        task_id: "batch-1",
+        task_type: "batch_generation",
+        is_done: true,
+        total_chapters: 2,
+        completed_chapters: 0,
+        failed_chapters: 1,
+        cancelled_items: 1,
+        pending_count: 0,
+        fuse_summary: expect.objectContaining({
+          reason: "稿件结构熔断",
+          trigger_chapter_number: 41,
+          cancelled_pending_items: 1,
+          repair_plan_target:
+            "/api/novels/novel-1/longform-repair-plan?long_serial_mode=true",
+          content_included: false,
+        }),
+      }),
+    ]);
+  });
 });

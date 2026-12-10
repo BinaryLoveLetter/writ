@@ -60,7 +60,9 @@ describe("ChapterInterventionPanel self-check queue preview", () => {
       .trigger("click");
     await flushChapterInterventionPromises();
 
-    const action = wrapper.get('[data-testid="self-check-stage-health-action"]');
+    const action = wrapper.get(
+      '[data-testid="self-check-stage-health-action"]',
+    );
     expect(action.text()).toContain("执行终局/收束体检");
     expect(action.text()).toContain("短篇/短故事");
     expect(action.text()).toContain("第4章");

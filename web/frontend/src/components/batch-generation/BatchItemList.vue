@@ -31,6 +31,9 @@
           就绪 {{ item.publish_readiness_score }}%
         </span>
         <span v-if="item.export_status">{{ item.export_status }}</span>
+        <span v-if="item.config?.runtime_integrity_check_interval">
+          熔断间隔 每{{ item.config.runtime_integrity_check_interval }}章
+        </span>
       </div>
       <div v-if="item.error_summary" class="item-error">
         {{ item.error_summary }}

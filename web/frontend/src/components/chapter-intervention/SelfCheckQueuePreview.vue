@@ -9,7 +9,10 @@
   <div class="queue-safeguard">
     当前仅预览队列，不会直接调用 LLM 或返回正文。
   </div>
-  <div v-if="queuePreview.stage_health_actions?.length" class="stage-health-actions">
+  <div
+    v-if="queuePreview.stage_health_actions?.length"
+    class="stage-health-actions"
+  >
     <strong>阶段体检待办</strong>
     <div
       v-for="action in queuePreview.stage_health_actions"
@@ -19,8 +22,9 @@
     >
       <span>{{ action.label }}</span>
       <small>
-        {{ action.story_scale_label || action.mode }} ·
-        下一次体检：第{{ action.next_check_chapter }}章
+        {{ action.story_scale_label || action.mode }} · 下一次体检：第{{
+          action.next_check_chapter
+        }}章
       </small>
       <ul v-if="action.checklist?.length">
         <li v-for="item in action.checklist" :key="item">{{ item }}</li>

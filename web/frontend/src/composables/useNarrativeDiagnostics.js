@@ -89,7 +89,7 @@ export function useNarrativeDiagnostics(novelId) {
     );
   });
   const canRunDrill = computed(
-    () => !drillValidationMessage.value && unref(novelId),
+    () => !drillValidationMessage.value && Boolean(unref(novelId)),
   );
 
   async function loadDiagnostics() {

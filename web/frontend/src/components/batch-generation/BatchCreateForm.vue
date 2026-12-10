@@ -112,6 +112,24 @@
             "
           />
         </label>
+        <label>
+          熔断间隔(章)
+          <input
+            type="number"
+            class="gothic-input config-number"
+            min="1"
+            max="50"
+            :value="itemConfigs[nid]?.runtime_integrity_check_interval || 1"
+            @input="
+              $emit(
+                'set-config',
+                nid,
+                'runtime_integrity_check_interval',
+                parseInt($event.target.value) || 1,
+              )
+            "
+          />
+        </label>
       </div>
     </div>
 

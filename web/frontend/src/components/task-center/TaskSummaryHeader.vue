@@ -75,6 +75,12 @@ defineProps({
   background: rgba(33, 150, 243, 0.08);
 }
 
+.task-type.batch_generation {
+  color: #ffc107;
+  border-color: rgba(255, 193, 7, 0.32);
+  background: rgba(255, 193, 7, 0.08);
+}
+
 .task-status {
   padding: 2px 8px;
   border-radius: 12px;

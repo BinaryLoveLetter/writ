@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { makeBatch } from "./batch-generation-mocks";
 import {
+  axios,
   createBatchGenerationComposable,
   queueBatchComposableGetResponse,
   resetBatchGenerationComposableMocks,
@@ -30,6 +31,7 @@ describe("useBatchGeneration composable", () => {
       next_actions: [],
     });
     queueBatchComposableGetResponse({ summary: {}, items: [] });
+    queueBatchComposableGetResponse({ summary: {}, issues: [] });
 
     const batch = createBatchGenerationComposable();
     await batch.fetchBatch("batch-1");
@@ -40,5 +42,8 @@ describe("useBatchGeneration composable", () => {
     await vi.advanceTimersByTimeAsync(4000);
 
     expect(batch.currentBatch.value.status).toBe("completed");
+    expect(axios.get).toHaveBeenCalledWith(
+      "/generator/batches/batch-1/diagnostics",
+    );
   });
 });

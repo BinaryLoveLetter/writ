@@ -30,33 +30,49 @@
       已重试 {{ retryCount }} 次
     </div>
 
-    <div v-if="storyScaleHealthCheck" class="timeline-health-check" :class="healthRiskClass">
+    <div
+      v-if="storyScaleHealthCheck"
+      class="timeline-health-check"
+      :class="healthRiskClass"
+    >
       <div class="health-title">
         <span>阶段体检建议</span>
-        <strong>{{ storyScaleHealthCheck.due_now ? "现在建议体检" : "观察中" }}</strong>
+        <strong>{{
+          storyScaleHealthCheck.due_now ? "现在建议体检" : "观察中"
+        }}</strong>
       </div>
       <p>
-        {{ storyScaleHealthCheck.label }}：{{ storyScaleHealthCheck.check_type }}；
-        {{ storyScaleHealthCheck.cadence_label }}。
+        {{ storyScaleHealthCheck.label }}：{{
+          storyScaleHealthCheck.check_type
+        }}； {{ storyScaleHealthCheck.cadence_label }}。
       </p>
       <p>
-        当前第 {{ storyScaleHealthCheck.current_chapter }} / {{ storyScaleHealthCheck.total_chapters }} 章；
-        下一次建议体检：第 {{ storyScaleHealthCheck.next_check_chapter }} 章。
+        当前第 {{ storyScaleHealthCheck.current_chapter }} /
+        {{ storyScaleHealthCheck.total_chapters }} 章； 下一次建议体检：第
+        {{ storyScaleHealthCheck.next_check_chapter }} 章。
       </p>
       <ul v-if="storyScaleHealthCheck.checklist?.length">
-        <li v-for="item in storyScaleHealthCheck.checklist" :key="item">{{ item }}</li>
+        <li v-for="item in storyScaleHealthCheck.checklist" :key="item">
+          {{ item }}
+        </li>
       </ul>
     </div>
 
-    <div v-if="phaseReviewGate" class="timeline-phase-gate" :class="phaseGateClass">
+    <div
+      v-if="phaseReviewGate"
+      class="timeline-phase-gate"
+      :class="phaseGateClass"
+    >
       <div class="phase-gate-title">
         <span>阶段闸门</span>
         <strong>{{ phaseReviewGate.label }}</strong>
       </div>
       <p>{{ phaseReviewGate.message }}</p>
       <p>
-        当前批次：第 {{ phaseReviewGate.start_chapter }}-{{ phaseReviewGate.end_chapter }} 章；
-        复核项 {{ phaseReviewGate.completed_count || 0 }} /
+        当前批次：第 {{ phaseReviewGate.start_chapter }}-{{
+          phaseReviewGate.end_chapter
+        }}
+        章； 复核项 {{ phaseReviewGate.completed_count || 0 }} /
         {{ phaseReviewGate.required_count || 0 }}。
       </p>
     </div>
@@ -72,7 +88,10 @@
         <span>{{ event.label || event.mode || "未标注分型" }}</span>
         <span>{{ event.warning_count }} 个流程风险</span>
         <ul v-if="event.issues?.length">
-          <li v-for="issue in event.issues" :key="issue.type || issue.description">
+          <li
+            v-for="issue in event.issues"
+            :key="issue.type || issue.description"
+          >
             {{ issue.description }}
           </li>
         </ul>

@@ -4,6 +4,7 @@ export const SCALE_PRESETS = [
   { value: "novel", label: "80万长篇", detail: "200章·6卷" },
   { value: "long_novel", label: "100万超长篇", detail: "250章·8卷" },
   { value: "epic", label: "200万史诗", detail: "500章·10卷" },
+  { value: "observation_210", label: "观察录210篇", detail: "210篇·7卷" },
 ];
 
 export const PRESET_CONFIGS = {
@@ -12,6 +13,7 @@ export const PRESET_CONFIGS = {
   novel: { total_chapters: 200, chapter_length: 4000 },
   long_novel: { total_chapters: 250, chapter_length: 4000 },
   epic: { total_chapters: 500, chapter_length: 4000 },
+  observation_210: { total_chapters: 210, chapter_length: 3000 },
 };
 
 export const STATUS_LABELS = {
@@ -260,6 +262,7 @@ export function defaultBatchItemConfig() {
     total_chapters: 67,
     chapter_length: 3000,
     checkpoint_interval: 1,
+    runtime_integrity_check_interval: 1,
     chapter_timeout_seconds: 600,
   };
 }
@@ -346,4 +349,120 @@ export function readinessActionTargets(action) {
   }
 
   return { apiTargets: [], novelTargets: [] };
+}
+
+export function batchFuseSummaryFromEvent(event = {}) {
+  const eventType = event.event_type || "";
+  if (
+    eventType !== "item_integrity_fuse_tripped" &&
+    eventType !== "batch_integrity_fuse_tripped"
+  ) {
+    return null;
+  }
+  const payload = event.payload || {};
+  return {
+    reason: payload.reason || event.message || "稿件结构熔断",
+    trigger_chapter_number:
+      payload.trigger_chapter_number === undefined ||
+      payload.trigger_chapter_number === null
+        ? null
+        : Number(payload.trigger_chapter_number),
+    completed_chapter_count: Number(payload.completed_chapter_count || 0),
+    runtime_integrity_check_interval: Number(
+      payload.runtime_integrity_check_interval || 1,
+    ),
+    cancelled_pending_items: Number(payload.cancelled_pending_items || 0),
+    blocker_count: Number(payload.blocker_count || 0),
+    issue_codes: Array.isArray(payload.issues)
+      ? payload.issues
+          .map((issue) => issue?.code)
+          .filter(Boolean)
+          .slice(0, 5)
+      : [],
+    repair_plan_target: safeApiTarget(payload.repair_plan_target),
+    content_included: false,
+  };
+}
+
+export function batchRepairSummaryFromEvent(event = {}) {
+  if (event.repair_summary && typeof event.repair_summary === "object") {
+    return normalizeBatchRepairSummary(event.repair_summary);
+  }
+
+  const eventType = event.event_type || "";
+  const payload = event.payload || {};
+  if (eventType === "batch_retry_blocked") {
+    const first = Array.isArray(payload.blocked_novels)
+      ? payload.blocked_novels[0]
+      : null;
+    const summary = normalizeBatchRepairSummary({
+      reason: payload.reason || event.message || "重试前仍有阻断项",
+      novel_id: first?.novel_id || "",
+      repair_plan_target: first?.repair_plan_target || "",
+      blocker_count: first?.blocker_count || 0,
+      issue_codes: Array.isArray(first?.issues)
+        ? first.issues.map((issue) => issue?.code).filter(Boolean)
+        : [],
+    });
+    return summary.repair_plan_target ? summary : null;
+  }
+
+  const fuseSummary = batchFuseSummaryFromEvent(event);
+  if (fuseSummary?.repair_plan_target) {
+    return normalizeBatchRepairSummary({
+      reason: fuseSummary.reason,
+      repair_plan_target: fuseSummary.repair_plan_target,
+      blocker_count: fuseSummary.blocker_count,
+      issue_codes: fuseSummary.issue_codes,
+    });
+  }
+
+  return null;
+}
+
+export function normalizeBatchRepairSummary(value = null) {
+  if (!value || typeof value !== "object") return null;
+  const target = safeApiTarget(value.repair_plan_target);
+  return {
+    reason: value.reason || "先查看修复计划",
+    novel_id: value.novel_id || "",
+    repair_plan_target: target,
+    blocker_count: Number(value.blocker_count || 0),
+    issue_codes: Array.isArray(value.issue_codes)
+      ? value.issue_codes.filter(Boolean).slice(0, 5)
+      : [],
+    content_included: false,
+  };
+}
+
+export function safeApiTarget(target = "") {
+  const value = String(target || "");
+  if (!value.startsWith("/api/")) return "";
+  const lower = value.toLowerCase();
+  if (
+    lower.includes("api_key") ||
+    lower.includes("token=") ||
+    lower.includes("authorization") ||
+    lower.includes("bearer")
+  ) {
+    return "";
+  }
+  return value;
+}
+
+export function batchFuseSummaryText(summary = null) {
+  if (!summary) return "";
+  const parts = [];
+  if (summary.trigger_chapter_number) {
+    parts.push(`触发章节 #${summary.trigger_chapter_number}`);
+  } else if (summary.completed_chapter_count) {
+    parts.push(`已完成 ${summary.completed_chapter_count} 章时触发`);
+  }
+  if (summary.blocker_count) {
+    parts.push(`结构 blocker ${summary.blocker_count} 个`);
+  }
+  if (summary.cancelled_pending_items) {
+    parts.push(`已取消剩余 ${summary.cancelled_pending_items} 个条目`);
+  }
+  return parts.join("；");
 }

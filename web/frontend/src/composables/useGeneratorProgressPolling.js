@@ -1,4 +1,3 @@
-/* eslint-disable no-console -- 生成进度轮询失败需要保留本地诊断日志。 */
 import axios from "../utils/axios";
 import { showToast } from "../utils/toast";
 import { generatorResponseData } from "../utils/generatorProgress";

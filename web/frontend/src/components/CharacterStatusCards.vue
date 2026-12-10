@@ -53,7 +53,7 @@ async function fetchStatus() {
     }
   } catch (err) {
     error.value = "加载状态失败";
-    // eslint-disable-next-line no-console
+
     console.error("状态加载失败:", err);
   } finally {
     loading.value = false;

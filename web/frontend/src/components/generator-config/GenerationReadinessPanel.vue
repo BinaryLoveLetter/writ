@@ -3,9 +3,17 @@
     <div class="readiness-header">
       <div>
         <h4>生成前一键预检</h4>
-        <p>合并检查 Provider/API、自检覆盖、阶段体检与起点发布合规；只在点击后执行。</p>
+        <p>
+          合并检查
+          Provider/API、自检覆盖、阶段体检与起点发布合规；只在点击后执行。
+        </p>
       </div>
-      <button class="btn-preflight" type="button" :disabled="running" @click="$emit('run')">
+      <button
+        class="btn-preflight"
+        type="button"
+        :disabled="running"
+        @click="$emit('run')"
+      >
         {{ running ? "预检中..." : "一键预检" }}
       </button>
     </div>
@@ -22,37 +30,68 @@
           {{ providerPreflight.operator_message || "Provider 预检已完成。" }}
         </small>
         <small v-if="providerPreflight?.model">
-          模型：{{ providerPreflight.model }}；延迟：{{ Number(providerPreflight.latency_ms || 0) }}ms
+          模型：{{ providerPreflight.model }}；延迟：{{
+            Number(providerPreflight.latency_ms || 0)
+          }}ms
         </small>
-        <small v-if="providerPreflight?.category && providerPreflight.category !== 'ok'">
-          分类：{{ providerPreflight.category }}；{{ providerPreflight.retryable ? "可重试" : "需处理配置或额度" }}
+        <small
+          v-if="
+            providerPreflight?.category && providerPreflight.category !== 'ok'
+          "
+        >
+          分类：{{ providerPreflight.category }}；{{
+            providerPreflight.retryable ? "可重试" : "需处理配置或额度"
+          }}
         </small>
       </div>
 
-      <div class="readiness-card" :class="sectionClass(readiness?.self_check?.status)">
+      <div
+        class="readiness-card"
+        :class="sectionClass(readiness?.self_check?.status)"
+      >
         <strong>自检覆盖</strong>
-        <span>{{ readiness?.self_check?.message || "等待本地准备状态。" }}</span>
+        <span>{{
+          readiness?.self_check?.message || "等待本地准备状态。"
+        }}</span>
         <small v-if="readiness?.self_check">
-          覆盖率：{{ readiness.self_check.coverage_pct }}%；缺失 {{ readiness.self_check.missing_count }}，
-          异常 {{ readiness.self_check.invalid_count }}，低分 {{ readiness.self_check.low_score_count }}
+          覆盖率：{{ readiness.self_check.coverage_pct }}%；缺失
+          {{ readiness.self_check.missing_count }}， 异常
+          {{ readiness.self_check.invalid_count }}，低分
+          {{ readiness.self_check.low_score_count }}
         </small>
       </div>
 
-      <div class="readiness-card" :class="sectionClass(readiness?.story_scale_health?.status)">
+      <div
+        class="readiness-card"
+        :class="sectionClass(readiness?.story_scale_health?.status)"
+      >
         <strong>分型阶段体检</strong>
-        <span>{{ readiness?.story_scale_health?.message || "等待本地准备状态。" }}</span>
+        <span>{{
+          readiness?.story_scale_health?.message || "等待本地准备状态。"
+        }}</span>
         <small v-if="readiness?.story_scale_health">
-          {{ readiness.story_scale_health.label || readiness.story_scale_health.mode || "未识别分型" }}；
+          {{
+            readiness.story_scale_health.label ||
+            readiness.story_scale_health.mode ||
+            "未识别分型"
+          }}；
           {{ readiness.story_scale_health.check_type || "阶段体检" }}
         </small>
       </div>
 
-      <div class="readiness-card" :class="sectionClass(readiness?.publish_compliance?.status)">
+      <div
+        class="readiness-card"
+        :class="sectionClass(readiness?.publish_compliance?.status)"
+      >
         <strong>起点发布合规</strong>
-        <span>{{ readiness?.publish_compliance?.message || "等待本地准备状态。" }}</span>
+        <span>{{
+          readiness?.publish_compliance?.message || "等待本地准备状态。"
+        }}</span>
         <small v-if="readiness?.publish_compliance">
-          分数 {{ readiness.publish_compliance.score }}/100；阻断 {{ readiness.publish_compliance.blocker_count }}，
-          警告 {{ readiness.publish_compliance.warning_count }}，起点项 {{ readiness.publish_compliance.qidian_issue_count }}
+          分数 {{ readiness.publish_compliance.score }}/100；阻断
+          {{ readiness.publish_compliance.blocker_count }}， 警告
+          {{ readiness.publish_compliance.warning_count }}，起点项
+          {{ readiness.publish_compliance.qidian_issue_count }}
         </small>
       </div>
     </div>
@@ -60,7 +99,10 @@
     <div v-if="readiness?.actions?.length" class="readiness-actions">
       <strong>下一步动作</strong>
       <ul>
-        <li v-for="action in readiness.actions.slice(0, 5)" :key="action.type + action.label">
+        <li
+          v-for="action in readiness.actions.slice(0, 5)"
+          :key="action.type + action.label"
+        >
           {{ action.label }}
           <span v-if="action.requires_live_api">需要实时 API</span>
           <span v-else-if="action.requires_llm">需要 LLM</span>
@@ -80,8 +122,8 @@
       <small>
         剩余 {{ readiness.run_strategy.remaining_chapters }} 章，预计
         {{ readiness.run_strategy.estimated_batches }} 个批次；失败停止阈值
-        {{ readiness.run_strategy.max_failed_chapters_before_stop }} 章，连续失败阈值
-        {{ readiness.run_strategy.max_consecutive_failures }}。
+        {{ readiness.run_strategy.max_failed_chapters_before_stop }}
+        章，连续失败阈值 {{ readiness.run_strategy.max_consecutive_failures }}。
       </small>
       <ul>
         <li v-for="step in readiness.run_strategy.steps" :key="step.name">
@@ -104,12 +146,19 @@
       </div>
     </div>
 
-    <div v-if="readiness?.publish_compliance?.top_issues?.length" class="readiness-issues">
+    <div
+      v-if="readiness?.publish_compliance?.top_issues?.length"
+      class="readiness-issues"
+    >
       <strong>发布合规首要风险</strong>
       <ul>
-        <li v-for="issue in readiness.publish_compliance.top_issues" :key="issue.code + issue.chapter_number">
+        <li
+          v-for="issue in readiness.publish_compliance.top_issues"
+          :key="issue.code + issue.chapter_number"
+        >
           <span>{{ issue.severity }}</span>
-          {{ issue.chapter_number ? `第${issue.chapter_number}章：` : "" }}{{ issue.message }}
+          {{ issue.chapter_number ? `第${issue.chapter_number}章：` : ""
+          }}{{ issue.message }}
         </li>
       </ul>
     </div>
@@ -128,7 +177,9 @@ const props = defineProps({
 
 defineEmits(["run", "start-segment"]);
 
-const running = computed(() => props.readinessRunning || props.providerPreflightRunning);
+const running = computed(
+  () => props.readinessRunning || props.providerPreflightRunning,
+);
 const providerClass = computed(() => {
   if (!props.providerPreflight) return "pending";
   return props.providerPreflight.success ? "ready" : "blocked";
@@ -141,7 +192,8 @@ const providerLabel = computed(() => {
 function sectionClass(status) {
   if (status === "ready") return "ready";
   if (status === "blocked") return "blocked";
-  if (status === "action_required" || status === "due" || status === "review") return "warning";
+  if (status === "action_required" || status === "due" || status === "review")
+    return "warning";
   return "pending";
 }
 </script>

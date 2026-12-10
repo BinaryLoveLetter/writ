@@ -3,7 +3,9 @@
     <div class="preflight-header">
       <div>
         <h4>生成前 API 预检</h4>
-        <p>正式生成前可执行一次最小请求，提前发现鉴权、额度、模型或网络问题。</p>
+        <p>
+          正式生成前可执行一次最小请求，提前发现鉴权、额度、模型或网络问题。
+        </p>
       </div>
       <button
         class="btn-preflight"
@@ -19,12 +21,14 @@
       <strong>{{ statusLabel }}</strong>
       <span>{{ result.operator_message || fallbackMessage }}</span>
       <small>
-        模型：{{ result.model || "未识别" }}；
-        类型：{{ result.client_type || "未知" }}；
-        延迟：{{ Number(result.latency_ms || 0) }}ms
+        模型：{{ result.model || "未识别" }}； 类型：{{
+          result.client_type || "未知"
+        }}； 延迟：{{ Number(result.latency_ms || 0) }}ms
       </small>
       <small v-if="result.category && result.category !== 'ok'">
-        分类：{{ result.category }}；{{ result.retryable ? "可重试" : "需处理配置或额度" }}
+        分类：{{ result.category }}；{{
+          result.retryable ? "可重试" : "需处理配置或额度"
+        }}
       </small>
     </div>
     <div v-else class="preflight-empty">
@@ -44,7 +48,9 @@ const props = defineProps({
 defineEmits(["run"]);
 
 const resultClass = computed(() => (props.result?.success ? "ok" : "failed"));
-const statusLabel = computed(() => (props.result?.success ? "预检通过" : "预检失败"));
+const statusLabel = computed(() =>
+  props.result?.success ? "预检通过" : "预检失败",
+);
 const fallbackMessage = "Provider 预检已完成。";
 </script>
 

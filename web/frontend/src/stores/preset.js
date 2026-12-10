@@ -17,6 +17,8 @@ export const usePresetStore = defineStore("preset", () => {
   const thrillDensity = ref([]);
   const qualityThresholds = ref([]);
   const exportFormats = ref([]);
+  const observationCaseOutlines = ref([]);
+  const observationConceptCards = ref([]);
   const loading = ref(false);
 
   async function fetchAll() {
@@ -35,6 +37,8 @@ export const usePresetStore = defineStore("preset", () => {
       if (state.qualityThresholds)
         qualityThresholds.value = state.qualityThresholds;
       if (state.exportFormats) exportFormats.value = state.exportFormats;
+      observationCaseOutlines.value = state.observationCaseOutlines || [];
+      observationConceptCards.value = state.observationConceptCards || [];
     } finally {
       loading.value = false;
     }
@@ -45,7 +49,6 @@ export const usePresetStore = defineStore("preset", () => {
       const res = await axios.get("/presets/genres");
       genres.value = presetGenresFromResponse(res.data);
     } catch (error) {
-      // eslint-disable-next-line no-console
       console.error("获取题材预设失败:", error);
     }
   }
@@ -55,7 +58,6 @@ export const usePresetStore = defineStore("preset", () => {
       const res = await axios.get(`/presets/world-settings/${genre}`);
       return presetOptionalObjectFromResponse(res.data);
     } catch (error) {
-      // eslint-disable-next-line no-console
       console.error("获取世界观模板失败:", error);
       return {};
     }
@@ -66,10 +68,20 @@ export const usePresetStore = defineStore("preset", () => {
       const res = await axios.get(`/presets/quick-setup/${genre}`);
       return presetOptionalObjectFromResponse(res.data);
     } catch (error) {
-      // eslint-disable-next-line no-console
       console.error("快速配置失败:", error);
       return {};
     }
+  }
+
+  async function applyObservationCaseOutlines(
+    novelId,
+    replaceExisting = false,
+  ) {
+    const query = replaceExisting ? "?replace_existing=true" : "";
+    const res = await axios.post(
+      `/presets/observation-case-outlines/apply/${novelId}${query}`,
+    );
+    return presetOptionalObjectFromResponse(res.data);
   }
 
   return {
@@ -82,10 +94,13 @@ export const usePresetStore = defineStore("preset", () => {
     thrillDensity,
     qualityThresholds,
     exportFormats,
+    observationCaseOutlines,
+    observationConceptCards,
     loading,
     fetchAll,
     fetchGenres,
     fetchWorldSettings,
     quickSetup,
+    applyObservationCaseOutlines,
   };
 });

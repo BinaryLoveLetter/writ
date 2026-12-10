@@ -125,7 +125,63 @@ export function normalizeTaskEvent(event = {}) {
     task_type: event.task_type || "generation",
     severity: event.severity || "info",
     message: event.message || "",
+    fuse_summary: normalizeEventFuseSummary(event.fuse_summary),
+    repair_summary: normalizeEventRepairSummary(event.repair_summary),
   };
+}
+
+function normalizeEventFuseSummary(value = null) {
+  if (!value || typeof value !== "object") return null;
+  return {
+    reason: value.reason || "稿件结构熔断",
+    trigger_chapter_number:
+      value.trigger_chapter_number === undefined ||
+      value.trigger_chapter_number === null
+        ? null
+        : Number(value.trigger_chapter_number),
+    completed_chapter_count: Number(value.completed_chapter_count || 0),
+    runtime_integrity_check_interval: Number(
+      value.runtime_integrity_check_interval || 1,
+    ),
+    cancelled_pending_items: Number(value.cancelled_pending_items || 0),
+    blocker_count: Number(value.blocker_count || 0),
+    issue_codes: Array.isArray(value.issue_codes)
+      ? value.issue_codes.filter(Boolean).slice(0, 5)
+      : [],
+    repair_plan_target: safeApiTarget(value.repair_plan_target),
+    content_included: false,
+  };
+}
+
+function normalizeEventRepairSummary(value = null) {
+  if (!value || typeof value !== "object") return null;
+  const target = safeApiTarget(value.repair_plan_target);
+  if (!target) return null;
+  return {
+    reason: value.reason || "先查看修复计划",
+    novel_id: value.novel_id || "",
+    repair_plan_target: target,
+    blocker_count: Number(value.blocker_count || 0),
+    issue_codes: Array.isArray(value.issue_codes)
+      ? value.issue_codes.filter(Boolean).slice(0, 5)
+      : [],
+    content_included: false,
+  };
+}
+
+function safeApiTarget(target = "") {
+  const value = String(target || "");
+  if (!value.startsWith("/api/")) return "";
+  const lower = value.toLowerCase();
+  if (
+    lower.includes("api_key") ||
+    lower.includes("token=") ||
+    lower.includes("authorization") ||
+    lower.includes("bearer")
+  ) {
+    return "";
+  }
+  return value;
 }
 
 export function eventSortTime(event) {

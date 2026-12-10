@@ -1,4 +1,3 @@
-/* eslint-disable no-console -- WebSocket 消息解析失败需要保留本地诊断日志。 */
 import { showToast } from "../utils/toast";
 import { isRunningGenerationStatus } from "../utils/generatorView";
 

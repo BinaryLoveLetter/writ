@@ -54,7 +54,6 @@
 </template>
 
 <script setup>
-/* eslint-disable no-console */
 import { computed, onMounted, ref, watch } from "vue";
 import CalibrationPanel from "./publish-readiness/CalibrationPanel.vue";
 import ManualReviewPlan from "./publish-readiness/ManualReviewPlan.vue";

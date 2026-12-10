@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import NarrativeDrillPanel from "../components/narrative-diagnostics/NarrativeDrillPanel.vue";
 import {
   axios,
   flushNarrativeDiagnosticsPromises,
@@ -19,6 +20,9 @@ describe("NarrativeDiagnosticsPanel bounded drill", () => {
     queueNarrativeDiagnostics();
     const wrapper = await mountNarrativeDiagnosticsPanel();
 
+    expect(wrapper.getComponent(NarrativeDrillPanel).props("canRun")).toBe(
+      true,
+    );
     await wrapper.get('[data-testid="narrative-drill-start"]').setValue(2);
     await wrapper.get('[data-testid="narrative-drill-end"]').setValue(4);
     await wrapper

@@ -10,6 +10,18 @@ export const EVENT_TYPE_LABELS = {
   task_completed: "完成",
   chapter_completed: "章节完成",
   chapter_failed: "章节失败",
+  item_integrity_fuse_tripped: "作品熔断",
+  batch_integrity_fuse_tripped: "批次熔断",
+  batch_started: "批次启动",
+  batch_completed: "批次完成",
+  batch_cancelled: "批次取消",
+  batch_paused: "批次暂停",
+  batch_resumed: "批次恢复",
+  item_started: "作品启动",
+  item_completed: "作品完成",
+  item_failed: "作品失败",
+  item_task_created: "生成任务创建",
+  item_task_resumed: "生成任务恢复",
   revision_batch_pending: "修订等待",
   revision_batch_prepared: "修订准备",
   revision_batch_started: "修订启动",
@@ -37,6 +49,7 @@ const ITEM_STATUS_LABELS = {
 
 const TASK_TYPE_LABELS = {
   generation: "生成",
+  batch_generation: "批量生成",
   low_score_revision_batch: "修订批次",
 };
 
@@ -77,6 +90,7 @@ export function taskTypeText(taskType) {
 }
 
 export function progressLabel(task) {
+  if (task.task_type === "batch_generation") return "作品";
   return task.task_type === "low_score_revision_batch" ? "条目" : "章节";
 }
 

@@ -1,4 +1,3 @@
-/* eslint-disable no-console -- pipeline 轮询失败需要保留本地诊断日志。 */
 import axios from "../utils/axios";
 import {
   generatorResponseData,

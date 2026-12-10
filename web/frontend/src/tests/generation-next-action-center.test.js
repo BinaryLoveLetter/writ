@@ -54,15 +54,20 @@ describe("GenerationNextActionCenter", () => {
     });
     await flushPromises();
 
-    expect(axios.get).toHaveBeenCalledWith("/generator/batch-review/task-ready", {
-      silent: true,
-    });
+    expect(axios.get).toHaveBeenCalledWith(
+      "/generator/batch-review/task-ready",
+      {
+        silent: true,
+      },
+    );
     expect(wrapper.text()).toContain("下一批可启动");
     expect(wrapper.text()).toContain("第51-80章");
 
     await wrapper.find(".primary-action").trigger("click");
 
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("第51-80章"));
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("第51-80章"),
+    );
     expect(wrapper.emitted("start-next-batch")?.[0]?.[0]).toEqual(
       expect.objectContaining({
         start_chapter: 51,
@@ -84,7 +89,8 @@ describe("GenerationNextActionCenter", () => {
           pipeline: {
             next_action: {
               action: "phase_review",
-              message: "已到达阶段闸门，先复核人物状态、伏笔债务、主线漂移和失败恢复记录。",
+              message:
+                "已到达阶段闸门，先复核人物状态、伏笔债务、主线漂移和失败恢复记录。",
               start_next_batch_allowed: false,
             },
           },

@@ -1,4 +1,3 @@
-/* eslint-disable no-console -- 生成器后续动作失败需要保留本地诊断日志。 */
 import axios from "../utils/axios";
 import { readableGeneratorError } from "../utils/generatorErrors";
 import { showToast } from "../utils/toast";
