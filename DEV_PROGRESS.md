@@ -2303,3 +2303,16 @@
 - 修复：将 CI 固定运行目录改为 Ubuntu 可用的 `/tmp/writ-*`，保留任务步骤内部合法的 `${{ runner.temp }}/pytest`。
 - 验证：`npx prettier --check ../../.github/workflows/ci.yml`，通过。
 - 下一步：推送修复并重新触发 CI，观察后端、前端和 Docker 任务结果。
+
+## 2026-12-10：修复 CI 依赖门禁
+
+- 第一次有效 CI 运行：`48599794385`，后端“验证依赖锁可复现”和前端“审计生产依赖”失败。
+- 依赖锁问题：重新解析范围依赖会吸收后来发布的新版本，而比较时又包含由约束文件路径生成的注释，造成假差异。
+- 修复：固定 `uv==0.11.14`；重新编译时使用现有锁文件作为约束；比较时只忽略注释，继续严格比较版本、哈希和安装标记。
+- 前端安全问题：生产依赖中存在 Axios、Vue、`follow-redirects`、`nanoid`、`source-map-js` 高危公告。
+- 修复：将 Vue 最低版本提升到 `3.5.47`，刷新 npm 锁文件中的安全依赖版本。
+- 验证：依赖锁规范化比较四个锁文件全部通过。
+- 验证：`npm audit --omit=dev --audit-level=high`，0 vulnerabilities。
+- 验证：`npm test -- --run`，378 files passed，561 tests passed。
+- 验证：`npm run lint:ci` 与 `npm run build`，通过。
+- 下一步：推送修复并重新运行完整 CI。

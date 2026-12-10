@@ -45,6 +45,9 @@ jobs:
       - name: 安装锁定依赖
         run: python -m pip install --require-hashes -r requirements-dev.lock
 
+      - name: 固定 uv 版本
+        run: python -m pip install uv==0.11.14
+
       - name: 检查依赖一致性
         run: python -m pip check
 
@@ -56,6 +59,7 @@ jobs:
           mkdir -p "${lock_dir}"
 
           uv pip compile requirements.txt \
+            --constraints requirements.lock \
             --python-version 3.11 \
             --python-platform x86_64-manylinux_2_28 \
             --generate-hashes \
@@ -63,6 +67,7 @@ jobs:
             --output-file "${lock_dir}/requirements.lock"
           uv pip compile requirements-dev.txt \
             --constraints requirements.lock \
+            --constraints requirements-dev.lock \
             --python-version 3.11 \
             --python-platform x86_64-manylinux_2_28 \
             --generate-hashes \
@@ -70,6 +75,7 @@ jobs:
             --output-file "${lock_dir}/requirements-dev.lock"
           uv pip compile requirements-semantic.txt \
             --constraints requirements.lock \
+            --constraints requirements-semantic-cpu.lock \
             --python-version 3.11 \
             --python-platform x86_64-manylinux_2_28 \
             --generate-hashes \
@@ -78,6 +84,7 @@ jobs:
             --output-file "${lock_dir}/requirements-semantic-cpu.lock"
           uv pip compile requirements-semantic.txt \
             --constraints requirements.lock \
+            --constraints requirements-semantic-cu130.lock \
             --python-version 3.11 \
             --python-platform x86_64-manylinux_2_28 \
             --generate-hashes \
@@ -92,8 +99,8 @@ jobs:
             requirements-semantic-cu130.lock
           do
             diff -u \
-              <(tail -n +3 "${lock_file}") \
-              <(tail -n +3 "${lock_dir}/${lock_file}")
+              <(grep -v '^[[:space:]]*#' "${lock_file}") \
+              <(grep -v '^[[:space:]]*#' "${lock_dir}/${lock_file}")
           done
 
           grep -q '^torch==2.13.0+cpu ' requirements-semantic-cpu.lock
