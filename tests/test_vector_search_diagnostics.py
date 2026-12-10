@@ -142,7 +142,7 @@ class TestVectorDiagnosticsRoute:
         monkeypatch.setattr("web.api.routes.references.ADMIN_TOKEN", token)
         return {"Authorization": f"Bearer {token}"}
 
-    def test_vector_diagnostics_route_returns_metadata_only(self, monkeypatch):
+    def test_vector_diagnostics_route_returns_metadata_only(self, monkeypatch, isolated_database):
         from fastapi.testclient import TestClient
         from web.main import app
         headers = self._auth_headers(monkeypatch)
@@ -180,7 +180,7 @@ class TestVectorDiagnosticsRoute:
         assert "PRIVATE_TOKEN" not in rendered
         assert "Authorization" not in rendered
 
-    def test_vector_diagnostics_route_error_is_sanitized(self, monkeypatch):
+    def test_vector_diagnostics_route_error_is_sanitized(self, monkeypatch, isolated_database):
         from fastapi.testclient import TestClient
         from web.main import app
         headers = self._auth_headers(monkeypatch)

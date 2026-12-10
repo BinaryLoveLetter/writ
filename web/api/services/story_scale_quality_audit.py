@@ -14,6 +14,7 @@ from web.api.services.chapter_context_pack import (
     STORY_SCALE_PROFILES,
     resolve_story_scale_profile,
 )
+from web.api.services.observation_mode import is_observation_mode
 
 
 SETTING_EXPANSION_TERMS = [
@@ -129,6 +130,8 @@ def audit_story_scale_quality(content: str, context: dict[str, Any]) -> list[dic
         return _audit_long_form(text, context)
     if mode == "mega_serial":
         return _audit_mega_serial(text, context, ratio)
+    if mode == "observation_record":
+        return []
     return []
 
 
@@ -145,6 +148,11 @@ def _resolve_profile(context: dict[str, Any]) -> dict[str, Any]:
         return profile
 
     novel = context.get("novel") or {}
+    if is_observation_mode(context=context):
+        profile = dict(STORY_SCALE_PROFILES["observation_record"])
+        profile["mode"] = "observation_record"
+        return profile
+
     total_chapters = _to_int(
         meta.get("total_chapters")
         or novel.get("target_chapters")

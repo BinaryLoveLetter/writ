@@ -305,9 +305,9 @@ def _extract_epub_fallback(file_path: str = None, file_content: bytes = None) ->
 def _extract_pdf(file_path: str = None, file_content: bytes = None) -> str:
     """提取PDF文本"""
     try:
-        from PyPDF2 import PdfReader
+        from pypdf import PdfReader
     except ImportError:
-        logger.error("PyPDF2未安装，无法解析PDF")
+        logger.error("pypdf 未安装，无法解析 PDF")
         return ""
 
     try:

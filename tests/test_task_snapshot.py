@@ -561,6 +561,235 @@ async def test_unified_task_events_rejects_invalid_filters():
 
 
 @pytest.mark.asyncio
+async def test_task_center_surfaces_generation_batch_integrity_fuse_metadata_only(
+    tmp_path,
+    monkeypatch,
+):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.routes import generator
+    from web.api.services.generation_batch_store import GenerationBatchStore
+
+    novel_id = str(uuid.uuid4())
+    manuscript_text = "batch task center must not leak manuscript content"
+    secret_evidence = "batch fuse evidence must not leak"
+    db.execute_query(
+        """INSERT INTO novels (id, title, target_chapters, chapter_length)
+           VALUES (?, ?, ?, ?)""",
+        (novel_id, "Batch Fuse Task Center", 8, 1200),
+    )
+    db.execute_query(
+        """INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (str(uuid.uuid4()), novel_id, 1, "Batch Chapter", manuscript_text, len(manuscript_text)),
+    )
+
+    store = GenerationBatchStore()
+    batch = store.create_batch("熔断批次")
+    first = store.add_item(
+        batch["batch_id"],
+        novel_id,
+        order_index=0,
+        config={
+            "total_chapters": 8,
+            "chapter_length": 1200,
+            "runtime_integrity_check_interval": 2,
+        },
+    )
+    second = store.add_item(
+        batch["batch_id"],
+        novel_id,
+        order_index=1,
+        config={
+            "total_chapters": 8,
+            "chapter_length": 1200,
+            "runtime_integrity_check_interval": 2,
+        },
+    )
+    reason = "稿件结构熔断：发现 1 个结构性 blocker，已停止当前批次。"
+    store.update_item_status(
+        first["item_id"],
+        "failed",
+        completed_chapters=[1, 2],
+        export_status="blocked",
+        error_summary=reason,
+    )
+    store.update_item_status(second["item_id"], "cancelled", error_summary=reason)
+    store.update_batch_status(batch["batch_id"], "completed_with_issues", error_summary=reason)
+    store.record_event(
+        batch["batch_id"],
+        "batch_integrity_fuse_tripped",
+        novel_id=novel_id,
+        severity="error",
+        message=f"{reason} 已取消剩余 1 个待生成条目。",
+        payload={
+            "reason": reason,
+            "trigger_chapter_number": 2,
+            "completed_chapter_count": 2,
+            "runtime_integrity_check_interval": 2,
+            "cancelled_pending_items": 1,
+            "blocker_count": 1,
+            "repair_plan_target": f"/api/novels/{novel_id}/longform-repair-plan?long_serial_mode=true",
+            "issues": [
+                {
+                    "code": "manuscript.near_duplicate_chapter",
+                    "evidence": secret_evidence,
+                }
+            ],
+            "content_included": False,
+        },
+    )
+
+    class FakeTaskManager:
+        async def get_all_tasks(self):
+            return []
+
+    monkeypatch.setattr(generator, "task_manager", FakeTaskManager())
+
+    snapshots = await generator.list_task_snapshots(novel_id=novel_id, limit=10)
+    snapshot_payload = json.dumps(snapshots, ensure_ascii=False)
+    batch_snapshot = snapshots["data"]["items"][0]
+
+    assert snapshots["success"] is True
+    assert snapshots["data"]["summary"]["batch_generation_count"] == 1
+    assert batch_snapshot["task_type"] == "batch_generation"
+    assert batch_snapshot["summary"]["fuse_tripped"] is True
+    assert batch_snapshot["summary"]["cancelled_items"] == 1
+    assert batch_snapshot["fuse_summary"]["trigger_chapter_number"] == 2
+    assert batch_snapshot["fuse_summary"]["cancelled_pending_items"] == 1
+    assert batch_snapshot["fuse_summary"]["issue_codes"] == ["manuscript.near_duplicate_chapter"]
+    assert batch_snapshot["fuse_summary"]["repair_plan_target"].endswith(
+        "/longform-repair-plan?long_serial_mode=true"
+    )
+    assert batch_snapshot["next_action_summary"]["action"] == "inspect_integrity_fuse"
+    assert batch_snapshot["controls"]["can_retry"] is True
+    assert manuscript_text not in snapshot_payload
+    assert secret_evidence not in snapshot_payload
+
+    events = await generator.list_unified_task_events(
+        novel_id=novel_id,
+        task_type="generation-batch",
+        severity="error",
+        limit=10,
+    )
+    event_payload = json.dumps(events, ensure_ascii=False)
+    event = events["data"]["events"][0]
+
+    assert events["data"]["filters"]["task_type"] == "batch_generation"
+    assert events["data"]["summary"]["batch_generation_event_count"] == 1
+    assert event["task_type"] == "batch_generation"
+    assert event["chapter_number"] == 2
+    assert event["fuse_summary"]["completed_chapter_count"] == 2
+    assert event["fuse_summary"]["cancelled_pending_items"] == 1
+    assert event["repair_summary"]["repair_plan_target"].endswith(
+        "/longform-repair-plan?long_serial_mode=true"
+    )
+    assert event["content_included"] is False
+    assert manuscript_text not in event_payload
+    assert secret_evidence not in event_payload
+
+    detail = await generator.get_task_snapshot_detail("generation_batch", batch["batch_id"])
+    detail_payload = json.dumps(detail, ensure_ascii=False)
+
+    assert detail["data"]["task_type"] == "batch_generation"
+    assert detail["data"]["detail"]["fuse_summary"]["trigger_chapter_number"] == 2
+    assert detail["data"]["detail"]["events"][0]["repair_summary"]["blocker_count"] == 1
+    assert detail["data"]["detail"]["items"][0]["runtime_integrity_check_interval"] == 2
+    assert detail["data"]["safeguards"]["event_payload_returned"] is False
+    assert manuscript_text not in detail_payload
+    assert secret_evidence not in detail_payload
+
+    monitor = await generator.get_task_monitoring_summary(novel_id=novel_id, limit=10, event_limit=10)
+    assert monitor["data"]["summary"]["batch_generation_tasks"] == 1
+    assert monitor["data"]["recent_problem_events"][0]["fuse_summary"]["cancelled_pending_items"] == 1
+    assert monitor["data"]["recent_problem_events"][0]["repair_summary"]["repair_plan_target"].startswith("/api/")
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
+async def test_task_center_surfaces_batch_retry_repair_plan_metadata_only(tmp_path, monkeypatch):
+    db = _setup_tmp_db(tmp_path, monkeypatch)
+    from web.api.routes import generator
+    from web.api.services.generation_batch_store import GenerationBatchStore
+
+    novel_id = str(uuid.uuid4())
+    secret_evidence = "retry blocked evidence must not leak"
+    db.execute_query(
+        """INSERT INTO novels (id, title, target_chapters, chapter_length)
+           VALUES (?, ?, ?, ?)""",
+        (novel_id, "Retry Repair Plan Task Center", 8, 1200),
+    )
+
+    store = GenerationBatchStore()
+    batch = store.create_batch("重试阻断批次")
+    item = store.add_item(batch["batch_id"], novel_id, order_index=0, config={"total_chapters": 8})
+    store.update_item_status(item["item_id"], "failed", export_status="blocked", error_summary="稿件结构熔断")
+    store.update_batch_status(batch["batch_id"], "completed_with_issues", error_summary="稿件结构熔断")
+    store.record_event(
+        batch["batch_id"],
+        "batch_retry_blocked",
+        novel_id=novel_id,
+        severity="error",
+        message="重试前完整性预检阻断：1 部失败作品仍有结构性 blocker。",
+        payload={
+            "reason": "重试前完整性预检阻断：1 部失败作品仍有结构性 blocker。",
+            "blocked_novels": [
+                {
+                    "novel_id": novel_id,
+                    "blocker_count": 1,
+                    "repair_plan_target": f"/api/novels/{novel_id}/longform-repair-plan?long_serial_mode=true",
+                    "issues": [
+                        {
+                            "code": "manuscript.low_progress_signal",
+                            "evidence": secret_evidence,
+                        }
+                    ],
+                }
+            ],
+            "content_included": False,
+        },
+    )
+
+    class FakeTaskManager:
+        async def get_all_tasks(self):
+            return []
+
+    monkeypatch.setattr(generator, "task_manager", FakeTaskManager())
+
+    events = await generator.list_unified_task_events(
+        novel_id=novel_id,
+        task_type="generation-batch",
+        event_type="batch_retry_blocked",
+        limit=10,
+    )
+    event_payload = json.dumps(events, ensure_ascii=False)
+    event = events["data"]["events"][0]
+
+    assert event["event_type"] == "batch_retry_blocked"
+    assert event["repair_summary"]["novel_id"] == novel_id
+    assert event["repair_summary"]["blocker_count"] == 1
+    assert event["repair_summary"]["issue_codes"] == ["manuscript.low_progress_signal"]
+    assert event["repair_summary"]["repair_plan_target"].endswith(
+        "/longform-repair-plan?long_serial_mode=true"
+    )
+    assert secret_evidence not in event_payload
+
+    detail = await generator.get_task_snapshot_detail("batch_generation", batch["batch_id"])
+    detail_payload = json.dumps(detail, ensure_ascii=False)
+    retry_event = next(
+        item
+        for item in detail["data"]["detail"]["events"]
+        if item["event_type"] == "batch_retry_blocked"
+    )
+
+    assert retry_event["repair_summary"]["repair_plan_target"].startswith("/api/")
+    assert detail["data"]["safeguards"]["event_payload_returned"] is False
+    assert secret_evidence not in detail_payload
+
+    _reset_db_connection(db)
+
+
+@pytest.mark.asyncio
 async def test_task_monitoring_summary_flags_failures_and_recovery_metadata_only(tmp_path, monkeypatch):
     db = _setup_tmp_db(tmp_path, monkeypatch)
     from web.api.routes import generator

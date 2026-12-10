@@ -781,6 +781,15 @@ class BackgroundTaskManager:
         publish_compliance = result.get("publish_compliance") if result else None
         if publish_compliance:
             payload["publish_compliance"] = publish_compliance
+        manuscript_integrity = result.get("manuscript_integrity") if result else None
+        if manuscript_integrity:
+            payload["manuscript_integrity"] = manuscript_integrity
+        chapter_result_contract = result.get("chapter_result_contract") if result else None
+        if chapter_result_contract:
+            payload["chapter_result_contract"] = chapter_result_contract
+        chapter_plan_contract = result.get("chapter_plan_contract") if result else None
+        if chapter_plan_contract:
+            payload["chapter_plan_contract"] = chapter_plan_contract
         return payload
 
     @staticmethod

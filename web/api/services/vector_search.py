@@ -41,7 +41,11 @@ INDEX_PATH = VECTOR_DIR / "index.faiss"
 ID_MAP_PATH = VECTOR_DIR / "id_map.json"
 FAISS_ID_MAP_PATH = VECTOR_DIR / "faiss_id_map.json"
 
-HF_CACHE_DIR = PROJECT_ROOT / ".cache" / "huggingface"
+HF_CACHE_DIR = Path(
+    _env_value("HF_HOME", str(PROJECT_ROOT / ".cache" / "huggingface"))
+)
+if not HF_CACHE_DIR.is_absolute():
+    HF_CACHE_DIR = PROJECT_ROOT / HF_CACHE_DIR
 HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("HF_HOME", str(HF_CACHE_DIR))
 

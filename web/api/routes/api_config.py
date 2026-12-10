@@ -30,7 +30,11 @@ def _env_int(value: Optional[str], default: int) -> int:
 _env_write_lock = threading.Lock()
 
 _project_root = Path(__file__).parent.parent.parent.parent
-CONFIG_FILE = _project_root / ".env.local"
+CONFIG_FILE = Path(
+    _env_value("WRIT_CONFIG_FILE", str(_project_root / ".env.local"))
+)
+if not CONFIG_FILE.is_absolute():
+    CONFIG_FILE = _project_root / CONFIG_FILE
 
 ADMIN_TOKEN = _env_value("ADMIN_TOKEN", "")
 
@@ -96,6 +100,7 @@ def _read_env():
 
 def _write_env(config: dict, remove_keys: list = None):
     with _env_write_lock:
+        CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
         existing = _read_env()
         existing.update({k: v for k, v in config.items() if v is not None})
         if remove_keys:

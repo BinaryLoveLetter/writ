@@ -46,6 +46,20 @@ class TestPlannerAgent:
         assert "key_scenes" in result
 
     @pytest.mark.asyncio
+    async def test_plan_chapter_observation_mode_without_llm(self):
+        agent = PlannerAgent(llm_client=None)
+        context = {
+            "chapter_outline": {"outline": "抢走橡皮的那个课间"},
+            "genre_profile": {"name": "纪实"},
+            "novel": {"genre": "纪实", "writing_style": "纪实白描", "target_chapters": 210},
+            "rhythm_type": "transition",
+        }
+        result = await agent.plan_chapter(1, context)
+        assert result["chapter_intent"] == "第1篇：围绕题目呈现一个具体人性观察"
+        assert "说教总结" in result["must_exclude"]
+        assert "观察录节奏" in result["pacing_note"]
+
+    @pytest.mark.asyncio
     async def test_plan_chapter_with_llm_success(self):
         mock_llm = AsyncMock()
         mock_llm.async_generate_json.return_value = {

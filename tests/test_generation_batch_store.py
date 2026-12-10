@@ -15,6 +15,8 @@ from web.api.services.generation_batch_store import (
     GenerationBatchStore,
 )
 
+pytestmark = pytest.mark.usefixtures("isolated_database")
+
 
 def _ensure_db() -> None:
     import web.database as db

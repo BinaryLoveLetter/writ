@@ -13,6 +13,11 @@ from typing import Any
 from web.api.routes.novels import _compute_novel_health_data
 from web.api.services.anti_slop import AntiSlopChecker, GENRE_SLOP_OVERRIDES
 from web.api.services.chapter_engine import ChapterGenerationEngine
+from web.api.services.chapter_result_contract import (
+    audit_contracts_for_chapters,
+    fetch_chapter_result_contracts,
+)
+from web.api.services.manuscript_integrity_audit import audit_manuscript_integrity
 from web.api.services.quality_prompts import QUALITY_THRESHOLD_PRESETS
 from web.database import fetch_all, fetch_one
 
@@ -101,6 +106,22 @@ def describe_readiness_thresholds(options: ReadinessOptions | None = None) -> di
             _fixed_check("characters.none", BLOCKER, "Character records must exist for consistency checks."),
             _fixed_check("chapters.missing_numbers", BLOCKER, "Required chapter numbers cannot be missing."),
             _fixed_check("chapters.duplicate_numbers", BLOCKER, "Chapter numbers cannot be duplicated."),
+            _fixed_check("manuscript.duplicate_title", BLOCKER, "Chapter titles cannot repeat exactly."),
+            _fixed_check("manuscript.repeated_title_core", BLOCKER, "Chapter title core words cannot be reused across many chapters."),
+            _fixed_check("manuscript.duplicate_content", BLOCKER, "Chapter content cannot be duplicated."),
+            _fixed_check("manuscript.repeated_paragraph", BLOCKER, "Paragraphs cannot be reused across chapters."),
+            _fixed_check("manuscript.near_duplicate_chapter", BLOCKER, "Adjacent chapters cannot be near-duplicates."),
+            _fixed_check("manuscript.low_progress_signal", BLOCKER, "Long chapters must show an event result or state change."),
+            _fixed_check("manuscript.repeated_phrase_burst", BLOCKER, "A chapter cannot be dominated by repeated short phrases."),
+            _fixed_check("manuscript.low_adjacent_event_novelty", BLOCKER, "Adjacent chapters must add enough new event information."),
+            _fixed_check("chapter_contract.missing_core_fields", BLOCKER, "Every written chapter must have goal, conflict, state change, and hook fields."),
+            _fixed_check("chapter_contract.missing_secondary_fields", WARNING, "Every written chapter should have new information and cost/consequence fields."),
+            _fixed_check("chapter_contract.missing_record", WARNING, "Written chapters should persist a chapter result contract record."),
+            _fixed_check("chapter_contract.plan_missing_core_fields", BLOCKER, "Every locked chapter plan must have goal, conflict, state change, and hook fields."),
+            _fixed_check("chapter_contract.plan_missing_secondary_fields", WARNING, "Every locked chapter plan should have new information and cost/consequence fields."),
+            _fixed_check("chapter_contract.plan_missing_record", WARNING, "Written chapters with outlines should persist a pre-write chapter contract."),
+            _fixed_check("chapter_contract.outline_misaligned", BLOCKER, "A chapter result cannot drift far from its saved outline intent."),
+            _fixed_check("chapter_contract.outline_weak_alignment", WARNING, "A chapter result should preserve enough specific outline intent terms."),
             _fixed_check("rhythm.low_hook_rate", WARNING, "Hook rate below 60% should be reviewed."),
             _fixed_check("rhythm.low_conflict_rate", WARNING, "Conflict rate below 40% should be reviewed."),
             _fixed_check("outlines.missing_for_written", WARNING, "Written chapters should have outline records."),
@@ -162,6 +183,7 @@ def evaluate_novel_publish_readiness(
         "SELECT * FROM chapter_self_checks WHERE novel_id = ? ORDER BY chapter_number",
         (novel_id,),
     )
+    result_contracts = fetch_chapter_result_contracts(novel_id) if chapters else []
 
     issues: list[dict[str, Any]] = []
     if not chapters:
@@ -220,6 +242,38 @@ def evaluate_novel_publish_readiness(
                 BLOCKER,
                 "Duplicate chapter numbers found: " + ", ".join(str(n) for n in duplicate_chapters),
                 "Reorder or merge duplicate chapters before export.",
+            )
+        )
+
+    integrity_report = audit_manuscript_integrity(chapters) if chapters else {
+        "summary": {"blocker_count": 0, "warning_count": 0},
+        "issues": [],
+    }
+    for integrity_issue in integrity_report.get("issues", []):
+        issues.append(
+            _issue(
+                str(integrity_issue.get("code") or "manuscript.integrity"),
+                str(integrity_issue.get("severity") or BLOCKER),
+                str(integrity_issue.get("message") or "Manuscript integrity issue."),
+                str(integrity_issue.get("suggestion") or "Review repeated manuscript structure."),
+                chapter_number=integrity_issue.get("chapter_number"),
+                evidence=str(integrity_issue.get("evidence") or ""),
+            )
+        )
+
+    contract_report = audit_contracts_for_chapters(chapters, result_contracts, outlines) if chapters else {
+        "summary": {"blocker_count": 0, "warning_count": 0},
+        "issues": [],
+    }
+    for contract_issue in contract_report.get("issues", []):
+        issues.append(
+            _issue(
+                str(contract_issue.get("code") or "chapter_contract.audit"),
+                str(contract_issue.get("severity") or WARNING),
+                str(contract_issue.get("message") or "Chapter result contract issue."),
+                str(contract_issue.get("suggestion") or "Review the chapter result contract."),
+                chapter_number=contract_issue.get("chapter_number"),
+                evidence=contract_issue.get("evidence", ""),
             )
         )
 
@@ -356,6 +410,25 @@ def evaluate_novel_publish_readiness(
         "character_count": len(characters),
         "self_check_count": len(self_checks),
         "avg_slop_score": avg_slop_score,
+        "manuscript_integrity_blockers": int(
+            (integrity_report.get("summary") or {}).get("blocker_count") or 0
+        ),
+        "manuscript_integrity_warnings": int(
+            (integrity_report.get("summary") or {}).get("warning_count") or 0
+        ),
+        "chapter_result_contract_blockers": int(
+            (contract_report.get("summary") or {}).get("blocker_count") or 0
+        ),
+        "chapter_result_contract_warnings": int(
+            (contract_report.get("summary") or {}).get("warning_count") or 0
+        ),
+        "chapter_result_contract_count": len(result_contracts),
+        "chapter_plan_contract_count": int(
+            (contract_report.get("summary") or {}).get("plan_checked") or 0
+        ),
+        "chapter_plan_contract_missing": int(
+            (contract_report.get("summary") or {}).get("plan_missing_records") or 0
+        ),
         "blockers": blocker_count,
         "warnings": warning_count,
     }

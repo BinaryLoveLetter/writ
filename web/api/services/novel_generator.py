@@ -68,7 +68,7 @@ class PatchResult(BaseModel):
 
 class ChapterQuality(BaseModel):
     """章节质量评估"""
-    ai_score: float = Field(ge=0, le=100, description="AI感评分（越低越好）")
+    ai_score: float = Field(ge=0, le=100, description="自然度规则评分（0-100，越高越自然；非检测概率）")
     coherence_score: float = Field(ge=0, le=100, description="连贯性评分")
     consistency_score: float = Field(ge=0, le=100, description="一致性评分")
     overall_score: float = Field(ge=0, le=100, description="综合评分")
@@ -84,6 +84,7 @@ class NovelScale(str, Enum):
     NOVEL = "novel"
     LONG_NOVEL = "long_novel"
     EPIC = "epic"
+    OBSERVATION_210 = "observation_210"
 
 
 SCALE_PRESETS = {
@@ -126,6 +127,14 @@ SCALE_PRESETS = {
         "chapter_length": 4000,
         "volumes": 10,
         "chapters_per_volume": 50,
+    },
+    NovelScale.OBSERVATION_210: {
+        "label": "观察录（210篇）",
+        "total_words": 630000,
+        "total_chapters": 210,
+        "chapter_length": 3000,
+        "volumes": 7,
+        "chapters_per_volume": 30,
     },
 }
 

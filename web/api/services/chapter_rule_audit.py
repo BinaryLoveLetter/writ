@@ -126,6 +126,13 @@ def rule_based_audit(content: str, context: dict[str, Any]) -> list[dict[str, An
         logger = __import__("logging").getLogger(__name__)
         logger.warning(f"双文体审计跳过: {e}")
 
+    try:
+        from web.api.services.observation_narrative_audit import audit_observation_narrative
+        issues.extend(audit_observation_narrative(content, context))
+    except Exception as e:
+        logger = __import__("logging").getLogger(__name__)
+        logger.warning(f"观察录叙事审计跳过: {e}")
+
     return issues
 
 

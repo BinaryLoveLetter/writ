@@ -4,6 +4,8 @@
 # ========================================================================
 
 from ._genres import GENRE_RULES, GENRE_KEYWORDS
+from web.api.services.observation_case_outline import build_observation_case_outline_preset
+from web.api.services.observation_concept_cards import DEFAULT_OBSERVATION_CONCEPT_CARDS
 
 WORLD_SETTING_TEMPLATES = {
     "玄幻": {
@@ -101,9 +103,9 @@ WRITING_STYLE_PRESETS = {
     },
     "纪实白描": {
         "label": "纪实白描文体（正文）",
-        "description": "百分百生活化真实案例，普通人真事，无滤镜不文艺不讲理只记录",
-        "features": ["生活化白描", "无滤镜", "不文艺", "不讲理", "只记录", "上帝视角"],
-        "prompt_modifiers": "正文必须百分百生活化真实案例，写普通人真事。无滤镜，不文艺化，不讲理不说教，只记录不结论。用白描手法，细节真实具体，对话生活化。上帝视角俯瞰，不评判任何人。禁止抒情议论，禁止道德结论。"
+        "description": "生活化现实质感案例，普通人处境，无滤镜不文艺不讲理只记录",
+        "features": ["生活化白描", "现实质感", "无滤镜", "不文艺", "不讲理", "只记录", "上帝视角"],
+        "prompt_modifiers": "正文必须保持生活化现实质感，写普通人的处境、动作、关系和沉默。无滤镜，不文艺化，不讲理不说教，只记录不结论。用白描手法，细节真实具体，对话生活化。上帝视角俯瞰，不评判任何人。禁止抒情议论，禁止道德结论。没有来源支撑时，不把现实原型合成案例宣称为可核验真事。"
     },
     "万物拟人暗喻": {
         "label": "万物拟人暗喻文体（结尾）",
@@ -381,6 +383,36 @@ VOLUME_STRUCTURE_PRESETS = {
          "core_positioning": "所有虚荣、欲望、算计、补偿、爱恨，尽数归尘。上帝视角终极回望：众生皆刃，众生皆憾。",
          "story_types": "各式老人晚年独白、一生复盘；平凡者、成功者、纵欲者、守心者、现实者的终局对照",
          "volume_theme": "人间无满分，万物皆双刃，众生尽混沌。"}
+    ],
+    "持刃观生观察录(210篇)": [
+        {"volume_number": 1, "title": "稚隅", "start_chapter": 1, "end_chapter": 30, "outline": "6-12岁·行为初形期",
+         "core_positioning": "本能、占有、模仿、排斥尚未被社会语言完全修饰，童年里最早显形的是注意力争夺和安全感排序。",
+         "story_types": "孩童攀比、小团体排挤、偏爱与忽视、误会与解释权缺失、讨好和说谎的萌芽",
+         "volume_theme": "童年不是平等竞争的乐园，而是人性原型第一次露出边缘。"},
+        {"volume_number": 2, "title": "青碎", "start_chapter": 31, "end_chapter": 60, "outline": "13-18岁·情感初裂期",
+         "core_positioning": "纯真、投入、误判、破裂集中发生，少年人的真心常常在还不会表达时就被消耗。",
+         "story_types": "初恋误判、冷处理、消失式告别、被敷衍的纪念日、朋友规训认真者、爱过却未被承认",
+         "volume_theme": "青春的裂痕经常没有戏剧化结尾，只是在某个下午安静形成。"},
+        {"volume_number": 3, "title": "歧路", "start_chapter": 61, "end_chapter": 90, "outline": "18-22岁·分流期",
+         "core_positioning": "学校与社会的边界打开，同龄人第一次明显分层，理想、人脉、条件和机会开始重排关系。",
+         "story_types": "同学陌生化、赚钱与迷茫、未来规划差异、关系工具化萌芽、提前进入社会与仍未毕业的错位",
+         "volume_theme": "青年期的分开通常没有告别，只是未来不再重合。"},
+        {"volume_number": 4, "title": "入浊", "start_chapter": 91, "end_chapter": 120, "outline": "22-26岁·现实接入期",
+         "core_positioning": "第一份工作、城市房租、工资、条件和稳定性进入关系内部，天真开始向现实缴税。",
+         "story_types": "工作压过浪漫、感情成本化、择偶条件显形、低价值关系被拒绝、社交工具化、城市改变人",
+         "volume_theme": "成年世界不是突然变坏，而是开始要求每个人为选择标价。"},
+        {"volume_number": 5, "title": "偿荒", "start_chapter": 121, "end_chapter": 150, "outline": "26-35岁·补偿期",
+         "core_positioning": "年少缺失在成年后反弹，金钱、选择权、安全感、欲望和空虚共同放大人的复杂性。",
+         "story_types": "暴富补偿、成熟后拒绝将就、旧关系清理、情绪消费、信任变贵、快乐变短、成功后的不稳定",
+         "volume_theme": "人成年后的很多极端，都是在治愈或报复年少的自己。"},
+        {"volume_number": 6, "title": "钝锋", "start_chapter": 151, "end_chapter": 180, "outline": "35-60岁·稳定收敛期",
+         "core_positioning": "锋利欲望逐渐变钝，家庭、身体、责任、财务和旧选择开始集中显现代价。",
+         "story_types": "中年收缩、婚姻惯性、事业天花板、亲子投射、健康警讯、旧情回望、得失对应",
+         "volume_theme": "中年不是答案出现，而是早年选择开始变成生活本身。"},
+        {"volume_number": 7, "title": "归寂", "start_chapter": 181, "end_chapter": 210, "outline": "60岁以上·终局期",
+         "core_positioning": "欲望、虚荣、爱恨和算计退潮，晚年的回望不负责给人生打分，只呈现清算后的空处。",
+         "story_types": "老人独白、家庭疏离、旧物回声、成败失重、悔恨与释然、无人继承的秘密、临终前的沉默",
+         "volume_theme": "人间无满分，万物皆双刃，最后留下的常常不是输赢。"}
     ]
 }
 
@@ -411,11 +443,11 @@ THRILL_DENSITY_PRESETS = {
     },
     "纪实舒缓": {
         "label": "纪实舒缓节奏",
-        "description": "纪实无爽点轮换，案例铺陈→冲突→留白，节奏舒缓",
+        "description": "案例铺陈→冲突浮现→人性显形→留白，节奏舒缓",
         "thrill_interval": 0,
         "conflict_density": "building",
         "upgrade_speed": "slow",
-        "prompt_modifiers": "纪实模式无爽点轮换，按案例铺陈→冲突浮现→人性显形→卷主旨回响→万物拟人暗喻结尾推进。节奏舒缓，案例之间留呼吸感。不追求爽点密度，追求人性共鸣与留白。"
+        "prompt_modifiers": "纪实模式不按商业连载刺激点轮换，按案例铺陈→冲突浮现→人性显形→卷主旨回响→万物拟人暗喻结尾推进。节奏舒缓，案例之间留呼吸感。重点追求人性共鸣、观察余味与克制留白。"
     }
 }
 
@@ -504,9 +536,11 @@ def get_all_presets():
                                    "min_coherence": v["min_coherence"],
                                    "min_consistency": v["min_consistency"]}
                               for k, v in QUALITY_THRESHOLD_PRESETS.items()},
-        "export_formats": {k: {"label": v["label"], "description": v["description"]}
+            "export_formats": {k: {"label": v["label"], "description": v["description"]}
                           for k, v in EXPORT_FORMATS.items()},
-        "scale_presets": _get_scale_presets()
+        "scale_presets": _get_scale_presets(),
+        "observation_case_outlines": build_observation_case_outline_preset(),
+        "observation_concept_cards": DEFAULT_OBSERVATION_CONCEPT_CARDS,
     }
 
 

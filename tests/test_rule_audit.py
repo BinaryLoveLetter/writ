@@ -123,3 +123,61 @@ class TestRuleBasedAudit:
 
         assert len(scale_issues) == 1
         assert scale_issues[0]["category"] == "story_scale_quality"
+
+    def test_observation_audit_flags_pseudo_academic_without_source(self):
+        context = self._make_context(novel={
+            "genre": "纪实",
+            "writing_style": "纪实白描",
+            "target_chapters": 210,
+        })
+        content = (
+            "课间铃响了，他把橡皮攥在手心，教室后排的灯管闪了一下。"
+            "研究表明，儿童都会通过占有物品确认权力。"
+            "这告诉我们，人生就是一场筛选。"
+            "成年人的世界从来不会等人。"
+        )
+
+        issues = rule_based_audit(content, context)
+        issue_types = {i["type"] for i in issues}
+
+        assert "observation_pseudo_academic_claim" in issue_types
+        assert "observation_sermonizing_tone" in issue_types
+        assert "observation_short_video_slogan" in issue_types
+
+    def test_observation_audit_accepts_source_backed_concept_cards(self):
+        context = self._make_context(novel={
+            "genre": "纪实",
+            "writing_style": "纪实白描",
+            "target_chapters": 210,
+        })
+        context["concept_cards"] = [
+            {
+                "concept_name": "同伴排斥",
+                "source_refs": ["Harris, J. R. (1995). Where is the child's environment?"],
+            }
+        ]
+        content = (
+            "课间铃响了，他把橡皮攥在手心，教室后排的灯管闪了一下。"
+            "研究表明，儿童会通过占有物品确认边界。"
+        )
+
+        issues = rule_based_audit(content, context)
+        issue_types = {i["type"] for i in issues}
+
+        assert "observation_pseudo_academic_claim" not in issue_types
+
+    def test_observation_audit_does_not_treat_default_cards_as_sources(self):
+        from web.api.services.observation_concept_cards import DEFAULT_OBSERVATION_CONCEPT_CARDS
+
+        context = self._make_context(novel={
+            "genre": "纪实",
+            "writing_style": "纪实白描",
+            "target_chapters": 210,
+        })
+        context["concept_cards"] = DEFAULT_OBSERVATION_CONCEPT_CARDS
+        content = "研究表明，儿童都会通过占有物品确认权力。"
+
+        issues = rule_based_audit(content, context)
+        issue_types = {i["type"] for i in issues}
+
+        assert "observation_pseudo_academic_claim" in issue_types

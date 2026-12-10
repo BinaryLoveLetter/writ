@@ -3,7 +3,6 @@
 """
 
 import json
-import time
 from unittest.mock import MagicMock, AsyncMock, patch, PropertyMock
 
 import pytest
@@ -225,17 +224,25 @@ class TestChapterLifecycleTracker:
             assert timeline[i - 1]["timestamp"] <= timeline[i]["timestamp"]
 
     def test_duration_positive(self):
-        tracker = ChapterLifecycleTracker("nov-10", 1)
-        tracker.phase_start("generate")
-        time.sleep(0.01)
-        tracker.phase_complete("generate")
-        tracker.finalize(True)
+        with patch(
+            "web.api.services.chapter_lifecycle_tracker.time.perf_counter_ns",
+            side_effect=[
+                1_000_000_000,
+                1_002_000_000,
+                1_012_000_000,
+                1_020_000_000,
+            ],
+        ):
+            tracker = ChapterLifecycleTracker("nov-10", 1)
+            tracker.phase_start("generate")
+            tracker.phase_complete("generate")
+            tracker.finalize(True)
 
         snap = tracker.snapshot()
-        assert snap["total_duration_ms"] > 0
+        assert snap["total_duration_ms"] == 20
         for evt in snap["timeline"]:
             if evt["phase"] == "generate" and evt["status"] == "completed":
-                assert evt["duration_ms"] >= 0
+                assert evt["duration_ms"] == 10
 
 
 class TestChapterEngineIntegration:

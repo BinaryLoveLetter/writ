@@ -13,12 +13,17 @@ from web.api.services.chapter_self_check_plan import (
     get_low_score_revision_batch,
     list_revision_batch_events,
 )
+from web.api.services.generation_batch_store import (
+    BATCH_TERMINAL_STATUSES,
+    GenerationBatchStore,
+)
 from web.api.services.generation_run_strategy import build_generation_run_strategy
 from web.api.services.generation_task_store import GenerationTaskStore, redact_sensitive_text
 from web.database import fetch_all, fetch_one
 
 
 GENERATION_TERMINAL_STATUSES = {"completed", "completed_with_issues", "failed", "cancelled"}
+BATCH_ACTIVE_STATUSES = {"pending", "running", "paused", "cancelling"}
 
 
 async def build_task_snapshot_index(
@@ -37,6 +42,9 @@ async def build_task_snapshot_index(
         if novel_id and task.get("novel_id") != novel_id:
             continue
         snapshots.append(_generation_task_snapshot(task))
+
+    for batch in _list_generation_batches(novel_id=novel_id, limit=safe_limit):
+        snapshots.append(_generation_batch_snapshot(batch))
 
     for batch in _list_revision_batches(novel_id=novel_id, limit=safe_limit):
         snapshots.append(_revision_batch_snapshot(batch))
@@ -75,6 +83,8 @@ async def get_task_snapshot_detail(
     normalized_type = _normalize_task_type(task_type)
     if normalized_type == "generation":
         return await _generation_task_detail(task_manager, task_id, event_limit=event_limit)
+    if normalized_type == "batch_generation":
+        return _generation_batch_task_detail(task_id, event_limit=event_limit)
     if normalized_type == "low_score_revision_batch":
         return _revision_batch_task_detail(task_id)
     raise ValueError("unsupported task snapshot type")
@@ -114,7 +124,12 @@ async def build_unified_task_events(
         if _event_filter_allows_task_type(event_filters, "low_score_revision_batch")
         else []
     )
-    events = [*generation_events, *revision_events]
+    batch_events = (
+        _generation_batch_timeline_events(novel_id=novel_id, limit=fetch_limit)
+        if _event_filter_allows_task_type(event_filters, "batch_generation")
+        else []
+    )
+    events = [*generation_events, *batch_events, *revision_events]
     events = _filter_timeline_events(events, event_filters)
     events.sort(key=_event_sort_key, reverse=True)
     total_count = len(events)
@@ -320,6 +335,53 @@ def _revision_batch_task_detail(batch_id: str) -> dict[str, Any]:
     }
 
 
+def _generation_batch_task_detail(batch_id: str, *, event_limit: int) -> dict[str, Any]:
+    store = GenerationBatchStore()
+    batch = store.get_batch(batch_id)
+    if not batch:
+        raise LookupError("task snapshot not found")
+
+    events = store.list_events(batch_id, limit=event_limit)
+    return {
+        "task_id": batch_id,
+        "task_type": "batch_generation",
+        "snapshot": _generation_batch_snapshot(batch),
+        "detail": {
+            "items": [_safe_generation_batch_item(item) for item in store.list_items(batch_id)],
+            "events": [_safe_generation_batch_event(event) for event in events],
+            "fuse_summary": _latest_batch_fuse_summary(events),
+        },
+        "content_included": False,
+        "safeguards": _detail_safeguards(),
+    }
+
+
+def _list_generation_batches(*, novel_id: str | None, limit: int) -> list[dict[str, Any]]:
+    store = GenerationBatchStore()
+    store.ensure_schema()
+    safe_limit = max(1, min(int(limit or 100), 200))
+    if novel_id:
+        rows = fetch_all(
+            """SELECT DISTINCT b.id
+               FROM generation_batches b
+               JOIN generation_batch_items i ON i.batch_id = b.id
+               WHERE i.novel_id = ?
+               ORDER BY b.updated_at DESC, b.created_at DESC
+               LIMIT ?""",
+            (novel_id, safe_limit),
+        )
+    else:
+        rows = fetch_all(
+            """SELECT id
+               FROM generation_batches
+               ORDER BY updated_at DESC, created_at DESC
+               LIMIT ?""",
+            (safe_limit,),
+        )
+    batches = [store.get_batch(str(row.get("id") or "")) for row in rows]
+    return [batch for batch in batches if batch]
+
+
 def _list_revision_batches(*, novel_id: str | None, limit: int) -> list[dict[str, Any]]:
     params: tuple[Any, ...]
     where = ""
@@ -342,6 +404,32 @@ def _generation_timeline_events(*, novel_id: str | None, limit: int) -> list[dic
     store = GenerationTaskStore()
     events = store.list_recent_events(novel_id=novel_id, limit=limit)
     return [_safe_generation_timeline_event(event) for event in events]
+
+
+def _generation_batch_timeline_events(*, novel_id: str | None, limit: int) -> list[dict[str, Any]]:
+    store = GenerationBatchStore()
+    store.ensure_schema()
+    safe_limit = max(1, min(int(limit or 100), 200))
+    if novel_id:
+        rows = fetch_all(
+            """SELECT DISTINCT e.*
+               FROM generation_batch_events e
+               JOIN generation_batch_items i ON i.batch_id = e.batch_id
+               WHERE i.novel_id = ?
+               ORDER BY e.created_at DESC
+               LIMIT ?""",
+            (novel_id, safe_limit),
+        )
+    else:
+        rows = fetch_all(
+            """SELECT *
+               FROM generation_batch_events
+               ORDER BY created_at DESC
+               LIMIT ?""",
+            (safe_limit,),
+        )
+    events = [store._event_row_to_record(row) for row in rows]
+    return [_safe_generation_batch_timeline_event(event) for event in events]
 
 
 def _revision_batch_timeline_events(*, novel_id: str | None, limit: int) -> list[dict[str, Any]]:
@@ -446,6 +534,93 @@ def _generation_task_snapshot(task: dict[str, Any]) -> dict[str, Any]:
             "resume": f"/api/generator/continue/{task_id}",
             "retry": f"/api/generator/resume/{task_id}",
             "events": f"/api/generator/tasks/{task_id}/events",
+        },
+        "content_included": False,
+    }
+
+
+def _generation_batch_snapshot(batch: dict[str, Any]) -> dict[str, Any]:
+    batch_id = str(batch.get("batch_id") or "")
+    status = str(batch.get("status") or "unknown")
+    store = GenerationBatchStore()
+    items = store.list_items(batch_id) if batch_id else []
+    events = store.list_events(batch_id, limit=20) if batch_id else []
+    total_items = _safe_int(batch.get("total_items") or len(items))
+    completed_items = _safe_int(batch.get("completed_items"))
+    failed_items = _safe_int(batch.get("failed_items"))
+    running_items = _safe_int(batch.get("running_items"))
+    cancelled_items = sum(1 for item in items if item.get("status") == "cancelled")
+    paused_items = sum(1 for item in items if item.get("status") == "paused")
+    pending_items = sum(1 for item in items if item.get("status") == "pending")
+    processed_items = completed_items + failed_items + cancelled_items
+    is_terminal = status in BATCH_TERMINAL_STATUSES
+    error_message = _safe_text(batch.get("error_summary"))
+    fuse_summary = _latest_batch_fuse_summary(events)
+    next_action_summary = _generation_batch_next_action_summary(
+        status=status,
+        failed_items=failed_items,
+        is_terminal=is_terminal,
+        error_message=error_message,
+        fuse_summary=fuse_summary,
+    )
+
+    return {
+        "id": f"batch_generation:{batch_id}",
+        "task_id": batch_id,
+        "task_type": "batch_generation",
+        "source": "generation_batch",
+        "novel_id": _batch_primary_novel_id(items),
+        "status": status,
+        "is_terminal": is_terminal,
+        "persisted": True,
+        "recovered_from_db": False,
+        "progress_percent": _safe_batch_progress_percent(status, processed_items, total_items),
+        "lease": {
+            "leased": False,
+            "expires_at": "",
+            "lease_seconds": 0,
+        },
+        "summary": {
+            "total_items": total_items,
+            "completed_items": completed_items,
+            "failed_items": failed_items,
+            "running_items": running_items,
+            "cancelled_items": cancelled_items,
+            "paused_items": paused_items,
+            "pending_items": pending_items,
+            "event_count": len(events),
+            "error_count": sum(1 for event in events if event.get("severity") == "error"),
+            "warning_count": sum(1 for event in events if event.get("severity") == "warning"),
+            "fuse_tripped": fuse_summary is not None,
+        },
+        "controls": {
+            "can_cancel": status in BATCH_ACTIVE_STATUSES and status != "cancelling",
+            "can_pause": status == "running",
+            "can_resume": status == "paused",
+            "can_retry": failed_items > 0 or status in {"failed", "completed_with_issues"},
+            "can_view_events": True,
+        },
+        "timestamps": {
+            "created_at": batch.get("created_at"),
+            "started_at": batch.get("started_at"),
+            "updated_at": batch.get("updated_at"),
+            "last_update_at": batch.get("updated_at"),
+            "completed_at": batch.get("completed_at"),
+        },
+        "error_message": error_message,
+        "recovery_hint": "",
+        "fuse_summary": fuse_summary,
+        "next_action_summary": next_action_summary,
+        "routes": {
+            "status": f"/api/generator/batches/{batch_id}",
+            "detail": f"/api/generator/task-snapshots/batch_generation/{batch_id}",
+            "start": f"/api/generator/batches/{batch_id}/start",
+            "pause": f"/api/generator/batches/{batch_id}/pause",
+            "resume": f"/api/generator/batches/{batch_id}/resume",
+            "continue": f"/api/generator/batches/{batch_id}/resume",
+            "cancel": f"/api/generator/batches/{batch_id}/cancel",
+            "retry": f"/api/generator/batches/{batch_id}/retry-failed",
+            "events": f"/api/generator/batches/{batch_id}/events",
         },
         "content_included": False,
     }
@@ -651,6 +826,67 @@ def _revision_batch_next_action_summary(
     )
 
 
+def _generation_batch_next_action_summary(
+    *,
+    status: str,
+    failed_items: int,
+    is_terminal: bool,
+    error_message: str,
+    fuse_summary: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if fuse_summary:
+        return _next_action_summary(
+            "inspect_integrity_fuse",
+            "熔断复盘",
+            fuse_summary.get("reason") or "批次因稿件结构 blocker 熔断，先修复稿件再重试。",
+            "error",
+            requires_operator_action=True,
+        )
+    if failed_items > 0 or status in {"failed", "completed_with_issues"} or error_message:
+        return _next_action_summary(
+            "retry_failed_batch_items",
+            "重试失败作品",
+            "批量生成存在失败作品，先查看事件和发布阻断后再重试失败项。",
+            "error" if status == "failed" else "warning",
+            requires_operator_action=True,
+        )
+    if not is_terminal and status in {"pending", "running"}:
+        return _next_action_summary(
+            "wait_for_batch_completion",
+            "批次运行中",
+            "批量生成仍在执行，等待完成或查看实时事件。",
+            "active",
+        )
+    if not is_terminal and status == "paused":
+        return _next_action_summary(
+            "resume_batch_generation",
+            "恢复批次",
+            "批量生成已暂停，可从当前批次状态继续。",
+            "warning",
+            requires_operator_action=True,
+        )
+    if is_terminal and status == "completed":
+        return _next_action_summary(
+            "review_batch_generation",
+            "批次复盘",
+            "批量生成已完成，可查看发布就绪和导出摘要。",
+            "success",
+        )
+    if is_terminal and status == "cancelled":
+        return _next_action_summary(
+            "batch_cancelled",
+            "已取消",
+            "批量生成已取消，如需继续请重新创建或重试失败项。",
+            "info",
+        )
+    return _next_action_summary(
+        "review_batch_generation",
+        "查看批次",
+        "批量生成状态已同步，必要时查看详情。",
+        "info",
+    )
+
+
 def _generation_phase_gate_state(task: dict[str, Any]) -> dict[str, Any]:
     task_id = str(task.get("task_id") or "")
     if not task_id:
@@ -774,6 +1010,50 @@ def _safe_generation_timeline_event(event: dict[str, Any]) -> dict[str, Any]:
             "detail": f"/api/generator/task-snapshots/generation/{task_id}",
             "events": f"/api/generator/tasks/{task_id}/events",
         },
+        "content_included": False,
+    }
+
+
+def _safe_generation_batch_timeline_event(event: dict[str, Any]) -> dict[str, Any]:
+    batch_id = str(event.get("batch_id") or "")
+    fuse_summary = _batch_fuse_summary(event)
+    repair_summary = _batch_repair_summary(event)
+    return {
+        "id": f"batch_generation:{event.get('id') or ''}",
+        "source": "generation_batch_event",
+        "task_type": "batch_generation",
+        "task_id": batch_id,
+        "novel_id": event.get("novel_id"),
+        "event_type": event.get("event_type") or "",
+        "severity": event.get("severity") or "info",
+        "chapter_number": (fuse_summary or {}).get("trigger_chapter_number"),
+        "message": _safe_text(event.get("message")),
+        "fuse_summary": fuse_summary,
+        "repair_summary": repair_summary,
+        "created_at": event.get("created_at") or "",
+        "routes": {
+            "status": f"/api/generator/batches/{batch_id}",
+            "detail": f"/api/generator/task-snapshots/batch_generation/{batch_id}",
+            "events": f"/api/generator/batches/{batch_id}/events",
+        },
+        "content_included": False,
+    }
+
+
+def _safe_generation_batch_event(event: dict[str, Any]) -> dict[str, Any]:
+    fuse_summary = _batch_fuse_summary(event)
+    repair_summary = _batch_repair_summary(event)
+    return {
+        "id": event.get("id") or "",
+        "event_type": event.get("event_type") or "",
+        "severity": event.get("severity") or "info",
+        "novel_id": event.get("novel_id"),
+        "task_id": event.get("task_id"),
+        "chapter_number": (fuse_summary or {}).get("trigger_chapter_number"),
+        "message": _safe_text(event.get("message")),
+        "fuse_summary": fuse_summary,
+        "repair_summary": repair_summary,
+        "created_at": event.get("created_at") or "",
         "content_included": False,
     }
 
@@ -1217,6 +1497,9 @@ def _revision_item_status_severity(status: str) -> str:
 def _normalize_task_type(task_type: str) -> str:
     normalized = (task_type or "").strip().lower().replace("-", "_")
     aliases = {
+        "batch": "batch_generation",
+        "generation_batch": "batch_generation",
+        "batch_generation_task": "batch_generation",
         "revision_batch": "low_score_revision_batch",
         "chapter_revision_batch": "low_score_revision_batch",
         "low_score_revision": "low_score_revision_batch",
@@ -1232,7 +1515,11 @@ def _normalize_event_filters(
     time_range: str | None = None,
 ) -> dict[str, str]:
     normalized_task_type = _normalize_task_type(task_type or "") if task_type else ""
-    if normalized_task_type and normalized_task_type not in {"generation", "low_score_revision_batch"}:
+    if normalized_task_type and normalized_task_type not in {
+        "generation",
+        "batch_generation",
+        "low_score_revision_batch",
+    }:
         raise ValueError("unsupported task event task_type")
 
     normalized_severity = (severity or "").strip().lower()
@@ -1325,6 +1612,7 @@ def _event_timeline_summary(events: list[dict[str, Any]], *, total_count: int | 
         "event_count": len(events),
         "total_event_count": len(events) if total_count is None else total_count,
         "generation_event_count": task_types.get("generation", 0),
+        "batch_generation_event_count": task_types.get("batch_generation", 0),
         "revision_batch_event_count": task_types.get("low_score_revision_batch", 0),
         "error_count": severities.get("error", 0),
         "warning_count": severities.get("warning", 0),
@@ -1347,6 +1635,7 @@ def _monitoring_summary(snapshots: list[dict[str, Any]], events: list[dict[str, 
         "active_tasks": sum(1 for item in snapshots if str(item.get("status") or "") in active_statuses),
         "terminal_tasks": sum(1 for item in snapshots if str(item.get("status") or "") in terminal_statuses),
         "generation_tasks": sum(1 for item in snapshots if item.get("task_type") == "generation"),
+        "batch_generation_tasks": sum(1 for item in snapshots if item.get("task_type") == "batch_generation"),
         "revision_batch_tasks": sum(1 for item in snapshots if item.get("task_type") == "low_score_revision_batch"),
         "failed_tasks": sum(1 for item in snapshots if _snapshot_has_failure(item)),
         "stale_tasks": sum(1 for item in snapshots if _snapshot_is_stale(item)),
@@ -1470,6 +1759,8 @@ def _monitor_problem_event(event: dict[str, Any]) -> dict[str, Any]:
         "severity": event.get("severity") or "info",
         "chapter_number": event.get("chapter_number"),
         "message": _safe_text(event.get("message")),
+        "fuse_summary": event.get("fuse_summary") or None,
+        "repair_summary": event.get("repair_summary") or None,
         "created_at": event.get("created_at") or "",
         "routes": event.get("routes") or {},
         "content_included": False,
@@ -1483,6 +1774,8 @@ def _snapshot_has_failure(snapshot: dict[str, Any]) -> bool:
         status in {"failed", "completed_with_issues"}
         or _safe_int(summary.get("failed_chapters")) > 0
         or _safe_int(summary.get("failed_count")) > 0
+        or _safe_int(summary.get("failed_items")) > 0
+        or bool(summary.get("fuse_tripped"))
         or bool(snapshot.get("error_message"))
     )
 
@@ -1501,6 +1794,134 @@ def _snapshot_is_recoverable(snapshot: dict[str, Any]) -> bool:
 def _snapshot_is_actionable(snapshot: dict[str, Any]) -> bool:
     controls = snapshot.get("controls") or {}
     return any(bool(controls.get(flag)) for flag in ("can_cancel", "can_resume", "can_retry"))
+
+
+def _safe_generation_batch_item(item: dict[str, Any]) -> dict[str, Any]:
+    config = item.get("config") if isinstance(item.get("config"), dict) else {}
+    return {
+        "item_id": item.get("item_id") or "",
+        "novel_id": item.get("novel_id") or "",
+        "task_id": item.get("task_id") or "",
+        "status": item.get("status") or "",
+        "order_index": _safe_int(item.get("order_index")),
+        "total_chapters": _safe_int(config.get("total_chapters")),
+        "runtime_integrity_check_interval": _positive_int(
+            config.get("runtime_integrity_check_interval"),
+            1,
+        ),
+        "completed_chapter_count": _safe_int(item.get("completed_chapter_count")),
+        "failed_chapter_count": _safe_int(item.get("failed_chapter_count")),
+        "export_status": _safe_text(item.get("export_status")),
+        "error_summary": _safe_text(item.get("error_summary")),
+        "content_included": False,
+    }
+
+
+def _latest_batch_fuse_summary(events: list[dict[str, Any]]) -> dict[str, Any] | None:
+    for event in events:
+        summary = _batch_fuse_summary(event)
+        if summary:
+            return summary
+    return None
+
+
+def _batch_fuse_summary(event: dict[str, Any]) -> dict[str, Any] | None:
+    event_type = str(event.get("event_type") or "")
+    if event_type not in {"item_integrity_fuse_tripped", "batch_integrity_fuse_tripped"}:
+        return None
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    trigger_chapter = _safe_int(payload.get("trigger_chapter_number")) or None
+    issues = payload.get("issues") if isinstance(payload.get("issues"), list) else []
+    issue_codes = []
+    for issue in issues[:5]:
+        if isinstance(issue, dict):
+            code = _safe_text(issue.get("code"))
+            if code:
+                issue_codes.append(code)
+    return {
+        "reason": _safe_text(payload.get("reason") or event.get("message") or "稿件结构熔断"),
+        "trigger_chapter_number": trigger_chapter,
+        "completed_chapter_count": _safe_int(payload.get("completed_chapter_count")),
+        "runtime_integrity_check_interval": _positive_int(
+            payload.get("runtime_integrity_check_interval"),
+            1,
+        ),
+        "cancelled_pending_items": _safe_int(payload.get("cancelled_pending_items")),
+        "blocker_count": _safe_int(payload.get("blocker_count")),
+        "issue_codes": issue_codes,
+        "repair_plan_target": _safe_api_target(payload.get("repair_plan_target")),
+        "content_included": False,
+    }
+
+
+def _batch_repair_summary(event: dict[str, Any]) -> dict[str, Any] | None:
+    event_type = str(event.get("event_type") or "")
+    payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+    target = _safe_api_target(payload.get("repair_plan_target"))
+    novel_id = _safe_text(event.get("novel_id"))
+    blocker_count = _safe_int(payload.get("blocker_count"))
+    issue_codes: list[str] = []
+
+    if event_type == "batch_retry_blocked":
+        blocked_novels = payload.get("blocked_novels")
+        if isinstance(blocked_novels, list) and blocked_novels:
+            first = blocked_novels[0] if isinstance(blocked_novels[0], dict) else {}
+            target = _safe_api_target(first.get("repair_plan_target")) or target
+            novel_id = _safe_text(first.get("novel_id")) or novel_id
+            blocker_count = _safe_int(first.get("blocker_count")) or blocker_count
+            issues = first.get("issues") if isinstance(first.get("issues"), list) else []
+            for issue in issues[:5]:
+                if isinstance(issue, dict):
+                    code = _safe_text(issue.get("code"))
+                    if code:
+                        issue_codes.append(code)
+        if not target:
+            return None
+        return {
+            "reason": _safe_text(payload.get("reason") or event.get("message") or "重试前仍有阻断项"),
+            "novel_id": novel_id,
+            "repair_plan_target": target,
+            "blocker_count": blocker_count,
+            "issue_codes": issue_codes,
+            "content_included": False,
+        }
+
+    if event_type in {"item_integrity_fuse_tripped", "batch_integrity_fuse_tripped"} and target:
+        issues = payload.get("issues") if isinstance(payload.get("issues"), list) else []
+        for issue in issues[:5]:
+            if isinstance(issue, dict):
+                code = _safe_text(issue.get("code"))
+                if code:
+                    issue_codes.append(code)
+        return {
+            "reason": _safe_text(payload.get("reason") or event.get("message") or "稿件结构熔断"),
+            "novel_id": novel_id,
+            "repair_plan_target": target,
+            "blocker_count": blocker_count,
+            "issue_codes": issue_codes,
+            "content_included": False,
+        }
+
+    return None
+
+
+def _safe_api_target(value: Any) -> str:
+    target = _safe_text(value)
+    if not target:
+        return ""
+    if not target.startswith("/api/"):
+        return ""
+    if any(token in target.lower() for token in ("api_key", "token=", "authorization", "bearer")):
+        return ""
+    return target
+
+
+def _batch_primary_novel_id(items: list[dict[str, Any]]) -> str | None:
+    novel_ids = [str(item.get("novel_id") or "") for item in items if item.get("novel_id")]
+    if not novel_ids:
+        return None
+    unique_ids = sorted(set(novel_ids))
+    return unique_ids[0] if len(unique_ids) == 1 else None
 
 
 def _safe_revision_batch_item(item: dict[str, Any]) -> dict[str, Any]:
@@ -1553,6 +1974,7 @@ def _snapshot_summary(snapshots: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "total": len(snapshots),
         "generation_count": sum(1 for item in snapshots if item["task_type"] == "generation"),
+        "batch_generation_count": sum(1 for item in snapshots if item["task_type"] == "batch_generation"),
         "revision_batch_count": sum(
             1 for item in snapshots if item["task_type"] == "low_score_revision_batch"
         ),
@@ -1624,6 +2046,12 @@ def _parse_timestamp(value: Any) -> datetime | None:
 def _batch_progress_percent(status: str, processed_count: int, total_items: int) -> float:
     if total_items <= 0:
         return 100.0 if status in REVISION_BATCH_TERMINAL_STATUSES else 0.0
+    return round(min(max(processed_count / total_items * 100, 0.0), 100.0), 1)
+
+
+def _safe_batch_progress_percent(status: str, processed_count: int, total_items: int) -> float:
+    if total_items <= 0:
+        return 100.0 if status in BATCH_TERMINAL_STATUSES else 0.0
     return round(min(max(processed_count / total_items * 100, 0.0), 100.0), 1)
 
 

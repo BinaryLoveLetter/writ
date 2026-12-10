@@ -96,7 +96,12 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
                 "chapter_number": 1,
                 "title": "第一章 烟雾测试",
                 "outline": "创建一章测试大纲",
-                "content": "林测试走进山门，突然听见钟声响起。新的试炼开始了。",
+                "content": (
+                    "林测试走进山门，决定追查钟楼失火真相，为了拿到试炼名牌，他交出随身玉扣。\n"
+                    "可守门人突然封住山阶，钟声引来戒律堂弟子，他因此暴露了藏在袖中的灰烬符。\n"
+                    "他发现灰烬符指向后殿暗井，撬开井盖后拿到新证据，却也失去返回外门的资格。\n"
+                    "井底有人低声问：你终于看见那口旧钟了吗？"
+                ),
             },
         )
         assert chapter_resp.status_code == 200
@@ -125,6 +130,16 @@ def test_non_llm_api_crud_smoke(tmp_path, monkeypatch):
         readiness_thresholds = client.get("/api/novels/publish-readiness/thresholds?min_progress_pct=90")
         assert readiness_thresholds.status_code == 200
         assert readiness_thresholds.json()["data"]["thresholds"][0]["value"] == 90
+
+        long_chain_resp = client.get("/api/novels/diagnostics/long-chain-regression")
+        assert long_chain_resp.status_code == 200
+        long_chain = long_chain_resp.json()["data"]
+        long_chain_payload = json.dumps(long_chain, ensure_ascii=False)
+        assert long_chain["passed"] is True
+        assert long_chain["llm_calls"] is False
+        assert long_chain["content_included"] is False
+        assert long_chain["summary"]["failed_expectation_count"] == 0
+        assert "林测试走进山门" not in long_chain_payload
 
         readiness_resp = client.get(f"/api/novels/{novel_id}/publish-readiness")
         assert readiness_resp.status_code == 200

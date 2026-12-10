@@ -9,10 +9,15 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
 
 from llm_client import LLMClient
+from web.api.services.reference_policy import (
+    ReferenceMode,
+    normalize_reference_ids,
+    resolve_reference_mode,
+)
 from web.api.services.quality_prompts import (
     SYSTEM_PROMPT_LOW_AI,
     CONTINUATION_PROMPT,
@@ -36,7 +41,9 @@ class ChapterGenerateRequest(BaseModel):
     genre: Optional[str] = "玄幻"
     world_setting: Optional[str] = ""
     characters_info: Optional[str] = ""
-    reference_ids: Optional[List[str]] = None
+    reference_ids: Optional[List[str]] = Field(default=None, max_length=3)
+    reference_mode: Optional[ReferenceMode] = None
+    concept_cards: Optional[List[dict]] = None
     auto_save: Optional[bool] = True
     strict_publish_gate: bool = False
 
@@ -66,6 +73,9 @@ class SelfCheckRequest(BaseModel):
     content: str
     chapter_num: int
     genre: str = "玄幻"
+    writing_style: str = ""
+    ending_style: str = ""
+    total_chapters: int = 0
     novel_id: Optional[str] = None
     chapter_id: Optional[str] = None
     auto_save: bool = True
@@ -145,21 +155,37 @@ async def generate_chapter(request: ChapterGenerateRequest):
         from web.database import fetch_one, fetch_all, async_fetch_one, async_fetch_all, async_execute_query
         llm_client = LLMClient()
 
+        novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (request.novel_id,))
+        saved_settings = dict(novel) if novel else {}
+        selected_ids = (
+            request.reference_ids
+            if request.reference_ids is not None
+            else saved_settings.get("reference_ids")
+        )
+        reference_mode = resolve_reference_mode(
+            request.reference_mode
+            if request.reference_mode is not None
+            else saved_settings.get("reference_mode"),
+            selected_ids,
+        )
+        ref_ids = normalize_reference_ids(selected_ids) if reference_mode == "manual" else []
+
         reference_style = ""
-        try:
-            from web.api.services.reference_search import search_references_for_generation, format_reference_styles
-            ref_ids = [rid.strip() for rid in (request.reference_ids or []) if rid.strip()] or None
-            refs = await search_references_for_generation(
-                genre=request.genre or "",
-                reference_ids=ref_ids,
-                limit=3,
-            )
-            reference_style = format_reference_styles(refs, rhythm_type="transition")
-            if reference_style:
-                reference_style = "## 参考风格（请模仿以下风格特征创作）\n" + reference_style
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(f"参考风格检索失败（不影响生成）: {e}")
+        if reference_mode != "off":
+            try:
+                from web.api.services.reference_search import search_references_for_generation, format_reference_styles
+                refs = await search_references_for_generation(
+                    genre=request.genre or "",
+                    reference_ids=ref_ids,
+                    limit=3,
+                    reference_mode=reference_mode,
+                )
+                reference_style = format_reference_styles(refs, rhythm_type="transition")
+                if reference_style:
+                    reference_style = "## 参考风格（请模仿以下风格特征创作）\n" + reference_style
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).warning(f"参考风格检索失败（不影响生成）: {e}")
 
         outline = request.outline or ""
         if not outline and request.novel_id:
@@ -169,6 +195,48 @@ async def generate_chapter(request: ChapterGenerateRequest):
             )
             if outline_row and outline_row.get('outline'):
                 outline = outline_row['outline']
+
+        outline_for_prompt = outline or "自由发挥"
+        chapter_plan_contract = {
+            "passed": True,
+            "llm_calls": False,
+            "content_included": False,
+            "summary": {"contract_type": "chapter_plan", "blocker_count": 0, "warning_count": 0},
+            "field_status": {},
+            "issues": [],
+        }
+        if outline:
+            try:
+                from web.api.services.chapter_result_contract import (
+                    audit_chapter_plan_contract,
+                    build_chapter_plan_contract,
+                    format_plan_contract_for_prompt,
+                    public_plan_contract_report,
+                    save_chapter_plan_contract_async,
+                )
+
+                plan_contract = build_chapter_plan_contract(
+                    novel_id=request.novel_id,
+                    chapter_number=request.chapter_number,
+                    title=request.chapter_title,
+                    outline_text=outline,
+                )
+                chapter_plan_contract = public_plan_contract_report(
+                    audit_chapter_plan_contract(plan_contract)
+                )
+                if request.auto_save and request.novel_id:
+                    chapter_plan_contract = await save_chapter_plan_contract_async(
+                        novel_id=request.novel_id,
+                        chapter_number=request.chapter_number,
+                        title=request.chapter_title,
+                        outline_text=outline,
+                    )
+                plan_prompt = format_plan_contract_for_prompt(plan_contract)
+                if plan_prompt:
+                    outline_for_prompt = outline + "\n\n" + plan_prompt
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).warning(f"写前章节契约锁定失败（不影响生成）: {e}")
 
         previous_chapter = request.previous_chapter or ""
         if not previous_chapter and request.novel_id:
@@ -199,11 +267,12 @@ async def generate_chapter(request: ChapterGenerateRequest):
             chapter_title=request.chapter_title,
             genre=request.genre or "玄幻",
             world_setting=request.world_setting or "暂无",
-            outline=outline or "自由发挥",
+            outline=outline_for_prompt,
             characters_info=characters_info or "暂无角色设定",
             previous_summary=previous_chapter or "这是第一章，无需前文上下文。",
             reference_style=reference_style,
-            word_count=3000
+            word_count=3000,
+            concept_cards=request.concept_cards,
         )
 
         content = await _llm_generate(
@@ -244,36 +313,70 @@ async def generate_chapter(request: ChapterGenerateRequest):
             title=request.chapter_title,
         )
         publish_compliance = summarize_qidian_publish_risk(publish_issues)
+        manuscript_integrity = {
+            "passed": True,
+            "llm_calls": False,
+            "content_included": False,
+            "summary": {"blocker_count": 0, "warning_count": 0},
+            "issues": [],
+        }
+        from web.api.services.chapter_result_contract import (
+            audit_chapter_result_contract,
+            build_chapter_result_contract,
+            public_contract_report,
+        )
+
+        chapter_result_contract = public_contract_report(
+            audit_chapter_result_contract(
+                build_chapter_result_contract(
+                    novel_id=request.novel_id,
+                    chapter_number=request.chapter_number,
+                    title=request.chapter_title,
+                    content=content,
+                    source="ai_generation_preview",
+                )
+            )
+        )
         publish_blocked = (
             request.strict_publish_gate
             and publish_compliance.get("status") == "BLOCKED"
         )
-        auto_save_blocked = bool(publish_blocked and request.auto_save and request.novel_id)
 
         saved = False
-        if request.auto_save and request.novel_id and not publish_blocked:
+        if request.auto_save and request.novel_id:
             try:
-                from web.database import execute_query, fetch_one
-                from uuid import uuid4
-                existing = await async_fetch_one(
-                    "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ?",
-                    (request.novel_id, request.chapter_number)
+                from web.api.services.chapter_write_service import (
+                    ChapterContractBlockedError,
+                    ChapterIntegrityBlockedError,
+                    build_chapter_integrity_report_async,
+                    save_chapter_content_async,
                 )
-                if existing:
-                    await async_execute_query(
-                        """UPDATE chapters SET title = ?, content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP
-                           WHERE novel_id = ? AND chapter_number = ?""",
-                        (request.chapter_title, content, word_count, request.novel_id, request.chapter_number)
+
+                if publish_blocked:
+                    manuscript_integrity = await build_chapter_integrity_report_async(
+                        request.novel_id,
+                        request.chapter_number,
+                        request.chapter_title,
+                        content,
                     )
                 else:
-                    chapter_id = f"{request.novel_id}_ch{request.chapter_number}_{uuid4().hex[:8]}"
-                    await async_execute_query(
-                        """INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count)
-                           VALUES (?, ?, ?, ?, ?, ?)""",
-                        (chapter_id, request.novel_id, request.chapter_number,
-                         request.chapter_title, content, word_count)
+                    saved_result = await save_chapter_content_async(
+                        novel_id=request.novel_id,
+                        chapter_number=request.chapter_number,
+                        title=request.chapter_title,
+                        content=content,
+                        word_count=word_count,
                     )
-                saved = True
+                    manuscript_integrity = saved_result.get("manuscript_integrity") or manuscript_integrity
+                    chapter_result_contract = (
+                        saved_result.get("chapter_result_contract")
+                        or chapter_result_contract
+                    )
+                    saved = True
+            except ChapterIntegrityBlockedError as e:
+                manuscript_integrity = e.report
+            except ChapterContractBlockedError as e:
+                chapter_result_contract = e.report
             except Exception as e:
                 import logging
                 logging.getLogger(__name__).warning(f"自动保存章节失败: {e}")
@@ -287,15 +390,56 @@ async def generate_chapter(request: ChapterGenerateRequest):
                     import logging
                     logging.getLogger(__name__).warning(f"记忆系统更新失败: {me}")
 
+        integrity_blocked = any(
+            issue.get("severity") == "blocker"
+            for issue in manuscript_integrity.get("issues", [])
+        )
+        contract_blocked = any(
+            issue.get("severity") == "blocker"
+            for issue in chapter_result_contract.get("issues", [])
+        )
+        auto_save_blocked = bool(
+            (publish_blocked or integrity_blocked or contract_blocked) and request.auto_save and request.novel_id
+        )
+
         return {
             "success": True,
             "data": {
                 "content": content,
                 "word_count": word_count,
+                "saved": saved,
+                "save_status": "saved" if saved else "blocked" if auto_save_blocked else "preview",
                 "publish_compliance": publish_compliance,
+                "manuscript_integrity": {
+                    "passed": bool(manuscript_integrity.get("passed")),
+                    "llm_calls": False,
+                    "content_included": False,
+                    "summary": manuscript_integrity.get("summary") or {},
+                    "issues": list(manuscript_integrity.get("issues") or [])[:5],
+                },
+                "chapter_result_contract": {
+                    "passed": bool(chapter_result_contract.get("passed")),
+                    "llm_calls": False,
+                    "content_included": False,
+                    "summary": chapter_result_contract.get("summary") or {},
+                    "field_status": chapter_result_contract.get("field_status") or {},
+                    "issues": list(chapter_result_contract.get("issues") or [])[:5],
+                },
+                "chapter_plan_contract": {
+                    "passed": bool(chapter_plan_contract.get("passed")),
+                    "llm_calls": False,
+                    "content_included": False,
+                    "summary": chapter_plan_contract.get("summary") or {},
+                    "field_status": chapter_plan_contract.get("field_status") or {},
+                    "issues": list(chapter_plan_contract.get("issues") or [])[:5],
+                },
                 "message": (
                     "章节生成成功；因起点发布闸门阻断未自动保存"
-                    if auto_save_blocked
+                    if publish_blocked and auto_save_blocked
+                    else "章节生成成功；因稿件完整性硬闸门阻断未自动保存"
+                    if integrity_blocked and auto_save_blocked
+                    else "章节生成成功；因成稿契约硬闸门阻断未自动保存"
+                    if contract_blocked and auto_save_blocked
                     else f"章节生成成功{'并已保存' if saved else ''}"
                 )
             }
@@ -328,6 +472,12 @@ async def generate_outline(request: OutlineGenerateRequest):
             chapter_count=50,
             genre_rules_block=genre_rules_block
         )
+        from web.api.services.chapter_outline_quality import (
+            analyze_outline_text,
+            outline_generation_requirements,
+        )
+
+        prompt += "\n\n" + outline_generation_requirements()
 
         response = await _llm_generate(
             llm_client,
@@ -341,6 +491,11 @@ async def generate_outline(request: OutlineGenerateRequest):
             "success": True,
             "data": {
                 "outline": response,
+                "outline_quality": analyze_outline_text(
+                    response,
+                    novel_id=novel_id,
+                    expected_chapters=50,
+                )["report"],
                 "message": "大纲生成成功"
             }
         }
@@ -468,7 +623,10 @@ async def self_check_chapter(request: SelfCheckRequest):
         assembled = PromptAssembler.assemble_self_check_prompt(
             content=request.content,
             chapter_num=request.chapter_num,
-            genre=request.genre
+            genre=request.genre,
+            writing_style=request.writing_style,
+            ending_style=request.ending_style,
+            total_chapters=request.total_chapters,
         )
 
         response = await _llm_generate(

@@ -22,6 +22,7 @@ from web.api.services.novel_generator import (
 )
 from web.database import get_connection, fetch_one, fetch_all, execute_query, async_fetch_one, async_fetch_all, async_execute_query
 from web.api.services.reference_search import search_references_for_generation, format_reference_styles
+from web.api.services.reference_policy import normalize_reference_ids, resolve_reference_mode
 from llm_client import LLMClient
 from web.api.services.quality_prompts import (
     PromptAssembler,
@@ -45,6 +46,9 @@ from web.api.services.chapter_text_tools import (
 from web.api.services.chapter_lifecycle_tracker import ChapterLifecycleTracker
 
 logger = logging.getLogger(__name__)
+
+# 自然度规则分采用百分制，越高越自然；低分提示与自动润色使用同一阈值。
+NATURALNESS_POLISH_THRESHOLD = 60.0
 
 
 class PublishGateBlockedError(RuntimeError):
@@ -302,6 +306,41 @@ class ChapterGenerationEngine:
             logger.debug(f"PlannerAgent跳过: {e}")
 
         outline_text = context.get('outline', {}).get('outline', '') if context.get('outline') else ''
+        if outline_text:
+            try:
+                from web.api.services.chapter_result_contract import (
+                    build_chapter_plan_contract,
+                    format_plan_contract_for_prompt,
+                    save_chapter_plan_contract_async,
+                )
+
+                chapter_title = (
+                    context.get('outline', {}).get('title', f'第{chapter_number}章')
+                    if context.get('outline')
+                    else f'第{chapter_number}章'
+                )
+                plan_contract = build_chapter_plan_contract(
+                    novel_id=novel_id,
+                    chapter_number=chapter_number,
+                    title=chapter_title,
+                    outline_text=outline_text,
+                )
+                context["chapter_plan_contract"] = await save_chapter_plan_contract_async(
+                    novel_id=novel_id,
+                    chapter_number=chapter_number,
+                    title=chapter_title,
+                    outline_text=outline_text,
+                )
+                plan_prompt = format_plan_contract_for_prompt(plan_contract)
+                if plan_prompt:
+                    context["chapter_plan_contract_prompt"] = plan_prompt
+                    context["author_intent_injection"] = (
+                        (context.get("author_intent_injection", "") + "\n\n" + plan_prompt).strip()
+                    )
+                logger.info(f"[Lifecycle:{task_id}] 写前章节契约已锁定")
+            except Exception as e:
+                logger.warning(f"[Lifecycle:{task_id}] 写前章节契约锁定跳过: {e}")
+
         if outline_text and chapter_number > 5:
             try:
                 repetitions = await self._check_plot_repetition(outline_text, chapter_number, context)
@@ -356,6 +395,9 @@ class ChapterGenerationEngine:
 
         if not chapter_data:
             raise Exception("AI生成失败")
+
+        if context.get("chapter_plan_contract"):
+            chapter_data["chapter_plan_contract"] = context["chapter_plan_contract"]
 
         content = chapter_data.get('content', '')
         min_word_count = int(self.config.chapter_length * 0.8)
@@ -420,11 +462,62 @@ class ChapterGenerationEngine:
         except Exception as e:
             logger.warning(f"[Lifecycle:{task_id}] 起点发布风险汇总跳过: {e}")
             publish_compliance = {"status": "REVIEW"}
+
+        integrity_issues = []
+        try:
+            from web.api.services.manuscript_integrity_audit import (
+                audit_candidate_chapter_integrity,
+                format_integrity_feedback,
+            )
+
+            candidate_number = int(chapter_data.get("chapter_number") or 0) or int(
+                audit_context.get("chapter_number") or 0
+            )
+            existing_chapters = fetch_all(
+                """
+                SELECT chapter_number, title, content
+                FROM chapters
+                WHERE novel_id = ? AND chapter_number != ?
+                ORDER BY chapter_number
+                """,
+                (self.config.novel_id, candidate_number),
+            )
+            integrity_report = audit_candidate_chapter_integrity(
+                existing_chapters,
+                {
+                    "chapter_number": candidate_number,
+                    "title": chapter_data.get("title", ""),
+                    "content": content,
+                },
+            )
+            integrity_issues = list(integrity_report.get("issues") or [])
+            chapter_data["manuscript_integrity"] = {
+                "passed": bool(integrity_report.get("passed")),
+                "llm_calls": False,
+                "content_included": False,
+                "summary": integrity_report.get("summary") or {},
+                "issues": integrity_issues[:5],
+            }
+        except Exception as e:
+            logger.warning(f"[Lifecycle:{task_id}] 稿件完整性硬审跳过: {e}")
+
         publish_gate_blocked = (
             getattr(self.config, "strict_publish_gate", False)
             and publish_compliance.get("status") == "BLOCKED"
         )
         critical_rule_issues = [i for i in rule_issues if i.get('severity') == 'critical']
+        critical_integrity_issues = [
+            i for i in integrity_issues
+            if i.get("severity") == "blocker"
+        ]
+        if critical_integrity_issues and self.config.auto_retry and retry < self.config.max_retries:
+            feedback = "【稿件完整性硬审发现机械复读】\n"
+            feedback += format_integrity_feedback(critical_integrity_issues)
+            feedback += "\n\n请重写本章：必须产生新的场景、冲突、信息增量和章节结果，禁止复用前文段落或标题模板。"
+            logger.warning(
+                f"[Lifecycle:{task_id}] 稿件完整性硬审发现{len(critical_integrity_issues)}个阻断项，触发retry"
+            )
+            return feedback
         if critical_rule_issues and self.config.auto_retry and retry < self.config.max_retries:
             feedback = "【章末规则审查发现严重问题】\n"
             for i in critical_rule_issues:
@@ -435,6 +528,8 @@ class ChapterGenerationEngine:
                 f"[Lifecycle:{task_id}] 规则审查发现{len(critical_rule_issues)}个严重问题，触发retry: {issue_types}"
             )
             return feedback
+        if critical_integrity_issues:
+            raise PublishGateBlockedError("稿件完整性硬闸门阻断：章节存在标题或正文机械复读")
         if publish_gate_blocked:
             raise PublishGateBlockedError("起点发布闸门阻断：高危发布风险未通过")
         elif critical_rule_issues:
@@ -475,9 +570,9 @@ class ChapterGenerationEngine:
                 )
                 feedback = (
                     f"【质量反馈】上次生成评分仅{quality.overall_score:.1f}分，需改进：\n"
-                    f"- AI感评分: {quality.ai_score:.1f}/10\n"
-                    f"- 连贯性: {quality.coherence_score:.1f}/10\n"
-                    f"- 一致性: {quality.consistency_score:.1f}/10\n"
+                    f"- 自然度规则评分（越高越自然）: {quality.ai_score:.1f}/100\n"
+                    f"- 连贯性: {quality.coherence_score:.1f}/100\n"
+                    f"- 一致性: {quality.consistency_score:.1f}/100\n"
                     f"请特别注意降低AI痕迹、增强情节连贯性、保持角色一致性。"
                 )
                 return (chapter_data, quality, self_check_result, True, feedback)
@@ -511,11 +606,15 @@ class ChapterGenerationEngine:
             logger.debug(f"NormalizerAgent跳过: {e}")
 
         try:
-            if quality and quality.ai_score > 6.0:
+            if quality is not None and quality.ai_score < NATURALNESS_POLISH_THRESHOLD:
                 from web.api.services.quality_prompts import HUMANIZE_PROMPT
-                ref_style = context.get('reference_styles', '')
-                if not ref_style:
-                    ref_style = context.get('reference_style', '')
+                novel = context.get('novel', {})
+                reference_mode = resolve_reference_mode(
+                    novel.get('reference_mode'), novel.get('reference_ids')
+                )
+                ref_style = ""
+                if reference_mode != 'off':
+                    ref_style = context.get('reference_styles', '') or context.get('reference_style', '')
                 if ref_style.startswith('##'):
                     ref_style = ref_style[len('## 参考风格（请模仿以下风格特征创作）\n'):]
                 humanize_prompt = HUMANIZE_PROMPT.format(
@@ -533,7 +632,10 @@ class ChapterGenerationEngine:
                 if polished and len(polished) > len(chapter_data.get('content', '')) * 0.7:
                     chapter_data['content'] = polished
                     chapter_data['word_count'] = len(polished)
-                    logger.info(f"[Lifecycle:{task_id}] 风格内化润色完成（AI感{quality.ai_score:.1f}>6.0）")
+                    logger.info(
+                        f"[Lifecycle:{task_id}] 风格内化润色完成"
+                        f"（自然度规则评分{quality.ai_score:.1f}/100<{NATURALNESS_POLISH_THRESHOLD:.0f}）"
+                    )
         except Exception as e:
             logger.debug(f"风格内化润色跳过: {e}")
 
@@ -584,6 +686,15 @@ class ChapterGenerationEngine:
         if chapter_data.get("story_scale_quality"):
             result["story_scale_quality"] = chapter_data["story_scale_quality"]
 
+        if chapter_data.get("manuscript_integrity"):
+            result["manuscript_integrity"] = chapter_data["manuscript_integrity"]
+
+        if chapter_data.get("chapter_result_contract"):
+            result["chapter_result_contract"] = chapter_data["chapter_result_contract"]
+
+        if chapter_data.get("chapter_plan_contract"):
+            result["chapter_plan_contract"] = chapter_data["chapter_plan_contract"]
+
         return result
     
     async def _get_generation_context(
@@ -597,6 +708,9 @@ class ChapterGenerationEngine:
             if not novel:
                 return None
             novel = dict(novel)
+            reference_mode = resolve_reference_mode(novel.get('reference_mode'), novel.get('reference_ids'))
+            novel['reference_mode'] = reference_mode
+            ref_ids = normalize_reference_ids(novel.get('reference_ids')) if reference_mode == 'manual' else []
 
             outline = await async_fetch_one(
                 "SELECT * FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",
@@ -611,24 +725,26 @@ class ChapterGenerationEngine:
                 characters = await async_fetch_all("SELECT * FROM characters WHERE novel_id = ?", (novel_id,))
                 await memory.init_truth_files(novel, [dict(c) for c in characters])
 
-            memory_context = await memory.build_context(chapter_number)
+            memory_context = await memory.build_context(
+                chapter_number, include_vector_recall=reference_mode == 'auto'
+            )
 
             reference_styles = ""
-            try:
-                genre = novel.get('genre', '')
-                ref_ids_str = novel.get('reference_ids', '')
-                ref_ids = [rid.strip() for rid in ref_ids_str.split(',') if rid.strip()] if ref_ids_str else None
-                refs = await search_references_for_generation(
-                    genre=genre,
-                    reference_ids=ref_ids,
-                    limit=3,
-                )
-                total_chapters = novel.get('target_chapters', 50)
-                is_volume_end = False
-                rhythm_type_for_ref = detect_chapter_rhythm(chapter_number, total_chapters, is_volume_end)
-                reference_styles = format_reference_styles(refs, rhythm_type=rhythm_type_for_ref)
-            except Exception as e:
-                logger.warning(f"参考风格检索失败: {e}")
+            if reference_mode != 'off':
+                try:
+                    genre = novel.get('genre', '')
+                    refs = await search_references_for_generation(
+                        genre=genre,
+                        reference_ids=ref_ids,
+                        limit=3,
+                        reference_mode=reference_mode,
+                    )
+                    total_chapters = novel.get('target_chapters', 50)
+                    is_volume_end = False
+                    rhythm_type_for_ref = detect_chapter_rhythm(chapter_number, total_chapters, is_volume_end)
+                    reference_styles = format_reference_styles(refs, rhythm_type=rhythm_type_for_ref)
+                except Exception as e:
+                    logger.warning(f"参考风格检索失败: {e}")
 
             volume_info = None
             vol_row = await async_fetch_one(
@@ -730,7 +846,7 @@ class ChapterGenerationEngine:
                 "emotional_direction": formatted.get('emotional_direction', ''),
                 "main_promise_check": formatted.get('main_promise_check', ''),
                 "world_setting_enhanced": formatted.get('world_setting_enhanced', ''),
-                "vector_recall": memory_context.get('vector_recall', ''),
+                "vector_recall": memory_context.get('vector_recall', '') if reference_mode == 'auto' else '',
                 "truth_files": memory_context.get('truth_files', {}),
                 "budget_report": budget_mgr.get_report(),
             }
@@ -884,8 +1000,11 @@ class ChapterGenerationEngine:
                 arcs = [f"- {arc['arc_name']}（{arc.get('arc_type', '主线')}）：{arc.get('description', '')}" for arc in context['story_arcs'][:5]]
                 story_arcs_info = "\n【活跃故事线】\n" + "\n".join(arcs) + "\n"
             
+            reference_mode = resolve_reference_mode(
+                context['novel'].get('reference_mode'), context['novel'].get('reference_ids')
+            )
             reference_style = ""
-            if context.get('reference_styles'):
+            if reference_mode != 'off' and context.get('reference_styles'):
                 reference_style = "## 参考风格（请模仿以下风格特征创作）\n" + context['reference_styles']
 
             style_anchor_from_prev = ""
@@ -932,6 +1051,9 @@ class ChapterGenerationEngine:
             thrill_density = context['novel'].get('thrill_density', '')
             # 纪实模式结尾文体（ending_style 非空=纪实模式隐式开关，空=网文模式走原逻辑）
             ending_style = context['novel'].get('ending_style', '') or ''
+            volume_number = 0
+            if context.get('volume_info'):
+                volume_number = context['volume_info'].get('volume_number', 0) or 0
 
             assembled = PromptAssembler.assemble_chapter_prompt(
                 chapter_num=chapter_number,
@@ -960,7 +1082,9 @@ class ChapterGenerationEngine:
                 world_setting_enhanced=context.get('world_setting_enhanced', ''),
                 plot_repetition_warning=context.get('plot_repetition_warning', ''),
                 style_anchor_from_prev=style_anchor_from_prev,
-                ending_style=ending_style
+                ending_style=ending_style,
+                concept_cards=context.get('concept_cards') or context['novel'].get('concept_cards', ''),
+                volume_number=volume_number,
             )
             
             prompt = assembled['full_prompt']
@@ -1020,7 +1144,7 @@ class ChapterGenerationEngine:
         context: Dict,
         chapter_number: int = 0
     ) -> ChapterQuality:
-        """质量检查 - 真实计算版"""
+        """质量检查 - 规则评分版（百分制，越高越好，非检测概率）。"""
         content = chapter_data.get('content', '')
         word_count = chapter_data.get('word_count', 0)
         
@@ -1069,7 +1193,7 @@ class ChapterGenerationEngine:
         issues = []
         if word_count < self.config.chapter_length * 0.7:
             issues.append(f"字数不足（{word_count}/{self.config.chapter_length}）")
-        if ai_score < 60:
+        if ai_score < NATURALNESS_POLISH_THRESHOLD:
             issues.append("AI感较强，建议人工润色")
         if not has_change:
             issues.append("章节缺乏变化点，可能读起来平淡")
@@ -1299,8 +1423,11 @@ class ChapterGenerationEngine:
         from web.api.services.quality_prompts import detect_chapter_rhythm
         genre = context.get('novel', {}).get('genre', '') or context.get('genre_profile', {}).get('name', '')
         rhythm_type = context.get('rhythm_type', 'transition')
-        ref_ids_str = context.get('novel', {}).get('reference_ids', '')
-        ref_ids = [rid.strip() for rid in ref_ids_str.split(',') if rid.strip()] if ref_ids_str else []
+        novel = context.get('novel', {})
+        reference_mode = resolve_reference_mode(
+            novel.get('reference_mode'), novel.get('reference_ids')
+        )
+        ref_ids = normalize_reference_ids(novel.get('reference_ids')) if reference_mode == 'manual' else []
         slop_checker = AntiSlopChecker(genre=genre, rhythm_type=rhythm_type, reference_ids=ref_ids)
         slop_issues = slop_checker.check(content, context)
         slop_score = slop_checker.get_slop_score(content, context)
@@ -1370,50 +1497,18 @@ class ChapterGenerationEngine:
     ):
         """保存章节到数据库"""
         try:
-            with get_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute("""
-                    SELECT id FROM chapters 
-                    WHERE novel_id = ? AND chapter_number = ?
-                """, (novel_id, chapter_number))
-                
-                existing = cursor.fetchone()
-                
-                if existing:
-                    cursor.execute("""
-                        UPDATE chapters
-                        SET title = ?, content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP
-                        WHERE novel_id = ? AND chapter_number = ?
-                    """, (
-                        chapter_data['title'],
-                        chapter_data['content'],
-                        chapter_data['word_count'],
-                        novel_id,
-                        chapter_number
-                    ))
-                else:
-                    import uuid
-                    chapter_id = f"{novel_id}_ch{chapter_number}_{uuid.uuid4().hex[:8]}"
-                    
-                    cursor.execute("""
-                        INSERT INTO chapters (id, novel_id, chapter_number, title, content, word_count)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                    """, (
-                        chapter_id,
-                        novel_id,
-                        chapter_number,
-                        chapter_data['title'],
-                        chapter_data['content'],
-                        chapter_data['word_count']
-                    ))
-            
+            from web.api.services.chapter_write_service import save_chapter_content_async
+
+            saved_result = await save_chapter_content_async(
+                novel_id=novel_id,
+                chapter_number=chapter_number,
+                title=chapter_data["title"],
+                content=chapter_data["content"],
+                word_count=chapter_data["word_count"],
+            )
+            if saved_result.get("chapter_result_contract"):
+                chapter_data["chapter_result_contract"] = saved_result["chapter_result_contract"]
             logger.info(f"第{chapter_number}章已保存到数据库")
-            
-            try:
-                from web.api.services.narrative.indexer import index_saved_chapter
-                index_saved_chapter(novel_id, chapter_number, chapter_data['content'])
-            except Exception as ne:
-                logger.warning(f"Narrative Phase A 绱㈠紩澶辫触锛屽凡璺宠繃: {ne}")
 
             try:
                 from web.api.services.narrative_memory import create_longform_memory
@@ -1426,6 +1521,7 @@ class ChapterGenerationEngine:
                 self._extract_dynamic_states(novel_id, chapter_number, chapter_data['content'])
         except Exception as e:
             logger.error(f"保存章节失败: {e}")
+            raise
 
     @staticmethod
     def _extract_character_states(novel_id: str, chapter_number: int, content: str):
@@ -1492,12 +1588,16 @@ class ChapterGenerationEngine:
         """AI深度自检 - 证据驱动判定版（Verification Agent）"""
         try:
             content = chapter_data.get('content', '')
-            genre = context['novel'].get('genre', '玄幻')
+            novel_ctx = context.get('novel', {})
+            genre = novel_ctx.get('genre', '玄幻')
             
             assembled = PromptAssembler.assemble_self_check_prompt(
                 content=content,
                 chapter_num=chapter_number,
-                genre=genre
+                genre=genre,
+                writing_style=novel_ctx.get('writing_style', ''),
+                ending_style=novel_ctx.get('ending_style', ''),
+                total_chapters=novel_ctx.get('target_chapters', 0) or 0,
             )
             
             llm_client = self.llm_router.get_client("self_check")

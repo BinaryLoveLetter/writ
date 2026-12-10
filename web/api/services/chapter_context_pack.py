@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from web.api.services.observation_mode import is_observation_mode
+
 
 STANDARD_MAX_CHAPTERS = 1000
 LONG_SERIAL_MAX_CHAPTERS = 5000
@@ -78,6 +80,22 @@ STORY_SCALE_PROFILES = {
             "不得无铺垫提升境界、战力或获得关键资源。",
         ],
         "audit_focus": "硬连续性、伏笔台账、人物状态、失败恢复、发布闸门。",
+    },
+    "observation_record": {
+        "label": "观察录/纪实案例集",
+        "pack_title": "观察录生产上下文包",
+        "strategy": "七卷观察录强调案例独立成篇、卷级人生阶段一致、白描细节和克制留白，不按商业连载刺激密度评价。",
+        "must_do": [
+            "本篇必须服务当前卷的人生阶段观察点，而不是强行推进连续主线。",
+            "用具体场景、物件、动作、对话或沉默承载观察，避免只写观点。",
+            "如果借用心理学或社会学概念，只作为后台约束，不写成无来源断言。",
+        ],
+        "avoid": [
+            "不要为了追读制造夸张反转、连续危机或刺激密度。",
+            "不要把现实原型合成案例宣称为可核验真事。",
+            "不要用鸡汤总结、道德审判或短视频式金句替代结尾余味。",
+        ],
+        "audit_focus": "观察点、生活细节、卷级年龄贴合、叙事克制、非虚构边界、伪学术风险。",
     },
 }
 
@@ -165,6 +183,10 @@ def build_story_scale_context_pack(
         total_chapters,
         long_serial_mode=long_serial_mode,
     )
+    if is_observation_mode(context=context):
+        profile = dict(STORY_SCALE_PROFILES["observation_record"])
+        profile["mode"] = "observation_record"
+        stage = "观察录案例推进阶段"
 
     title = _clean_text(novel.get("title"), 80)
     genre = _clean_text(novel.get("genre") or "未标注", 40)

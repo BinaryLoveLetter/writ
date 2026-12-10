@@ -12,6 +12,7 @@ import logging
 from typing import Optional, Dict, Any
 
 from web.database import fetch_one, fetch_all, execute_query, async_fetch_one, async_fetch_all, async_execute_query
+from web.api.services.reference_policy import resolve_reference_mode
 
 logger = logging.getLogger(__name__)
 
@@ -1194,9 +1195,9 @@ encounter_matrix的key格式为"角色A-角色B"，每个条目包含：
                 "vector_recall": vector_recall
             }
         try:
-            from web.api.services.vector_search import semantic_search
-            novel = await async_fetch_one("SELECT genre, reference_ids FROM novels WHERE id = ?", (self.novel_id,))
-            if novel:
+            novel = await async_fetch_one("SELECT * FROM novels WHERE id = ?", (self.novel_id,))
+            if novel and resolve_reference_mode(novel.get('reference_mode'), novel.get('reference_ids')) == 'auto':
+                from web.api.services.vector_search import semantic_search
                 query_text = f"第{chapter_number}章"
                 outline = await async_fetch_one(
                     "SELECT outline FROM chapter_outlines WHERE novel_id = ? AND chapter_number = ?",

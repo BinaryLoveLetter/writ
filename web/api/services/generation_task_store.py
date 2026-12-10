@@ -112,7 +112,8 @@ class GenerationTaskStore:
                 lease_owner TEXT DEFAULT '',
                 lease_expires_at TEXT DEFAULT '',
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
             )"""
         )
         db.execute_query(
@@ -125,7 +126,9 @@ class GenerationTaskStore:
                 chapter_number INTEGER,
                 message TEXT DEFAULT '',
                 payload_json TEXT DEFAULT '{}',
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (task_id) REFERENCES generation_tasks(id) ON DELETE CASCADE,
+                FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE SET NULL
             )"""
         )
         db.execute_query("CREATE INDEX IF NOT EXISTS idx_generation_tasks_novel ON generation_tasks(novel_id)")
@@ -215,6 +218,7 @@ class GenerationTaskStore:
         event_id = str(uuid4())
         created_at = _utc_now()
         clean_message = redact_sensitive_text(message or "")[:500]
+        stored_novel_id = novel_id if _novel_exists(novel_id) else None
         db.execute_query(
             """INSERT INTO generation_task_events
                (id, task_id, novel_id, event_type, severity, chapter_number,
@@ -223,7 +227,7 @@ class GenerationTaskStore:
             (
                 event_id,
                 task_id,
-                novel_id,
+                stored_novel_id,
                 event_type,
                 severity,
                 chapter_number,
@@ -235,7 +239,7 @@ class GenerationTaskStore:
         return {
             "id": event_id,
             "task_id": task_id,
-            "novel_id": novel_id,
+            "novel_id": stored_novel_id,
             "event_type": event_type,
             "severity": severity,
             "chapter_number": chapter_number,

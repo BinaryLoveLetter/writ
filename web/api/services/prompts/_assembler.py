@@ -7,8 +7,15 @@ from ._rules import GOLDEN_THREE_RULES, CHAPTER_SELF_CHECK_RULES, LONG_SERIAL_RU
 from ._genres import get_genre_rules_block
 from ._rhythms import get_rhythm_template_block
 from ._chapter import CHAPTER_STATIC_PREFIX, CHAPTER_DYNAMIC_TEMPLATE, CHAPTER_SELF_CHECK_PROMPT
+from ._observation import (
+    OBSERVATION_CHAPTER_SELF_CHECK_RULES,
+    OBSERVATION_SELF_CHECK_PROMPT,
+    OBSERVATION_STATIC_PREFIX,
+)
 from ._revision import CONSISTENCY_CHECK_PROMPT
 from ._presets import WRITING_STYLE_PRESETS, THRILL_DENSITY_PRESETS
+from web.api.services.observation_mode import is_observation_mode
+from web.api.services.observation_concept_cards import format_concept_cards_for_prompt
 
 
 class PromptAssembler:
@@ -56,7 +63,9 @@ class PromptAssembler:
         world_setting_enhanced: str = "",
         plot_repetition_warning: str = "",
         style_anchor_from_prev: str = "",
-        ending_style: str = ""
+        ending_style: str = "",
+        concept_cards=None,
+        volume_number: int = 0,
     ) -> dict:
         """
         组装章节生成Prompt
@@ -70,13 +79,19 @@ class PromptAssembler:
                 - sections: 分节信息（调试用）
         """
         genre_rules = get_genre_rules_block(genre)
+        observation_mode = is_observation_mode(
+            genre=genre,
+            writing_style=writing_style,
+            ending_style=ending_style,
+            total_chapters=total_chapters,
+        )
 
         golden_three_rules = ""
-        if chapter_num <= 3:
+        if chapter_num <= 3 and not observation_mode:
             golden_three_rules = GOLDEN_THREE_RULES
 
         long_serial_rules = ""
-        if total_chapters >= 50:
+        if total_chapters >= 50 and not observation_mode:
             long_serial_rules = LONG_SERIAL_RULES
 
         rhythm_template = get_rhythm_template_block(
@@ -89,7 +104,11 @@ class PromptAssembler:
         if character_states:
             previous_summary = previous_summary + "\n\n## 角色当前状态\n" + character_states
 
-        self_check_rules = CHAPTER_SELF_CHECK_RULES
+        self_check_rules = (
+            OBSERVATION_CHAPTER_SELF_CHECK_RULES
+            if observation_mode
+            else CHAPTER_SELF_CHECK_RULES
+        )
 
         style_injection = ""
         if writing_style and writing_style in WRITING_STYLE_PRESETS:
@@ -101,13 +120,27 @@ class PromptAssembler:
         
         if thrill_density and thrill_density in THRILL_DENSITY_PRESETS:
             tdp = THRILL_DENSITY_PRESETS[thrill_density]
-            style_injection += f"\n## 爽点节奏指令（{tdp['label']}）\n"
+            thrill_heading = "观察录节奏指令" if observation_mode else "爽点节奏指令"
+            style_injection += f"\n## {thrill_heading}（{tdp['label']}）\n"
             style_injection += f"**节奏描述**：{tdp['description']}\n"
-            style_injection += f"**爽点间隔**：每{tdp['thrill_interval']}章一个爽点\n"
+            if tdp.get("thrill_interval", 0) > 0:
+                style_injection += f"**爽点间隔**：每{tdp['thrill_interval']}章一个爽点\n"
+            else:
+                style_injection += "**节奏结构**：不按商业连载刺激点间隔评估\n"
             style_injection += f"**节奏指导**：{tdp['prompt_modifiers']}\n"
         
         if custom_rules:
             style_injection += f"\n## 用户自定义创作规则\n{custom_rules}\n"
+
+        concept_cards_block = ""
+        if observation_mode:
+            concept_cards_block = format_concept_cards_for_prompt(
+                concept_cards,
+                volume_number=volume_number,
+                include_default_when_empty=True,
+            )
+            if concept_cards_block:
+                style_injection += "\n" + concept_cards_block
 
         # 传统文学书模式结尾文体（ending_style 非空=传统文学书模式，空=网文模式走原逻辑）
         # 用户自由描述文体，LLM 理解执行，系统不固定死具体文体规则
@@ -184,22 +217,25 @@ class PromptAssembler:
             ending_style_injection=ending_style_injection
         )
 
-        full_prompt = CHAPTER_STATIC_PREFIX + CACHE_BOUNDARY + dynamic_zone
+        static_prefix = OBSERVATION_STATIC_PREFIX if observation_mode else CHAPTER_STATIC_PREFIX
+        full_prompt = static_prefix + CACHE_BOUNDARY + dynamic_zone
 
         sections = {
             "system_prompt_stable": True,
             "static_prefix_stable": True,
             "dynamic_zone_stable": False,
             "genre": genre,
+            "mode": "observation_record" if observation_mode else "web_novel",
             "chapter_num": chapter_num,
-            "has_golden_three": chapter_num <= 3,
+            "has_golden_three": chapter_num <= 3 and not observation_mode,
             "has_reference_style": bool(reference_style),
+            "has_concept_cards": bool(concept_cards_block),
             "estimated_tokens": __import__('llm_client', fromlist=['LLMClient']).LLMClient().count_tokens(full_prompt + STATIC_SYSTEM_PROMPT)
         }
 
         return {
             "system_prompt": STATIC_SYSTEM_PROMPT,
-            "static_prefix": CHAPTER_STATIC_PREFIX,
+            "static_prefix": static_prefix,
             "dynamic_zone": dynamic_zone,
             "full_prompt": full_prompt,
             "sections": sections
@@ -209,21 +245,37 @@ class PromptAssembler:
     def assemble_self_check_prompt(
         content: str,
         chapter_num: int,
-        genre: str
+        genre: str,
+        writing_style: str = "",
+        ending_style: str = "",
+        total_chapters: int = 0,
     ) -> dict:
         """组装自检Prompt"""
-        prompt = CHAPTER_SELF_CHECK_PROMPT.format(
+        observation_mode = is_observation_mode(
+            genre=genre,
+            writing_style=writing_style,
+            ending_style=ending_style,
+            total_chapters=total_chapters,
+        )
+        prompt_template = OBSERVATION_SELF_CHECK_PROMPT if observation_mode else CHAPTER_SELF_CHECK_PROMPT
+        prompt = prompt_template.format(
             content=content[:4000],
             chapter_num=chapter_num,
             genre=genre
         )
+        system_prompt = (
+            "你是一位严格的观察录/纪实散文质量审核员。你的价值在于发现叙事、观察、非虚构边界和伪学术问题。每项判定必须有原文证据支撑。"
+            if observation_mode
+            else "你是一位严格的网文质量审核员。你的价值在于发现问题，而非确认质量。每项判定必须有原文证据支撑。"
+        )
         return {
-            "system_prompt": "你是一位严格的网文质量审核员。你的价值在于发现问题，而非确认质量。每项判定必须有原文证据支撑。",
+            "system_prompt": system_prompt,
             "full_prompt": prompt,
             "sections": {
                 "type": "verification",
                 "chapter_num": chapter_num,
                 "genre": genre,
+                "mode": "observation_record" if observation_mode else "web_novel",
                 "content_length": len(content)
             }
         }

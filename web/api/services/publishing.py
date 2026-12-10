@@ -21,7 +21,11 @@ from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
-OUTPUT_DIR = Path(__file__).parent.parent.parent.parent / "output" / "publishing"
+_PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
+_OUTPUT_ROOT = Path(os.environ.get("OUTPUT_DIR") or (_PROJECT_ROOT / "output"))
+if not _OUTPUT_ROOT.is_absolute():
+    _OUTPUT_ROOT = _PROJECT_ROOT / _OUTPUT_ROOT
+OUTPUT_DIR = _OUTPUT_ROOT / "publishing"
 
 
 def _safe_filename(title: str, novel_id: str, ext: str) -> str:

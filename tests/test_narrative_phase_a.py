@@ -133,13 +133,18 @@ async def test_chapter_save_runs_narrative_indexing_without_changing_save(tmp_pa
     engine = ChapterGenerationEngine(
         GenerationConfig(novel_id=novel_id, total_chapters=1, chapter_length=1000)
     )
+    chapter_content = (
+        "陈平安决定进入剑气长城寻找失踪的同伴，但守门剑修突然拦住去路。\n\n"
+        "他发现玉牌是通行钥匙，冒着身份暴露的风险打开城门；"
+        "然而门后响起追兵的脚步，来者是谁？"
+    )
     await engine._save_chapter(
         novel_id,
         1,
         {
             "title": "第一章",
-            "content": "陈平安来到剑气长城。\n\n夜色降临，他取出玉牌。",
-            "word_count": 25,
+            "content": chapter_content,
+            "word_count": len(chapter_content),
         },
     )
 
