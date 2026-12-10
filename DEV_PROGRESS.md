@@ -2316,3 +2316,15 @@
 - 验证：`npm test -- --run`，378 files passed，561 tests passed。
 - 验证：`npm run lint:ci` 与 `npm run build`，通过。
 - 下一步：推送修复并重新运行完整 CI。
+
+## 2026-12-10：修复后端安全依赖与干净环境测试
+
+- CI 运行 `48601492901` 中前端质量门禁已通过，后端依赖锁校验已通过；仅后端生产依赖审计失败。
+- 审计问题：`aiohttp`、`filelock`、`litellm`、`multidict`、`pypdf`、`soupsieve`、`urllib3` 存在已知漏洞。
+- 根因补充：`soupsieve 4.x` 要求 Python 3.11.5+，原锁文件解析目标 `3.11` 过宽，无法选择安全版本。
+- 修复：依赖锁解析目标改为 Python 3.11.5；升级上述生产依赖并刷新四个锁文件。
+- 测试隔离修复：章节发布合规测试显式使用 `isolated_database`，不再依赖开发机已有数据库。
+- 验证：`pip-audit --requirement requirements.lock --disable-pip`，No known vulnerabilities found。
+- 验证：四个依赖锁的规范化复现比较全部通过。
+- 验证：Python 3.11.5 干净环境运行 `pytest -q -m "not slow"`，772 passed，1 deselected。
+- 下一步：推送修复并重新运行完整 CI。

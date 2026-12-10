@@ -17,6 +17,7 @@ class _LongDuplicateLLMClient:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("isolated_database")
 async def test_generate_chapter_returns_publish_compliance(monkeypatch):
     from web.api.services import reference_search
 
@@ -50,6 +51,7 @@ async def test_generate_chapter_returns_publish_compliance(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("isolated_database")
 async def test_generate_chapter_strict_publish_gate_skips_auto_save(monkeypatch):
     from web.api.services import reference_search
 
@@ -86,6 +88,7 @@ async def test_generate_chapter_strict_publish_gate_skips_auto_save(monkeypatch)
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("isolated_database")
 async def test_generate_chapter_integrity_gate_skips_duplicate_auto_save(monkeypatch):
     from web.api.services import reference_search
     from web.api.services import chapter_write_service
