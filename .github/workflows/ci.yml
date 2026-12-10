@@ -1,0 +1,186 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: 后端测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DB_DIR: ${{ runner.temp }}/writ-data
+      DATA_DIR: ${{ runner.temp }}/writ-data
+      LOG_DIR: ${{ runner.temp }}/writ-logs
+      LOGS_DIR: ${{ runner.temp }}/writ-logs
+      OUTPUT_DIR: ${{ runner.temp }}/writ-output
+      VECTOR_INDEX_DIR: ${{ runner.temp }}/writ-vector-index
+      HF_HOME: ${{ runner.temp }}/writ-huggingface
+      WRIT_CONFIG_FILE: ${{ runner.temp }}/writ-config/.env.local
+      LLM_API_KEY: ""
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 配置 Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+
+      - name: 安装锁定依赖
+        run: python -m pip install --require-hashes -r requirements-dev.lock
+
+      - name: 检查依赖一致性
+        run: python -m pip check
+
+      - name: 验证依赖锁可复现
+        shell: bash
+        run: |
+          set -euo pipefail
+          lock_dir="${RUNNER_TEMP}/dependency-locks"
+          mkdir -p "${lock_dir}"
+
+          uv pip compile requirements.txt \
+            --python-version 3.11 \
+            --python-platform x86_64-manylinux_2_28 \
+            --generate-hashes \
+            --quiet \
+            --output-file "${lock_dir}/requirements.lock"
+          uv pip compile requirements-dev.txt \
+            --constraints requirements.lock \
+            --python-version 3.11 \
+            --python-platform x86_64-manylinux_2_28 \
+            --generate-hashes \
+            --quiet \
+            --output-file "${lock_dir}/requirements-dev.lock"
+          uv pip compile requirements-semantic.txt \
+            --constraints requirements.lock \
+            --python-version 3.11 \
+            --python-platform x86_64-manylinux_2_28 \
+            --generate-hashes \
+            --torch-backend cpu \
+            --quiet \
+            --output-file "${lock_dir}/requirements-semantic-cpu.lock"
+          uv pip compile requirements-semantic.txt \
+            --constraints requirements.lock \
+            --python-version 3.11 \
+            --python-platform x86_64-manylinux_2_28 \
+            --generate-hashes \
+            --torch-backend cu130 \
+            --quiet \
+            --output-file "${lock_dir}/requirements-semantic-cu130.lock"
+
+          for lock_file in \
+            requirements.lock \
+            requirements-dev.lock \
+            requirements-semantic-cpu.lock \
+            requirements-semantic-cu130.lock
+          do
+            diff -u \
+              <(tail -n +3 "${lock_file}") \
+              <(tail -n +3 "${lock_dir}/${lock_file}")
+          done
+
+          grep -q '^torch==2.13.0+cpu ' requirements-semantic-cpu.lock
+          grep -q '^torch==2.13.0+cu130 ' requirements-semantic-cu130.lock
+          if grep -Eq '^(cuda-|nvidia-|triton==)' requirements-semantic-cpu.lock; then
+            echo "CPU 锁文件不应包含 CUDA、NVIDIA 或 Triton 运行时依赖" >&2
+            exit 1
+          fi
+
+      - name: 审计生产依赖
+        run: pip-audit --requirement requirements.lock --disable-pip
+
+      - name: 运行后端测试
+        run: >-
+          python -m pytest -q -m "not slow"
+          --basetemp="${RUNNER_TEMP}/pytest"
+          -p no:cacheprovider
+
+  frontend:
+    name: 前端质量门禁
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web/frontend
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: "24.18.0"
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+
+      - name: 配置 npm
+        run: npm install --global npm@11.18.0
+
+      - name: 安装锁定依赖
+        run: npm ci
+
+      - name: 审计生产依赖
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: 运行静态检查
+        run: npm run lint:ci
+
+      - name: 运行前端测试
+        run: npm test
+
+      - name: 构建生产资源
+        run: npm run build
+
+  docker:
+    name: Docker 构建
+    needs:
+      - backend
+      - frontend
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 验证镜像构建
+        run: docker build --tag writ:ci .
+
+      - name: 验证容器启动
+        run: |
+          docker run --detach --name writ-ci --publish 127.0.0.1:8000:8000 writ:ci
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent --show-error http://127.0.0.1:8000/health; then
+              exit 0
+            fi
+            if [ "$(docker inspect --format '{{.State.Running}}' writ-ci)" != "true" ]; then
+              docker logs writ-ci
+              exit 1
+            fi
+            sleep 2
+          done
+          docker logs writ-ci
+          exit 1
+
+      - name: 清理测试容器
+        if: always()
+        run: docker rm --force writ-ci 2>/dev/null || true

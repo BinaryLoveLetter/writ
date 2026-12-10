@@ -10,7 +10,9 @@ from pydantic_settings import BaseSettings
 import logging
 
 _PROJECT_ROOT = Path(__file__).parent.resolve()
-_ENV_FILE = _PROJECT_ROOT / ".env.local"
+_ENV_FILE = Path(os.environ.get("WRIT_CONFIG_FILE") or (_PROJECT_ROOT / ".env.local"))
+if not _ENV_FILE.is_absolute():
+    _ENV_FILE = _PROJECT_ROOT / _ENV_FILE
 _logger = logging.getLogger(__name__)
 
 

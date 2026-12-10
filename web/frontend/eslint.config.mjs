@@ -36,7 +36,7 @@ export default [
     rules: {
       "vue/multi-word-component-names": "off",
       "no-unused-vars": "warn",
-      "no-console": "warn",
+      "no-console": ["warn", { allow: ["warn", "error"] }],
     },
   },
   {

@@ -90,7 +90,7 @@ export default defineConfig({
     }
   },
   server: {
-    host: '0.0.0.0',
+    host: readEnv(process.env.VITE_DEV_HOST, '127.0.0.1'),
     port: 3000,
     proxy: {
     '/api': {
@@ -103,11 +103,19 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          'vue-vendor': ['vue', 'vue-router', 'pinia'],
-          'axios-vendor': ['axios']
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vue-vendor',
+              test: /node_modules\/(?:vue|vue-router|pinia)\//
+            },
+            {
+              name: 'axios-vendor',
+              test: /node_modules\/axios\//
+            }
+          ]
         }
       }
     }

@@ -1,4 +1,7 @@
 .git
+.github
+.codegraph
+.benchmarks
 .cache
 .pytest_cache
 .tmp
@@ -6,8 +9,14 @@
 .venv_test
 __pycache__
 *.pyc
-.env
-.env.local
+.env*
+!.env.example
+!.env.production.example
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+tests
 data
 logs/*.log
 output
