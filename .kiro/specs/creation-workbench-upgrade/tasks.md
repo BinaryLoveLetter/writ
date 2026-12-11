@@ -97,7 +97,7 @@
   - [x] 6.2 增加全链路 E2E
     - 创建小说、向导、生成、审核、保存、证据链、修订、Diff、撤销
     - _Requirements: 1.1-4.8_
-  - [ ] 6.3 运行后端、前端、构建和依赖安全检查
+  - [x] 6.3 运行后端、前端、构建和依赖安全检查
     - 保持 Python、npm、lint、build、pip-audit、npm audit 全绿
     - _Requirements: 1-4_
   - [ ] 6.4 编写中文使用说明和迁移说明

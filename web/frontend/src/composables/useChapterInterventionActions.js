@@ -267,11 +267,14 @@ export function useChapterInterventionActions({
 
   async function undoRevisionBatchItem(item) {
     const batchId = revisionBatchResult.value?.batch_id;
-    if (!batchId || !item?.chapter_number) return;
+    const chapterNumber = Number(
+      item?.chapter_number ?? item?.chapterNumber ?? 0,
+    );
+    if (!batchId || !chapterNumber) return;
     rollbackLoading.value = true;
     try {
       const res = await axios.post(
-        `/chapters/revision-batches/${batchId}/items/${item.chapter_number}/undo`,
+        `/chapters/revision-batches/${batchId}/items/${chapterNumber}/undo`,
         { confirm_undo: true },
       );
       revisionBatchResult.value = chapterInterventionResponseData(res.data);

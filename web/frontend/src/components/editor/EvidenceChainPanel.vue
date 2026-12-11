@@ -27,13 +27,13 @@
     <template v-else>
       <div class="evidence-summary">
         <span :class="['status-badge', chain.status]">{{ statusLabel }}</span>
-        <span>{{ chain.artifacts.length }} 个版本</span>
+        <span>{{ artifacts.length }} 个版本</span>
         <span v-if="chain.has_manuscript">已保存正文</span>
         <span v-else>尚未保存正文</span>
       </div>
 
       <ol class="evidence-list">
-        <li v-for="artifact in chain.artifacts" :key="artifact.id">
+        <li v-for="artifact in artifacts" :key="artifact.id">
           <div class="artifact-title">
             <strong>{{ typeLabel(artifact.artifact_type) }}</strong>
             <span>{{ artifact.status }}</span>
@@ -55,6 +55,9 @@ const props = defineProps({
 });
 
 const chain = ref(null);
+const artifacts = computed(() =>
+  Array.isArray(chain.value?.artifacts) ? chain.value.artifacts : [],
+);
 const loading = ref(false);
 const error = ref("");
 
