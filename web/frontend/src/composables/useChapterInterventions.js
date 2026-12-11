@@ -115,6 +115,8 @@ export function useChapterInterventions(novelId, emit) {
     retryRevisionBatch,
     rollbackBatchRevision,
     rollbackRevision,
+    undoRevisionBatch,
+    undoRevisionBatchItem,
     scheduleRevisionBatchPolling,
     stopRevisionBatchPolling,
   } = useChapterInterventionActions({
@@ -268,6 +270,8 @@ export function useChapterInterventions(novelId, emit) {
     retryRevisionBatch,
     resumeRevisionBatch,
     rollbackBatchRevision,
+    undoRevisionBatch,
+    undoRevisionBatchItem,
     executeSelfCheckQueue,
     loadInterventions,
   };

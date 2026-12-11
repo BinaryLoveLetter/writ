@@ -265,6 +265,44 @@ export function useChapterInterventionActions({
     }
   }
 
+  async function undoRevisionBatchItem(item) {
+    const batchId = revisionBatchResult.value?.batch_id;
+    if (!batchId || !item?.chapter_number) return;
+    rollbackLoading.value = true;
+    try {
+      const res = await axios.post(
+        `/chapters/revision-batches/${batchId}/items/${item.chapter_number}/undo`,
+        { confirm_undo: true },
+      );
+      revisionBatchResult.value = chapterInterventionResponseData(res.data);
+      await refreshInterventionData();
+      showToast("该章修订已撤销", "success");
+    } catch {
+      showToast("撤销该章修订失败", "warning");
+    } finally {
+      rollbackLoading.value = false;
+    }
+  }
+
+  async function undoRevisionBatch() {
+    const batchId = revisionBatchResult.value?.batch_id;
+    if (!batchId) return;
+    rollbackLoading.value = true;
+    try {
+      const res = await axios.post(
+        `/chapters/revision-batches/${batchId}/undo`,
+        { confirm_undo: true },
+      );
+      revisionBatchResult.value = chapterInterventionResponseData(res.data);
+      await refreshInterventionData();
+      showToast("整批修订已撤销", "success");
+    } catch {
+      showToast("撤销整批修订失败", "warning");
+    } finally {
+      rollbackLoading.value = false;
+    }
+  }
+
   async function executeSelfCheckQueue() {
     if (!novelId.value || !queuePreview.value) return;
     executeLoading.value = true;
@@ -305,6 +343,8 @@ export function useChapterInterventionActions({
     retryRevisionBatch,
     rollbackBatchRevision,
     rollbackRevision,
+    undoRevisionBatch,
+    undoRevisionBatchItem,
     scheduleRevisionBatchPolling,
     stopRevisionBatchPolling,
   };

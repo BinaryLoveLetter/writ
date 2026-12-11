@@ -2357,3 +2357,28 @@
 - 新增 `tests/test_revision_diff.py`。
 - 验证：1 passed。
 - 后续：接入修订批次预览、章节范围、确认应用和单章/整批撤销。
+
+
+## 2026-12-11：M190 批量修订应用与撤销
+
+- 后端：新增 `revision_batch_apply.py`，支持显式确认后按章节版本检查应用修订候选稿；单章失败保留其他成功章节，支持 `manual` 批次策略记录。
+- 数据库：新增迁移 v30，记录修订批次范围、应用策略、候选正文快照、Diff 摘要、`undo_group_id` 和应用前后版本。
+- 写入链路：`save_chapter_content_async` 支持 `expected_content_version`，通过既有 `save_chapter_content_async` 保存正文、成稿契约和 manuscript Artifact，并在同一次版本检查写入 `chapter_revision_snapshots`。
+- API：新增 `/api/chapters/revision-batches/apply`、`/undo` 和 `/items/{chapter_number}/undo`，版本冲突返回 409，重复撤销或无应用记录返回 400/404。
+- 撤销：支持单章撤销和整批撤销；撤销前逐章校验当前版本，当前正文被其他操作修改时拒绝覆盖。
+- 验证：`tests/test_revision_batch_apply.py` 5 passed；`tests/test_database_migrations.py tests/test_database_restore_safety.py` 42 passed；关联回归 68 passed。
+- 验证：`python -m compileall -q web tests`、`git diff --check` 通过。
+- 限制：本阶段先完成确认应用、快照、单章/整批撤销和回归测试；章节范围/显式集合参数的完整批次构建、候选 Artifact 绑定、前端批次组件仍待后续 M190 收口。
+- 当时下一步：补齐修订批次范围与显式章节集合校验，随后接入前端组件；这些工作已在后续条目完成。
+
+
+## 2026-12-11：M190 批次范围、Diff 与历史界面补齐
+
+- 批次范围：应用接口支持 `start_chapter`、`end_chapter`、显式 `chapter_numbers` 和 `preview_only`；范围不一致或显式集合不匹配会在写入前拒绝。
+- 前端：新增 `RevisionBatchBuilder`、`RevisionDiffViewer`、`RevisionHistoryDrawer` 和统一数据规范化工具。
+- 集成：批量修订结果现在展示新增/删除字数、修改段落、质量变化和 unified diff，并可打开修订历史执行单章/整批撤销。
+- API 联动：前端撤销动作调用 `/revision-batches/{batch_id}/items/{chapter_number}/undo` 与 `/revision-batches/{batch_id}/undo`，不再只能使用旧 revision_id 回滚入口。
+- 测试：批量修订后端 8 passed；前端组件测试 4 passed；API/迁移/恢复聚焦回归 52 passed；前端全量 380 files、567 tests passed。
+- 验证：前端 lint、Vite production build 通过。
+- 候选证据：预览和应用都会写入 `revision_candidate` Artifact，并关联最近 manuscript；应用后再由 `save_chapter_content_async` 关联正式 manuscript。
+- 剩余：M189 质量报告表、质量报告与 Artifact 的统一绑定以及全链路 E2E 尚未收口。

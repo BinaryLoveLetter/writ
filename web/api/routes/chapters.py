@@ -615,6 +615,21 @@ class RevisionApplyRequest(BaseModel):
     items: list[dict]
     confirm_apply: bool = False
 
+
+class RevisionBatchApplyRequest(BaseModel):
+    novel_id: str
+    items: list[dict]
+    confirm_apply: bool = False
+    apply_policy: str = "manual"
+    start_chapter: Optional[int] = None
+    end_chapter: Optional[int] = None
+    chapter_numbers: Optional[list[int]] = None
+    preview_only: bool = False
+
+
+class RevisionUndoRequest(BaseModel):
+    confirm_undo: bool = False
+
 class ChapterReorder(BaseModel):
     orders: list
 
@@ -630,6 +645,71 @@ def preview_revision_batch(request: RevisionPreviewRequest) -> Dict[str, Any]:
 def build_revision_apply_plan(request: RevisionApplyRequest) -> Dict[str, Any]:
     from web.api.services.revision_diff import build_apply_plan, preview_revisions
     return {"success": True, "data": build_apply_plan(preview_revisions(request.items), confirm_apply=request.confirm_apply)}
+
+
+@router.post("/revision-batches/apply")
+async def apply_revision_batch_route(request: RevisionBatchApplyRequest) -> Dict[str, Any]:
+    """确认应用批量修订，并为每章保存可撤销快照。"""
+    from web.api.services.revision_batch_apply import apply_revision_batch
+
+    try:
+        result = await apply_revision_batch(
+            novel_id=request.novel_id,
+            items=request.items,
+            confirm_apply=request.confirm_apply,
+            apply_policy=request.apply_policy,
+            start_chapter=request.start_chapter,
+            end_chapter=request.end_chapter,
+            chapter_numbers=request.chapter_numbers,
+            preview_only=request.preview_only,
+        )
+    except ChapterVersionConflictError as exc:
+        raise HTTPException(status_code=409, detail=exc.detail) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
+
+
+@router.post("/revision-batches/{batch_id}/undo")
+def undo_revision_batch_route(batch_id: str, request: RevisionUndoRequest) -> Dict[str, Any]:
+    """撤销整批已应用章节，重复撤销和版本冲突均拒绝。"""
+    from web.api.services.revision_batch_apply import undo_revision_batch
+
+    try:
+        result = undo_revision_batch(batch_id=batch_id, confirm_undo=request.confirm_undo)
+    except ChapterVersionConflictError as exc:
+        raise HTTPException(status_code=409, detail=exc.detail) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
+
+
+@router.post("/revision-batches/{batch_id}/items/{chapter_number}/undo")
+def undo_revision_batch_item_route(
+    batch_id: str,
+    chapter_number: int,
+    request: RevisionUndoRequest,
+) -> Dict[str, Any]:
+    """只撤销指定章节的修订，不影响同批次其他章节。"""
+    from web.api.services.revision_batch_apply import undo_revision_batch_item
+
+    try:
+        result = undo_revision_batch_item(
+            batch_id=batch_id,
+            chapter_number=chapter_number,
+            confirm_undo=request.confirm_undo,
+        )
+    except ChapterVersionConflictError as exc:
+        raise HTTPException(status_code=409, detail=exc.detail) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
 
 @router.put("/reorder")
 def reorder_chapters(data: ChapterReorder) -> Dict[str, Any]:

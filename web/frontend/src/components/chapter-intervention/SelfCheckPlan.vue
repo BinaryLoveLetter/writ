@@ -41,6 +41,8 @@
       @retry-batch="$emit('retry-batch')"
       @resume-batch="$emit('resume-batch')"
       @rollback-batch-item="$emit('rollback-batch-item', $event)"
+      @undo-batch-item="$emit('undo-batch-item', $event)"
+      @undo-batch="$emit('undo-batch')"
     />
     <SelfCheckPlanItems
       :items="items"
@@ -98,6 +100,8 @@ defineEmits([
   "retry-batch",
   "resume-batch",
   "rollback-batch-item",
+  "undo-batch-item",
+  "undo-batch",
   "open-chapter",
 ]);
 </script>

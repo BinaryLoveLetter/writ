@@ -69,25 +69,25 @@
     - _Requirements: 3.2-3.6_
 
 - [ ] 5. 实现批量修订 M190
-  - [ ] 5.1 扩展修订批次表和请求模型
+  - [x] 5.1 扩展修订批次表和请求模型
     - 支持 start/end 章节、显式章节集合、preview_only 和 apply_policy
     - _Requirements: 4.1_
-  - [ ] 5.2 实现修订候选和 Diff 生成
+  - [x] 5.2 实现修订候选和 Diff 生成
     - 只写候选 Artifact 和 diff_summary，不修改正式正文
     - _Requirements: 4.2, 4.3_
-  - [ ] 5.3 实现修订批次预览接口
+  - [x] 5.3 实现修订批次预览接口
     - 返回每章新增、删除、修改摘要、质量维度和预计影响
     - _Requirements: 4.2, 4.3_
-  - [ ] 5.4 实现确认应用接口
+  - [x] 5.4 实现确认应用接口
     - 复用 `save_chapter_content_async` 和版本检查，记录批次快照
     - _Requirements: 4.4, 4.5_
-  - [ ] 5.5 实现单章撤销和整批撤销
+  - [x] 5.5 实现单章撤销和整批撤销
     - 按 undo_group_id 恢复，重复撤销和版本冲突必须拒绝
     - _Requirements: 4.6, 4.7, 4.8_
-  - [ ] 5.6 增加前端批次修订组件
+  - [x] 5.6 增加前端批次修订组件
     - `RevisionBatchBuilder`、`RevisionDiffViewer`、`RevisionHistoryDrawer`
     - _Requirements: 4.1-4.8_
-  - [ ] 5.7 编写批量修订回归测试
+  - [x] 5.7 编写批量修订回归测试
     - 覆盖范围、部分失败、重复应用、单章撤销、整批撤销和并发冲突
     - _Requirements: 4.1-4.8_
 

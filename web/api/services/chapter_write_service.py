@@ -249,6 +249,9 @@ async def save_chapter_content_async(
     index_narrative: bool = True,
     artifact_parent_id: str | None = None,
     artifact_source_refs: dict[str, Any] | None = None,
+    expected_content_version: str | None = None,
+    revision_source: str = "editor_save",
+    revision_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     report = await ensure_chapter_integrity_async(
         novel_id,
@@ -266,18 +269,38 @@ async def save_chapter_content_async(
     )
     safe_word_count = int(word_count if word_count is not None else len(content))
     existing = await async_fetch_one(
-        "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        "SELECT * FROM chapters WHERE novel_id = ? AND chapter_number = ?",
         (novel_id, chapter_number),
     )
     created = False
+    revision_id = None
+    content_version = None
+    snapshot_created = False
     if existing:
         chapter_id = existing["id"]
-        await async_execute_query(
-            """UPDATE chapters
-               SET title = ?, content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP
-               WHERE novel_id = ? AND chapter_number = ?""",
-            (title, content, safe_word_count, novel_id, chapter_number),
-        )
+        if expected_content_version is None:
+            await async_execute_query(
+                """UPDATE chapters
+                   SET title = ?, content = ?, word_count = ?, updated_at = CURRENT_TIMESTAMP
+                   WHERE novel_id = ? AND chapter_number = ?""",
+                (title, content, safe_word_count, novel_id, chapter_number),
+            )
+        else:
+            edit_result = await asyncio.to_thread(
+                apply_editor_update,
+                chapter_id,
+                title=title,
+                content=content,
+                word_count=safe_word_count,
+                expected_content_version=expected_content_version,
+                source=revision_source,
+                metadata=revision_metadata,
+            )
+            revision_id = edit_result.get("revision_id")
+            content_version = edit_result.get("content_version")
+            snapshot_created = bool(edit_result.get("snapshot_created"))
+    elif expected_content_version is not None:
+        raise ChapterVersionConflictError("")
     else:
         chapter_id = f"{novel_id}_ch{chapter_number}_{uuid4().hex[:8]}"
         await async_execute_query(
@@ -315,6 +338,9 @@ async def save_chapter_content_async(
         "chapter_result_contract": result_contract,
         "chapter_contract_gate": contract_report,
         "manuscript_artifact": manuscript_artifact,
+        "revision_id": revision_id,
+        "content_version": content_version,
+        "snapshot_created": snapshot_created,
     }
 
 

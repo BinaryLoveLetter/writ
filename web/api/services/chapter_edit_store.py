@@ -72,6 +72,8 @@ def apply_editor_update(
     content: str,
     word_count: int,
     expected_content_version: str,
+    source: str = "editor_save",
+    metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """在同一写事务内完成版本检查、保存旧稿与更新正文。"""
     conn = get_connection()
@@ -99,9 +101,9 @@ def apply_editor_update(
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     revision_id, chapter["novel_id"], chapter_id, chapter["chapter_number"],
-                    chapter.get("title") or "", "editor_save", chapter.get("content") or "",
+                    chapter.get("title") or "", source, chapter.get("content") or "",
                     content, int(chapter.get("word_count") or 0), word_count, "{}",
-                    json.dumps({"editor_content_version": next_version}, ensure_ascii=False),
+                    json.dumps({"editor_content_version": next_version, **(metadata or {})}, ensure_ascii=False),
                     "applied", applied_at,
                 ),
             )
@@ -109,6 +111,19 @@ def apply_editor_update(
                 """UPDATE chapters SET title = ?, content = ?, word_count = ?, updated_at = ?
                    WHERE id = ?""",
                 (title, content, word_count, applied_at, chapter_id),
+            )
+            conn.execute(
+                """UPDATE chapter_revision_snapshots
+                   SET batch_id = ?, undo_group_id = ?, expected_content_version = ?,
+                       applied_content_version = ?
+                   WHERE id = ?""",
+                (
+                    (metadata or {}).get("batch_id", ""),
+                    (metadata or {}).get("undo_group_id", ""),
+                    expected_content_version,
+                    next_version,
+                    revision_id,
+                ),
             )
         conn.commit()
     except (sqlite3.Error, LookupError, ValueError, TypeError):
@@ -134,7 +149,7 @@ def rollback_editor_snapshot(revision_id: str, rolled_back_at: str) -> None:
         if row is None:
             raise LookupError("revision snapshot not found")
         snapshot = dict(row)
-        if snapshot["source"] != "editor_save" or snapshot["status"] != "applied":
+        if snapshot["source"] not in {"editor_save", "revision_batch_apply"} or snapshot["status"] != "applied":
             raise ValueError("revision snapshot is not rollbackable")
         row = conn.execute(
             "SELECT * FROM chapters WHERE id = ?", (snapshot["chapter_id"],)

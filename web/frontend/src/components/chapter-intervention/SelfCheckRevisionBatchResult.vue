@@ -27,15 +27,37 @@
       :rollback-loading="rollbackLoading"
       @rollback-batch-item="$emit('rollback-batch-item', $event)"
     />
+    <RevisionDiffViewer :items="batchItems" />
+    <button
+      type="button"
+      class="btn-gothic btn-small"
+      data-testid="revision-history-toggle"
+      @click="historyOpen = !historyOpen"
+    >
+      {{ historyOpen ? "收起修订历史" : "查看修订历史" }}
+    </button>
+    <RevisionHistoryDrawer
+      :open="historyOpen"
+      :batch="revisionBatchResult"
+      :items="batchItems"
+      :loading="rollbackLoading"
+      @close="historyOpen = false"
+      @undo-item="$emit('undo-batch-item', $event)"
+      @undo-batch="$emit('undo-batch')"
+    />
   </div>
 </template>
 
 <script setup>
+import { computed, ref } from "vue";
 import { executionStatusText } from "../../utils/chapterInterventionView";
+import { normalizeRevisionBatchItems } from "../../utils/revisionBatchView";
+import RevisionDiffViewer from "../revision-batch/RevisionDiffViewer.vue";
+import RevisionHistoryDrawer from "../revision-batch/RevisionHistoryDrawer.vue";
 import SelfCheckRevisionBatchControls from "./SelfCheckRevisionBatchControls.vue";
 import SelfCheckRevisionBatchItems from "./SelfCheckRevisionBatchItems.vue";
 
-defineProps({
+const props = defineProps({
   revisionBatchResult: { type: Object, default: null },
   canCancelRevisionBatch: { type: Boolean, default: false },
   canRetryRevisionBatch: { type: Boolean, default: false },
@@ -50,7 +72,18 @@ defineEmits([
   "retry-batch",
   "resume-batch",
   "rollback-batch-item",
+  "undo-batch-item",
+  "undo-batch",
 ]);
+
+const historyOpen = ref(false);
+const batchItems = computed(() =>
+  normalizeRevisionBatchItems(
+    props.revisionBatchResult?.items ||
+      props.revisionBatchResult?.results ||
+      [],
+  ),
+);
 </script>
 
 <style scoped>

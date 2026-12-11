@@ -54,6 +54,8 @@
       @resume-batch="$emit('resume-batch')"
       @retry-batch="$emit('retry-batch')"
       @rollback-batch-item="$emit('rollback-batch-item', $event)"
+      @undo-batch-item="$emit('undo-batch-item', $event)"
+      @undo-batch="$emit('undo-batch')"
       @rollback-revision="$emit('rollback-revision')"
     />
     <button
@@ -111,6 +113,8 @@ defineEmits([
   "retry-batch",
   "resume-batch",
   "rollback-batch-item",
+  "undo-batch-item",
+  "undo-batch",
 ]);
 </script>
 

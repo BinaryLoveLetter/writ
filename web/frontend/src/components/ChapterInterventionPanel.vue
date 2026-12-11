@@ -58,6 +58,8 @@
         @retry-batch="retryRevisionBatch"
         @resume-batch="resumeRevisionBatch"
         @rollback-batch-item="rollbackBatchRevision"
+        @undo-batch-item="undoRevisionBatchItem"
+        @undo-batch="undoRevisionBatch"
         @open-chapter="$emit('open-chapter', $event)"
       />
 
@@ -133,6 +135,8 @@ const {
   retryRevisionBatch,
   resumeRevisionBatch,
   rollbackBatchRevision,
+  undoRevisionBatchItem,
+  undoRevisionBatch,
   executeSelfCheckQueue,
   loadInterventions,
 } = useChapterInterventions(toRef(props, "novelId"), emit);

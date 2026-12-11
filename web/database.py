@@ -961,12 +961,59 @@ def _validate_v29_migration(cursor) -> None:
     _require_no_foreign_key_violations(cursor, "artifact_relations")
 
 
+def _validate_v30_migration(cursor) -> None:
+    _require_schema_items(
+        cursor,
+        table_name="chapter_revision_snapshots",
+        columns={
+            "batch_id": ("TEXT", False, "''", 0),
+            "undo_group_id": ("TEXT", False, "''", 0),
+            "expected_content_version": ("TEXT", False, "''", 0),
+            "applied_content_version": ("TEXT", False, "''", 0),
+        },
+        indexes={
+            "idx_chapter_revision_snapshots_batch_undo": (
+                ("batch_id", "undo_group_id"),
+                False,
+                False,
+            ),
+        },
+    )
+    _require_schema_items(
+        cursor,
+        table_name="chapter_revision_batches",
+        columns={
+            "preview_only": ("INTEGER", False, "0", 0),
+            "apply_policy": ("TEXT", False, "'manual'", 0),
+            "start_chapter": ("INTEGER", False, None, 0),
+            "end_chapter": ("INTEGER", False, None, 0),
+            "chapter_numbers_json": ("TEXT", False, "'[]'", 0),
+        },
+    )
+    _require_schema_items(
+        cursor,
+        table_name="chapter_revision_batch_items",
+        columns={
+            "before_content": ("TEXT", False, "''", 0),
+            "after_content": ("TEXT", False, "''", 0),
+            "diff_summary": ("TEXT", False, "'{}'", 0),
+            "expected_content_version": ("TEXT", False, "''", 0),
+            "undo_group_id": ("TEXT", False, "''", 0),
+            "apply_error": ("TEXT", False, "''", 0),
+        },
+    )
+    _require_no_foreign_key_violations(cursor, "chapter_revision_snapshots")
+    _require_no_foreign_key_violations(cursor, "chapter_revision_batch_items")
+
+
 _STRICT_MIGRATION_VALIDATORS = {
     26: _validate_v26_migration,
     27: _validate_v27_migration,
     28: _validate_v28_migration,
     29: _validate_v29_migration,
+    30: _validate_v30_migration,
 }
+
 
 
 def _validate_strict_migration(cursor, version: int) -> None:
@@ -981,7 +1028,13 @@ def _apply_strict_migration(cursor, version: int, name: str, sqls: list[str]) ->
     cursor.execute(f"SAVEPOINT {savepoint}")
     try:
         for sql in sqls:
-            cursor.execute(sql)
+            try:
+                cursor.execute(sql)
+            except sqlite3.OperationalError as exc:
+                # 恢复预演可能在迁移版本记录被截断后重放已存在字段；
+                # 只容许这种已知重复列，随后仍由结构验证器确认完整定义。
+                if not str(exc).startswith("duplicate column name:"):
+                    raise
         _validate_strict_migration(cursor, version)
         cursor.execute(
             "INSERT INTO _migrations (version, name) VALUES (?, ?)",
@@ -1526,6 +1579,97 @@ def _migrate_db(conn: sqlite3.Connection | None = None, *, strict: bool = False)
                 "CREATE INDEX IF NOT EXISTS idx_chapter_artifacts_novel_chapter ON chapter_artifacts(novel_id, chapter_number, created_at)",
                 "CREATE INDEX IF NOT EXISTS idx_chapter_artifacts_sha ON chapter_artifacts(content_sha256)",
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_artifact_relations_link ON artifact_relations(source_artifact_id, target_artifact_id, relation_type)",
+            ]),
+            # 迁移 30：记录批量修订预览、应用策略、批次快照和撤销分组。
+            (30, "revision_batch_apply_history", [
+                """CREATE TABLE IF NOT EXISTS chapter_revision_snapshots (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    chapter_id TEXT NOT NULL,
+                    chapter_number INTEGER NOT NULL,
+                    title TEXT DEFAULT '',
+                    source TEXT DEFAULT 'low_score_revision_draft',
+                    before_content TEXT NOT NULL,
+                    after_content TEXT NOT NULL,
+                    before_word_count INTEGER DEFAULT 0,
+                    after_word_count INTEGER DEFAULT 0,
+                    before_self_check TEXT DEFAULT '{}',
+                    after_self_check TEXT DEFAULT '{}',
+                    status TEXT DEFAULT 'applied',
+                    applied_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    rolled_back_at TEXT,
+                    batch_id TEXT DEFAULT '',
+                    undo_group_id TEXT DEFAULT '',
+                    expected_content_version TEXT DEFAULT '',
+                    applied_content_version TEXT DEFAULT '',
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
+                )""",
+                """CREATE TABLE IF NOT EXISTS chapter_revision_batches (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    total_items INTEGER DEFAULT 0,
+                    completed_count INTEGER DEFAULT 0,
+                    failed_count INTEGER DEFAULT 0,
+                    skipped_count INTEGER DEFAULT 0,
+                    llm_calls_performed INTEGER DEFAULT 0,
+                    max_llm_calls INTEGER DEFAULT 0,
+                    auto_apply INTEGER DEFAULT 1,
+                    rerun_self_check INTEGER DEFAULT 1,
+                    content_included INTEGER DEFAULT 0,
+                    lease_owner TEXT DEFAULT '',
+                    lease_expires_at TEXT DEFAULT '',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    preview_only INTEGER DEFAULT 0,
+                    apply_policy TEXT DEFAULT 'manual',
+                    start_chapter INTEGER,
+                    end_chapter INTEGER,
+                    chapter_numbers_json TEXT DEFAULT '[]',
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
+                """CREATE TABLE IF NOT EXISTS chapter_revision_batch_items (
+                    id TEXT PRIMARY KEY,
+                    batch_id TEXT NOT NULL,
+                    novel_id TEXT NOT NULL,
+                    chapter_id TEXT DEFAULT '',
+                    chapter_number INTEGER NOT NULL,
+                    title TEXT DEFAULT '',
+                    status_before TEXT DEFAULT '',
+                    execution_status TEXT DEFAULT 'pending',
+                    revision_id TEXT DEFAULT '',
+                    overall_score_before REAL,
+                    overall_score_after REAL,
+                    overall_rating_after TEXT DEFAULT '',
+                    error TEXT DEFAULT '',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    before_content TEXT DEFAULT '',
+                    after_content TEXT DEFAULT '',
+                    diff_summary TEXT DEFAULT '{}',
+                    expected_content_version TEXT DEFAULT '',
+                    undo_group_id TEXT DEFAULT '',
+                    apply_error TEXT DEFAULT '',
+                    FOREIGN KEY (batch_id) REFERENCES chapter_revision_batches(id) ON DELETE CASCADE,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE
+                )""",
+                "ALTER TABLE chapter_revision_snapshots ADD COLUMN batch_id TEXT DEFAULT ''",
+                "ALTER TABLE chapter_revision_snapshots ADD COLUMN undo_group_id TEXT DEFAULT ''",
+                "ALTER TABLE chapter_revision_snapshots ADD COLUMN expected_content_version TEXT DEFAULT ''",
+                "ALTER TABLE chapter_revision_snapshots ADD COLUMN applied_content_version TEXT DEFAULT ''",
+                "CREATE INDEX IF NOT EXISTS idx_chapter_revision_snapshots_batch_undo ON chapter_revision_snapshots(batch_id, undo_group_id)",
+                "ALTER TABLE chapter_revision_batches ADD COLUMN preview_only INTEGER DEFAULT 0",
+                "ALTER TABLE chapter_revision_batches ADD COLUMN apply_policy TEXT DEFAULT 'manual'",
+                "ALTER TABLE chapter_revision_batches ADD COLUMN start_chapter INTEGER",
+                "ALTER TABLE chapter_revision_batches ADD COLUMN end_chapter INTEGER",
+                "ALTER TABLE chapter_revision_batches ADD COLUMN chapter_numbers_json TEXT DEFAULT '[]'",
+                "ALTER TABLE chapter_revision_batch_items ADD COLUMN before_content TEXT DEFAULT ''",
+                "ALTER TABLE chapter_revision_batch_items ADD COLUMN after_content TEXT DEFAULT ''",
+                "ALTER TABLE chapter_revision_batch_items ADD COLUMN diff_summary TEXT DEFAULT '{}'",
+                "ALTER TABLE chapter_revision_batch_items ADD COLUMN expected_content_version TEXT DEFAULT ''",
+                "ALTER TABLE chapter_revision_batch_items ADD COLUMN undo_group_id TEXT DEFAULT ''",
+                "ALTER TABLE chapter_revision_batch_items ADD COLUMN apply_error TEXT DEFAULT ''",
             ]),
         ]
         for version, name, sqls in migrations:
