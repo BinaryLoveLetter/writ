@@ -2350,3 +2350,10 @@
 - 验证：后端 777 passed，1 skipped；前端 379 files、563 tests passed；lint 和 build 通过。
 - 限制：质量报告尚未正式绑定到 Artifact，属于 M189；Artifact 保存与正文事务的最终原子化仍在 M189/M190 收口。
 - 下一步：M189 多维质量报告，将规则、质量、完整性和发布检查统一绑定到具体 Artifact。
+
+## 2026-12-11：M190 批量修订 Diff 核心
+
+- 新增 `revision_diff.py`，统一计算新增/删除字数、修改段落、质量变化、目标维度和 unified diff。
+- 新增 `tests/test_revision_diff.py`。
+- 验证：1 passed。
+- 后续：接入修订批次预览、章节范围、确认应用和单章/整批撤销。
