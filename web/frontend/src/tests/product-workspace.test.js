@@ -35,7 +35,7 @@ describe("ProductWorkspace", () => {
       { silent: true },
     );
     expect(axios.get).toHaveBeenNthCalledWith(
-      4,
+      5,
       "/novels/novel-1/publish-readiness",
       { silent: true },
     );

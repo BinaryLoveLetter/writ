@@ -1,0 +1,188 @@
+<template>
+  <section class="creation-journey gothic-card" data-testid="creation-journey">
+    <div class="journey-header">
+      <div>
+        <h3>创作进度</h3>
+        <p>按顺序完成关键步骤，系统会根据作品数据自动更新状态。</p>
+      </div>
+      <span class="journey-count">{{ completedCount }}/{{ steps.length }}</span>
+    </div>
+
+    <div v-if="blockedReason" class="journey-alert">{{ blockedReason }}</div>
+
+    <div v-if="loading" class="journey-empty">正在计算创作进度...</div>
+    <div v-else-if="steps.length === 0" class="journey-empty">
+      暂无创作步骤。
+    </div>
+    <ol v-else class="journey-steps">
+      <li
+        v-for="step in steps"
+        :key="step.key"
+        class="journey-step"
+        :class="step.status"
+      >
+        <span class="step-marker">{{
+          step.status === "complete"
+            ? "✓"
+            : step.status === "skipped"
+              ? "–"
+              : step.status === "blocked"
+                ? "!"
+                : "○"
+        }}</span>
+        <div class="step-body">
+          <div class="step-title">
+            <strong>{{ step.label }}</strong>
+            <span class="step-status">{{ statusLabel(step.status) }}</span>
+          </div>
+          <p>{{ step.description }}</p>
+        </div>
+      </li>
+    </ol>
+
+    <button
+      v-if="primaryAction"
+      class="btn-gothic btn-primary journey-primary"
+      data-testid="creation-journey-primary"
+      :disabled="loading"
+      @click="runPrimary"
+    >
+      {{ primaryAction.label }}
+      <span>→</span>
+    </button>
+  </section>
+</template>
+
+<script setup>
+import { computed, onMounted, ref, watch } from "vue";
+import axios from "../../utils/axios";
+import {
+  normalizeWorkflowPayload,
+  workflowCompletion,
+  workflowStatusLabel,
+} from "../../utils/creationJourneyView";
+
+const props = defineProps({
+  novelId: { type: [String, Number], default: "" },
+});
+
+const emit = defineEmits(["run-action"]);
+
+const workflow = ref(normalizeWorkflowPayload(null));
+const loading = ref(false);
+
+const steps = computed(() => workflow.value.steps);
+const primaryAction = computed(() => workflow.value.primaryAction);
+const blockedReason = computed(() => workflow.value.blockedReason);
+const completedCount = computed(
+  () => workflowCompletion(workflow.value).completed,
+);
+
+function statusLabel(status) {
+  return workflowStatusLabel(status);
+}
+
+function runPrimary() {
+  if (primaryAction.value) emit("run-action", primaryAction.value);
+}
+
+async function loadWorkflow() {
+  if (!props.novelId) return;
+  loading.value = true;
+  try {
+    const response = await axios.get(`/novels/${props.novelId}/workflow`, {
+      silent: true,
+    });
+    workflow.value = normalizeWorkflowPayload(response.data);
+  } catch {
+    workflow.value = normalizeWorkflowPayload(null);
+  } finally {
+    loading.value = false;
+  }
+}
+
+watch(() => props.novelId, loadWorkflow);
+onMounted(loadWorkflow);
+</script>
+
+<style scoped>
+.creation-journey {
+  margin-bottom: 18px;
+  padding: 20px;
+}
+.journey-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: start;
+  margin-bottom: 14px;
+}
+.journey-header h3 {
+  margin: 0 0 4px;
+  color: var(--cinnabar);
+}
+.journey-header p,
+.journey-step p {
+  margin: 0;
+  color: var(--ink-light);
+  line-height: 1.55;
+}
+.journey-count {
+  color: var(--gold-light);
+  font-weight: 700;
+}
+.journey-alert {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  color: #ffd7d7;
+  border: 1px solid rgba(239, 83, 80, 0.45);
+  background: rgba(239, 83, 80, 0.12);
+  border-radius: 6px;
+}
+.journey-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+.journey-step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-ink);
+  border-radius: 6px;
+}
+.journey-step.complete {
+  border-color: rgba(76, 175, 80, 0.45);
+}
+.journey-step.blocked {
+  border-color: rgba(239, 83, 80, 0.55);
+}
+.step-marker {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border-gold);
+  border-radius: 50%;
+  color: var(--gold-light);
+}
+.step-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 3px;
+}
+.step-status {
+  color: var(--gold-light);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.journey-primary {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+}
+</style>

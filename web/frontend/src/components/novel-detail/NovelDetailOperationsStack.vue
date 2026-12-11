@@ -1,5 +1,6 @@
 <template>
   <div>
+    <CreationJourneyPanel :novel-id="novelId" @run-action="runJourneyAction" />
     <div id="section-tasks"></div>
     <GenerationTaskCenter
       :novel-id="novelId"
@@ -41,7 +42,9 @@
 </template>
 
 <script setup>
+import { useRouter } from "vue-router";
 import ChapterInterventionPanel from "../ChapterInterventionPanel.vue";
+import CreationJourneyPanel from "../creation-journey/CreationJourneyPanel.vue";
 import GenerationTaskCenter from "../GenerationTaskCenter.vue";
 import LlmControlPanel from "../LlmControlPanel.vue";
 import LongformRepairPlanPanel from "../LongformRepairPlanPanel.vue";
@@ -49,14 +52,32 @@ import NarrativeDiagnosticsPanel from "../NarrativeDiagnosticsPanel.vue";
 import NextBestActionPanel from "../NextBestActionPanel.vue";
 import PublishReadinessPanel from "../PublishReadinessPanel.vue";
 
-defineProps({
+const props = defineProps({
   novelId: {
     type: [Number, String],
     required: true,
   },
 });
 
-defineEmits([
+const router = useRouter();
+
+function runJourneyAction(action) {
+  if (action?.event === "open-editor") {
+    router.push({ path: "/editor", query: { novel_id: props.novelId } });
+    return;
+  }
+  if (action?.event === "open-readiness") {
+    scrollToSection("readiness");
+    return;
+  }
+  if (action?.event === "open-export") {
+    emit("open-export");
+    return;
+  }
+  emit("open-generator");
+}
+
+const emit = defineEmits([
   "open-chapter-number",
   "task-changed",
   "open-generator",

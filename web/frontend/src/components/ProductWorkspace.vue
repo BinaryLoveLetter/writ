@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <section
     class="product-workspace gothic-card"
     data-testid="product-workspace"
@@ -26,6 +26,11 @@
         @start-generation="$emit('start-generation', selectedNovelId)"
       />
 
+      <CreationJourneyPanel
+        :novel-id="selectedNovelId"
+        @run-action="runNextAction"
+      />
+
       <OperationsSummaryCard
         v-if="operationsSummary"
         :summary="operationsSummary"
@@ -47,6 +52,7 @@
 </template>
 
 <script setup>
+import CreationJourneyPanel from "./creation-journey/CreationJourneyPanel.vue";
 import NextActionsList from "./product-workspace/NextActionsList.vue";
 import OperationsSummaryCard from "./product-workspace/OperationsSummaryCard.vue";
 import ProductWorkspaceFocusGrid from "./product-workspace/ProductWorkspaceFocusGrid.vue";

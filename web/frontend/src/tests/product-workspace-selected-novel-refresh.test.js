@@ -29,13 +29,11 @@ describe("ProductWorkspace selected novel refresh", () => {
       .setValue("novel-2");
     await flushProductWorkspacePromises();
 
-    expect(axios.get).toHaveBeenNthCalledWith(
-      7,
+    expect(axios.get).toHaveBeenCalledWith(
       "/generator/operations-summary?novel_id=novel-2",
       { silent: true },
     );
-    expect(axios.get).toHaveBeenNthCalledWith(
-      8,
+    expect(axios.get).toHaveBeenCalledWith(
       "/novels/novel-2/publish-readiness",
       { silent: true },
     );

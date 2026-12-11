@@ -27,6 +27,17 @@ export function mockWorkspaceLoad() {
     })
     .mockResolvedValueOnce({
       data: {
+        data: {
+          novel_id: "novel-1",
+          primary_action: { event: "open-generator", label: "继续创作" },
+          workflow_steps: [
+            { key: "novel_setup", status: "complete", label: "完善基础设定" },
+          ],
+        },
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
         data: workspacePublishReadinessPayload(),
       },
     });
@@ -39,6 +50,17 @@ export function mockWorkspaceRefreshForNovelTwo() {
     .mockResolvedValueOnce({
       data: {
         data: workspaceNovelTwoOperationsSummaryPayload(),
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        data: {
+          novel_id: "novel-2",
+          primary_action: { event: "open-generator", label: "继续创作" },
+          workflow_steps: [
+            { key: "novel_setup", status: "complete", label: "完善基础设定" },
+          ],
+        },
       },
     })
     .mockResolvedValueOnce({

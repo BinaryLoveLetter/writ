@@ -3,7 +3,7 @@
 """
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Literal
 from uuid import uuid4
 import json
 import logging
@@ -57,6 +57,11 @@ class _NovelReferenceSettings(BaseModel):
         if len({item.strip() for item in values if item.strip()}) > 3:
             raise ValueError("最多选择 3 本参考作品")
         return ",".join(normalize_reference_ids(value))
+
+
+class WorkflowStepUpdate(BaseModel):
+    status: Literal["pending", "active", "complete", "skipped", "blocked"]
+    metadata: Optional[Dict[str, Any]] = None
 
 
 class NovelCreate(_NovelReferenceSettings):
@@ -990,6 +995,9 @@ def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
             "llm_calls": False,
         })
 
+    from web.api.services.creation_workflow import build_creation_workflow
+
+    workflow = build_creation_workflow(novel_id)
     priority_rank = {"high": 0, "medium": 1, "low": 2}
     actions.sort(key=lambda item: priority_rank.get(item.get("priority", "low"), 9))
     return {
@@ -1005,6 +1013,9 @@ def get_novel_next_actions(novel_id: str) -> Dict[str, Any]:
                 "action_count": len(actions),
             },
             "actions": actions,
+            "primary_action": workflow.get("primary_action"),
+            "workflow_steps": workflow.get("steps", []),
+            "workflow_blocked_reason": workflow.get("blocked_reason"),
         },
     }
 
@@ -1296,6 +1307,42 @@ def create_publish_calibration(novel_id: str, payload: PublishCalibrationCreate)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="小说不存在") from exc
     return {"success": True, "data": record}
+
+
+@router.get("/{novel_id}/workflow")
+def get_novel_workflow(novel_id: str) -> Dict[str, Any]:
+    """获取创作向导状态和唯一主操作。"""
+    from web.api.services.creation_workflow import build_creation_workflow
+
+    try:
+        return {"success": True, "data": build_creation_workflow(novel_id)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="小说不存在") from exc
+
+
+@router.patch("/{novel_id}/workflow/{step_key}")
+def update_novel_workflow(
+    novel_id: str,
+    step_key: str,
+    request: WorkflowStepUpdate,
+) -> Dict[str, Any]:
+    """保存向导步骤的人工完成或跳过状态。"""
+    from web.api.services.creation_workflow import update_workflow_step
+
+    try:
+        return {
+            "success": True,
+            "data": update_workflow_step(
+                novel_id,
+                step_key,
+                request.status,
+                metadata=request.metadata,
+            ),
+        }
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="小说不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/{novel_id}")

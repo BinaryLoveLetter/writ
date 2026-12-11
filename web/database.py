@@ -880,9 +880,38 @@ def _validate_v27_migration(cursor) -> None:
     )
 
 
+def _validate_v28_migration(cursor) -> None:
+    _require_schema_items(
+        cursor,
+        table_name="novel_workflow_state",
+        columns={
+            "id": ("TEXT", False, None, 1),
+            "novel_id": ("TEXT", True, None, 0),
+            "step_key": ("TEXT", True, None, 0),
+            "status": ("TEXT", True, None, 0),
+            "completed_at": ("TEXT", False, None, 0),
+            "skipped_at": ("TEXT", False, None, 0),
+            "metadata_json": ("TEXT", False, "'{}'", 0),
+            "updated_at": ("TEXT", False, "CURRENT_TIMESTAMP", 0),
+        },
+        indexes={
+            "idx_novel_workflow_state_novel_step": (
+                ("novel_id", "step_key"),
+                True,
+                False,
+            ),
+        },
+        foreign_keys={
+            ("novel_id", "novels", "id", "NO ACTION", "CASCADE", "NONE"),
+        },
+    )
+    _require_no_foreign_key_violations(cursor, "novel_workflow_state")
+
+
 _STRICT_MIGRATION_VALIDATORS = {
     26: _validate_v26_migration,
     27: _validate_v27_migration,
+    28: _validate_v28_migration,
 }
 
 
@@ -1392,6 +1421,22 @@ def _migrate_db(conn: sqlite3.Connection | None = None, *, strict: bool = False)
             # 迁移 27：只扩展结构；旧值保持 NULL，由读取逻辑兼容推导参考模式。
             (27, "novel_reference_mode", [
                 "ALTER TABLE novels ADD COLUMN reference_mode TEXT",
+            ]),
+            # 迁移 28：保存创作向导的人工状态覆盖，推导状态仍以现有业务数据为准。
+            (28, "novel_workflow_state", [
+                """CREATE TABLE IF NOT EXISTS novel_workflow_state (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    step_key TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    completed_at TEXT,
+                    skipped_at TEXT,
+                    metadata_json TEXT DEFAULT '{}',
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    UNIQUE(novel_id, step_key)
+                )""",
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_novel_workflow_state_novel_step ON novel_workflow_state(novel_id, step_key)",
             ]),
         ]
 
