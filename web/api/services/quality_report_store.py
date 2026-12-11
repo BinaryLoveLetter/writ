@@ -10,7 +10,7 @@ def build_quality_dimensions(quality:Any,chapter_data:dict[str,Any])->list[dict[
     q=quality or {}; get=(q.get if isinstance(q,dict) else lambda k,d=None:getattr(q,k,d))
     text=json.dumps(get("detailed_issues",[]) or [],ensure_ascii=False).lower()
     pub=(chapter_data.get("publish_compliance") or {}).get("status","")
-    vals={"logic":75.0,"character":_s(get("consistency_score",75),75),"continuity":_s(get("coherence_score",75),75),"timeline":_s(get("coherence_score",75),75),"pacing":_s((get("readability") or {}).get("readability_score",75),75),"opening_ending":75.0,"style":_s(get("ai_score",75),75),"publish_compliance":100.0 if pub=="PASS" else 55.0 if pub=="REVIEW" else 20.0}
+    vals={"logic":75.0,"character":_s(get("consistency_score",75),75),"continuity":_s(get("coherence_score",75),75),"timeline":55.0 if "timeline" in text else _s(get("coherence_score",75),75),"pacing":_s((get("readability") or {}).get("readability_score",75),75),"opening_ending":75.0,"style":_s(get("ai_score",75),75),"publish_compliance":100.0 if pub=="PASS" else 55.0 if pub=="REVIEW" else 20.0}
     return [{"dimension_key":k,"score":round(v,1),"status":"warning" if v<70 else "pass","issue_count":text.count(k),"summary":""} for k,v in vals.items()]
 def save_quality_report(*,novel_id:str,chapter_id:str|None,chapter_number:int,artifact_id:str|None,quality:Any,chapter_data:dict[str,Any])->dict[str,Any]:
     dims=build_quality_dimensions(quality,chapter_data); overall=_s(getattr(quality,"overall_score",None) or (quality or {}).get("overall_score",0),0)
