@@ -13,3 +13,8 @@ def preview_revisions(items: list[dict], *, status: str = "preview_ready") -> di
     for item in items:
         rows.append({"chapter_number":item.get("chapter_number"),"title":item.get("title",""),"status":"preview_ready","diff":build_revision_diff(before=item.get("before_content",""),after=item.get("after_content",""),quality_before=item.get("quality_before"),quality_after=item.get("quality_after"),dimensions=item.get("dimensions"))})
     return {"status":status,"total_items":len(rows),"items":rows}
+def build_apply_plan(preview: dict, *, confirm_apply: bool = False) -> dict:
+    if not confirm_apply:
+        raise ValueError("应用修订必须显式确认")
+    items=preview.get("items") or []
+    return {"status":"approved" if items else "empty","total_items":len(items),"apply_policy":"manual","chapter_numbers":[item.get("chapter_number") for item in items]}
