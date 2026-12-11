@@ -2328,3 +2328,13 @@
 - 验证：四个依赖锁的规范化复现比较全部通过。
 - 验证：Python 3.11.5 干净环境运行 `pytest -q -m "not slow"`，772 passed，1 deselected。
 - 下一步：推送修复并重新运行完整 CI。
+
+## 2026-12-11：M187 创作向导基础落地
+
+- 规格：新增 `.kiro/specs/creation-workbench-upgrade/requirements.md`、`design.md`、`tasks.md`。
+- 后端：新增 `creation_workflow.py`，根据小说、人物、世界观、大纲、章节、自检、任务和发布状态推导十步创作路径。
+- 数据库：新增 v28 `novel_workflow_state`，保存用户完成/跳过等向导偏好。
+- API：新增 `GET /api/novels/{id}/workflow` 和 `PATCH /api/novels/{id}/workflow/{step_key}`，并扩展 next-actions 返回主操作和步骤。
+- 前端：新增 `CreationJourneyPanel`，接入 ProductWorkspace 与 NovelDetailOperationsStack。
+- 验证：后端 774 passed，1 skipped；前端 379 files、563 tests passed；lint 和 Vite build 通过。
+- 下一步：进入 M188，生成 Artifact 证据链，再进行多维质量和批量修订。

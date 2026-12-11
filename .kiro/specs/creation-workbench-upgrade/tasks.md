@@ -1,0 +1,105 @@
+# 实施计划：创作工作台可信化改造
+
+- [ ] 1. 建立共享 Artifact 与质量报告基础
+  - [ ] 1.1 在 `web/database.py` 增加 v28 workflow 状态表、v29 Artifact 表、v30 质量报告表
+    - 添加唯一约束、外键、索引和 v27→v31 迁移测试
+    - _Requirements: 2.1, 2.2, 3.1_
+  - [ ] 1.2 实现 ArtifactStore 服务
+    - 计算 SHA-256，保存父子关系，限制 Artifact 类型和状态转换
+    - _Requirements: 2.1, 2.2, 2.5_
+  - [ ] 1.3 实现统一质量报告结构
+    - 将现有规则、质量、完整性和发布检查转换为维度报告
+    - _Requirements: 3.1, 3.2, 3.6_
+
+- [ ] 2. 实现创作向导 M187
+  - [x] 2.1 实现 workflow 状态推导服务
+    - 根据小说、人物、大纲、章节、任务和发布状态计算步骤
+    - _Requirements: 1.1, 1.2, 1.6_
+  - [x] 2.2 扩展 `GET /novels/{id}/next-actions`
+    - 返回主操作、步骤状态、阻断原因和 LLM 成本提示
+    - _Requirements: 1.1, 1.4_
+  - [x] 2.3 增加 `CreationJourneyPanel` 和步骤组件
+    - 接入 Dashboard、NovelDetail，支持新手、标准和专家模式
+    - _Requirements: 1.1, 1.5_
+  - [x] 2.4 保存跳过、完成和模式偏好
+    - 实现 workflow PATCH 接口和前端状态刷新
+    - _Requirements: 1.3_
+  - [x] 2.5 编写向导组件和 API 测试
+    - 覆盖新建、旧数据推导、阻断、跳过和模式切换
+    - _Requirements: 1.1-1.6_
+
+- [ ] 3. 实现生成证据链 M188
+  - [ ] 3.1 在 `chapter_engine` 各阶段创建 Artifact
+    - prepare_context、generate、postprocess 分别写入对应 Artifact
+    - _Requirements: 2.1, 2.2_
+  - [ ] 3.2 将检查报告绑定到 candidate Artifact
+    - 规则、质量、完整性、成稿契约共用 artifact_id
+    - _Requirements: 2.3_
+  - [ ] 3.3 在 `save_chapter_content_async` 同事务写入 Manuscript Artifact
+    - 保存失败时不得产生 `saved_as` 关系
+    - _Requirements: 2.4_
+  - [ ] 3.4 增加证据链接口
+    - 返回计划、候选、审核、保存的时间线和指纹状态
+    - _Requirements: 2.5, 2.6, 2.7_
+  - [ ] 3.5 增加编辑器证据链抽屉
+    - 显示 Artifact 类型、摘要、模型、来源和不一致警告
+    - _Requirements: 2.6_
+  - [ ] 3.6 编写证据链一致性测试
+    - 覆盖审核稿被改动、保存失败、历史无证据和敏感信息脱敏
+    - _Requirements: 2.4-2.7_
+
+- [ ] 4. 实现多维质量 M189
+  - [ ] 4.1 定义八个首批质量维度和状态
+    - logic、character、continuity、timeline、pacing、opening_ending、style、publish_compliance
+    - _Requirements: 3.1, 3.6_
+  - [ ] 4.2 实现质量聚合器
+    - 合并现有质量、规则、完整性、故事规模和发布检查
+    - _Requirements: 3.1_
+  - [ ] 4.3 将维度结果写入 `chapter_quality_reports`
+    - 保存问题代码、严重程度、证据摘要和建议
+    - _Requirements: 3.2_
+  - [ ] 4.4 实现质量报告查询和显式 LLM 检查接口
+    - `confirm_llm=true` 才允许调用模型
+    - _Requirements: 3.1, 3.2_
+  - [ ] 4.5 改造 `QualityReportOverview`
+    - 增加维度栅格、问题列表和修订入口
+    - _Requirements: 3.2, 3.5_
+  - [ ] 4.6 编写质量维度测试
+    - 覆盖硬阻断、建议项、unknown 维度和低分修订映射
+    - _Requirements: 3.2-3.6_
+
+- [ ] 5. 实现批量修订 M190
+  - [ ] 5.1 扩展修订批次表和请求模型
+    - 支持 start/end 章节、显式章节集合、preview_only 和 apply_policy
+    - _Requirements: 4.1_
+  - [ ] 5.2 实现修订候选和 Diff 生成
+    - 只写候选 Artifact 和 diff_summary，不修改正式正文
+    - _Requirements: 4.2, 4.3_
+  - [ ] 5.3 实现修订批次预览接口
+    - 返回每章新增、删除、修改摘要、质量维度和预计影响
+    - _Requirements: 4.2, 4.3_
+  - [ ] 5.4 实现确认应用接口
+    - 复用 `save_chapter_content_async` 和版本检查，记录批次快照
+    - _Requirements: 4.4, 4.5_
+  - [ ] 5.5 实现单章撤销和整批撤销
+    - 按 undo_group_id 恢复，重复撤销和版本冲突必须拒绝
+    - _Requirements: 4.6, 4.7, 4.8_
+  - [ ] 5.6 增加前端批次修订组件
+    - `RevisionBatchBuilder`、`RevisionDiffViewer`、`RevisionHistoryDrawer`
+    - _Requirements: 4.1-4.8_
+  - [ ] 5.7 编写批量修订回归测试
+    - 覆盖范围、部分失败、重复应用、单章撤销、整批撤销和并发冲突
+    - _Requirements: 4.1-4.8_
+
+- [ ] 6. 收口验证
+  - [ ] 6.1 增加数据库 v27→v31 迁移和回滚安全测试
+    - _Requirements: 2.1, 2.2_
+  - [ ] 6.2 增加全链路 E2E
+    - 创建小说、向导、生成、审核、保存、证据链、修订、Diff、撤销
+    - _Requirements: 1.1-4.8_
+  - [ ] 6.3 运行后端、前端、构建和依赖安全检查
+    - 保持 Python、npm、lint、build、pip-audit、npm audit 全绿
+    - _Requirements: 1-4_
+  - [ ] 6.4 编写中文使用说明和迁移说明
+    - 说明新手模式、证据链、质量维度、Diff 和撤销
+    - _Requirements: 1.1, 2.6, 3.2, 4.3_
