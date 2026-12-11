@@ -1,13 +1,13 @@
 # 实施计划：创作工作台可信化改造
 
 - [ ] 1. 建立共享 Artifact 与质量报告基础
-  - [ ] 1.1 在 `web/database.py` 增加 v28 workflow 状态表、v29 Artifact 表、v30 质量报告表
+  - [x] 1.1 在 `web/database.py` 增加 v28 workflow 状态表、v29 Artifact 表、v31 质量报告表
     - 添加唯一约束、外键、索引和 v27→v31 迁移测试
     - _Requirements: 2.1, 2.2, 3.1_
   - [ ] 1.2 实现 ArtifactStore 服务
     - 计算 SHA-256，保存父子关系，限制 Artifact 类型和状态转换
     - _Requirements: 2.1, 2.2, 2.5_
-  - [ ] 1.3 实现统一质量报告结构
+  - [x] 1.3 实现统一质量报告结构
     - 将现有规则、质量、完整性和发布检查转换为维度报告
     - _Requirements: 3.1, 3.2, 3.6_
 
@@ -49,13 +49,13 @@
     - _Requirements: 2.4-2.7_
 
 - [ ] 4. 实现多维质量 M189
-  - [ ] 4.1 定义八个首批质量维度和状态
+  - [x] 4.1 定义八个首批质量维度和状态
     - logic、character、continuity、timeline、pacing、opening_ending、style、publish_compliance
     - _Requirements: 3.1, 3.6_
-  - [ ] 4.2 实现质量聚合器
+  - [x] 4.2 实现质量聚合器
     - 合并现有质量、规则、完整性、故事规模和发布检查
     - _Requirements: 3.1_
-  - [ ] 4.3 将维度结果写入 `chapter_quality_reports`
+  - [x] 4.3 将维度结果写入 `chapter_quality_reports`
     - 保存问题代码、严重程度、证据摘要和建议
     - _Requirements: 3.2_
   - [ ] 4.4 实现质量报告查询和显式 LLM 检查接口
@@ -64,7 +64,7 @@
   - [ ] 4.5 改造 `QualityReportOverview`
     - 增加维度栅格、问题列表和修订入口
     - _Requirements: 3.2, 3.5_
-  - [ ] 4.6 编写质量维度测试
+  - [x] 4.6 编写质量维度测试
     - 覆盖硬阻断、建议项、unknown 维度和低分修订映射
     - _Requirements: 3.2-3.6_
 
@@ -92,7 +92,7 @@
     - _Requirements: 4.1-4.8_
 
 - [ ] 6. 收口验证
-  - [ ] 6.1 增加数据库 v27→v31 迁移和回滚安全测试
+  - [x] 6.1 增加数据库 v27→v31 迁移和回滚安全测试
     - _Requirements: 2.1, 2.2_
   - [ ] 6.2 增加全链路 E2E
     - 创建小说、向导、生成、审核、保存、证据链、修订、Diff、撤销

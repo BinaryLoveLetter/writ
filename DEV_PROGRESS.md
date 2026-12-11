@@ -2382,3 +2382,16 @@
 - 验证：前端 lint、Vite production build 通过。
 - 候选证据：预览和应用都会写入 `revision_candidate` Artifact，并关联最近 manuscript；应用后再由 `save_chapter_content_async` 关联正式 manuscript。
 - 剩余：M189 质量报告表、质量报告与 Artifact 的统一绑定以及全链路 E2E 尚未收口。
+
+
+## 2026-12-11：M189 质量报告与 Artifact 绑定基础
+
+- 数据库：新增迁移 v31 `chapter_quality_reports` 与 `chapter_quality_dimensions`，质量报告按 `artifact_id` 绑定具体候选稿/稿件版本。
+- 质量结构：统一返回八个维度 `logic`、`character`、`continuity`、`timeline`、`pacing`、`opening_ending`、`style`、`publish_compliance`；无法计算的维度返回 `unknown`，不伪造满分。
+- 证据链：`save_quality_report` 同事务写入报告、维度和 Artifact `source_refs`，`get_latest_quality_report` 优先读取持久化报告并兼容历史 Artifact 数据。
+- 生成链路：章节质量检查继续绑定 candidate Artifact，保存后的 manuscript 仍通过既有证据链关联。
+- 前端：`QualityReportOverview` 支持未知维度显示，不再把缺失分数渲染成 0 分。
+- 验证：质量报告 4 passed；数据库迁移 15 passed；数据库恢复安全 29 passed；前端质量组件 1 passed；后端全量 792 passed，1 deselected；前端全量 381 files、568 tests passed。
+- 兼容性：旧单测没有初始化质量表时，质量报告返回内存摘要 `persisted=false`，不吞掉真实数据库异常。
+- 限制：显式 `confirm_llm=true` 质量复检 API、问题跳转/修订入口和完整 E2E 仍待后续收口。
+- 下一步：增加显式质量复检接口，并把质量问题映射到批量修订入口。

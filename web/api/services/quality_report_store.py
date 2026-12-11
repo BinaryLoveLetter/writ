@@ -1,33 +1,310 @@
 from __future__ import annotations
-import json
-from typing import Any
-from web.database import execute_query, fetch_one
-DIMENSIONS=("logic","character","continuity","timeline","pacing","opening_ending","style","publish_compliance")
-def _s(v,f):
-    try:return max(0.0,min(100.0,float(v)))
-    except:return f
-def build_quality_dimensions(quality:Any,chapter_data:dict[str,Any])->list[dict[str,Any]]:
-    q=quality or {}; get=(q.get if isinstance(q,dict) else lambda k,d=None:getattr(q,k,d))
-    text=json.dumps(get("detailed_issues",[]) or [],ensure_ascii=False).lower()
-    pub=(chapter_data.get("publish_compliance") or {}).get("status","")
-    vals={"logic":75.0,"character":_s(get("consistency_score",75),75),"continuity":_s(get("coherence_score",75),75),"timeline":55.0 if "timeline" in text else _s(get("coherence_score",75),75),"pacing":_s((get("readability") or {}).get("readability_score",75),75),"opening_ending":75.0,"style":_s(get("ai_score",75),75),"publish_compliance":100.0 if pub=="PASS" else 55.0 if pub=="REVIEW" else 20.0}
-    return [{"dimension_key":k,"score":round(v,1),"status":"warning" if v<70 else "pass","issue_count":text.count(k),"summary":""} for k,v in vals.items()]
-def save_quality_report(*,novel_id:str,chapter_id:str|None,chapter_number:int,artifact_id:str|None,quality:Any,chapter_data:dict[str,Any])->dict[str,Any]:
-    dims=build_quality_dimensions(quality,chapter_data); overall=_s(getattr(quality,"overall_score",None) or (quality or {}).get("overall_score",0),0)
-    payload={"quality_report":{"overall_score":overall,"dimensions":dims}}
-    if artifact_id:
-        try:
-            row=fetch_one("SELECT source_refs_json FROM chapter_artifacts WHERE id=?",(artifact_id,))
-            src=json.loads(row["source_refs_json"] or "{}") if row else {}
-            src.update(payload)
-            execute_query("UPDATE chapter_artifacts SET source_refs_json=? WHERE id=?",(json.dumps(src,ensure_ascii=False),artifact_id))
-        except Exception:
-            pass
-    return {"report_id":artifact_id or "memory","overall_score":overall,"dimensions":dims}
 
-def get_latest_quality_report(novel_id:str,chapter_number:int)->dict[str,Any]|None:
-    try:
-        row=fetch_one("SELECT source_refs_json FROM chapter_artifacts WHERE novel_id=? AND chapter_number=? ORDER BY created_at DESC LIMIT 1",(novel_id,int(chapter_number)))
-    except Exception:
+import json
+import sqlite3
+from datetime import datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+from web.database import fetch_one, get_connection
+
+DIMENSIONS = (
+    "logic",
+    "character",
+    "continuity",
+    "timeline",
+    "pacing",
+    "opening_ending",
+    "style",
+    "publish_compliance",
+)
+
+_DIMENSION_ALIASES = {
+    "logic": ("logic", "factual", "plot"),
+    "character": ("character", "consistency"),
+    "continuity": ("continuity", "coherence"),
+    "timeline": ("timeline", "time"),
+    "pacing": ("pacing", "readability"),
+    "opening_ending": ("opening", "ending", "hook"),
+    "style": ("style", "ai"),
+    "publish_compliance": ("publish", "compliance", "qidian"),
+}
+
+
+def _jsonable(value: Any) -> Any:
+    if hasattr(value, "model_dump"):
+        return value.model_dump()
+    if hasattr(value, "dict"):
+        return value.dict()
+    return value
+
+
+def _quality_value(quality: Any, key: str, default: Any = None) -> Any:
+    if isinstance(quality, dict):
+        return quality.get(key, default)
+    return getattr(quality, key, default)
+
+
+def _bounded_score(value: Any) -> float | None:
+    if value is None:
         return None
-    return json.loads(row["source_refs_json"] or "{}").get("quality_report") if row else None
+    try:
+        return max(0.0, min(100.0, float(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _issue_payload(value: Any) -> list[dict[str, Any]]:
+    raw = _quality_value(value, "detailed_issues", []) or []
+    rows = _jsonable(raw)
+    if isinstance(rows, dict):
+        rows = [rows]
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _issue_count(issues: list[dict[str, Any]], dimension_key: str) -> int:
+    aliases = _DIMENSION_ALIASES[dimension_key]
+    count = 0
+    for issue in issues:
+        haystack = json.dumps(issue, ensure_ascii=False).lower()
+        if any(alias in haystack for alias in aliases):
+            count += 1
+    return count
+
+
+def _dimension(
+    key: str,
+    score: float | None,
+    issues: list[dict[str, Any]],
+    *,
+    summary: str = "",
+    suggestion: str = "",
+) -> dict[str, Any]:
+    issue_count = _issue_count(issues, key)
+    if score is None:
+        status = "unknown"
+    elif score < 70 or issue_count:
+        status = "warning"
+    else:
+        status = "pass"
+    return {
+        "dimension_key": key,
+        "score": round(score, 1) if score is not None else None,
+        "status": status,
+        "issue_count": issue_count,
+        "summary": summary,
+        "suggestion": suggestion,
+    }
+
+
+def build_quality_dimensions(
+    quality: Any,
+    chapter_data: dict[str, Any],
+) -> list[dict[str, Any]]:
+    quality = quality or {}
+    chapter_data = chapter_data or {}
+    issues = _issue_payload(quality)
+    text = json.dumps(issues, ensure_ascii=False).lower()
+    publish = chapter_data.get("publish_compliance") or {}
+    publish_status = str(publish.get("status", "")).upper()
+    readability = _quality_value(quality, "readability", {}) or {}
+
+    values: dict[str, float | None] = {
+        "logic": None,
+        "character": _bounded_score(_quality_value(quality, "consistency_score")),
+        "continuity": _bounded_score(_quality_value(quality, "coherence_score")),
+        "timeline": 55.0 if "timeline" in text else _bounded_score(_quality_value(quality, "coherence_score")),
+        "pacing": _bounded_score(readability.get("readability_score") if isinstance(readability, dict) else None),
+        "opening_ending": 55.0 if any(token in text for token in ("opening", "ending", "开头", "结尾")) else None,
+        "style": _bounded_score(_quality_value(quality, "ai_score")),
+        "publish_compliance": {
+            "PASS": 100.0,
+            "REVIEW": 55.0,
+            "FAIL": 20.0,
+        }.get(publish_status),
+    }
+    summaries = {
+        "timeline": "发现时间线问题" if "timeline" in text else "",
+        "opening_ending": "发现开头或结尾问题" if values["opening_ending"] == 55.0 else "",
+    }
+    return [
+        _dimension(
+            key,
+            values[key],
+            issues,
+            summary=summaries.get(key, ""),
+            suggestion="请结合问题列表复核该维度" if values[key] is None else "",
+        )
+        for key in DIMENSIONS
+    ]
+
+
+def _overall_score(quality: Any) -> float | None:
+    return _bounded_score(_quality_value(quality, "overall_score"))
+
+
+def _report_payload(
+    *,
+    report_id: str,
+    novel_id: str,
+    chapter_id: str | None,
+    chapter_number: int,
+    artifact_id: str | None,
+    overall_score: float | None,
+    dimensions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "report_id": report_id,
+        "novel_id": novel_id,
+        "chapter_id": chapter_id,
+        "chapter_number": int(chapter_number),
+        "artifact_id": artifact_id,
+        "overall_score": overall_score,
+        "status": "unknown" if overall_score is None else "complete",
+        "source": "chapter_quality",
+        "issue_count": sum(int(item.get("issue_count") or 0) for item in dimensions),
+        "dimensions": dimensions,
+    }
+
+
+def save_quality_report(
+    *,
+    novel_id: str,
+    chapter_id: str | None,
+    chapter_number: int,
+    artifact_id: str | None,
+    quality: Any,
+    chapter_data: dict[str, Any],
+) -> dict[str, Any]:
+    dimensions = build_quality_dimensions(quality, chapter_data)
+    report_id = f"quality_{uuid4().hex}"
+    payload = _report_payload(
+        report_id=report_id,
+        novel_id=novel_id,
+        chapter_id=chapter_id,
+        chapter_number=chapter_number,
+        artifact_id=artifact_id,
+        overall_score=_overall_score(quality),
+        dimensions=dimensions,
+    )
+    now = datetime.now(timezone.utc).isoformat()
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if artifact_id:
+            artifact = conn.execute(
+                "SELECT id, novel_id, chapter_number FROM chapter_artifacts WHERE id = ?",
+                (artifact_id,),
+            ).fetchone()
+            if artifact is None:
+                raise LookupError("artifact not found")
+            if artifact["novel_id"] != novel_id or int(artifact["chapter_number"]) != int(chapter_number):
+                raise ValueError("quality report artifact does not match chapter")
+        conn.execute(
+            """INSERT INTO chapter_quality_reports
+               (id, novel_id, chapter_id, chapter_number, artifact_id, overall_score,
+                status, source, issue_count, report_json, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                report_id,
+                novel_id,
+                chapter_id,
+                int(chapter_number),
+                artifact_id,
+                payload["overall_score"],
+                payload["status"],
+                payload["source"],
+                payload["issue_count"],
+                json.dumps(payload, ensure_ascii=False),
+                now,
+                now,
+            ),
+        )
+        for dimension in dimensions:
+            conn.execute(
+                """INSERT INTO chapter_quality_dimensions
+                   (id, report_id, dimension_key, score, status, issue_count,
+                    summary, evidence_json, suggestion, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    f"quality_dim_{uuid4().hex}",
+                    report_id,
+                    dimension["dimension_key"],
+                    dimension["score"],
+                    dimension["status"],
+                    dimension["issue_count"],
+                    dimension["summary"],
+                    json.dumps({"issue_count": dimension["issue_count"]}, ensure_ascii=False),
+                    dimension["suggestion"],
+                    now,
+                ),
+            )
+        if artifact_id:
+            row = conn.execute(
+                "SELECT source_refs_json FROM chapter_artifacts WHERE id = ?",
+                (artifact_id,),
+            ).fetchone()
+            source_refs = json.loads(row["source_refs_json"] or "{}") if row else {}
+            source_refs["quality_report"] = payload
+            conn.execute(
+                "UPDATE chapter_artifacts SET source_refs_json = ? WHERE id = ?",
+                (json.dumps(source_refs, ensure_ascii=False), artifact_id),
+            )
+        conn.commit()
+    except sqlite3.OperationalError as exc:
+        conn.rollback()
+        if "no such table" not in str(exc):
+            raise
+        return {
+            "report_id": report_id,
+            "artifact_id": artifact_id,
+            "overall_score": payload["overall_score"],
+            "status": payload["status"],
+            "issue_count": payload["issue_count"],
+            "dimensions": dimensions,
+            "content_included": False,
+            "persisted": False,
+        }
+    except Exception:
+        conn.rollback()
+        raise
+    return {
+        "report_id": report_id,
+        "artifact_id": artifact_id,
+        "overall_score": payload["overall_score"],
+        "status": payload["status"],
+        "issue_count": payload["issue_count"],
+        "dimensions": dimensions,
+        "content_included": False,
+        "persisted": True,
+    }
+
+
+def get_latest_quality_report(novel_id: str, chapter_number: int) -> dict[str, Any] | None:
+    row = fetch_one(
+        """SELECT report_json
+           FROM chapter_quality_reports
+           WHERE novel_id = ? AND chapter_number = ?
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1""",
+        (novel_id, int(chapter_number)),
+    )
+    if row:
+        try:
+            return json.loads(row["report_json"] or "{}")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return None
+    artifact = fetch_one(
+        """SELECT source_refs_json
+           FROM chapter_artifacts
+           WHERE novel_id = ? AND chapter_number = ?
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1""",
+        (novel_id, int(chapter_number)),
+    )
+    if not artifact:
+        return None
+    try:
+        return json.loads(artifact["source_refs_json"] or "{}").get("quality_report")
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None

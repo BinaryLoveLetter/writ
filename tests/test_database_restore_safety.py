@@ -373,8 +373,8 @@ def test_early_backup_restores_missing_tables_and_fields_in_a_copy(isolated_data
 
     assert result["success"] is True
     assert result["compatibility"]["source_version"] == 6
-    assert result["compatibility"]["current_version"] == 30
-    assert result["compatibility"]["applied_migrations"] == list(range(7, 31))
+    assert result["compatibility"]["current_version"] == 31
+    assert result["compatibility"]["applied_migrations"] == list(range(7, 32))
     assert db.fetch_all("SELECT planned_goal FROM chapter_result_contracts") == []
     assert db.fetch_all("SELECT status FROM longform_runs") == []
     assert _title(db.DB_PATH) == "来源中的小说"

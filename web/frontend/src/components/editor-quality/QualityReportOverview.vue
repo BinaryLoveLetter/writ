@@ -7,7 +7,7 @@
         class="dimension-item"
       >
         <span>{{ dimensionLabel(dim.dimension_key) }}</span
-        ><strong>{{ dim.score }}</strong>
+        ><strong>{{ dim.score ?? "未知" }}</strong>
       </div>
     </div>
     <div class="quality-scores">
@@ -16,40 +16,48 @@
         <div class="score-bar">
           <div
             class="score-fill"
-            :style="{ width: qualityReport.ai_score + '%' }"
+            :style="{ width: scoreWidth(qualityReport.ai_score) }"
           ></div>
         </div>
-        <span class="score-value">{{ qualityReport.ai_score }}/100</span>
+        <span class="score-value"
+          >{{ qualityReport.ai_score ?? "未知" }}/100</span
+        >
       </div>
       <div class="score-item">
         <span class="score-label">连贯性</span>
         <div class="score-bar">
           <div
             class="score-fill"
-            :style="{ width: qualityReport.coherence_score + '%' }"
+            :style="{ width: scoreWidth(qualityReport.coherence_score) }"
           ></div>
         </div>
-        <span class="score-value">{{ qualityReport.coherence_score }}</span>
+        <span class="score-value">{{
+          qualityReport.coherence_score ?? "未知"
+        }}</span>
       </div>
       <div class="score-item">
         <span class="score-label">一致性</span>
         <div class="score-bar">
           <div
             class="score-fill"
-            :style="{ width: qualityReport.consistency_score + '%' }"
+            :style="{ width: scoreWidth(qualityReport.consistency_score) }"
           ></div>
         </div>
-        <span class="score-value">{{ qualityReport.consistency_score }}</span>
+        <span class="score-value">{{
+          qualityReport.consistency_score ?? "未知"
+        }}</span>
       </div>
       <div class="score-item">
         <span class="score-label">综合</span>
         <div class="score-bar">
           <div
             class="score-fill overall"
-            :style="{ width: qualityReport.overall_score + '%' }"
+            :style="{ width: scoreWidth(qualityReport.overall_score) }"
           ></div>
         </div>
-        <span class="score-value">{{ qualityReport.overall_score }}</span>
+        <span class="score-value">{{
+          qualityReport.overall_score ?? "未知"
+        }}</span>
       </div>
       <p class="score-help">
         自然度为 0–100 分，越高越自然，不是 AI 生成概率。
@@ -116,6 +124,10 @@
 </template>
 
 <script setup>
+function scoreWidth(score) {
+  return `${Math.max(0, Math.min(100, Number(score) || 0))}%`;
+}
+
 function dimensionLabel(key) {
   return (
     {

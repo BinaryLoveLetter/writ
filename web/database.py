@@ -1006,12 +1006,67 @@ def _validate_v30_migration(cursor) -> None:
     _require_no_foreign_key_violations(cursor, "chapter_revision_batch_items")
 
 
+def _validate_v31_migration(cursor) -> None:
+    _require_schema_items(
+        cursor,
+        table_name="chapter_quality_reports",
+        columns={
+            "id": ("TEXT", False, None, 1),
+            "novel_id": ("TEXT", True, None, 0),
+            "chapter_id": ("TEXT", False, None, 0),
+            "chapter_number": ("INTEGER", True, None, 0),
+            "artifact_id": ("TEXT", False, None, 0),
+            "overall_score": ("REAL", False, None, 0),
+            "status": ("TEXT", False, "'unknown'", 0),
+            "source": ("TEXT", False, "'chapter_quality'", 0),
+            "issue_count": ("INTEGER", False, "0", 0),
+            "report_json": ("TEXT", False, "'{}'", 0),
+            "created_at": ("TEXT", False, "CURRENT_TIMESTAMP", 0),
+            "updated_at": ("TEXT", False, "CURRENT_TIMESTAMP", 0),
+        },
+        indexes={
+            "idx_chapter_quality_reports_novel_chapter": (("novel_id", "chapter_number", "created_at"), False, False),
+            "idx_chapter_quality_reports_artifact": (("artifact_id", "created_at"), False, False),
+        },
+        foreign_keys={
+            ("novel_id", "novels", "id", "NO ACTION", "CASCADE", "NONE"),
+            ("chapter_id", "chapters", "id", "NO ACTION", "SET NULL", "NONE"),
+            ("artifact_id", "chapter_artifacts", "id", "NO ACTION", "SET NULL", "NONE"),
+        },
+    )
+    _require_schema_items(
+        cursor,
+        table_name="chapter_quality_dimensions",
+        columns={
+            "id": ("TEXT", False, None, 1),
+            "report_id": ("TEXT", True, None, 0),
+            "dimension_key": ("TEXT", True, None, 0),
+            "score": ("REAL", False, None, 0),
+            "status": ("TEXT", True, "'unknown'", 0),
+            "issue_count": ("INTEGER", False, "0", 0),
+            "summary": ("TEXT", False, "''", 0),
+            "evidence_json": ("TEXT", False, "'{}'", 0),
+            "suggestion": ("TEXT", False, "''", 0),
+            "created_at": ("TEXT", False, "CURRENT_TIMESTAMP", 0),
+        },
+        indexes={
+            "idx_chapter_quality_dimensions_report": (("report_id", "dimension_key"), False, False),
+        },
+        foreign_keys={
+            ("report_id", "chapter_quality_reports", "id", "NO ACTION", "CASCADE", "NONE"),
+        },
+    )
+    _require_no_foreign_key_violations(cursor, "chapter_quality_reports")
+    _require_no_foreign_key_violations(cursor, "chapter_quality_dimensions")
+
+
 _STRICT_MIGRATION_VALIDATORS = {
     26: _validate_v26_migration,
     27: _validate_v27_migration,
     28: _validate_v28_migration,
     29: _validate_v29_migration,
     30: _validate_v30_migration,
+    31: _validate_v31_migration,
 }
 
 
@@ -1670,6 +1725,43 @@ def _migrate_db(conn: sqlite3.Connection | None = None, *, strict: bool = False)
                 "ALTER TABLE chapter_revision_batch_items ADD COLUMN expected_content_version TEXT DEFAULT ''",
                 "ALTER TABLE chapter_revision_batch_items ADD COLUMN undo_group_id TEXT DEFAULT ''",
                 "ALTER TABLE chapter_revision_batch_items ADD COLUMN apply_error TEXT DEFAULT ''",
+            ]),
+            # 迁移 31：将质量维度和问题绑定到具体 Artifact。
+            (31, "chapter_quality_reports", [
+                """CREATE TABLE IF NOT EXISTS chapter_quality_reports (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    chapter_id TEXT,
+                    chapter_number INTEGER NOT NULL,
+                    artifact_id TEXT,
+                    overall_score REAL,
+                    status TEXT DEFAULT 'unknown',
+                    source TEXT DEFAULT 'chapter_quality',
+                    issue_count INTEGER DEFAULT 0,
+                    report_json TEXT DEFAULT '{}',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL,
+                    FOREIGN KEY (artifact_id) REFERENCES chapter_artifacts(id) ON DELETE SET NULL
+                )""",
+                """CREATE TABLE IF NOT EXISTS chapter_quality_dimensions (
+                    id TEXT PRIMARY KEY,
+                    report_id TEXT NOT NULL,
+                    dimension_key TEXT NOT NULL,
+                    score REAL,
+                    status TEXT NOT NULL DEFAULT 'unknown',
+                    issue_count INTEGER DEFAULT 0,
+                    summary TEXT DEFAULT '',
+                    evidence_json TEXT DEFAULT '{}',
+                    suggestion TEXT DEFAULT '',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (report_id) REFERENCES chapter_quality_reports(id) ON DELETE CASCADE,
+                    UNIQUE(report_id, dimension_key)
+                )""",
+                "CREATE INDEX IF NOT EXISTS idx_chapter_quality_reports_novel_chapter ON chapter_quality_reports(novel_id, chapter_number, created_at)",
+                "CREATE INDEX IF NOT EXISTS idx_chapter_quality_reports_artifact ON chapter_quality_reports(artifact_id, created_at)",
+                "CREATE INDEX IF NOT EXISTS idx_chapter_quality_dimensions_report ON chapter_quality_dimensions(report_id, dimension_key)",
             ]),
         ]
         for version, name, sqls in migrations:
