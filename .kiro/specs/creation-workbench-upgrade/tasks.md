@@ -32,7 +32,7 @@
   - [x] 3.1 在 `chapter_engine` 各阶段创建 Artifact
     - prepare_context、generate、postprocess 分别写入对应 Artifact
     - _Requirements: 2.1, 2.2_
-  - [ ] 3.2 将检查报告绑定到 candidate Artifact
+  - [x] 3.2 将检查报告绑定到 candidate Artifact
     - 规则、质量、完整性、成稿契约共用 artifact_id
     - _Requirements: 2.3_
   - [x] 3.3 在 `save_chapter_content_async` 同事务写入 Manuscript Artifact
@@ -100,6 +100,6 @@
   - [x] 6.3 运行后端、前端、构建和依赖安全检查
     - 保持 Python、npm、lint、build、pip-audit、npm audit 全绿
     - _Requirements: 1-4_
-  - [ ] 6.4 编写中文使用说明和迁移说明
+  - [x] 6.4 编写中文使用说明和迁移说明
     - 说明新手模式、证据链、质量维度、Diff 和撤销
     - _Requirements: 1.1, 2.6, 3.2, 4.3_
