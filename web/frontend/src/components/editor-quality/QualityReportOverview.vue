@@ -1,5 +1,15 @@
 <template>
   <div>
+    <div v-if="qualityReport.dimensions?.length" class="dimension-grid">
+      <div
+        v-for="dim in qualityReport.dimensions"
+        :key="dim.dimension_key"
+        class="dimension-item"
+      >
+        <span>{{ dimensionLabel(dim.dimension_key) }}</span
+        ><strong>{{ dim.score }}</strong>
+      </div>
+    </div>
     <div class="quality-scores">
       <div class="score-item">
         <span class="score-label">自然度</span>
@@ -106,6 +116,20 @@
 </template>
 
 <script setup>
+function dimensionLabel(key) {
+  return (
+    {
+      logic: "逻辑",
+      character: "人物",
+      continuity: "连续性",
+      timeline: "时间线",
+      pacing: "节奏",
+      opening_ending: "开头结尾",
+      style: "文风",
+      publish_compliance: "发布规范",
+    }[key] || key
+  );
+}
 defineProps({
   qualityReport: {
     type: Object,
@@ -115,6 +139,20 @@ defineProps({
 </script>
 
 <style scoped>
+.dimension-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.dimension-item {
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 9px;
+  border: 1px solid var(--border-color, #333);
+  border-radius: 4px;
+  font-size: 12px;
+}
 .quality-scores {
   margin-bottom: 12px;
 }

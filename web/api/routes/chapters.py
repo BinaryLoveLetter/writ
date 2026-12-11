@@ -594,6 +594,7 @@ async def list_chapter_artifacts_route(
 async def get_chapter_evidence_chain(chapter_id: str) -> Dict[str, Any]:
     """查看计划、候选稿、审核稿和正式正文的证据链。"""
     from web.api.services.artifact_store import build_evidence_chain
+    from web.api.services.quality_report_store import get_latest_quality_report
 
     chapter = await async_fetch_one(
         "SELECT novel_id, chapter_number FROM chapters WHERE id = ?",
@@ -603,7 +604,7 @@ async def get_chapter_evidence_chain(chapter_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail="章节不存在")
     return {
         "success": True,
-        "data": build_evidence_chain(chapter["novel_id"], chapter["chapter_number"]),
+        "data": {**build_evidence_chain(chapter["novel_id"], chapter["chapter_number"]), "quality_report": get_latest_quality_report(chapter["novel_id"], chapter["chapter_number"])},
     }
 
 

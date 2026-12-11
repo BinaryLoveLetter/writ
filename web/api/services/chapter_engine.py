@@ -251,6 +251,8 @@ class ChapterGenerationEngine:
                     else:
                         tracker.phase_complete("quality_check")
 
+                    from web.api.services.quality_report_store import save_quality_report
+                    save_quality_report(novel_id=novel_id, chapter_id=None, chapter_number=chapter_number, artifact_id=artifact_chain.get("candidate"), quality=quality, chapter_data=chapter_data)
                     if should_retry:
                         score_label = f"{quality.overall_score:.1f}" if quality else "N/A"
                         tracker.set_retry(retry + 1, f"质量不达标(评分{score_label})")
