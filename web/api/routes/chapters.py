@@ -608,8 +608,18 @@ async def get_chapter_evidence_chain(chapter_id: str) -> Dict[str, Any]:
     }
 
 
+class RevisionPreviewRequest(BaseModel):
+    items: list[dict]
+
 class ChapterReorder(BaseModel):
     orders: list
+
+
+@router.post("/revision-batches/preview")
+def preview_revision_batch(request: RevisionPreviewRequest) -> Dict[str, Any]:
+    """生成批量修订预览，不修改正式正文。"""
+    from web.api.services.revision_diff import preview_revisions
+    return {"success": True, "data": preview_revisions(request.items)}
 
 
 @router.put("/reorder")
