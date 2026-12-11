@@ -611,6 +611,10 @@ async def get_chapter_evidence_chain(chapter_id: str) -> Dict[str, Any]:
 class RevisionPreviewRequest(BaseModel):
     items: list[dict]
 
+class RevisionApplyRequest(BaseModel):
+    items: list[dict]
+    confirm_apply: bool = False
+
 class ChapterReorder(BaseModel):
     orders: list
 
@@ -621,6 +625,11 @@ def preview_revision_batch(request: RevisionPreviewRequest) -> Dict[str, Any]:
     from web.api.services.revision_diff import preview_revisions
     return {"success": True, "data": preview_revisions(request.items)}
 
+
+@router.post("/revision-batches/apply-plan")
+def build_revision_apply_plan(request: RevisionApplyRequest) -> Dict[str, Any]:
+    from web.api.services.revision_diff import build_apply_plan, preview_revisions
+    return {"success": True, "data": build_apply_plan(preview_revisions(request.items), confirm_apply=request.confirm_apply)}
 
 @router.put("/reorder")
 def reorder_chapters(data: ChapterReorder) -> Dict[str, Any]:
