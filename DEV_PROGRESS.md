@@ -2406,3 +2406,11 @@
 - 前端：质量面板支持未知维度、显式复检和问题到修订草稿的跳转。
 - 验证：后端全量 794 passed，1 deselected；前端全量 381 files、569 tests passed；lint 和 Vite build 通过。
 - 下一步：运行创建小说 → 生成候选 → 质量复检 → 保存 → 证据链 → 批量修订 → Diff → 撤销的全链路 E2E。
+
+
+## 2026-12-11：创作工作台全链路 E2E
+
+- 新增 `tests/test_creation_workbench_e2e.py`，通过 FastAPI TestClient 在隔离 SQLite 中跑通创建小说、章节创建、创作向导、生成计划/候选/审核稿、保存 manuscript、质量复检、证据链、批量修订预览、确认应用、单章撤销和整批撤销。
+- LLM 仅使用测试替身，不调用付费模型；同时验证质量复检的 `confirm_llm` 保护和结果脱敏。
+- 验证：E2E 1 passed；后端全量 795 passed，1 deselected。
+- 下一步：将 E2E 纳入 CI 定期执行，并补充浏览器级交互冒烟。
