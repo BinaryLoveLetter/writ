@@ -608,6 +608,11 @@ async def get_chapter_evidence_chain(chapter_id: str) -> Dict[str, Any]:
     }
 
 
+class QualityRecheckRequest(BaseModel):
+    artifact_id: Optional[str] = None
+    confirm_llm: bool = False
+
+
 class RevisionPreviewRequest(BaseModel):
     items: list[dict]
 
@@ -632,6 +637,34 @@ class RevisionUndoRequest(BaseModel):
 
 class ChapterReorder(BaseModel):
     orders: list
+
+
+@router.post("/detail/{chapter_id}/quality-recheck")
+async def quality_recheck_route(
+    chapter_id: str,
+    request: QualityRecheckRequest,
+) -> Dict[str, Any]:
+    """对指定章节或 Artifact 执行显式 LLM 质量复检。"""
+    from web.api.services.quality_recheck import run_quality_recheck
+
+    chapter = await async_fetch_one(
+        "SELECT novel_id, chapter_number FROM chapters WHERE id = ?",
+        (chapter_id,),
+    )
+    if not chapter:
+        raise HTTPException(status_code=404, detail="chapter not found")
+    try:
+        result = await run_quality_recheck(
+            novel_id=chapter["novel_id"],
+            chapter_number=int(chapter["chapter_number"]),
+            artifact_id=request.artifact_id,
+            confirm_llm=request.confirm_llm,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"success": True, "data": result}
 
 
 @router.post("/revision-batches/preview")

@@ -14,6 +14,8 @@
       <QualityReportOverview
         v-if="qualityReport"
         :quality-report="qualityReport"
+        @recheck-quality="$emit('recheck-quality')"
+        @request-revision="$emit('request-revision', $event)"
       />
 
       <QualityDetectionPanel
@@ -65,6 +67,8 @@ defineEmits([
   "load-cost-report",
   "generate-checklist",
   "check-checklist",
+  "recheck-quality",
+  "request-revision",
 ]);
 </script>
 

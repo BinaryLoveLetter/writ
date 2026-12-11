@@ -20,14 +20,14 @@ DIMENSIONS = (
 )
 
 _DIMENSION_ALIASES = {
-    "logic": ("logic", "factual", "plot"),
-    "character": ("character", "consistency"),
-    "continuity": ("continuity", "coherence"),
-    "timeline": ("timeline", "time"),
-    "pacing": ("pacing", "readability"),
-    "opening_ending": ("opening", "ending", "hook"),
-    "style": ("style", "ai"),
-    "publish_compliance": ("publish", "compliance", "qidian"),
+    "logic": ("logic", "factual", "plot", "逻辑"),
+    "character": ("character", "consistency", "人物", "角色"),
+    "continuity": ("continuity", "coherence", "连续性", "连贯"),
+    "timeline": ("timeline", "time", "时间线"),
+    "pacing": ("pacing", "readability", "节奏"),
+    "opening_ending": ("opening", "ending", "hook", "开头", "结尾"),
+    "style": ("style", "ai", "文风"),
+    "publish_compliance": ("publish", "compliance", "qidian", "发布规范"),
 }
 
 
@@ -81,9 +81,11 @@ def _dimension(
     suggestion: str = "",
 ) -> dict[str, Any]:
     issue_count = _issue_count(issues, key)
-    if score is None:
+    if issue_count:
+        status = "warning"
+    elif score is None:
         status = "unknown"
-    elif score < 70 or issue_count:
+    elif score < 70:
         status = "warning"
     else:
         status = "pass"

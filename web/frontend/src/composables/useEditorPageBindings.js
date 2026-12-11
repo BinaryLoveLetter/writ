@@ -128,6 +128,8 @@ export function useEditorPageBindings(context) {
     "load-cost-report": context.loadCostReport,
     "load-foreshadows": context.loadForeshadows,
     "load-quality-report": context.loadQualityReport,
+    "recheck-quality": context.qualityRecheck,
+    "request-revision": context.requestRevisionFromQuality,
     "load-reader-sim": context.loadReaderSim,
     "load-tkg-data": context.loadTKGData,
     "refresh-tkg": context.loadTKGData,

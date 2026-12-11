@@ -129,6 +129,8 @@
       @reload-references="$emit('reload-references')"
       @apply-ai-result="$emit('apply-ai-result')"
       @replace-ai-result="$emit('replace-ai-result')"
+      @recheck-quality="$emit('recheck-quality')"
+      @request-revision="$emit('request-revision', $event)"
     />
   </div>
 </template>
@@ -261,6 +263,8 @@ defineEmits([
   "update:director-input",
   "update:director-type",
   "update:outline-text",
+  "recheck-quality",
+  "request-revision",
 ]);
 </script>
 

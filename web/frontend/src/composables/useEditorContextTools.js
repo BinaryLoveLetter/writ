@@ -73,6 +73,27 @@ export function useEditorContextTools({ novelId, currentChapter }) {
     }
   }
 
+  async function qualityRecheck() {
+    if (!currentChapter.value?.id) return;
+    qualityLoading.value = true;
+    try {
+      const res = await axios.post(
+        `/chapters/detail/${currentChapter.value.id}/quality-recheck`,
+        { confirm_llm: true },
+      );
+      const data = res.data?.data || {};
+      qualityReport.value = {
+        ...data,
+        dimensions: data.quality_dimensions || [],
+      };
+      showToast("质量复检完成，报告已绑定到版本证据", "success");
+    } catch {
+      showToast("质量复检失败", "warning");
+    } finally {
+      qualityLoading.value = false;
+    }
+  }
+
   function toggleContextSection(key) {
     expandedSections.value[key] = !expandedSections.value[key];
   }
@@ -85,6 +106,7 @@ export function useEditorContextTools({ novelId, currentChapter }) {
     qualityLoading,
     loadContextPreview,
     loadQualityReport,
+    qualityRecheck,
     toggleContextSection,
   };
 }

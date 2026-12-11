@@ -202,6 +202,36 @@ export function useEditorAiActions({
     }
   }
 
+  async function requestRevisionFromQuality(target = {}) {
+    if (aiLoading.value || aiApplying.value) return;
+    const requestContext = editorContext.capture();
+    const chapterNumber = Number(
+      target.chapter_number || requestContext.chapterNumber || 0,
+    );
+    if (!requestContext.novelId || !chapterNumber) return;
+    aiLoading.value = true;
+    try {
+      const res = await axios.post(
+        `/chapters/self-check-queue/${requestContext.novelId}/revision-draft`,
+        {
+          chapter_number: chapterNumber,
+          confirm_llm: true,
+        },
+      );
+      const data = res.data?.data || {};
+      if (
+        !publishResult(data.draft_content || "", requestContext, "质量修订草稿")
+      ) {
+        return;
+      }
+      showToast("质量修订草稿已生成，尚未覆盖正文", "success");
+    } catch {
+      showToast("质量修订草稿生成失败，请先完成低分自检", "warning");
+    } finally {
+      aiLoading.value = false;
+    }
+  }
+
   async function directorExpand() {
     if (aiLoading.value || aiApplying.value) return;
     if (!directorInput.value.trim()) return;
@@ -421,6 +451,7 @@ export function useEditorAiActions({
     suggestContinuation,
     checkConsistency,
     directorExpand,
+    requestRevisionFromQuality,
     insertDirectorResult,
     summarizeText,
     expandSelection,

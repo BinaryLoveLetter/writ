@@ -2395,3 +2395,14 @@
 - 兼容性：旧单测没有初始化质量表时，质量报告返回内存摘要 `persisted=false`，不吞掉真实数据库异常。
 - 限制：显式 `confirm_llm=true` 质量复检 API、问题跳转/修订入口和完整 E2E 仍待后续收口。
 - 下一步：增加显式质量复检接口，并把质量问题映射到批量修订入口。
+
+
+## 2026-12-11：M189 显式质量复检与修订入口
+
+- API：新增 `POST /api/chapters/detail/{chapter_id}/quality-recheck`，只有 `confirm_llm=true` 才调用现有自检 LLM 服务。
+- 证据绑定：复检优先检查指定 Artifact，未指定时回退到最新 manuscript/reviewed/candidate；报告继续绑定到该 Artifact。
+- 安全：接口只返回评分、维度、计数和修订目标，不返回正文、原始 LLM 结果或 prompt。
+- 修订入口：质量面板新增“AI 质量复检”和“发起修订草稿”，修订动作复用现有低分章节 revision-draft 接口，生成草稿但不覆盖正文。
+- 前端：质量面板支持未知维度、显式复检和问题到修订草稿的跳转。
+- 验证：后端全量 794 passed，1 deselected；前端全量 381 files、569 tests passed；lint 和 Vite build 通过。
+- 下一步：运行创建小说 → 生成候选 → 质量复检 → 保存 → 证据链 → 批量修订 → Diff → 撤销的全链路 E2E。

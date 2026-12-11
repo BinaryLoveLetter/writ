@@ -58,10 +58,10 @@
   - [x] 4.3 将维度结果写入 `chapter_quality_reports`
     - 保存问题代码、严重程度、证据摘要和建议
     - _Requirements: 3.2_
-  - [ ] 4.4 实现质量报告查询和显式 LLM 检查接口
+  - [x] 4.4 实现质量报告查询和显式 LLM 检查接口
     - `confirm_llm=true` 才允许调用模型
     - _Requirements: 3.1, 3.2_
-  - [ ] 4.5 改造 `QualityReportOverview`
+  - [x] 4.5 改造 `QualityReportOverview`
     - 增加维度栅格、问题列表和修订入口
     - _Requirements: 3.2, 3.5_
   - [x] 4.6 编写质量维度测试

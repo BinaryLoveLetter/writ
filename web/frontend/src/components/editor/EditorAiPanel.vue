@@ -84,6 +84,8 @@
       @load-cost-report="$emit('load-cost-report')"
       @generate-checklist="$emit('generate-checklist')"
       @check-checklist="$emit('check-checklist')"
+      @recheck-quality="$emit('recheck-quality')"
+      @request-revision="$emit('request-revision', $event)"
     />
 
     <EditorReaderPanel
@@ -256,6 +258,8 @@ const emit = defineEmits([
   "reload-references",
   "apply-ai-result",
   "replace-ai-result",
+  "recheck-quality",
+  "request-revision",
 ]);
 
 const tabs = [

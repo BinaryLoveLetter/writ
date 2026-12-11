@@ -64,6 +64,26 @@
       </p>
     </div>
 
+    <div class="quality-actions">
+      <button
+        type="button"
+        class="btn-gothic btn-small"
+        data-testid="quality-recheck"
+        @click="$emit('recheck-quality')"
+      >
+        AI 质量复检
+      </button>
+      <button
+        v-if="canRequestRevision"
+        type="button"
+        class="btn-gothic btn-small btn-primary"
+        data-testid="quality-request-revision"
+        @click="$emit('request-revision', revisionTarget)"
+      >
+        发起修订草稿
+      </button>
+    </div>
+
     <div v-if="qualityReport.readability" class="readability-section">
       <h4>📊 追读力</h4>
       <div class="readability-score">
@@ -124,6 +144,8 @@
 </template>
 
 <script setup>
+import { computed } from "vue";
+
 function scoreWidth(score) {
   return `${Math.max(0, Math.min(100, Number(score) || 0))}%`;
 }
@@ -142,12 +164,31 @@ function dimensionLabel(key) {
     }[key] || key
   );
 }
-defineProps({
+const props = defineProps({
   qualityReport: {
     type: Object,
     required: true,
   },
 });
+
+defineEmits(["recheck-quality", "request-revision"]);
+
+const revisionTarget = computed(
+  () =>
+    props.qualityReport.revision_target || {
+      chapter_number: props.qualityReport.chapter_number,
+      artifact_id: props.qualityReport.artifact_id,
+      dimension_keys: (props.qualityReport.dimensions || [])
+        .filter((item) => item.status === "warning")
+        .map((item) => item.dimension_key),
+    },
+);
+const canRequestRevision = computed(
+  () =>
+    Boolean(revisionTarget.value.chapter_number) &&
+    (Boolean(props.qualityReport.detailed_issues?.length) ||
+      revisionTarget.value.dimension_keys?.length > 0),
+);
 </script>
 
 <style scoped>
@@ -165,6 +206,12 @@ defineProps({
   border-radius: 4px;
   font-size: 12px;
 }
+.quality-actions {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
 .quality-scores {
   margin-bottom: 12px;
 }

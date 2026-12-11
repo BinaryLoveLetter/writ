@@ -21,4 +21,32 @@ describe("QualityReportOverview", () => {
     expect(wrapper.text()).toContain("82");
     expect(wrapper.html()).toContain("width: 0%");
   });
+
+  it("emits explicit recheck and revision actions", async () => {
+    const wrapper = mount(QualityReportOverview, {
+      props: {
+        qualityReport: {
+          chapter_number: 3,
+          revision_target: {
+            chapter_number: 3,
+            artifact_id: "artifact-1",
+            dimension_keys: ["logic"],
+          },
+          dimensions: [],
+        },
+      },
+    });
+
+    await wrapper.get('[data-testid="quality-recheck"]').trigger("click");
+    await wrapper
+      .get('[data-testid="quality-request-revision"]')
+      .trigger("click");
+
+    expect(wrapper.emitted("recheck-quality")).toHaveLength(1);
+    expect(wrapper.emitted("request-revision")[0][0]).toMatchObject({
+      chapter_number: 3,
+      artifact_id: "artifact-1",
+      dimension_keys: ["logic"],
+    });
+  });
 });
