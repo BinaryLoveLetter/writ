@@ -8,3 +8,8 @@ def build_revision_diff(*, before: str, after: str, quality_before: float|None=N
     added=sum(1 for line in diff if line.startswith("+") and not line.startswith("+++"))
     removed=sum(1 for line in diff if line.startswith("-") and not line.startswith("---"))
     return {"added_words":sum(len(line[1:].split()) for line in diff if line.startswith("+") and not line.startswith("+++")),"removed_words":sum(len(line[1:].split()) for line in diff if line.startswith("-") and not line.startswith("---")),"changed_paragraphs":max(added,removed),"quality_before":quality_before,"quality_after":quality_after,"dimensions":dimensions or [],"diff_lines":diff[:400]}
+def preview_revisions(items: list[dict], *, status: str = "preview_ready") -> dict:
+    rows=[]
+    for item in items:
+        rows.append({"chapter_number":item.get("chapter_number"),"title":item.get("title",""),"status":"preview_ready","diff":build_revision_diff(before=item.get("before_content",""),after=item.get("after_content",""),quality_before=item.get("quality_before"),quality_after=item.get("quality_after"),dimensions=item.get("dimensions"))})
+    return {"status":status,"total_items":len(rows),"items":rows}
