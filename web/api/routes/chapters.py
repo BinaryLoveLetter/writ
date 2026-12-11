@@ -568,6 +568,45 @@ async def get_chapter(chapter_id: str):
     return {"success": True, "data": {**chapter, "content_version": chapter_content_version(chapter)}}
 
 
+@router.get("/detail/{chapter_id}/artifacts")
+async def list_chapter_artifacts_route(
+    chapter_id: str,
+    include_content: bool = False,
+) -> Dict[str, Any]:
+    """查看章节生成 Artifact，默认只返回版本元数据。"""
+    from web.api.services.artifact_store import list_chapter_artifacts
+
+    chapter = await async_fetch_one(
+        "SELECT novel_id, chapter_number FROM chapters WHERE id = ?",
+        (chapter_id,),
+    )
+    if not chapter:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    artifacts = list_chapter_artifacts(
+        chapter["novel_id"],
+        chapter["chapter_number"],
+        include_content=include_content,
+    )
+    return {"success": True, "data": artifacts}
+
+
+@router.get("/detail/{chapter_id}/evidence-chain")
+async def get_chapter_evidence_chain(chapter_id: str) -> Dict[str, Any]:
+    """查看计划、候选稿、审核稿和正式正文的证据链。"""
+    from web.api.services.artifact_store import build_evidence_chain
+
+    chapter = await async_fetch_one(
+        "SELECT novel_id, chapter_number FROM chapters WHERE id = ?",
+        (chapter_id,),
+    )
+    if not chapter:
+        raise HTTPException(status_code=404, detail="章节不存在")
+    return {
+        "success": True,
+        "data": build_evidence_chain(chapter["novel_id"], chapter["chapter_number"]),
+    }
+
+
 class ChapterReorder(BaseModel):
     orders: list
 

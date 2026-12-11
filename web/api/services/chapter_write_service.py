@@ -23,6 +23,10 @@ from web.api.services.chapter_result_contract import (
     save_chapter_result_contract_sync,
 )
 from web.api.services.manuscript_integrity_audit import audit_candidate_chapter_integrity
+from web.api.services.artifact_store import (
+    create_artifact,
+    find_latest_artifact,
+)
 from web.api.services.chapter_edit_store import (
     ChapterVersionConflictError,
     apply_editor_update,
@@ -191,6 +195,48 @@ def ensure_chapter_contract_sync(
     return report
 
 
+def _create_manuscript_artifact(
+    *,
+    novel_id: str,
+    chapter_id: str,
+    chapter_number: int,
+    title: str,
+    content: str,
+    artifact_parent_id: str | None = None,
+    source_refs: dict[str, Any] | None = None,
+    created_by: str = "chapter_write_service",
+) -> dict[str, Any]:
+    parent = None
+    parent_relation = "saved_as"
+    if artifact_parent_id:
+        from web.api.services.artifact_store import get_artifact
+
+        parent = get_artifact(artifact_parent_id)
+    else:
+        for artifact_type in ("reviewed_candidate", "revision_candidate", "candidate", "manuscript"):
+            parent = find_latest_artifact(novel_id, chapter_number, artifact_type)
+            if parent:
+                break
+    if parent and parent.get("artifact_type") == "manuscript":
+        parent_relation = "revised_from"
+
+    artifact = create_artifact(
+        novel_id=novel_id,
+        chapter_id=chapter_id,
+        chapter_number=chapter_number,
+        artifact_type="manuscript",
+        content=content,
+        parent_artifact_id=parent.get("id") if parent else None,
+        parent_relation=parent_relation,
+        source_refs={"title": title, **(source_refs or {})},
+        prompt_version="chapter_write_v1",
+        created_by=created_by,
+        status="applied",
+    )
+    artifact.pop("content", None)
+    return artifact
+
+
 async def save_chapter_content_async(
     *,
     novel_id: str,
@@ -201,6 +247,8 @@ async def save_chapter_content_async(
     allow_integrity_override: bool = False,
     allow_contract_override: bool = False,
     index_narrative: bool = True,
+    artifact_parent_id: str | None = None,
+    artifact_source_refs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     report = await ensure_chapter_integrity_async(
         novel_id,
@@ -246,6 +294,15 @@ async def save_chapter_content_async(
         title=title,
         content=content,
     )
+    manuscript_artifact = _create_manuscript_artifact(
+        novel_id=novel_id,
+        chapter_id=chapter_id,
+        chapter_number=chapter_number,
+        title=title,
+        content=content,
+        artifact_parent_id=artifact_parent_id,
+        source_refs=artifact_source_refs,
+    )
 
     if index_narrative:
         _index_narrative_sidecar(novel_id, chapter_number, content)
@@ -257,6 +314,7 @@ async def save_chapter_content_async(
         "manuscript_integrity": report,
         "chapter_result_contract": result_contract,
         "chapter_contract_gate": contract_report,
+        "manuscript_artifact": manuscript_artifact,
     }
 
 
@@ -270,6 +328,8 @@ def save_chapter_content_sync(
     allow_integrity_override: bool = False,
     allow_contract_override: bool = False,
     index_narrative: bool = True,
+    artifact_parent_id: str | None = None,
+    artifact_source_refs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     report = ensure_chapter_integrity_sync(
         novel_id,
@@ -315,6 +375,15 @@ def save_chapter_content_sync(
         title=title,
         content=content,
     )
+    manuscript_artifact = _create_manuscript_artifact(
+        novel_id=novel_id,
+        chapter_id=chapter_id,
+        chapter_number=chapter_number,
+        title=title,
+        content=content,
+        artifact_parent_id=artifact_parent_id,
+        source_refs=artifact_source_refs,
+    )
 
     if index_narrative:
         _index_narrative_sidecar(novel_id, chapter_number, content)
@@ -326,6 +395,7 @@ def save_chapter_content_sync(
         "manuscript_integrity": report,
         "chapter_result_contract": result_contract,
         "chapter_contract_gate": contract_report,
+        "manuscript_artifact": manuscript_artifact,
     }
 
 
@@ -374,6 +444,15 @@ async def update_chapter_by_id_async(
         word_count=next_word_count,
         expected_content_version=loaded_version,
     )
+    manuscript_artifact = _create_manuscript_artifact(
+        novel_id=chapter["novel_id"],
+        chapter_id=chapter_id,
+        chapter_number=int(chapter.get("chapter_number") or 0),
+        title=next_title,
+        content=next_content,
+        source_refs={"expected_content_version": loaded_version},
+        created_by="editor_update",
+    )
 
     post_save_warning = None
     try:
@@ -401,6 +480,7 @@ async def update_chapter_by_id_async(
         "manuscript_integrity": report,
         "chapter_result_contract": result_contract,
         "chapter_contract_gate": contract_report,
+        "manuscript_artifact": manuscript_artifact,
     }
 
 

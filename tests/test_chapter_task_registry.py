@@ -303,6 +303,13 @@ async def test_phase_quality_check_returns_agent_revised_chapter_data():
 
 async def test_generate_single_chapter_preserves_initial_retry_feedback(monkeypatch):
     engine = _make_engine_for_phase_tests()
+    from web.api.services import chapter_engine
+
+    monkeypatch.setattr(
+        chapter_engine,
+        "create_artifact",
+        lambda **kwargs: {"id": f"artifact-{kwargs['artifact_type']}", **kwargs},
+    )
     seen = {}
 
     engine._make_task_id = lambda novel_id, chapter_number: "task-1"
@@ -348,8 +355,15 @@ async def test_generate_single_chapter_preserves_initial_retry_feedback(monkeypa
     assert seen == {"feedback": "carry this feedback", "retry": 1}
 
 
-async def test_generate_single_chapter_quality_retry_does_not_break_lifecycle():
+async def test_generate_single_chapter_quality_retry_does_not_break_lifecycle(monkeypatch):
     engine = _make_engine_for_phase_tests()
+    from web.api.services import chapter_engine
+
+    monkeypatch.setattr(
+        chapter_engine,
+        "create_artifact",
+        lambda **kwargs: {"id": f"artifact-{kwargs['artifact_type']}", **kwargs},
+    )
     seen_feedback = []
 
     engine._make_task_id = lambda novel_id, chapter_number: "task-1"

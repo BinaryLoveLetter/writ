@@ -9,6 +9,7 @@
 """
 
 import asyncio
+import json
 import logging
 from typing import Optional, Dict, List
 from datetime import datetime
@@ -44,11 +45,38 @@ from web.api.services.chapter_text_tools import (
 )
 
 from web.api.services.chapter_lifecycle_tracker import ChapterLifecycleTracker
+from web.api.services.artifact_store import create_artifact
 
 logger = logging.getLogger(__name__)
 
 # 自然度规则分采用百分制，越高越自然；低分提示与自动润色使用同一阈值。
 NATURALNESS_POLISH_THRESHOLD = 60.0
+
+
+def _artifact_source_refs(context: Dict) -> Dict:
+    novel = context.get("novel") or {}
+    outline = context.get("outline") or {}
+    return {
+        "reference_mode": novel.get("reference_mode"),
+        "reference_ids": novel.get("reference_ids"),
+        "outline_id": outline.get("id"),
+        "chapter_number": outline.get("chapter_number"),
+        "has_memory_context": bool(context.get("memory_context")),
+    }
+
+
+def _artifact_plan_content(context: Dict, chapter_number: int) -> str:
+    outline = context.get("outline") or {}
+    return json.dumps(
+        {
+            "chapter_number": chapter_number,
+            "title": outline.get("title") or "",
+            "outline": outline.get("outline") or "",
+            "source": "chapter_engine.prepare_context",
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
 
 
 class PublishGateBlockedError(RuntimeError):
@@ -146,6 +174,7 @@ class ChapterGenerationEngine:
         self._lifecycles[task_id] = tracker
         retry = retry_count
         feedback = quality_feedback or ""
+        artifact_chain = {"plan": None, "candidate": None, "reviewed": None, "manuscript": None}
 
         try:
             while retry <= self.config.max_retries:
@@ -164,12 +193,38 @@ class ChapterGenerationEngine:
                         tracker.finalize(False, "上下文获取失败")
                         return None
                     tracker.phase_complete("prepare_context")
+                    plan_artifact = create_artifact(
+                        novel_id=novel_id,
+                        chapter_number=chapter_number,
+                        artifact_type="plan",
+                        content=_artifact_plan_content(context, chapter_number),
+                        source_refs=_artifact_source_refs(context),
+                        prompt_version="chapter_engine_v1",
+                        provider="chapter_engine",
+                        created_by="chapter_engine",
+                        status="approved",
+                    )
+                    artifact_chain["plan"] = plan_artifact["id"]
 
                     tracker.phase_start("generate")
                     chapter_data = await self._phase_generate(
                         context, chapter_number, novel_id, task_id, feedback
                     )
                     tracker.phase_complete("generate")
+                    candidate_artifact = create_artifact(
+                        novel_id=novel_id,
+                        chapter_number=chapter_number,
+                        artifact_type="candidate",
+                        content=chapter_data.get("content", ""),
+                        parent_artifact_id=artifact_chain["plan"],
+                        parent_relation="generated_from",
+                        source_refs=_artifact_source_refs(context),
+                        prompt_version="chapter_engine_v1",
+                        provider="chapter_engine",
+                        created_by="chapter_engine",
+                        status="draft",
+                    )
+                    artifact_chain["candidate"] = candidate_artifact["id"]
 
                     tracker.phase_start("rule_audit")
                     retry_feedback = self._phase_rule_audit(chapter_data, context, task_id, retry)
@@ -208,6 +263,21 @@ class ChapterGenerationEngine:
                         chapter_data, context, task_id, rhythm_type, quality
                     )
                     tracker.phase_complete("postprocess")
+                    reviewed_artifact = create_artifact(
+                        novel_id=novel_id,
+                        chapter_number=chapter_number,
+                        artifact_type="reviewed_candidate",
+                        content=chapter_data.get("content", ""),
+                        parent_artifact_id=artifact_chain["candidate"],
+                        parent_relation="reviewed_by",
+                        source_refs=_artifact_source_refs(context),
+                        prompt_version="chapter_engine_v1",
+                        provider="chapter_engine",
+                        created_by="chapter_engine",
+                        status="approved",
+                    )
+                    artifact_chain["reviewed"] = reviewed_artifact["id"]
+                    chapter_data["_artifact_chain"] = artifact_chain
 
                     tracker.phase_start("save")
                     result = await self._phase_save_and_finalize(
@@ -647,7 +717,12 @@ class ChapterGenerationEngine:
     ) -> Dict:
         self._update_task_phase(task_id, "saving")
 
-        await self._save_chapter(novel_id, chapter_number, chapter_data)
+        saved_result = await self._save_chapter(novel_id, chapter_number, chapter_data)
+        artifact_chain = chapter_data.get("_artifact_chain") or {}
+        if saved_result:
+            artifact_chain["manuscript"] = (
+                saved_result.get("manuscript_artifact") or {}
+            ).get("id")
 
         if self_check_result:
             await self._save_self_check_result(
@@ -674,7 +749,14 @@ class ChapterGenerationEngine:
             "title": chapter_data.get('title', ''),
             "word_count": chapter_data.get('word_count', 0),
             "quality_score": self.quality_results.get(chapter_number),
-            "tokens_used": tokens_used
+            "tokens_used": tokens_used,
+            "evidence_chain": {
+                "plan_artifact_id": artifact_chain.get("plan"),
+                "candidate_artifact_id": artifact_chain.get("candidate"),
+                "reviewed_artifact_id": artifact_chain.get("reviewed"),
+                "manuscript_artifact_id": artifact_chain.get("manuscript"),
+                "error": artifact_chain.get("error"),
+            },
         }
 
         if self_check_result:
@@ -1505,6 +1587,8 @@ class ChapterGenerationEngine:
                 title=chapter_data["title"],
                 content=chapter_data["content"],
                 word_count=chapter_data["word_count"],
+                artifact_parent_id=(chapter_data.get("_artifact_chain") or {}).get("reviewed"),
+                artifact_source_refs={"source": "chapter_engine"},
             )
             if saved_result.get("chapter_result_contract"):
                 chapter_data["chapter_result_contract"] = saved_result["chapter_result_contract"]
@@ -1519,6 +1603,7 @@ class ChapterGenerationEngine:
                 self._extract_character_states(novel_id, chapter_number, chapter_data['content'])
                 self._extract_foreshadowing(novel_id, chapter_number, chapter_data['content'])
                 self._extract_dynamic_states(novel_id, chapter_number, chapter_data['content'])
+            return saved_result
         except Exception as e:
             logger.error(f"保存章节失败: {e}")
             raise

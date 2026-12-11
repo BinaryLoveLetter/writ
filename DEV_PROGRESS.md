@@ -2338,3 +2338,15 @@
 - 前端：新增 `CreationJourneyPanel`，接入 ProductWorkspace 与 NovelDetailOperationsStack。
 - 验证：后端 774 passed，1 skipped；前端 379 files、563 tests passed；lint 和 Vite build 通过。
 - 下一步：进入 M188，生成 Artifact 证据链，再进行多维质量和批量修订。
+
+## 2026-12-11：M188 生成证据链基础落地
+
+- 数据库：新增 v29 `chapter_artifacts` 与 `artifact_relations`，记录计划、候选稿、审核稿、修订稿和正式正文版本。
+- 后端：新增 `artifact_store.py`，支持 SHA-256 摘要、父子关系、状态、来源元数据和证据链查询。
+- 生成链路：章节生成过程创建 plan、candidate、reviewed_candidate，保存正文时创建 manuscript Artifact 并关联审核稿。
+- 编辑保存：同步/异步章节保存和编辑器更新均创建 manuscript Artifact；人工保存会关联最近候选稿或旧版正文。
+- API：新增章节 Artifact 列表与 evidence-chain 查询。
+- 前端：编辑器新增“版本证据”面板，展示版本类型、状态、摘要指纹和链路完整性。
+- 验证：后端 777 passed，1 skipped；前端 379 files、563 tests passed；lint 和 build 通过。
+- 限制：质量报告尚未正式绑定到 Artifact，属于 M189；Artifact 保存与正文事务的最终原子化仍在 M189/M190 收口。
+- 下一步：M189 多维质量报告，将规则、质量、完整性和发布检查统一绑定到具体 Artifact。

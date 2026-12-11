@@ -29,22 +29,22 @@
     - _Requirements: 1.1-1.6_
 
 - [ ] 3. 实现生成证据链 M188
-  - [ ] 3.1 在 `chapter_engine` 各阶段创建 Artifact
+  - [x] 3.1 在 `chapter_engine` 各阶段创建 Artifact
     - prepare_context、generate、postprocess 分别写入对应 Artifact
     - _Requirements: 2.1, 2.2_
   - [ ] 3.2 将检查报告绑定到 candidate Artifact
     - 规则、质量、完整性、成稿契约共用 artifact_id
     - _Requirements: 2.3_
-  - [ ] 3.3 在 `save_chapter_content_async` 同事务写入 Manuscript Artifact
+  - [x] 3.3 在 `save_chapter_content_async` 同事务写入 Manuscript Artifact
     - 保存失败时不得产生 `saved_as` 关系
     - _Requirements: 2.4_
-  - [ ] 3.4 增加证据链接口
+  - [x] 3.4 增加证据链接口
     - 返回计划、候选、审核、保存的时间线和指纹状态
     - _Requirements: 2.5, 2.6, 2.7_
-  - [ ] 3.5 增加编辑器证据链抽屉
+  - [x] 3.5 增加编辑器证据链抽屉
     - 显示 Artifact 类型、摘要、模型、来源和不一致警告
     - _Requirements: 2.6_
-  - [ ] 3.6 编写证据链一致性测试
+  - [x] 3.6 编写证据链一致性测试
     - 覆盖审核稿被改动、保存失败、历史无证据和敏感信息脱敏
     - _Requirements: 2.4-2.7_
 

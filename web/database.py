@@ -908,10 +908,64 @@ def _validate_v28_migration(cursor) -> None:
     _require_no_foreign_key_violations(cursor, "novel_workflow_state")
 
 
+def _validate_v29_migration(cursor) -> None:
+    _require_schema_items(
+        cursor,
+        table_name="chapter_artifacts",
+        columns={
+            "id": ("TEXT", False, None, 1),
+            "novel_id": ("TEXT", True, None, 0),
+            "chapter_id": ("TEXT", False, None, 0),
+            "chapter_number": ("INTEGER", True, None, 0),
+            "artifact_type": ("TEXT", True, None, 0),
+            "content": ("TEXT", True, None, 0),
+            "content_sha256": ("TEXT", True, None, 0),
+            "parent_artifact_id": ("TEXT", False, None, 0),
+            "source_refs_json": ("TEXT", False, "'{}'", 0),
+            "prompt_version": ("TEXT", False, "''", 0),
+            "provider": ("TEXT", False, "''", 0),
+            "model": ("TEXT", False, "''", 0),
+            "created_by": ("TEXT", False, "'system'", 0),
+            "status": ("TEXT", False, "'draft'", 0),
+            "created_at": ("TEXT", False, "CURRENT_TIMESTAMP", 0),
+        },
+        indexes={
+            "idx_chapter_artifacts_novel_chapter": (("novel_id", "chapter_number", "created_at"), False, False),
+            "idx_chapter_artifacts_sha": (("content_sha256",), False, False),
+        },
+        foreign_keys={
+            ("novel_id", "novels", "id", "NO ACTION", "CASCADE", "NONE"),
+            ("chapter_id", "chapters", "id", "NO ACTION", "SET NULL", "NONE"),
+            ("parent_artifact_id", "chapter_artifacts", "id", "NO ACTION", "SET NULL", "NONE"),
+        },
+    )
+    _require_schema_items(
+        cursor,
+        table_name="artifact_relations",
+        columns={
+            "id": ("TEXT", False, None, 1),
+            "source_artifact_id": ("TEXT", True, None, 0),
+            "target_artifact_id": ("TEXT", True, None, 0),
+            "relation_type": ("TEXT", True, None, 0),
+            "created_at": ("TEXT", False, "CURRENT_TIMESTAMP", 0),
+        },
+        indexes={
+            "idx_artifact_relations_link": (("source_artifact_id", "target_artifact_id", "relation_type"), True, False),
+        },
+        foreign_keys={
+            ("source_artifact_id", "chapter_artifacts", "id", "NO ACTION", "CASCADE", "NONE"),
+            ("target_artifact_id", "chapter_artifacts", "id", "NO ACTION", "CASCADE", "NONE"),
+        },
+    )
+    _require_no_foreign_key_violations(cursor, "chapter_artifacts")
+    _require_no_foreign_key_violations(cursor, "artifact_relations")
+
+
 _STRICT_MIGRATION_VALIDATORS = {
     26: _validate_v26_migration,
     27: _validate_v27_migration,
     28: _validate_v28_migration,
+    29: _validate_v29_migration,
 }
 
 
@@ -1438,8 +1492,42 @@ def _migrate_db(conn: sqlite3.Connection | None = None, *, strict: bool = False)
                 )""",
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_novel_workflow_state_novel_step ON novel_workflow_state(novel_id, step_key)",
             ]),
+            # 迁移 29：章节计划、候选稿、审核稿与正式正文的证据链。
+            (29, "chapter_artifacts", [
+                """CREATE TABLE IF NOT EXISTS chapter_artifacts (
+                    id TEXT PRIMARY KEY,
+                    novel_id TEXT NOT NULL,
+                    chapter_id TEXT,
+                    chapter_number INTEGER NOT NULL,
+                    artifact_type TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    content_sha256 TEXT NOT NULL,
+                    parent_artifact_id TEXT,
+                    source_refs_json TEXT DEFAULT '{}',
+                    prompt_version TEXT DEFAULT '',
+                    provider TEXT DEFAULT '',
+                    model TEXT DEFAULT '',
+                    created_by TEXT DEFAULT 'system',
+                    status TEXT DEFAULT 'draft',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (novel_id) REFERENCES novels(id) ON DELETE CASCADE,
+                    FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE SET NULL,
+                    FOREIGN KEY (parent_artifact_id) REFERENCES chapter_artifacts(id) ON DELETE SET NULL
+                )""",
+                """CREATE TABLE IF NOT EXISTS artifact_relations (
+                    id TEXT PRIMARY KEY,
+                    source_artifact_id TEXT NOT NULL,
+                    target_artifact_id TEXT NOT NULL,
+                    relation_type TEXT NOT NULL,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (source_artifact_id) REFERENCES chapter_artifacts(id) ON DELETE CASCADE,
+                    FOREIGN KEY (target_artifact_id) REFERENCES chapter_artifacts(id) ON DELETE CASCADE
+                )""",
+                "CREATE INDEX IF NOT EXISTS idx_chapter_artifacts_novel_chapter ON chapter_artifacts(novel_id, chapter_number, created_at)",
+                "CREATE INDEX IF NOT EXISTS idx_chapter_artifacts_sha ON chapter_artifacts(content_sha256)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_artifact_relations_link ON artifact_relations(source_artifact_id, target_artifact_id, relation_type)",
+            ]),
         ]
-
         for version, name, sqls in migrations:
             if version in applied:
                 if version >= 26:

@@ -27,6 +27,8 @@
       @close-mood-image="$emit('close-mood-image')"
     />
 
+    <EvidenceChainPanel :chapter-id="currentChapter?.id" />
+
     <EditorAiPanel
       v-if="showAIPanel"
       :ai-tab="aiTab"
@@ -132,6 +134,7 @@
 </template>
 
 <script setup>
+import EvidenceChainPanel from "./EvidenceChainPanel.vue";
 import ChapterEditorCanvas from "./ChapterEditorCanvas.vue";
 import ChapterOutlinePanel from "./ChapterOutlinePanel.vue";
 import EditorAiPanel from "./EditorAiPanel.vue";
