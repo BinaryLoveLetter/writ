@@ -89,7 +89,16 @@ function assertScreenshotFile(screenshotPath) {
 }
 
 async function screenshotAndAssert(target, screenshotPath, options = {}) {
-  await target.screenshot({ path: screenshotPath, ...options });
+  const page = typeof target.page === "function" ? target.page() : target;
+  const client = await page.context().newCDPSession(page);
+  const result = await client.send("Page.captureScreenshot", {
+    format: "png",
+    fromSurface: true,
+    captureBeyondViewport: Boolean(options.fullPage),
+  });
+  fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
+  fs.writeFileSync(screenshotPath, Buffer.from(result.data, "base64"));
+  await client.detach();
   assertScreenshotFile(screenshotPath);
 }
 
@@ -243,7 +252,15 @@ function startViteServer(port) {
   );
   const child = spawn(
     process.execPath,
-    [viteCli, "--host", HOST, "--port", String(port), "--strictPort"],
+    [
+      viteCli,
+      "--host",
+      HOST,
+      "--port",
+      String(port),
+      "--strictPort",
+      "--bypass-lock",
+    ],
     {
       cwd: FRONTEND_DIR,
       env: { ...process.env, VITE_API_URL: BACKEND_API_URL },
@@ -311,6 +328,14 @@ async function setupApiMocks(page) {
     requests: [],
   };
 
+  await page.route("https://fonts.googleapis.com/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/css",
+      body: "/* browser e2e uses local fallback fonts */",
+    }),
+  );
+  await page.route("https://fonts.gstatic.com/**", (route) => route.abort());
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -2487,6 +2512,12 @@ async function runBrowserFlow(baseUrl) {
       taskCenterText.includes("查看更多事件"),
       "task event timeline did not display pagination controls",
     );
+    const finishedTaskToggle = page.locator(
+      '[data-testid="toggle-finished-tasks"]',
+    );
+    if ((await finishedTaskToggle.count()) > 0) {
+      await finishedTaskToggle.click();
+    }
     await page
       .locator('[aria-label="生成任务中心"]')
       .getByRole("button", { name: "查看任务详情" })
