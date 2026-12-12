@@ -36,11 +36,14 @@ router = APIRouter()
 ADMIN_TOKEN = _env_value("ADMIN_TOKEN", "")
 _ADMIN_MODE = bool(ADMIN_TOKEN)
 if not ADMIN_TOKEN:
-    logger.warning("ADMIN_TOKEN is not set; database management endpoints are disabled")
+    logger.warning("ADMIN_TOKEN is not set; database management is local-development only")
 
 
 def _verify_admin(request: Request):
-    if not ADMIN_TOKEN:
+    if not ADMIN_TOKEN and not _env_value("AUTH_TOKEN", ""):
+        client_host = request.client.host if request.client else ""
+        if client_host in {"127.0.0.1", "::1"}:
+            return
         raise HTTPException(status_code=403, detail="管理员令牌未配置")
     auth = request.headers.get("Authorization", "").strip()
     if auth.startswith("Bearer "):
