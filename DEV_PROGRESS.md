@@ -2445,3 +2445,12 @@
 - DeepSeek 体验：输入 `https://api.deepseek.com` 时自动补成 `/v1`，模型为空时默认 `deepseek-chat`，前后端同步规范化，避免“模型不存在或不支持”。
 - 兼容性：测试替身或历史数据缺少 Artifact 时，质量报告记录 `missing_artifact` 并继续生成；显式复检指定不存在的 Artifact 仍会拒绝。
 - 验证：后端全量 799 passed，1 deselected；自定义 API/LLM/API smoke/provider preflight 17 passed；前端 Custom API 相关 5 passed；lint 通过。
+
+
+## 2026-12-12：修复参考库本地管理权限
+
+- 现象：参考库页面加载监听路径、存储统计和向量索引统计时连续返回 403。
+- 根因：参考库管理接口只接受 ADMIN_TOKEN，未沿用本地开发模式的环回地址放行策略。
+- 修复：仅在 AUTH_TOKEN 与 ADMIN_TOKEN 均未配置且请求来自 127.0.0.1/::1 时允许本地管理接口；远程请求和正式认证模式继续要求管理员令牌。
+- 验证：三个统计接口均返回 200；向量索引缺少 FAISS/Torch 时明确降级为关键词搜索，不再误报页面加载失败。
+- 测试：参考权限 2 passed；后端全量 802 passed，1 deselected；前端 Custom API 4 passed；lint 通过。
