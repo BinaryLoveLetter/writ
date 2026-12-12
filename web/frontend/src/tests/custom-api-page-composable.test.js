@@ -86,7 +86,7 @@ describe("useCustomApiPage", () => {
     expect(page.config.value).toEqual({
       base_url: "https://api.deepseek.com/v1",
       api_key: "local-key",
-      model: "",
+      model: "deepseek-chat",
     });
     expect(page.detectedProvider.value).toBe("deepseek");
 

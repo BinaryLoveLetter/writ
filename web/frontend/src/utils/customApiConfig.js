@@ -134,6 +134,29 @@ export function quickFillConfig(config, provider = {}) {
   };
 }
 
+export function normalizeCustomApiConfig(config) {
+  const normalized = { ...config };
+  const provider = detectProviderFromUrl(normalized.base_url);
+  const preset =
+    PROVIDER_PRESETS[provider] ||
+    (provider === "dashscope" ? PROVIDER_PRESETS.qwen : null);
+
+  if (provider === "deepseek") {
+    const base = normalized.base_url.trim().replace(/\/$/, "");
+    if (
+      base === "https://api.deepseek.com" ||
+      base === "http://api.deepseek.com"
+    ) {
+      normalized.base_url = `${base}/v1`;
+    }
+  }
+
+  if (preset && !normalized.model) {
+    normalized.model = preset.model;
+  }
+  return normalized;
+}
+
 export function detectProviderFromUrl(baseUrl) {
   if (!baseUrl) return "unknown";
 

@@ -14,6 +14,7 @@ import {
   createEmptyTestResult,
   customApiResponseData,
   detectProviderFromUrl,
+  normalizeCustomApiConfig,
   parallelInfoFromResponse,
   quickFillConfig,
   removeSlotAt,
@@ -76,6 +77,7 @@ export function useCustomApiPage() {
   }
 
   function autoDetectProvider() {
+    config.value = normalizeCustomApiConfig(config.value);
     detectedProvider.value = detectProviderFromUrl(config.value.base_url);
   }
 

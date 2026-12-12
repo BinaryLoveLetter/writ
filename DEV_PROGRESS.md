@@ -2442,5 +2442,6 @@
 - 修复：显式 API 测试支持绕过 AIOS 委派，直接使用用户输入的 OpenAI 兼容端点；成功响应缺少 usage 字段时也不再误判失败。
 - 安全边界：仅在 AUTH_TOKEN 与 ADMIN_TOKEN 均未配置且请求来自 127.0.0.1/::1 时允许本地保存；远程请求和正式认证模式仍要求管理员令牌。
 - 前端：保存失败时显示后端明确原因，不再只显示笼统“保存失败”。
+- DeepSeek 体验：输入 `https://api.deepseek.com` 时自动补成 `/v1`，模型为空时默认 `deepseek-chat`，前后端同步规范化，避免“模型不存在或不支持”。
 - 兼容性：测试替身或历史数据缺少 Artifact 时，质量报告记录 `missing_artifact` 并继续生成；显式复检指定不存在的 Artifact 仍会拒绝。
 - 验证：后端全量 799 passed，1 deselected；自定义 API/LLM/API smoke/provider preflight 17 passed；前端 Custom API 相关 5 passed；lint 通过。

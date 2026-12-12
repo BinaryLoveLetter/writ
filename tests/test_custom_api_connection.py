@@ -91,3 +91,30 @@ def test_local_custom_api_save_writes_redacted_config(tmp_path, monkeypatch):
     saved = config_file.read_text(encoding="utf-8")
     assert "LLM_PROVIDER=deepseek" in saved
     assert "LLM_MODEL=deepseek-chat" in saved
+
+
+def test_deepseek_test_normalizes_base_url_and_default_model(monkeypatch):
+    captured = {}
+
+    class FakeLLMClient:
+        def __init__(self, **kwargs):
+            captured["client"] = kwargs
+
+        async def async_generate_text(self, **kwargs):
+            captured["request"] = kwargs
+            return "OK"
+
+    monkeypatch.setattr(custom_api, "LLMClient", FakeLLMClient)
+    result = __import__("asyncio").run(
+        custom_api.test_connection(
+            custom_api.APITestRequest(
+                api_key="deepseek-test-key",
+                base_url="https://api.deepseek.com",
+                model=None,
+            )
+        )
+    )
+
+    assert result["success"] is True
+    assert captured["client"]["base_url"] == "https://api.deepseek.com/v1"
+    assert captured["client"]["model"] == "deepseek/deepseek-chat"

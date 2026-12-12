@@ -36,6 +36,19 @@ PROVIDER_PATTERNS = {
 }
 
 
+def normalize_base_url(base_url: Optional[str], provider: str) -> Optional[str]:
+    """补齐已知 OpenAI 兼容提供商遗漏的 /v1 路径。"""
+    if not base_url:
+        return base_url
+    normalized = base_url.strip().rstrip("/")
+    if provider == "deepseek" and normalized in {
+        "https://api.deepseek.com",
+        "http://api.deepseek.com",
+    }:
+        return f"{normalized}/v1"
+    return normalized
+
+
 def detect_provider(base_url: str) -> str:
     """根据base_url自动识别提供商"""
     if not base_url:
@@ -75,7 +88,8 @@ async def test_connection(request: APITestRequest):
     """测试API连接"""
     try:
         provider = detect_provider(request.base_url)
-        
+        base_url = normalize_base_url(request.base_url, provider)
+
         if request.model:
             if provider == "custom" or provider == "openai" or provider == "minimax":
                 model_to_test = f"openai/{request.model}"
@@ -106,13 +120,13 @@ async def test_connection(request: APITestRequest):
             "api_key": request.api_key,
         }
 
-        if provider in ("minimax", "custom") or request.base_url:
-            test_params["api_base"] = request.base_url if request.base_url else None
+        if provider in ("minimax", "custom") or base_url:
+            test_params["api_base"] = base_url if base_url else None
 
         llm = LLMClient(
             api_key=request.api_key,
             model=model_to_test,
-            base_url=request.base_url,
+            base_url=base_url,
             allow_aios_delegate=False,
         )
         response = await llm.async_generate_text(
@@ -122,8 +136,8 @@ async def test_connection(request: APITestRequest):
         
         # 获取可用模型
         available_models = await get_available_models(
-            request.api_key, 
-            request.base_url, 
+            request.api_key,
+            base_url,
             provider
         )
         
@@ -177,6 +191,7 @@ def save_config(body: APITestRequest, request: Request):
     _verify_admin(request)
     try:
         provider = detect_provider(body.base_url) if body.base_url else "unknown"
+        base_url = normalize_base_url(body.base_url, provider)
 
         from web.api.routes.api_config import _write_env
 
@@ -187,9 +202,9 @@ def save_config(body: APITestRequest, request: Request):
         if body.api_key:
             updates["LLM_API_KEY"] = body.api_key
             updates["OPENAI_API_KEY"] = body.api_key
-        if body.base_url:
-            updates["LLM_BASE_URL"] = body.base_url
-            updates["OPENAI_BASE_URL"] = body.base_url
+        if base_url:
+            updates["LLM_BASE_URL"] = base_url
+            updates["OPENAI_BASE_URL"] = base_url
         if body.model:
             updates["LLM_MODEL"] = body.model
             updates["OPENAI_MODEL"] = body.model
