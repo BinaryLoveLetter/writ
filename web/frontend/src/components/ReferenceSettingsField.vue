@@ -66,13 +66,17 @@
           <span v-if="reference.plot_types" class="ref-genre">{{
             reference.plot_types
           }}</span>
+          <span class="ref-analysis" :class="referenceAnalysisState(reference)">
+            {{ referenceAnalysisLabel(reference) }}
+          </span>
         </label>
       </div>
       <p v-else-if="!loading && !loadError" class="reference-help">
-        暂无已分析的参考作品。
+        暂无可选参考作品。
       </p>
       <p class="reference-help">
-        已选 {{ selectedRefIds.length }}/3 部；最多选择 3 部。
+        已选 {{ selectedRefIds.length }}/3 部；最多选择 3
+        部。未分析作品也可选，实际生成前会按需分析。
       </p>
     </template>
     <p class="reference-scope">保存后用于本书后续章节、整本和批量生成。</p>
@@ -81,6 +85,7 @@
 
 <script setup>
 import { computed } from "vue";
+import { hasUsableStyleNotes } from "../utils/editorReferences";
 
 const props = defineProps({
   idPrefix: { type: String, default: "reference-settings" },
@@ -93,6 +98,19 @@ const props = defineProps({
 });
 
 defineEmits(["update:reference-mode", "toggle-ref", "reload"]);
+
+function referenceAnalysisState(reference) {
+  if (reference.analysis_status === "failed") return "failed";
+  return hasUsableStyleNotes(reference) ? "complete" : "pending";
+}
+
+function referenceAnalysisLabel(reference) {
+  return {
+    complete: "已分析",
+    pending: "待分析",
+    failed: "分析失败",
+  }[referenceAnalysisState(reference)];
+}
 
 const choices = computed(() => {
   const byId = new Map(
@@ -194,6 +212,29 @@ const choices = computed(() => {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.ref-analysis {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 10px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.ref-analysis.complete {
+  color: #8fe28f;
+  background: rgba(76, 175, 80, 0.14);
+}
+
+.ref-analysis.pending {
+  color: #ffc107;
+  background: rgba(255, 193, 7, 0.12);
+}
+
+.ref-analysis.failed {
+  color: #ef5350;
+  background: rgba(239, 83, 80, 0.14);
+}
+
 .ref-genre {
   max-width: 35%;
   font-size: 10px;

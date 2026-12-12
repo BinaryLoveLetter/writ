@@ -316,3 +316,33 @@ describe("编辑器的整本参考设置", () => {
     );
   });
 });
+
+it("允许选择尚未完成深度分析的参考作品", async () => {
+  const { references } = createEditorReferences({
+    id: "novel-1",
+    reference_mode: "manual",
+  });
+  axios.post.mockResolvedValueOnce({
+    data: {
+      data: [
+        {
+          id: 77,
+          title: "待分析参考",
+          analysis_status: "pending",
+          style_notes: "",
+        },
+      ],
+    },
+  });
+
+  await references.loadAvailableRefs();
+
+  expect(references.availableRefs.value).toEqual([
+    {
+      id: 77,
+      title: "待分析参考",
+      analysis_status: "pending",
+      style_notes: "",
+    },
+  ]);
+});

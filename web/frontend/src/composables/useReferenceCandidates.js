@@ -3,10 +3,9 @@ import axios from "../utils/axios";
 import {
   referencesFromSmartSearch,
   referenceSmartSearchPayload,
-  referencesWithStyleNotes,
 } from "../utils/editorReferences";
 
-export function useReferenceCandidates({ getGenre, enabled }) {
+export function useReferenceCandidates({ enabled }) {
   const availableRefs = ref([]);
   const refLoading = ref(false);
   const refLoadError = ref("");
@@ -30,12 +29,10 @@ export function useReferenceCandidates({ getGenre, enabled }) {
     try {
       const res = await axios.post(
         "/references/smart-search",
-        referenceSmartSearchPayload(getGenre() || ""),
+        referenceSmartSearchPayload("", 50),
       );
       if (version !== searchVersion) return;
-      availableRefs.value = referencesWithStyleNotes(
-        referencesFromSmartSearch(res.data),
-      );
+      availableRefs.value = referencesFromSmartSearch(res.data);
     } catch (error) {
       if (version !== searchVersion) return;
       console.error("加载参考库失败:", error);

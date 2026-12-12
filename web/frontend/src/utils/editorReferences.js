@@ -27,10 +27,10 @@ export function referenceSettingsForNovel(novel = {}) {
   };
 }
 
-export function referenceSmartSearchPayload(genre = "") {
+export function referenceSmartSearchPayload(query = "", limit = 20) {
   return {
-    query: genre,
-    limit: 20,
+    query,
+    limit,
   };
 }
 
