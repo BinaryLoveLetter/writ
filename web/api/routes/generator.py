@@ -856,7 +856,6 @@ async def generate_story_variants(request: VariantRequest):
     """根据标题生成3个变体方案供用户选择"""
     try:
         from llm_client import get_router
-        from web.api.services.genre_profiles import get_genre_rules_block
 
         genre_rules = get_genre_rules_block(request.genre)
 
