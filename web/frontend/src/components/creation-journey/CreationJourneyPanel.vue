@@ -10,15 +10,26 @@
 
     <div v-if="blockedReason" class="journey-alert">{{ blockedReason }}</div>
 
-    <button
-      v-if="primaryAction && !loading"
-      class="btn-gothic btn-primary journey-primary journey-next"
-      data-testid="creation-journey-primary"
-      @click="runPrimary"
-    >
-      下一步：{{ primaryAction.label }}
-      <span>→</span>
-    </button>
+    <div class="journey-actions">
+      <button
+        v-if="primaryAction && !loading"
+        class="btn-gothic btn-primary journey-primary journey-next"
+        data-testid="creation-journey-primary"
+        :disabled="aiPreparing"
+        @click="runPrimary"
+      >
+        下一步：{{ primaryAction.label }}
+        <span>→</span>
+      </button>
+      <button
+        class="btn-gothic journey-ai"
+        data-testid="creation-journey-ai-prepare"
+        :disabled="loading || aiPreparing"
+        @click="runAiPrepare"
+      >
+        {{ aiPreparing ? "AI 构思中..." : "AI 构思并补齐" }}
+      </button>
+    </div>
 
     <div v-if="loading" class="journey-empty">正在计算创作进度...</div>
     <div v-else-if="steps.length === 0" class="journey-empty">
@@ -55,6 +66,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import axios from "../../utils/axios";
+import { showToast } from "../../utils/toast";
 import {
   normalizeWorkflowPayload,
   workflowCompletion,
@@ -65,10 +77,11 @@ const props = defineProps({
   novelId: { type: [String, Number], default: "" },
 });
 
-const emit = defineEmits(["run-action"]);
+const emit = defineEmits(["run-action", "ai-prepared"]);
 
 const workflow = ref(normalizeWorkflowPayload(null));
 const loading = ref(false);
+const aiPreparing = ref(false);
 
 const steps = computed(() => workflow.value.steps);
 const primaryAction = computed(() => workflow.value.primaryAction);
@@ -83,6 +96,29 @@ function statusLabel(status) {
 
 function runPrimary() {
   if (primaryAction.value) emit("run-action", primaryAction.value);
+}
+
+async function runAiPrepare() {
+  if (!props.novelId || aiPreparing.value) return;
+  aiPreparing.value = true;
+  try {
+    const response = await axios.post("/generator/story-blueprint", {
+      novel_id: props.novelId,
+      confirm_llm: true,
+      max_chapter_outlines: 20,
+    });
+    const data = response.data?.data || {};
+    showToast(
+      `AI 构思完成：人物 ${data.summary?.characters_created || 0}、分卷 ${data.summary?.volumes_created || 0}、大纲 ${data.summary?.chapter_outlines_created || 0}`,
+      "success",
+    );
+    emit("ai-prepared", data);
+    await loadWorkflow();
+  } catch (error) {
+    showToast(error.response?.data?.detail || "AI 构思失败，请重试", "error");
+  } finally {
+    aiPreparing.value = false;
+  }
 }
 
 async function loadWorkflow() {
@@ -130,8 +166,17 @@ onMounted(loadWorkflow);
   color: var(--gold-light);
   font-weight: 700;
 }
-.journey-next {
+.journey-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
   margin-bottom: 12px;
+}
+.journey-next {
+  margin-bottom: 0;
+}
+.journey-ai {
+  white-space: nowrap;
 }
 .journey-alert {
   margin-bottom: 12px;

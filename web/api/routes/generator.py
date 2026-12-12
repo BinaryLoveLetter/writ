@@ -831,6 +831,36 @@ async def resume_from_checkpoint(task_id: str):
         raise HTTPException(status_code=500, detail="操作失败，请查看服务端日志")
 
 
+# ==================== 已有小说 AI 构思 ====================
+
+
+class StoryBlueprintRequest(BaseModel):
+    novel_id: str
+    confirm_llm: bool = False
+    max_chapter_outlines: int = Field(default=20, ge=1, le=50)
+
+
+@router.post("/story-blueprint")
+async def generate_story_blueprint_route(request: StoryBlueprintRequest):
+    """根据已有小说设定补齐人物、分卷、故事线和首批章节大纲。"""
+    from web.api.services.story_blueprint import generate_story_blueprint
+
+    try:
+        result = await generate_story_blueprint(
+            novel_id=request.novel_id,
+            confirm_llm=request.confirm_llm,
+            max_chapter_outlines=request.max_chapter_outlines,
+        )
+        return {"success": True, "data": result}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.error("已有小说 AI 构思失败: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail="AI 构思失败，请重试")
+
+
 # ==================== 变体方案 API ====================
 
 class VariantRequest(BaseModel):
