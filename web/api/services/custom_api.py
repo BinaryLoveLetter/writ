@@ -112,7 +112,8 @@ async def test_connection(request: APITestRequest):
         llm = LLMClient(
             api_key=request.api_key,
             model=model_to_test,
-            base_url=request.base_url
+            base_url=request.base_url,
+            allow_aios_delegate=False,
         )
         response = await llm.async_generate_text(
             prompt="Hello",
@@ -201,7 +202,7 @@ def save_config(body: APITestRequest, request: Request):
         except Exception as e:
             logger.warning(f"操作失败: {e}")
 
-        logger.info(f"API配置已保存: provider={provider}, model={request.model}")
+        logger.info(f"API配置已保存: provider={provider}, model={body.model}")
 
         return {"success": True, "data": {"message": "配置已保存并即时生效", "provider": provider}}
 

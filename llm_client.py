@@ -159,13 +159,15 @@ class LLMClient:
     """LLM客户端类"""
 
     def __init__(self, provider: str = None, api_key: str = None, model: str = None,
-                 base_url: str = None, temperature: float = None, max_tokens: int = None):
+                 base_url: str = None, temperature: float = None, max_tokens: int = None,
+                 allow_aios_delegate: bool = True):
         _cfg = _config_module.config
         self.api_key = api_key or _cfg.llm_api_key
         self.model = model or _cfg.get_litellm_model()
         self.temperature = temperature if temperature is not None else _cfg.llm_temperature
         self.max_tokens = max_tokens or _cfg.llm_max_tokens
         self.base_url = base_url or _cfg.llm_base_url
+        self.allow_aios_delegate = allow_aios_delegate
 
     DEFAULT_TIMEOUT = 120
 
@@ -345,7 +347,11 @@ class LLMClient:
         timeout: Optional[float] = None,
         **kwargs
     ) -> str:
-        aios_delegate = _aios_mimo_delegate_config()
+        aios_delegate = (
+            _aios_mimo_delegate_config()
+            if getattr(self, "allow_aios_delegate", True)
+            else None
+        )
         if aios_delegate:
             try:
                 return await _aios_mimo_async_generate_text(
@@ -382,7 +388,9 @@ class LLMClient:
                 logger.info(f"异步调用LLM [{self.model}] (尝试 {attempt + 1}/{retry_count})")
                 response = await acompletion(**params)
                 content = response.choices[0].message.content
-                logger.info(f"LLM异步调用成功，消耗token: {response.usage.total_tokens}")
+                usage = getattr(response, "usage", None)
+                total_tokens = getattr(usage, "total_tokens", None) if usage else None
+                logger.info(f"LLM异步调用成功，消耗token: {total_tokens or 0}")
                 return content
             except Exception as e:
                 last_error = e
@@ -756,7 +764,9 @@ class MultiKeyLLMClient:
                 )
                 response = await acompletion(**params)
                 content = response.choices[0].message.content
-                logger.info(f"LLM异步调用成功，消耗token: {response.usage.total_tokens}")
+                usage = getattr(response, "usage", None)
+                total_tokens = getattr(usage, "total_tokens", None) if usage else None
+                logger.info(f"LLM异步调用成功，消耗token: {total_tokens or 0}")
                 self._total_calls += 1
                 return content
             except Exception as e:

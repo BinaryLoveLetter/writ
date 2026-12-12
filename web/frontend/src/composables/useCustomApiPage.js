@@ -123,7 +123,12 @@ export function useCustomApiPage() {
       showToast("配置已保存并即时生效！", "success");
     } catch (error) {
       console.error("保存失败:", error);
-      showToast("保存失败", "error");
+      const detail = error.response?.data?.detail;
+      const message =
+        typeof detail === "string"
+          ? detail
+          : detail?.message || "请检查管理员权限和配置内容";
+      showToast(`保存失败: ${message}`, "error");
     }
   }
 

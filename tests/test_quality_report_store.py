@@ -73,3 +73,24 @@ def test_unavailable_quality_dimensions_are_unknown():
     dimensions = build_quality_dimensions({}, {})
     assert {item["status"] for item in dimensions} == {"unknown"}
     assert all(item["score"] is None for item in dimensions)
+
+
+@pytest.mark.usefixtures("isolated_database")
+def test_missing_artifact_keeps_quality_report_non_blocking(isolated_database):
+    isolated_database.execute_query(
+        "INSERT INTO novels (id, title, author, genre) VALUES (?, ?, ?, ?)",
+        ("novel-missing-artifact-q", "缺失证据测试", "测试作者", "都市"),
+    )
+
+    result = save_quality_report(
+        novel_id="novel-missing-artifact-q",
+        chapter_id=None,
+        chapter_number=1,
+        artifact_id="missing-artifact",
+        quality=Q(),
+        chapter_data={},
+    )
+
+    assert result["persisted"] is True
+    assert result["artifact_id"] is None
+    assert result["artifact_binding_status"] == "missing_artifact"

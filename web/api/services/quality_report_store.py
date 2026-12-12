@@ -185,7 +185,7 @@ def save_quality_report(
         novel_id=novel_id,
         chapter_id=chapter_id,
         chapter_number=chapter_number,
-        artifact_id=artifact_id,
+        artifact_id=None,
         overall_score=_overall_score(quality),
         dimensions=dimensions,
     )
@@ -193,15 +193,19 @@ def save_quality_report(
     conn = get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
+        artifact_bound = False
+        bound_artifact_id = None
         if artifact_id:
             artifact = conn.execute(
                 "SELECT id, novel_id, chapter_number FROM chapter_artifacts WHERE id = ?",
                 (artifact_id,),
             ).fetchone()
-            if artifact is None:
-                raise LookupError("artifact not found")
-            if artifact["novel_id"] != novel_id or int(artifact["chapter_number"]) != int(chapter_number):
-                raise ValueError("quality report artifact does not match chapter")
+            if artifact is not None:
+                if artifact["novel_id"] != novel_id or int(artifact["chapter_number"]) != int(chapter_number):
+                    raise ValueError("quality report artifact does not match chapter")
+                artifact_bound = True
+                bound_artifact_id = artifact_id
+        payload["artifact_id"] = bound_artifact_id
         conn.execute(
             """INSERT INTO chapter_quality_reports
                (id, novel_id, chapter_id, chapter_number, artifact_id, overall_score,
@@ -212,7 +216,7 @@ def save_quality_report(
                 novel_id,
                 chapter_id,
                 int(chapter_number),
-                artifact_id,
+                bound_artifact_id,
                 payload["overall_score"],
                 payload["status"],
                 payload["source"],
@@ -241,18 +245,31 @@ def save_quality_report(
                     now,
                 ),
             )
-        if artifact_id:
+        if artifact_bound:
             row = conn.execute(
                 "SELECT source_refs_json FROM chapter_artifacts WHERE id = ?",
-                (artifact_id,),
+                (bound_artifact_id,),
             ).fetchone()
             source_refs = json.loads(row["source_refs_json"] or "{}") if row else {}
             source_refs["quality_report"] = payload
             conn.execute(
                 "UPDATE chapter_artifacts SET source_refs_json = ? WHERE id = ?",
-                (json.dumps(source_refs, ensure_ascii=False), artifact_id),
+                (json.dumps(source_refs, ensure_ascii=False), bound_artifact_id),
             )
         conn.commit()
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return {
+            "report_id": report_id,
+            "artifact_id": None,
+            "artifact_binding_status": "missing_reference",
+            "overall_score": payload["overall_score"],
+            "status": payload["status"],
+            "issue_count": payload["issue_count"],
+            "dimensions": dimensions,
+            "content_included": False,
+            "persisted": False,
+        }
     except sqlite3.OperationalError as exc:
         conn.rollback()
         if "no such table" not in str(exc):
@@ -272,7 +289,8 @@ def save_quality_report(
         raise
     return {
         "report_id": report_id,
-        "artifact_id": artifact_id,
+        "artifact_id": bound_artifact_id,
+        "artifact_binding_status": "bound" if artifact_bound else "missing_artifact",
         "overall_score": payload["overall_score"],
         "status": payload["status"],
         "issue_count": payload["issue_count"],

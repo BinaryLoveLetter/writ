@@ -2433,3 +2433,14 @@
 - README 增加两份指南入口。
 - 覆盖显式 LLM 确认、部分失败、重复撤销、版本冲突和密钥/正文安全边界。
 - 下一步：可进行发布前最终验收或根据实际使用反馈继续优化交互。
+
+
+## 2026-12-12：修复 DeepSeek 自定义 API 迋试与本地保存
+
+- 根因一：自定义 API 测试实例被 AIOS MiMo 全局委派覆盖，导致 DeepSeek 的 URL、模型和 Key 未真正用于测试连接。
+- 根因二：本地开发模式未配置 ADMIN_TOKEN 时，保存接口固定返回 403，页面无法保存配置。
+- 修复：显式 API 测试支持绕过 AIOS 委派，直接使用用户输入的 OpenAI 兼容端点；成功响应缺少 usage 字段时也不再误判失败。
+- 安全边界：仅在 AUTH_TOKEN 与 ADMIN_TOKEN 均未配置且请求来自 127.0.0.1/::1 时允许本地保存；远程请求和正式认证模式仍要求管理员令牌。
+- 前端：保存失败时显示后端明确原因，不再只显示笼统“保存失败”。
+- 兼容性：测试替身或历史数据缺少 Artifact 时，质量报告记录 `missing_artifact` 并继续生成；显式复检指定不存在的 Artifact 仍会拒绝。
+- 验证：后端全量 799 passed，1 deselected；自定义 API/LLM/API smoke/provider preflight 17 passed；前端 Custom API 相关 5 passed；lint 通过。
