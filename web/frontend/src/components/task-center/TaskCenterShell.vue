@@ -5,6 +5,27 @@
       @refresh-tasks="$emit('refresh-tasks')"
     />
 
+    <div
+      v-if="hiddenFinishedTaskCount > 0 || showFinishedTasks"
+      class="task-history-toolbar"
+    >
+      <span>
+        {{
+          showFinishedTasks
+            ? "正在显示全部任务历史"
+            : `已隐藏 ${hiddenFinishedTaskCount} 条已结束且无需处理的任务`
+        }}
+      </span>
+      <button
+        type="button"
+        class="btn-gothic btn-small"
+        data-testid="toggle-finished-tasks"
+        @click="$emit('toggle-finished-tasks')"
+      >
+        {{ showFinishedTasks ? "隐藏历史" : "显示历史" }}
+      </button>
+    </div>
+
     <TaskCenterStatusMessage
       v-if="loading && filteredTasks.length === 0"
       message="正在加载任务..."
@@ -118,6 +139,14 @@ defineProps({
     type: Boolean,
     default: false,
   },
+  hiddenFinishedTaskCount: {
+    type: Number,
+    default: 0,
+  },
+  showFinishedTasks: {
+    type: Boolean,
+    default: false,
+  },
   loading: {
     type: Boolean,
     default: false,
@@ -171,12 +200,26 @@ defineEmits([
   "post-task-action",
   "refresh-tasks",
   "resume-checkpoint",
+  "toggle-finished-tasks",
   "toggle-task-detail",
   "update-event-filter",
 ]);
 </script>
 
 <style scoped>
+.task-history-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: -4px 0 12px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  color: var(--ink-light);
+  font-size: 12px;
+}
+
 .task-center {
   margin: 20px 0;
   padding: 22px;

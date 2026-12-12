@@ -10,6 +10,8 @@
     :filtered-checkpoints="filteredCheckpoints"
     :filtered-tasks="filteredTasks"
     :has-event-filters="hasEventFilters"
+    :hidden-finished-task-count="hiddenFinishedTaskCount"
+    :show-finished-tasks="showFinishedTasks"
     :loading="loading"
     :monitor-attention-rows="monitorAttentionRows"
     :monitor-health="monitorHealth"
@@ -27,6 +29,7 @@
     @post-task-action="postTaskAction"
     @refresh-tasks="refreshTasks"
     @resume-checkpoint="resumeCheckpoint"
+    @toggle-finished-tasks="toggleFinishedTasks"
     @toggle-task-detail="toggleTaskDetail"
     @update-event-filter="updateEventFilter"
   />
@@ -54,6 +57,9 @@ const {
   filteredCheckpoints,
   filteredTasks,
   hasEventFilters,
+  hiddenFinishedTaskCount,
+  showFinishedTasks,
+  toggleFinishedTasks,
   loadMoreTaskEvents,
   loading,
   monitorAttentionRows,

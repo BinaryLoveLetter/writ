@@ -59,6 +59,30 @@ export function checkpointsFromResponse(responseData) {
   return Array.isArray(checkpoints) ? checkpoints : [];
 }
 
+export function terminalTaskNeedsAttention(task = {}) {
+  return Boolean(
+    Number(task.failed_chapters || 0) > 0 ||
+    Number(task.error_count || 0) > 0 ||
+    task.next_action_summary?.requires_operator_action,
+  );
+}
+
+export function taskVisibleInOverview(task = {}) {
+  return !task.is_done || terminalTaskNeedsAttention(task);
+}
+
+export function visibleTasksForOverview(tasks = [], showFinished = false) {
+  return showFinished
+    ? [...tasks]
+    : tasks.filter((task) => taskVisibleInOverview(task));
+}
+
+export function hiddenFinishedTaskCount(tasks = []) {
+  return tasks.filter(
+    (task) => task.is_done && !terminalTaskNeedsAttention(task),
+  ).length;
+}
+
 export function filterByNovelId(items = [], novelId = "") {
   return items.filter(
     (item) => !novelId || !item.novel_id || item.novel_id === novelId,

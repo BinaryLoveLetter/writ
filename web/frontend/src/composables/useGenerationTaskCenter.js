@@ -13,6 +13,8 @@ import {
   filterByNovelId,
   filterTaskEvents,
   hasTaskEventFilters,
+  hiddenFinishedTaskCount,
+  visibleTasksForOverview,
   monitorAttentionRows as buildMonitorAttentionRows,
   monitorHealthStatus,
   monitorMetricRows,
@@ -33,12 +35,19 @@ export function useGenerationTaskCenter(props, emit) {
   const loading = ref(false);
   const eventLoading = ref(false);
   const eventTimeRangeFilter = ref("all");
+  const showFinishedTasks = ref(false);
   const eventTaskTypeFilter = ref("");
   const eventSeverityFilter = ref("");
   const eventTypeFilter = ref("");
 
-  const filteredTasks = computed(() =>
+  const novelTasks = computed(() =>
     filterByNovelId(tasks.value, props.novelId),
+  );
+  const filteredTasks = computed(() =>
+    visibleTasksForOverview(novelTasks.value, showFinishedTasks.value),
+  );
+  const hiddenFinishedTasks = computed(() =>
+    hiddenFinishedTaskCount(novelTasks.value),
   );
 
   const filteredCheckpoints = computed(() =>
@@ -83,7 +92,7 @@ export function useGenerationTaskCenter(props, emit) {
   );
 
   const monitorAttentionRows = computed(() =>
-    buildMonitorAttentionRows(monitorSummary.value, filteredTasks.value),
+    buildMonitorAttentionRows(monitorSummary.value, novelTasks.value),
   );
 
   const monitorMetrics = computed(() =>
@@ -98,7 +107,7 @@ export function useGenerationTaskCenter(props, emit) {
   }));
 
   const orphanCheckpoints = computed(() =>
-    orphanCheckpointsForTasks(filteredCheckpoints.value, filteredTasks.value),
+    orphanCheckpointsForTasks(filteredCheckpoints.value, novelTasks.value),
   );
 
   function applyTaskEventsPayload(payload, { append = false } = {}) {
@@ -107,6 +116,10 @@ export function useGenerationTaskCenter(props, emit) {
     });
     taskEvents.value = nextState.events;
     taskEventPagination.value = nextState.pagination;
+  }
+
+  function toggleFinishedTasks() {
+    showFinishedTasks.value = !showFinishedTasks.value;
   }
 
   function checkpointForTask(taskId) {
@@ -230,6 +243,9 @@ export function useGenerationTaskCenter(props, emit) {
     filteredCheckpoints,
     filteredTasks,
     hasEventFilters,
+    hiddenFinishedTaskCount: hiddenFinishedTasks,
+    showFinishedTasks,
+    toggleFinishedTasks,
     loadMoreTaskEvents,
     loading,
     monitorAttentionRows,

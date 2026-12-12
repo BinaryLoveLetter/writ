@@ -2520,3 +2520,12 @@
 - API：新增 `/generator/story-blueprint/preview` 与 `/generator/story-blueprint/apply`，并保留旧预览路由兼容。
 - 前端：新增 `StoryBlueprintPreview`，集中展示世界观、人物、分卷、主线和章纲。
 - 验证：后端全量 808 passed，1 deselected；前端全量 382 files、572 tests passed；lint 与 Vite build 通过。
+
+
+## 2026-12-12：任务中心隐藏已完成历史任务
+
+- 现象：已取消、已落库且无需处理的批量任务长期占据生成任务中心。
+- 调整：默认只显示进行中任务，以及仍有失败项、错误事件或明确操作动作的已结束任务。
+- 交互：新增“显示历史/隐藏历史”切换，并显示当前隐藏的历史任务数量。
+- 兼容性：失败但需要重试的已结束任务仍保持可见；断点、监控注意力和任务详情继续使用完整任务集。
+- 验证：任务中心相关测试 5 passed；前端全量 384 files、574 tests passed；lint 和 Vite build 通过。
