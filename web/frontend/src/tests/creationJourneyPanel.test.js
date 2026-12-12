@@ -85,6 +85,10 @@ describe("CreationJourneyPanel AI preparation", () => {
         confirm_llm: true,
         max_chapter_outlines: 20,
       },
+      {
+        timeout: 300000,
+        silent: true,
+      },
     );
     const preview = wrapper.findComponent(StoryBlueprintPreview);
     expect(preview.exists()).toBe(true);
@@ -105,6 +109,10 @@ describe("CreationJourneyPanel AI preparation", () => {
           chapter_outlines: [],
         },
         confirm_apply: true,
+      },
+      {
+        timeout: 300000,
+        silent: true,
       },
     );
     expect(wrapper.emitted("ai-prepared")).toHaveLength(1);

@@ -82,6 +82,8 @@ import {
   workflowStatusLabel,
 } from "../../utils/creationJourneyView";
 
+const AI_BLUEPRINT_REQUEST_TIMEOUT_MS = 300000;
+
 const props = defineProps({
   novelId: { type: [String, Number], default: "" },
 });
@@ -113,15 +115,29 @@ async function runAiPrepare() {
   if (!props.novelId || aiPreparing.value) return;
   aiPreparing.value = true;
   try {
-    const response = await axios.post("/generator/story-blueprint/preview", {
-      novel_id: props.novelId,
-      confirm_llm: true,
-      max_chapter_outlines: 20,
-    });
+    const response = await axios.post(
+      "/generator/story-blueprint/preview",
+      {
+        novel_id: props.novelId,
+        confirm_llm: true,
+        max_chapter_outlines: 20,
+      },
+      {
+        timeout: AI_BLUEPRINT_REQUEST_TIMEOUT_MS,
+        silent: true,
+      },
+    );
     blueprintPreview.value = response.data?.data || null;
     showToast("AI 构思草稿已生成，请检查后确认应用", "success");
   } catch (error) {
-    showToast(error.response?.data?.detail || "AI 构思失败，请重试", "error");
+    const detail = error.response?.data?.detail;
+    const message =
+      error.code === "ECONNABORTED"
+        ? "AI 构思等待超时，请稍后重试；连续点击不会加快生成"
+        : error.request && !error.response
+          ? "无法连接本地后端或 AI 服务，请确认服务已启动"
+          : detail || "AI 构思失败，请重试";
+    showToast(message, "error");
   } finally {
     aiPreparing.value = false;
   }
@@ -131,17 +147,28 @@ async function applyAiBlueprint() {
   if (!props.novelId || !blueprintPreview.value?.blueprint) return;
   applyingBlueprint.value = true;
   try {
-    const response = await axios.post("/generator/story-blueprint/apply", {
-      novel_id: props.novelId,
-      blueprint: blueprintPreview.value.blueprint,
-      confirm_apply: true,
-    });
+    const response = await axios.post(
+      "/generator/story-blueprint/apply",
+      {
+        novel_id: props.novelId,
+        blueprint: blueprintPreview.value.blueprint,
+        confirm_apply: true,
+      },
+      {
+        timeout: AI_BLUEPRINT_REQUEST_TIMEOUT_MS,
+        silent: true,
+      },
+    );
     emit("ai-prepared", response.data?.data || {});
     showToast("AI 构思已应用到作品", "success");
     blueprintPreview.value = null;
     await loadWorkflow();
   } catch (error) {
-    showToast(error.response?.data?.detail || "应用 AI 构思失败", "error");
+    const message =
+      error.code === "ECONNABORTED"
+        ? "应用 AI 构思超时，请刷新页面确认是否已保存"
+        : error.response?.data?.detail || "应用 AI 构思失败";
+    showToast(message, "error");
   } finally {
     applyingBlueprint.value = false;
   }
