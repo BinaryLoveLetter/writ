@@ -4,7 +4,7 @@
 from fastapi import APIRouter, HTTPException
 
 from web.api.services.example_data import generate_example_novels
-from web.database import get_connection
+from web.database import get_connection, transaction
 import logging
 
 logger = logging.getLogger(__name__)
@@ -14,87 +14,74 @@ router = APIRouter()
 
 @router.post("/examples/import")
 def import_example_novels():
-    """
-    导入示例小说数据
-    
-    Returns:
-        导入结果，包含成功导入的小说数量
-    """
+    """导入示例小说数据。"""
     try:
         examples = generate_example_novels()
-        
         imported_count = 0
-        
-        with get_connection() as conn:
+
+        with transaction() as conn:
             cursor = conn.cursor()
-            
             for novel in examples:
-                try:
-                    cursor.execute("""
-                        INSERT INTO novels (id, title, author, genre, description, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                    """, (
+                cursor.execute(
+                    """INSERT INTO novels (id, title, author, genre, description, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (
                         novel["id"],
                         novel["title"],
                         novel["author"],
                         novel["genre"],
                         novel["description"],
-                        novel["created_at"]
-                    ))
-                    
-                    for char in novel.get("characters", []):
-                        cursor.execute("""
-                            INSERT INTO characters (id, novel_id, name, role, description, personality, abilities)
-                            VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """, (
-                            Path(novel["id"]).stem + "_" + char["name"],
+                        novel["created_at"],
+                    ),
+                )
+
+                for char in novel.get("characters", []):
+                    cursor.execute(
+                        """INSERT INTO characters
+                           (id, novel_id, name, role, description, personality, abilities)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                        (
+                            f"{novel['id']}_{char['name']}",
                             novel["id"],
                             char["name"],
                             char["role"],
                             char["description"],
                             char["personality"],
-                            char["abilities"]
-                        ))
-                    
-                    for chapter in novel.get("chapters", []):
-                        cursor.execute("""
-                            INSERT INTO chapter_outlines (id, novel_id, chapter_number, title, outline, word_count_target)
-                            VALUES (?, ?, ?, ?, ?, ?)
-                        """, (
+                            char["abilities"],
+                        ),
+                    )
+
+                for chapter in novel.get("chapters", []):
+                    cursor.execute(
+                        """INSERT INTO chapter_outlines
+                           (id, novel_id, chapter_number, title, outline, word_count_target)
+                           VALUES (?, ?, ?, ?, ?, ?)""",
+                        (
                             f"{novel['id']}_ch{chapter['chapter_number']}",
                             novel["id"],
                             chapter["chapter_number"],
                             chapter["title"],
                             chapter["outline"],
-                            chapter["word_count_target"]
-                        ))
-                    
-                    imported_count += 1
-                    
-                except Exception as e:
-                    logger.error(f"导入小说 {novel['title']} 失败: {e}")
-                    continue
-        
-        logger.info(f"✅ 成功导入 {imported_count} 部示例小说")
-        
+                            chapter["word_count_target"],
+                        ),
+                    )
+                imported_count += 1
+
+        logger.info("成功导入 %s 部示例小说", imported_count)
         return {
             "success": True,
             "data": {
                 "message": f"成功导入 {imported_count} 部示例小说",
                 "count": imported_count,
                 "novels": [
-                    {
-                        "id": n["id"],
-                        "title": n["title"],
-                        "genre": n["genre"]
-                    }
-                    for n in examples[:imported_count]
-                ]
-            }
+                    {"id": novel["id"], "title": novel["title"], "genre": novel["genre"]}
+                    for novel in examples[:imported_count]
+                ],
+            },
         }
-        
-    except Exception as e:
-        logger.error(f"❌ 导入示例数据失败: {e}", exc_info=True)
+
+    except Exception as exc:
+        logger.error("导入示例数据失败: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail="导入失败")
 
 

@@ -466,7 +466,7 @@ if __name__ == "__main__":
     import uvicorn
     host = _env_value("HOST", "127.0.0.1")
     port = _env_int("PORT", 8000, 1, 65535)
-    reload_mode = _env_bool("RELOAD", True)
+    reload_mode = _env_bool("RELOAD", False)
     log_level = _env_value("LOG_LEVEL", "info").strip().lower() or "info"
     forwarded_allow_ips = _env_value("FORWARDED_ALLOW_IPS", "127.0.0.1")
     uvicorn.run(
