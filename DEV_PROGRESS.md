@@ -2482,3 +2482,12 @@
 - 根因：变体接口错误地从 `genre_profiles` 导入不存在的 `get_genre_rules_block`；该函数实际由 `quality_prompts` 提供。
 - 修复：复用生成器顶部已有的题材规则函数，移除错误的局部导入。
 - 验证：变体接口测试 1 passed；前后端服务均正常运行。
+
+
+## 2026-12-12：用户模型配置优先于 AIOS 委派
+
+- 现象：创意变体导入修复后仍返回 500，日志显示请求被 AIOS MiMo 委派覆盖并返回 HTTP 400。
+- 根因：只要系统环境存在 AIOS 配置，`LLMClient` 就优先委派，忽略了用户在 Web 中保存的 DeepSeek 配置。
+- 修复：显式提供 api_key、model 或 base_url 时默认禁用 AIOS 委派；无显式模型配置时才允许全局委派。
+- 验证：运行时路由确认 `model=openai/deepseek-chat`、`base_url=https://api.deepseek.com/v1`、`allow_aios_delegate=false`。
+- 测试：自定义 API 与创意变体 6 passed；前后端服务均正常。

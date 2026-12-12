@@ -167,7 +167,12 @@ class LLMClient:
         self.temperature = temperature if temperature is not None else _cfg.llm_temperature
         self.max_tokens = max_tokens or _cfg.llm_max_tokens
         self.base_url = base_url or _cfg.llm_base_url
-        self.allow_aios_delegate = allow_aios_delegate
+        has_explicit_provider_config = any(
+            value is not None for value in (api_key, model, base_url)
+        )
+        self.allow_aios_delegate = (
+            allow_aios_delegate and not has_explicit_provider_config
+        )
 
     DEFAULT_TIMEOUT = 120
 

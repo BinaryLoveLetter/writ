@@ -38,7 +38,6 @@ async def test_explicit_llm_client_can_bypass_aios_delegate(monkeypatch):
         api_key="deepseek-test-key",
         model="deepseek-chat",
         base_url="https://api.deepseek.com/v1",
-        allow_aios_delegate=False,
     )
     await client.async_generate_text("hello", max_tokens=5)
 
@@ -118,3 +117,13 @@ def test_deepseek_test_normalizes_base_url_and_default_model(monkeypatch):
     assert result["success"] is True
     assert captured["client"]["base_url"] == "https://api.deepseek.com/v1"
     assert captured["client"]["model"] == "deepseek/deepseek-chat"
+
+
+def test_explicit_provider_config_disables_aios_delegate_by_default():
+    client = llm_client.LLMClient(
+        api_key="deepseek-test-key",
+        model="deepseek-chat",
+        base_url="https://api.deepseek.com/v1",
+    )
+
+    assert client.allow_aios_delegate is False
