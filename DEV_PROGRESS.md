@@ -2510,3 +2510,13 @@
 - 前端：创作进度新增“AI 构思并补齐”按钮，点击即显式调用 LLM，完成后自动刷新向导状态。
 - 安全：响应只包含创建摘要和元数据，不返回 prompt、Key 或完整生成上下文。
 - 验证：后端全量 808 passed，1 deselected；前端全量 382 files、572 tests passed；lint 和 Vite build 通过。
+
+
+## 2026-12-12：AI 构思先预览再应用
+
+- 调整：AI 构思不再直接写库，而是先生成完整审阅草稿。
+- 预览内容：现有世界观上下文、AI 世界观梳理、人物、分卷、主线故事和最多 20 章大纲。
+- 确认流程：用户点击“确认并应用”后才保存人物、分卷、故事线和章节大纲；“放弃草稿”不产生数据。
+- API：新增 `/generator/story-blueprint/preview` 与 `/generator/story-blueprint/apply`，并保留旧预览路由兼容。
+- 前端：新增 `StoryBlueprintPreview`，集中展示世界观、人物、分卷、主线和章纲。
+- 验证：后端全量 808 passed，1 deselected；前端全量 382 files、572 tests passed；lint 与 Vite build 通过。

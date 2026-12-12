@@ -24,6 +24,14 @@ class FakeRouter:
 
 BLUEPRINT_JSON = """
 {
+  "worldview": {
+    "summary": "围绕失踪案展开的悬疑世界",
+    "core_rules": ["线索必须可验证"],
+    "power_system": "无超自然力量",
+    "factions": ["主角阵营", "隐瞒真相的势力"],
+    "constraints": ["不能凭空获得决定性证据"],
+    "proposed_additions": ["引入旧档案作为长期线索"]
+  },
   "characters": [
     {"name": "林远", "role": "protagonist", "personality": "沉稳", "surface_goal": "查清真相"},
     {"name": "沈青", "role": "supporting", "personality": "机敏", "background": "盟友"},
@@ -46,7 +54,7 @@ BLUEPRINT_JSON = """
 def test_story_blueprint_requires_confirmation():
     with pytest.raises(ValueError, match="显式确认"):
         asyncio.run(
-            story_blueprint.generate_story_blueprint(
+            story_blueprint.generate_story_blueprint_preview(
                 novel_id="missing",
                 confirm_llm=False,
             )
@@ -64,14 +72,23 @@ def test_story_blueprint_fills_missing_story_data(isolated_database, monkeypatch
         lambda: FakeRouter(BLUEPRINT_JSON),
     )
 
-    result = asyncio.run(
-        story_blueprint.generate_story_blueprint(
+    preview = asyncio.run(
+        story_blueprint.generate_story_blueprint_preview(
             novel_id="blueprint-novel",
             confirm_llm=True,
             max_chapter_outlines=2,
         )
     )
+    result = asyncio.run(
+        story_blueprint.apply_story_blueprint(
+            novel_id="blueprint-novel",
+            blueprint=preview["blueprint"],
+            confirm_apply=True,
+        )
+    )
 
+    assert preview["preview_only"] is True
+    assert "worldview" in preview["blueprint"]
     assert result["summary"] == {
         "characters_created": 3,
         "volumes_created": 1,
@@ -88,10 +105,10 @@ def test_story_blueprint_fills_missing_story_data(isolated_database, monkeypatch
     )["count"] == 2
 
     repeated = asyncio.run(
-        story_blueprint.generate_story_blueprint(
+        story_blueprint.apply_story_blueprint(
             novel_id="blueprint-novel",
-            confirm_llm=True,
-            max_chapter_outlines=2,
+            blueprint=preview["blueprint"],
+            confirm_apply=True,
         )
     )
     assert repeated["summary"] == {

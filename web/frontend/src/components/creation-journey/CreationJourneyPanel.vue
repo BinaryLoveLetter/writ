@@ -31,6 +31,14 @@
       </button>
     </div>
 
+    <StoryBlueprintPreview
+      v-if="blueprintPreview"
+      :preview="blueprintPreview"
+      :applying="applyingBlueprint"
+      @apply="applyAiBlueprint"
+      @discard="discardAiBlueprint"
+    />
+
     <div v-if="loading" class="journey-empty">正在计算创作进度...</div>
     <div v-else-if="steps.length === 0" class="journey-empty">
       暂无创作步骤。
@@ -67,6 +75,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import axios from "../../utils/axios";
 import { showToast } from "../../utils/toast";
+import StoryBlueprintPreview from "./StoryBlueprintPreview.vue";
 import {
   normalizeWorkflowPayload,
   workflowCompletion,
@@ -82,6 +91,8 @@ const emit = defineEmits(["run-action", "ai-prepared"]);
 const workflow = ref(normalizeWorkflowPayload(null));
 const loading = ref(false);
 const aiPreparing = ref(false);
+const applyingBlueprint = ref(false);
+const blueprintPreview = ref(null);
 
 const steps = computed(() => workflow.value.steps);
 const primaryAction = computed(() => workflow.value.primaryAction);
@@ -102,23 +113,43 @@ async function runAiPrepare() {
   if (!props.novelId || aiPreparing.value) return;
   aiPreparing.value = true;
   try {
-    const response = await axios.post("/generator/story-blueprint", {
+    const response = await axios.post("/generator/story-blueprint/preview", {
       novel_id: props.novelId,
       confirm_llm: true,
       max_chapter_outlines: 20,
     });
-    const data = response.data?.data || {};
-    showToast(
-      `AI 构思完成：人物 ${data.summary?.characters_created || 0}、分卷 ${data.summary?.volumes_created || 0}、大纲 ${data.summary?.chapter_outlines_created || 0}`,
-      "success",
-    );
-    emit("ai-prepared", data);
-    await loadWorkflow();
+    blueprintPreview.value = response.data?.data || null;
+    showToast("AI 构思草稿已生成，请检查后确认应用", "success");
   } catch (error) {
     showToast(error.response?.data?.detail || "AI 构思失败，请重试", "error");
   } finally {
     aiPreparing.value = false;
   }
+}
+
+async function applyAiBlueprint() {
+  if (!props.novelId || !blueprintPreview.value?.blueprint) return;
+  applyingBlueprint.value = true;
+  try {
+    const response = await axios.post("/generator/story-blueprint/apply", {
+      novel_id: props.novelId,
+      blueprint: blueprintPreview.value.blueprint,
+      confirm_apply: true,
+    });
+    emit("ai-prepared", response.data?.data || {});
+    showToast("AI 构思已应用到作品", "success");
+    blueprintPreview.value = null;
+    await loadWorkflow();
+  } catch (error) {
+    showToast(error.response?.data?.detail || "应用 AI 构思失败", "error");
+  } finally {
+    applyingBlueprint.value = false;
+  }
+}
+
+function discardAiBlueprint() {
+  blueprintPreview.value = null;
+  showToast("已放弃 AI 构思草稿", "info");
 }
 
 async function loadWorkflow() {

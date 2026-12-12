@@ -840,13 +840,18 @@ class StoryBlueprintRequest(BaseModel):
     max_chapter_outlines: int = Field(default=20, ge=1, le=50)
 
 
-@router.post("/story-blueprint")
-async def generate_story_blueprint_route(request: StoryBlueprintRequest):
-    """根据已有小说设定补齐人物、分卷、故事线和首批章节大纲。"""
-    from web.api.services.story_blueprint import generate_story_blueprint
+class StoryBlueprintApplyRequest(BaseModel):
+    novel_id: str
+    blueprint: dict
+    confirm_apply: bool = False
+
+
+async def _blueprint_preview_response(request: StoryBlueprintRequest):
+    """根据已有小说设定生成人物、分卷、故事线和首批章节大纲草稿。"""
+    from web.api.services.story_blueprint import generate_story_blueprint_preview
 
     try:
-        result = await generate_story_blueprint(
+        result = await generate_story_blueprint_preview(
             novel_id=request.novel_id,
             confirm_llm=request.confirm_llm,
             max_chapter_outlines=request.max_chapter_outlines,
@@ -859,6 +864,37 @@ async def generate_story_blueprint_route(request: StoryBlueprintRequest):
     except Exception as exc:
         logger.error("已有小说 AI 构思失败: %s", exc, exc_info=True)
         raise HTTPException(status_code=500, detail="AI 构思失败，请重试")
+
+
+@router.post("/story-blueprint/preview")
+async def generate_story_blueprint_preview_route(request: StoryBlueprintRequest):
+    return await _blueprint_preview_response(request)
+
+
+@router.post("/story-blueprint")
+async def generate_story_blueprint_route(request: StoryBlueprintRequest):
+    return await _blueprint_preview_response(request)
+
+
+@router.post("/story-blueprint/apply")
+async def apply_story_blueprint_route(request: StoryBlueprintApplyRequest):
+    """应用用户确认后的故事构思草稿。"""
+    from web.api.services.story_blueprint import apply_story_blueprint
+
+    try:
+        result = await apply_story_blueprint(
+            novel_id=request.novel_id,
+            blueprint=request.blueprint,
+            confirm_apply=request.confirm_apply,
+        )
+        return {"success": True, "data": result}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.error("应用故事构思失败: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail="应用故事构思失败，请重试")
 
 
 # ==================== 变体方案 API ====================

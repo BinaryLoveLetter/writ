@@ -31,12 +31,21 @@ BLUEPRINT_PROMPT = """你是一位资深网文策划编辑。请根据以下已�
 要求：
 1. 只补全缺失部分，不推翻已有核心设定。
 2. 人物至少包含主角、核心配角和对手，人物目标、执念和成长方向要相互关联。
-3. 分卷之间要有递进关系，每卷有独立冲突并服务全书主线。
-4. 每章大纲必须包含明确目标、障碍、新信息、状态变化、代价和章尾钩子。
-5. 严格输出 JSON，不要输出 Markdown 或其他文字。
+3. 将已有世界观整理为清晰的核心规则、力量体系、主要势力和约束，并提出不冲突的补充点。
+4. 分卷之间要有递进关系，每卷有独立冲突并服务全书主线。
+5. 每章大纲必须包含明确目标、障碍、新信息、状态变化、代价和章尾钩子。
+6. 严格输出 JSON，不要输出 Markdown 或其他文字。
 
 输出格式：
 {{
+  "worldview": {{
+    "summary": "",
+    "core_rules": [],
+    "power_system": "",
+    "factions": [],
+    "constraints": [],
+    "proposed_additions": []
+  }},
   "characters": [
     {{
       "name": "",
@@ -103,12 +112,13 @@ def _safe_text(value: Any, limit: int) -> str:
     return str(value or "").strip()[:limit]
 
 
-async def generate_story_blueprint(
+async def generate_story_blueprint_preview(
     *,
     novel_id: str,
     confirm_llm: bool = False,
     max_chapter_outlines: int = 20,
 ) -> dict[str, Any]:
+    """生成供用户审阅的构思草稿，不写入人物、分卷或大纲。"""
     if not confirm_llm:
         raise ValueError("AI 构思必须显式确认 confirm_llm=true")
 
@@ -159,8 +169,70 @@ async def generate_story_blueprint(
         temperature=0.75,
         max_tokens=8000,
     )
-    data = _extract_json(response_text)
+    blueprint = _extract_json(response_text)
+    return {
+        "novel_id": novel_id,
+        "preview_only": True,
+        "llm_called": True,
+        "content_included": False,
+        "blueprint": blueprint,
+        "current_context": {
+            "world_setting": novel.get("world_setting") or "",
+            "characters": [
+                {"name": row.get("name") or "", "role": row.get("role") or ""}
+                for row in characters
+            ],
+            "volume_count": len(volumes),
+            "outline_count": len(outlines),
+            "story_arc_count": len(arcs),
+        },
+        "summary": {
+            "characters_proposed": len(blueprint.get("characters") or []),
+            "volumes_proposed": len(blueprint.get("volumes") or []),
+            "story_arcs_proposed": len(blueprint.get("story_arcs") or []),
+            "chapter_outlines_proposed": min(
+                len(blueprint.get("chapter_outlines") or []),
+                outline_count,
+            ),
+        },
+    }
 
+
+async def apply_story_blueprint(
+    *,
+    novel_id: str,
+    blueprint: dict[str, Any],
+    confirm_apply: bool = False,
+) -> dict[str, Any]:
+    """保存用户确认后的构思草稿，只补全缺失数据。"""
+    if not confirm_apply:
+        raise ValueError("应用 AI 构思必须显式确认 confirm_apply=true")
+    if not isinstance(blueprint, dict):
+        raise ValueError("AI 构思数据格式无效")
+
+    novel = fetch_one("SELECT * FROM novels WHERE id = ?", (novel_id,))
+    if not novel:
+        raise LookupError("novel not found")
+
+    characters = fetch_all(
+        "SELECT id, name, role FROM characters WHERE novel_id = ? ORDER BY created_at",
+        (novel_id,),
+    )
+    volumes = fetch_all(
+        "SELECT id, volume_number FROM volumes WHERE novel_id = ? ORDER BY volume_number",
+        (novel_id,),
+    )
+    outlines = fetch_all(
+        "SELECT chapter_number FROM chapter_outlines WHERE novel_id = ? ORDER BY chapter_number",
+        (novel_id,),
+    )
+    arcs = fetch_all(
+        "SELECT arc_name FROM story_arcs WHERE novel_id = ?",
+        (novel_id,),
+    )
+    data = blueprint
+    target_chapters = max(1, int(novel.get("target_chapters") or 1))
+    outline_count = min(target_chapters, 50)
     existing_character_names = {str(row.get("name") or "").strip() for row in characters}
     existing_volume_numbers = {int(row.get("volume_number") or 0) for row in volumes}
     existing_outline_numbers = {int(row.get("chapter_number") or 0) for row in outlines}
@@ -301,7 +373,7 @@ async def generate_story_blueprint(
 
     return {
         "novel_id": novel_id,
-        "llm_called": True,
+        "applied": True,
         "content_included": False,
         "characters": created_characters,
         "volumes": created_volumes,
