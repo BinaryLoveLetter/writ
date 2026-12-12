@@ -2491,3 +2491,12 @@
 - 修复：显式提供 api_key、model 或 base_url 时默认禁用 AIOS 委派；无显式模型配置时才允许全局委派。
 - 验证：运行时路由确认 `model=openai/deepseek-chat`、`base_url=https://api.deepseek.com/v1`、`allow_aios_delegate=false`。
 - 测试：自定义 API 与创意变体 6 passed；前后端服务均正常。
+
+
+## 2026-12-12：修复创作进度下一步路由
+
+- 现象：创作进度显示待办步骤，但用户不清楚如何推进；点击主操作还可能进入错误页面。
+- 根因：`open-characters`、`open-novel` 事件被统一路由到生成器，且主操作按钮位于长列表下方不易发现。
+- 修复：人物步骤进入人物页，基础设定进入小说详情页；将“下一步”按钮移动到创作进度顶部并明确标注目标步骤。
+- 交互口径：向导负责导航和状态更新，不自动替用户创建人物、决定分卷或覆盖正文。
+- 验证：创作进度与 NovelDetailOperationsStack 4 passed；前端 lint 通过。

@@ -3,12 +3,22 @@
     <div class="journey-header">
       <div>
         <h3>创作进度</h3>
-        <p>按顺序完成关键步骤，系统会根据作品数据自动更新状态。</p>
+        <p>点击“下一步”进入对应页面；完成操作后，系统会自动更新状态。</p>
       </div>
       <span class="journey-count">{{ completedCount }}/{{ steps.length }}</span>
     </div>
 
     <div v-if="blockedReason" class="journey-alert">{{ blockedReason }}</div>
+
+    <button
+      v-if="primaryAction && !loading"
+      class="btn-gothic btn-primary journey-primary journey-next"
+      data-testid="creation-journey-primary"
+      @click="runPrimary"
+    >
+      下一步：{{ primaryAction.label }}
+      <span>→</span>
+    </button>
 
     <div v-if="loading" class="journey-empty">正在计算创作进度...</div>
     <div v-else-if="steps.length === 0" class="journey-empty">
@@ -39,17 +49,6 @@
         </div>
       </li>
     </ol>
-
-    <button
-      v-if="primaryAction"
-      class="btn-gothic btn-primary journey-primary"
-      data-testid="creation-journey-primary"
-      :disabled="loading"
-      @click="runPrimary"
-    >
-      {{ primaryAction.label }}
-      <span>→</span>
-    </button>
   </section>
 </template>
 
@@ -130,6 +129,9 @@ onMounted(loadWorkflow);
 .journey-count {
   color: var(--gold-light);
   font-weight: 700;
+}
+.journey-next {
+  margin-bottom: 12px;
 }
 .journey-alert {
   margin-bottom: 12px;

@@ -62,6 +62,17 @@ const props = defineProps({
 const router = useRouter();
 
 function runJourneyAction(action) {
+  if (action?.event === "open-characters") {
+    router.push({
+      path: "/characters",
+      query: { novel_id: props.novelId },
+    });
+    return;
+  }
+  if (action?.event === "open-novel") {
+    router.push({ path: `/novels/${props.novelId}` });
+    return;
+  }
   if (action?.event === "open-editor") {
     router.push({ path: "/editor", query: { novel_id: props.novelId } });
     return;
