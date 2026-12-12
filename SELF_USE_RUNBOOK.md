@@ -52,8 +52,8 @@ npm.cmd run dev
 
 | 变量 | 用途 | 自用建议 |
 | --- | --- | --- |
-| `AUTH_TOKEN` | API 和 WebSocket 访问令牌 | 本地也建议设置，避免误暴露服务 |
-| `ADMIN_TOKEN` | 数据库管理、API 配置等管理接口令牌 | 需要使用管理功能时设置 |
+| `AUTH_TOKEN` | API 和 WebSocket 访问令牌 | 本机默认不设置；只有暴露到局域网或公网时才设置 |
+| `ADMIN_TOKEN` | 数据库管理、API 配置等管理接口令牌 | 本机管理功能默认可用；远程部署时必须设置 |
 | `ALLOWED_ORIGINS` | CORS 允许来源 | 写明确地址，不使用 `*` |
 | `DB_DIR` | SQLite 数据目录 | 建议指向仓库外或可备份目录 |
 | `LOG_LEVEL` | 后端日志级别 | 常用 `info`，排错时可设 `debug` |

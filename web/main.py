@@ -434,6 +434,10 @@ async def health_check():
             "mode": "production" if not _env_bool("RELOAD", False) else "development",
             "checks": checks,
             "blockers": blockers,
+            "network": {
+                "configured_host": _env_value("HOST", "127.0.0.1"),
+                "local_only_default": _env_value("HOST", "127.0.0.1") == "127.0.0.1",
+            },
             "secret_values_exposed": False,
         }
     }
@@ -460,11 +464,11 @@ except Exception as e:
 
 if __name__ == "__main__":
     import uvicorn
-    host = _env_value("HOST", "0.0.0.0")
+    host = _env_value("HOST", "127.0.0.1")
     port = _env_int("PORT", 8000, 1, 65535)
     reload_mode = _env_bool("RELOAD", True)
     log_level = _env_value("LOG_LEVEL", "info").strip().lower() or "info"
-    forwarded_allow_ips = _env_value("FORWARDED_ALLOW_IPS", "*")
+    forwarded_allow_ips = _env_value("FORWARDED_ALLOW_IPS", "127.0.0.1")
     uvicorn.run(
         "web.main:app",
         host=host,
